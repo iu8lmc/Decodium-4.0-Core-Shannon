@@ -32,6 +32,7 @@
 
 #include "Logger.hpp"
 #include "Detector/HashSeedOwnDirs.hpp"
+#include "Detector/HashSeedNewestFirst.hpp"
 #include "commons.h"
 #include "Detector/DecodeMetricLogging.hpp"
 #include "Detector/FortranRuntimeGuard.hpp"
@@ -203,6 +204,11 @@ namespace
   {
     std::deque<QString> calls;
 
+    std::size_t size () const
+    {
+      return calls.size ();
+    }
+
     QStringList to_list () const
     {
       QSet<QString> seen;
@@ -234,6 +240,20 @@ namespace
         return;
       }
     accumulator.calls.push_back (call);
+    while (static_cast<int> (accumulator.calls.size ()) > kFt4HashSeedMaxCalls * 4)
+      {
+        accumulator.calls.pop_front ();
+      }
+  }
+
+  // Per nominativi gia' passati da remember_hash_seed_call.
+  void append_checked_hash_seed_calls (HashSeedCallAccumulator& accumulator,
+                                       HashSeedCallAccumulator const& checked)
+  {
+    for (QString const& call : checked.calls)
+      {
+        accumulator.calls.push_back (call);
+      }
     while (static_cast<int> (accumulator.calls.size ()) > kFt4HashSeedMaxCalls * 4)
       {
         accumulator.calls.pop_front ();
@@ -598,14 +618,23 @@ namespace
         remember_hash_seed_call (accumulator, call);
       }
     QStringList mergedSources = existing.sourcePaths;
+    bool newSource = false;
     for (QString const& sourcePath : sourcePaths)
       {
         if (!mergedSources.contains (sourcePath))
           {
             mergedSources.append (sourcePath);
+            newSource = true;
           }
       }
-    write_hash_seed_cache_unlocked (accumulator.to_list (), mergedSources);
+    QStringList const mergedCalls = accumulator.to_list ();
+    if (existing.valid && !newSource && mergedCalls == existing.calls)
+      {
+        // Niente di nuovo: riscrivere aggiornerebbe solo dimensione e data dei
+        // log, che servono soltanto a contare quelli cambiati all'avvio.
+        return;
+      }
+    write_hash_seed_cache_unlocked (mergedCalls, mergedSources);
   }
 
   int hash_seed_refresh_priority (QString const& path)
@@ -628,11 +657,22 @@ namespace
         || decodium::hash_seed::path_in_own_data_dir (cleanPath, true))
       {
         priority += 20;
+        if (name == QStringLiteral ("ALL.TXT"))
+          {
+            // Come in FT8: il log vivo di Decodium porta i nominativi sentiti in
+            // questa sessione. Senza questi punti, con i log mensili di JTDX o
+            // WSJT-X nella cartella, non entrava mai fra i file del refresh.
+            priority += 80;
+          }
       }
     else if (cleanPath.contains (QStringLiteral ("/IU8LMC/DECODIUM/"))
              || decodium::hash_seed::path_in_own_data_dir (cleanPath, false))
       {
         priority += 10;
+        if (name == QStringLiteral ("ALL.TXT"))
+          {
+            priority += 70;
+          }
       }
     if (cleanPath.contains (QStringLiteral ("/WSJT-X/")))
       {
@@ -782,25 +822,31 @@ namespace
     QElapsedTimer timer;
     timer.start ();
     HashSeedSnapshot snapshot;
+    // I file arrivano dal meno al piu' importante e la fila tiene solo gli
+    // ultimi nominativi: si legge dal piu' importante e ci si ferma quando la
+    // fila e' piena (vedi HashSeedNewestFirst.hpp).
+    QStringList const paths = local_hash_seed_refresh_paths ();
+    std::vector<HashSeedCallAccumulator> perFile;
+    std::vector<int> const readIndices = decodium::hash_seed::read_newest_first (
+        static_cast<int> (paths.size ()),
+        static_cast<std::size_t> (kFt4HashSeedMaxCalls) * 4, perFile,
+        [&paths] (int index, HashSeedCallAccumulator& tokens) {
+          return collect_hash_seed_calls_from_tail (paths.at (index), tokens,
+                                                    kFt4HashSeedRefreshTailBytes);
+        },
+        [&timer] (int filesRead) {
+          return hash_seed_shutdown_requested ()
+                 || filesRead >= kFt4HashSeedRefreshMaxFiles
+                 || timer.elapsed () >= kFt4HashSeedRefreshSoftBudgetMs;
+        });
     HashSeedCallAccumulator accumulator;
-    for (QString const& path : local_hash_seed_refresh_paths ())
+    for (int const index : readIndices)
       {
-        if (hash_seed_shutdown_requested ())
-          {
-            break;
-          }
-        if (collect_hash_seed_calls_from_tail (path, accumulator,
-                                               kFt4HashSeedRefreshTailBytes))
-          {
-            ++snapshot.filesRead;
-            snapshot.sources.append (hash_seed_source_label (path));
-            snapshot.sourcePaths.append (path);
-          }
-        if (snapshot.filesRead >= kFt4HashSeedRefreshMaxFiles
-            || timer.elapsed () >= kFt4HashSeedRefreshSoftBudgetMs)
-          {
-            break;
-          }
+        QString const& path = paths.at (index);
+        ++snapshot.filesRead;
+        snapshot.sources.append (hash_seed_source_label (path));
+        snapshot.sourcePaths.append (path);
+        append_checked_hash_seed_calls (accumulator, perFile[static_cast<std::size_t> (index)]);
       }
     snapshot.calls = accumulator.to_list ();
     if (!hash_seed_shutdown_requested ())
