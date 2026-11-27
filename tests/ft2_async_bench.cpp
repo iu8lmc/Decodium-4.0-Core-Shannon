@@ -887,6 +887,8 @@ int run (Args const& a)
   // --dispatch-log=file: fine finestra di ogni giro (secondi), per le analisi
   std::ofstream dispatch_log;
   if (!a.get ("dispatch-log", "").empty ()) dispatch_log.open (a.get ("dispatch-log", ""));
+  std::ofstream raw_log;
+  if (!a.get ("raw", "").empty ()) raw_log.open (a.get ("raw", ""));
   double const f5_lo = a.num ("f5-lo", 0.2), f5_hi = a.num ("f5-hi", 1.0);
   int const qso_progress = int (a.num ("qsoprog", 3));
   // --avanti=1: F4, sottrazione dei segnali gia' decodificati che la finestra
@@ -988,6 +990,14 @@ int run (Args const& a)
       for (int i = 0; i < nout; ++i)
         {
           std::string const msg = canon (decodeds + i * 37, 37);
+          // --raw=file: ogni riga di ogni giro, prima dei doppioni (confronti fra build).
+          if (raw_log.is_open ())
+            {
+              char line[160];
+              std::snprintf (line, sizeof line, "%8.3f %9.3f %4d %7.3f %s\n", t, double (freqs[i]),
+                             snrs[i], double (dts[i]), msg.c_str ());
+              raw_log << line;
+            }
           if (msg.empty ()) continue;
           if (registro)
             {
