@@ -14,7 +14,9 @@ param(
     [Parameter(Mandatory = $true)][string]$BuildDir,
     [string]$MsysBin = 'C:\msys64\mingw64\bin',
     [string]$QtQmlSrc = 'C:\msys64\mingw64\share\qt6\qml\QtQuick',
-    [string]$OutDir = 'build_mingw64'
+    [string]$OutDir = 'build_mingw64',
+    # Solo per prove: impacchetta anche una build che non e' Release.
+    [switch]$AllowNonRelease
 )
 
 $ErrorActionPreference = 'Stop'
@@ -22,6 +24,17 @@ $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $exe = Join-Path $BuildDir 'decodium.exe'
 $out = Join-Path $root $OutDir
 if (-not (Test-Path $exe)) { throw "decodium.exe non trovato in $BuildDir" }
+
+# Senza CMAKE_BUILD_TYPE il CMakeLists sceglie MinSizeRel (-Os): il decoder FT2
+# asincrono costa ~45% di CPU in piu' per giro e FT8 ~25%. La CI compila
+# Release (-O3); un installer locale deve fare lo stesso.
+$cache = Join-Path $BuildDir 'CMakeCache.txt'
+$buildType = if (Test-Path $cache) {
+    (Select-String -Path $cache -Pattern '^CMAKE_BUILD_TYPE:STRING=(.*)$' | Select-Object -First 1).Matches.Groups[1].Value
+} else { '' }
+if ($buildType -ne 'Release' -and -not $AllowNonRelease) {
+    throw "La build in $BuildDir e' '$buildType', non Release: riconfigura con -DCMAKE_BUILD_TYPE=Release (o passa -AllowNonRelease per una prova)"
+}
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
