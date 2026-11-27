@@ -1,5 +1,7 @@
 #include "RotorModule.h"
 
+#include "LocalInterfacesCache.h"
+
 #include <QDir>
 #include <QHostAddress>
 #include <QNetworkInterface>
@@ -30,7 +32,9 @@ QVariantMap idleState()
 
 QString firstLocalAddress()
 {
-    for (const QHostAddress& a : QNetworkInterface::allAddresses()) {
+    // Si chiama ogni 400 ms dal thread principale: l'elenco viene dalla cache,
+    // che lo rilegge fuori da questo thread (vedi LocalInterfacesCache.h).
+    for (const QHostAddress& a : decodium::net::LocalInterfacesCache::addresses()) {
         if (a.protocol() == QAbstractSocket::IPv4Protocol && !a.isLoopback()
             && !a.isLinkLocal())
             return a.toString();
@@ -45,8 +49,11 @@ RotorModule::RotorModule(QObject* parent)
     : QObject(parent)
     , m_state(idleState())
 {
+    // Con un nome, i timer si riconoscono nelle righe [MAINDISPATCH] slow_event.
+    m_ticker.setObjectName(QStringLiteral("rotorUiTicker"));
     m_ticker.setInterval(kUiRefreshMs);
     connect(&m_ticker, &QTimer::timeout, this, &RotorModule::refreshState);
+    m_diagnostics.setObjectName(QStringLiteral("rotorDiagnosticsTimer"));
     m_diagnostics.setInterval(kDiagnosticsRefreshMs);
     connect(&m_diagnostics, &QTimer::timeout, this, &RotorModule::refreshDiagnostics);
 }

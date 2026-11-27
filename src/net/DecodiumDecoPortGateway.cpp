@@ -1,6 +1,7 @@
 #include "DecodiumDecoPortGateway.h"
 
 #include "DecodiumRigDetector.h"
+#include "LocalInterfacesCache.h"
 
 #include <QDateTime>
 #include <QNetworkDatagram>
@@ -293,7 +294,9 @@ void DecodiumDecoPortGateway::onAnnounceTick()
     // quella non e' la rete di casa. Si annuncia sul broadcast di OGNI
     // interfaccia attiva, altrimenti il secondo PC non vede mai niente.
     int sent = 0;
-    const QList<QNetworkInterface> ifaces = QNetworkInterface::allInterfaces();
+    // Ogni 2 s dal thread principale: l'elenco viene dalla cache, riletta
+    // fuori da questo thread (vedi LocalInterfacesCache.h).
+    const QList<QNetworkInterface> ifaces = decodium::net::LocalInterfacesCache::interfaces();
     for (const QNetworkInterface& iface : ifaces) {
         QNetworkInterface::InterfaceFlags const f = iface.flags();
         if (!f.testFlag(QNetworkInterface::IsUp)
@@ -594,7 +597,7 @@ QStringList DecodiumDecoPortGateway::addresses() const
 {
     QStringList good;
     QStringList unlikely;
-    const QList<QNetworkInterface> ifaces = QNetworkInterface::allInterfaces();
+    const QList<QNetworkInterface> ifaces = decodium::net::LocalInterfacesCache::interfaces();
     for (const QNetworkInterface& iface : ifaces) {
         QNetworkInterface::InterfaceFlags const f = iface.flags();
         if (!f.testFlag(QNetworkInterface::IsUp)

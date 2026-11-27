@@ -229,6 +229,12 @@ target_include_directories (test_hash_seed_own_dirs PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_hash_seed_own_dirs Qt6::Test)
 add_test (NAME test_hash_seed_own_dirs COMMAND $<TARGET_FILE:test_hash_seed_own_dirs>)
 
+# Interfacce di rete lette fuori dal thread principale (rotore, DecoPort).
+add_executable (test_local_interfaces_cache test_local_interfaces_cache.cpp)
+target_include_directories (test_local_interfaces_cache PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_local_interfaces_cache Qt6::Test Qt6::Network)
+add_test (NAME test_local_interfaces_cache COMMAND $<TARGET_FILE:test_local_interfaces_cache>)
+
 # Refresh dei semi hash FT4: dal log piu' importante, fino a fila piena.
 add_executable (test_hash_seed_newest_first test_hash_seed_newest_first.cpp)
 target_include_directories (test_hash_seed_newest_first PRIVATE ${CMAKE_SOURCE_DIR})

@@ -19,6 +19,8 @@ add_library (decodium_rotor STATIC
   rotor.qrc
   )
 target_include_directories (decodium_rotor PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+# LocalInterfacesCache.h: indirizzi di rete letti fuori dal thread principale.
+target_include_directories (decodium_rotor PRIVATE ${PROJECT_SOURCE_DIR}/src/net)
 target_link_libraries (decodium_rotor PUBLIC Qt6::Core Qt6::Network Qt6::SerialPort Qt6::WebSockets)
 set_target_properties (decodium_rotor PROPERTIES
   CXX_STANDARD 17
