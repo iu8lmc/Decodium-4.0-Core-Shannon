@@ -1,0 +1,1001 @@
+#include "FlexRadioLink.h"
+
+#include "FlexTrace.h"
+
+#include <QCoreApplication>
+#include <QSettings>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+namespace decodium::flex {
+
+namespace {
+
+constexpr int kRxBatchSamples = 240;   // 20 ms a 12 kHz per ogni consegna al bridge
+
+quint64 nowNs()
+{
+    return static_cast<quint64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count());
+}
+
+// L'identificativo di un flusso in esadecimale, col prefisso o senza.
+quint32 parseStreamId(const QString& body)
+{
+    const QString text = body.trimmed().section(QLatin1Char(' '), 0, 0);
+    bool ok = false;
+    quint32 id = text.toUInt(&ok, 0);
+    if (!ok)
+        id = text.toUInt(&ok, 16);
+    return ok ? id : 0;
+}
+
+QString hexId(quint32 id)
+{
+    return QStringLiteral("0x%1").arg(id, 8, 16, QLatin1Char('0'));
+}
+
+} // namespace
+
+QString FlexRadioLink::flexModeName(decoport::Mode mode)
+{
+    switch (mode) {
+    case decoport::Mode::Usb:   return QStringLiteral("USB");
+    case decoport::Mode::Lsb:   return QStringLiteral("LSB");
+    case decoport::Mode::Cw:
+    case decoport::Mode::Cwr:   return QStringLiteral("CW");
+    case decoport::Mode::Am:    return QStringLiteral("AM");
+    case decoport::Mode::Fm:    return QStringLiteral("FM");
+    case decoport::Mode::Digu:  return QStringLiteral("DIGU");
+    case decoport::Mode::Digl:  return QStringLiteral("DIGL");
+    case decoport::Mode::Rtty:
+    case decoport::Mode::Rttyr: return QStringLiteral("RTTY");
+    case decoport::Mode::PktFm: return QStringLiteral("DFM");
+    case decoport::Mode::Unknown:
+        break;
+    }
+    return QString();
+}
+
+FlexRadioLink::FlexRadioLink(QObject* parent)
+    : RemoteRadioLink(parent)
+{
+    connect(&m_discovery, &FlexDiscovery::radiosChanged, this, &FlexRadioLink::radiosChanged);
+
+    connect(&m_api, &FlexApiClient::connected,    this, &FlexRadioLink::onApiConnected);
+    connect(&m_api, &FlexApiClient::disconnected, this, &FlexRadioLink::onApiDisconnected);
+    connect(&m_api, &FlexApiClient::boundToStation, this, [this](const QString& station) {
+        setStatusText(tr("Sharing %1 with %2").arg(m_radio.displayName(), station));
+        emit linkedChanged();
+    });
+    connect(&m_api, &FlexApiClient::statusReceived, this, &FlexRadioLink::onStatus);
+    connect(&m_api, &FlexApiClient::errorOccurred, this, [this](const QString& message) {
+        setStatusText(tr("FlexRadio: %1").arg(message));
+    });
+    connect(&m_api, &FlexApiClient::radioMessage, this, [this](const QString& text, bool isError) {
+        if (isError)
+            setStatusText(tr("FlexRadio: %1").arg(text));
+    });
+
+    connect(&m_vita, &FlexVitaStream::audioReceived, this, &FlexRadioLink::onAudio);
+    connect(&m_vita, &FlexVitaStream::metersReceived, this, &FlexRadioLink::onMeters);
+    connect(&m_vita, &FlexVitaStream::errorOccurred, this, [this](const QString& message) {
+        setStatusText(message);
+    });
+
+    // La coda di trasmissione si e' svuotata: se il PTT aspettava solo quello,
+    // si rilascia. Arriva dal thread della trasmissione.
+    m_vita.pacer().setDrainedCallback([this] {
+        if (!m_pttOffPending.load())
+            return;
+        QMetaObject::invokeMethod(this, [this] {
+            // Un istante di margine: l'ultimo pacchetto e' appena partito e la
+            // radio lo deve ancora suonare.
+            QTimer::singleShot(40, this, [this] {
+                if (m_pttOffPending.load())
+                    sendPttOff();
+            });
+        }, Qt::QueuedConnection);
+    });
+
+    m_pttOffGuard.setSingleShot(true);
+    m_pttOffGuard.setInterval(1500);
+    connect(&m_pttOffGuard, &QTimer::timeout, this, [this] {
+        if (m_pttOffPending.load()) {
+            traceNote(QStringLiteral("la coda di trasmissione non si e' svuotata: rilascio il PTT"));
+            sendPttOff();
+        }
+    });
+
+    // All'uscita del programma, finche' c'e' ancora il ciclo degli eventi: il
+    // distruttore puo' arrivare tardi, o non arrivare affatto.
+    if (auto* app = QCoreApplication::instance())
+        connect(app, &QCoreApplication::aboutToQuit, this, &FlexRadioLink::shutdownNow);
+
+    m_reconnect.setInterval(5000);
+    connect(&m_reconnect, &QTimer::timeout, this, [this] {
+        if (!m_wantConnected) {
+            m_reconnect.stop();
+            return;
+        }
+        if (m_api.state() == LinkState::Disconnected || m_api.state() == LinkState::Failed) {
+            traceNote(QStringLiteral("riprovo il collegamento"));
+            m_api.connectToHost(m_radio.address, m_radio.port);
+        }
+    });
+
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("FlexRadio"));
+    m_daxChannel     = std::clamp(settings.value(QStringLiteral("daxChannel"), 1).toInt(), 1, 8);
+    m_preferredSlice = settings.value(QStringLiteral("slice")).toString().trimmed().toUpper();
+    m_daxRxGain      = std::clamp(settings.value(QStringLiteral("daxRxGain"), 50).toInt(), 0, 100);
+    settings.endGroup();
+
+    m_statusText = tr("Not connected");
+}
+
+FlexRadioLink::~FlexRadioLink()
+{
+    shutdownNow();
+}
+
+void FlexRadioLink::shutdownNow()
+{
+    if (!m_api.isConnected())
+        return;
+    // Il PTT prima di tutto: un programma che esce in trasmissione lascerebbe
+    // la radio a trasmettere finche' non scatta il suo timeout.
+    m_vita.pacer().truncate(0);
+    const FlexApiClient::Reply ack = [](int, const QString&) {};
+    if (m_transmitting || m_pttRequested || m_pttOffPending.load()) {
+        traceNote(QStringLiteral("uscita durante la trasmissione: rilascio il PTT"));
+        m_api.send(QStringLiteral("xmit 0"), ack);
+        m_pttRequested = false;
+        m_pttOffPending = false;
+        // Prima di tutto il resto: che la radio l'abbia letto.
+        m_api.waitForReplies(400);
+    }
+    m_wantConnected = false;
+    tearDownStreams();
+    m_api.waitForReplies(400);
+    m_api.disconnectFromRadio();
+}
+
+void FlexRadioLink::setStatusText(const QString& text)
+{
+    if (m_statusText == text)
+        return;
+    m_statusText = text;
+    traceNote(QStringLiteral("stato: %1").arg(text));
+    emit statusChanged();
+}
+
+QString FlexRadioLink::tracePath() const
+{
+    return FlexTrace::instance().path();
+}
+
+void FlexRadioLink::saveSettings() const
+{
+    QSettings settings;
+    settings.beginGroup(QStringLiteral("FlexRadio"));
+    settings.setValue(QStringLiteral("daxChannel"), m_daxChannel);
+    settings.setValue(QStringLiteral("slice"), m_preferredSlice);
+    settings.setValue(QStringLiteral("daxRxGain"), m_daxRxGain);
+    if (!m_radio.address.isNull())
+        settings.setValue(QStringLiteral("lastAddress"), m_radio.address.toString());
+    settings.endGroup();
+}
+
+QString FlexRadioLink::lastAddress() const
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("FlexRadio/lastAddress")).toString();
+}
+
+// ── scoperta e collegamento ─────────────────────────────────────────────────
+
+void FlexRadioLink::startDiscovery()
+{
+    if (!m_discovery.start())
+        setStatusText(tr("Cannot listen for FlexRadio announcements on UDP 4992"));
+    emit radiosChanged();
+}
+
+void FlexRadioLink::stopDiscovery()
+{
+    m_discovery.stop();
+    emit radiosChanged();
+}
+
+QVariantList FlexRadioLink::radios() const
+{
+    QVariantList list;
+    for (const RadioInfo& r : m_discovery.radios()) {
+        list.append(QVariantMap{
+            {QStringLiteral("serial"), r.serial},
+            {QStringLiteral("model"), r.model},
+            {QStringLiteral("nickname"), r.nickname},
+            {QStringLiteral("callsign"), r.callsign},
+            {QStringLiteral("name"), r.displayName()},
+            {QStringLiteral("address"), r.address.toString()},
+            {QStringLiteral("version"), r.version},
+            {QStringLiteral("inUse"), r.inUse},
+            {QStringLiteral("guiClients"), r.guiClients.join(QStringLiteral(", "))},
+        });
+    }
+    return list;
+}
+
+void FlexRadioLink::connectToSerial(const QString& serial)
+{
+    for (const RadioInfo& r : m_discovery.radios()) {
+        if (r.serial == serial) {
+            connectTo(r);
+            return;
+        }
+    }
+    setStatusText(tr("That FlexRadio is no longer announcing itself"));
+}
+
+void FlexRadioLink::connectToAddress(const QString& host)
+{
+    // Per una radio in un'altra sottorete (VPN, rete di stazione instradata),
+    // dove gli annunci non arrivano. "indirizzo:porta" per una porta diversa
+    // dalla 4992 (una radio simulata, un inoltro).
+    QString text = host.trimmed();
+    quint16 port = 4992;
+    const int colon = text.lastIndexOf(QLatin1Char(':'));
+    if (colon > 0) {
+        bool ok = false;
+        const uint p = text.mid(colon + 1).toUInt(&ok);
+        if (ok && p > 0 && p < 65536) {
+            port = static_cast<quint16>(p);
+            text = text.left(colon);
+        }
+    }
+    const QHostAddress address(text);
+    if (address.isNull() || address.protocol() != QAbstractSocket::IPv4Protocol) {
+        setStatusText(tr("Not a valid IPv4 address: %1").arg(host));
+        return;
+    }
+    RadioInfo radio;
+    radio.address = address;
+    radio.port    = port;
+    radio.model   = address.toString();
+    connectTo(radio);
+}
+
+void FlexRadioLink::connectTo(const RadioInfo& radio)
+{
+    if (m_api.isConnected() || m_api.state() == LinkState::Connecting
+        || m_api.state() == LinkState::Handshaking) {
+        disconnectFromRadio();
+    }
+    m_radio = radio;
+    m_wantConnected = true;
+    m_reconnect.start();
+    saveSettings();
+    setStatusText(tr("Connecting to %1...").arg(radio.displayName()));
+    m_api.connectToHost(radio.address, radio.port);
+    emit linkedChanged();
+}
+
+void FlexRadioLink::disconnectFromRadio()
+{
+    m_wantConnected = false;
+    m_reconnect.stop();
+    if (m_api.isConnected()) {
+        if (m_transmitting || m_pttRequested) {
+            m_vita.pacer().truncate(0);
+            sendPttOff();
+        }
+        tearDownStreams();
+        m_api.closeAfterReplies(500);
+    } else {
+        m_api.disconnectFromRadio();
+    }
+    m_slice = SliceState{};
+    m_knownSlices.clear();
+    m_audioSeen = false;
+    setStatusText(tr("Not connected"));
+    emit linkedChanged();
+    emit stateChanged();
+}
+
+void FlexRadioLink::onApiConnected()
+{
+    setStatusText(m_api.boundTo().isEmpty()
+                      ? tr("Connected to %1").arg(m_radio.displayName())
+                      : tr("Sharing %1 with %2").arg(m_radio.displayName(), m_api.boundTo()));
+    bringUpStreams();
+    armSliceWatch();
+    emit linkedChanged();
+}
+
+void FlexRadioLink::onApiDisconnected()
+{
+    m_rxStreamId = 0;
+    m_txStreamId = 0;
+    m_slice = SliceState{};
+    m_txDaxEnabled = false;
+    m_daxRxBound = false;
+    m_daxTxBound = false;
+    m_audioSeen = false;
+    m_transmitting = false;
+    m_pttRequested = false;
+    m_pttOffPending = false;
+    m_createdSlice = -1;
+    m_awaitingOwnSlice = false;
+    m_levelMeterBySlice.clear();
+    m_knownSlices.clear();
+    m_audioWatch.stop();
+    m_sliceWatch.stop();
+    m_pttOffGuard.stop();
+    m_vita.stop();
+    setStatusText(m_wantConnected ? tr("Connection to %1 lost, retrying...").arg(m_radio.displayName())
+                                  : tr("Not connected"));
+    emit linkedChanged();
+    emit stateChanged();
+}
+
+void FlexRadioLink::armSliceWatch()
+{
+    m_sliceWatch.setSingleShot(true);
+    m_sliceWatch.setInterval(4000);
+    disconnect(&m_sliceWatch, nullptr, this, nullptr);
+    connect(&m_sliceWatch, &QTimer::timeout, this, [this] {
+        if (m_slice.index >= 0)
+            return;
+        // Nessuna slice attiva o in trasmissione: si prende la prima in uso,
+        // se c'e' (e se l'operatore non ne ha chiesta una precisa).
+        if (m_preferredSlice.isEmpty()) {
+            for (auto it = m_knownSlices.constBegin(); it != m_knownSlices.constEnd(); ++it) {
+                if (it->value(QStringLiteral("in_use"), QStringLiteral("1")) == QLatin1String("1")) {
+                    adoptSlice(it.key(), *it);
+                    applySliceStatus(it.key(), *it);
+                    return;
+                }
+            }
+        } else if (!m_knownSlices.isEmpty()) {
+            setStatusText(tr("Slice %1 is not open on %2").arg(m_preferredSlice, m_radio.displayName()));
+            return;
+        }
+        if (!m_api.boundTo().isEmpty()) {
+            setStatusText(tr("%1 has no slice to use - open one in SmartSDR")
+                              .arg(m_api.boundTo()));
+            return;
+        }
+        // Radio libera e nessuna slice: chi arriva per primo se la apre.
+        createOwnSlice();
+    });
+    m_sliceWatch.start();
+}
+
+void FlexRadioLink::createOwnSlice()
+{
+    if (m_awaitingOwnSlice || m_createdSlice >= 0)
+        return;
+    m_awaitingOwnSlice = true;
+    traceNote(QStringLiteral("nessuna slice sulla radio: ne apro una"));
+    setStatusText(tr("Opening a slice on %1...").arg(m_radio.displayName()));
+    m_api.send(QStringLiteral("slice create mode=DIGU"), [this](int code, const QString& body) {
+        if (code != 0) {
+            m_awaitingOwnSlice = false;
+            setStatusText(tr("The radio has no slice and would not open one"));
+            return;
+        }
+        bool ok = false;
+        const int index = body.trimmed().section(QLatin1Char(' '), 0, 0).toInt(&ok);
+        if (ok)
+            m_createdSlice = index;
+    });
+}
+
+// ── flussi DAX ──────────────────────────────────────────────────────────────
+
+void FlexRadioLink::bringUpStreams()
+{
+    // I dati vanno alla 4991, non alla porta dei comandi.
+    m_vita.setRadioEndpoint(m_radio.address, FlexVitaStream::kVitaDataPort);
+    if (!m_vita.start()) {
+        setStatusText(tr("Could not open the audio transport"));
+        return;
+    }
+    m_decimator.reset();
+    m_interpolator.reset();
+    m_rxBatch.clear();
+    m_audioSeen  = false;
+    m_daxRxBound = false;
+    m_daxTxBound = false;
+
+    m_api.send(QStringLiteral("client udpport %1").arg(m_vita.boundPort()),
+               [this](int code, const QString&) {
+                   if (code != 0) {
+                       setStatusText(tr("The radio rejected the UDP port registration"));
+                       return;
+                   }
+                   createDaxReceiveStream();
+                   createDaxTransmitStream();
+               });
+
+    m_audioWatch.setSingleShot(true);
+    m_audioWatch.setInterval(8000);
+    disconnect(&m_audioWatch, nullptr, this, nullptr);
+    connect(&m_audioWatch, &QTimer::timeout, this, [this] {
+        if (m_audioSeen)
+            return;
+        setStatusText(tr("No audio on DAX channel %1 - check the DAX channel of the slice in SmartSDR")
+                          .arg(m_daxChannel));
+    });
+    m_audioWatch.start();
+}
+
+void FlexRadioLink::createDaxReceiveStream()
+{
+    const int channel = m_daxChannel;
+    m_api.send(QStringLiteral("stream create type=dax_rx dax_channel=%1").arg(channel),
+               [this, channel](int code, const QString& body) {
+                   if (code != 0) {
+                       setStatusText(tr("The radio would not open DAX channel %1 (code 0x%2)")
+                                         .arg(channel).arg(code, 0, 16));
+                       return;
+                   }
+                   const quint32 id = parseStreamId(body);
+                   if (id != 0) {
+                       m_rxStreamId = id;
+                       m_vita.setAudioStreamId(id);
+                   }
+                   bindDaxToSlice();
+               });
+}
+
+void FlexRadioLink::createDaxTransmitStream()
+{
+    m_api.send(QStringLiteral("stream create type=dax_tx"), [this](int code, const QString& body) {
+        if (code != 0) {
+            setStatusText(tr("Could not create the DAX transmit stream (code 0x%1)").arg(code, 0, 16));
+            return;
+        }
+        const quint32 id = parseStreamId(body);
+        if (id != 0) {
+            m_txStreamId = id;
+            m_vita.setTransmitStreamId(id);
+        }
+        // Da qui l'audio di trasmissione viene da noi e non dal microfono. Si
+        // rimette com'era scollegandosi.
+        if (!m_txDaxEnabled) {
+            m_api.send(QStringLiteral("transmit set dax=1"));
+            m_txDaxEnabled = true;
+        }
+        bindDaxToSlice();
+        emit statusChanged();
+        emit stateChanged();
+    });
+}
+
+void FlexRadioLink::bindDaxToSlice()
+{
+    if (m_slice.index < 0)
+        return;
+
+    if (m_slice.daxChannel > 0 && m_slice.daxChannel != m_daxChannel) {
+        // La slice ha gia' il suo canale: si segue quello invece di imporne un
+        // altro alla stazione che sta usando la radio.
+        const int wanted = m_slice.daxChannel;
+        traceNote(QStringLiteral("la slice %1 e' sul canale DAX %2, non %3: seguo la slice")
+                      .arg(m_slice.letter).arg(wanted).arg(m_daxChannel));
+        m_daxChannel = wanted;
+        emit settingsChanged();
+        if (m_rxStreamId) {
+            m_api.send(QStringLiteral("stream remove %1").arg(hexId(m_rxStreamId)));
+            m_rxStreamId = 0;
+            m_vita.setAudioStreamId(0);
+        }
+        m_daxRxBound = false;
+        m_daxTxBound = false;
+        m_audioSeen = false;
+        createDaxReceiveStream();
+        return;
+    }
+    if (m_slice.daxChannel <= 0) {
+        // Nessun canale assegnato: senza, dal rubinetto non esce niente.
+        m_api.send(QStringLiteral("slice set %1 dax=%2").arg(m_slice.index).arg(m_daxChannel));
+    }
+
+    if (!m_daxTxBound) {
+        m_daxTxBound = true;
+        m_api.send(QStringLiteral("dax audio set %1 slice=%2 tx=1").arg(m_daxChannel).arg(m_slice.index));
+    }
+    if (m_rxStreamId != 0 && !m_daxRxBound) {
+        m_daxRxBound = true;
+        m_api.send(QStringLiteral("audio stream %1 slice %2 gain %3")
+                       .arg(hexId(m_rxStreamId)).arg(m_slice.index).arg(m_daxRxGain));
+        setStatusText(tr("Receiving %1 slice %2 on DAX %3")
+                          .arg(m_radio.displayName(), m_slice.letter).arg(m_daxChannel));
+    }
+}
+
+void FlexRadioLink::noteStreamStatus(const QString& object, const QMap<QString, QString>& kvs)
+{
+    // "stream 0x2000000 type=dax_rx dax_channel=1 ...": la risposta al comando
+    // dice la stessa cosa ma puo' arrivare dopo i primi pacchetti.
+    const quint32 id = parseStreamId(object.mid(7));
+    if (id == 0)
+        return;
+    if (kvs.contains(QStringLiteral("removed"))) {
+        if (id == m_rxStreamId) {
+            m_rxStreamId = 0;
+            m_vita.setAudioStreamId(0);
+        }
+        if (id == m_txStreamId) {
+            m_txStreamId = 0;
+            m_vita.setTransmitStreamId(0);
+            emit statusChanged();
+        }
+        return;
+    }
+    const QString type = kvs.value(QStringLiteral("type"));
+    if (type == QLatin1String("dax_rx")) {
+        if (kvs.value(QStringLiteral("dax_channel")).toInt() != m_daxChannel)
+            return;
+        // Solo i flussi di questo client.
+        const QString owner = kvs.value(QStringLiteral("client_handle"));
+        if (!owner.isEmpty() && owner.toUInt(nullptr, 0) != m_api.clientHandle())
+            return;
+        if (m_rxStreamId != id) {
+            m_rxStreamId = id;
+            m_vita.setAudioStreamId(id);
+        }
+        bindDaxToSlice();
+    } else if (type == QLatin1String("dax_tx")) {
+        const QString owner = kvs.value(QStringLiteral("client_handle"));
+        if (!owner.isEmpty() && owner.toUInt(nullptr, 0) != m_api.clientHandle())
+            return;
+        if (m_txStreamId != id) {
+            m_txStreamId = id;
+            m_vita.setTransmitStreamId(id);
+            emit statusChanged();
+        }
+    }
+}
+
+void FlexRadioLink::tearDownStreams()
+{
+    traceNote(QStringLiteral("chiudo: %1 pacchetti ricevuti, %2 persi, %3 mandati, %4 giri in ritardo")
+                  .arg(m_vita.packetsReceived())
+                  .arg(m_vita.packetsLost())
+                  .arg(m_vita.packetsSent())
+                  .arg(m_vita.pacer().lateTicks()));
+    m_audioWatch.stop();
+    // Con una risposta attesa: si chiude solo dopo che la radio li ha letti.
+    const FlexApiClient::Reply ack = [](int, const QString&) {};
+    if (m_createdSlice >= 0) {
+        m_api.send(QStringLiteral("slice remove %1").arg(m_createdSlice), ack);
+        m_createdSlice = -1;
+    }
+    m_awaitingOwnSlice = false;
+    if (m_txDaxEnabled && m_txDaxBefore != 1) {
+        // La radio torna a prendere l'audio di trasmissione dal microfono.
+        m_api.send(QStringLiteral("transmit set dax=0"), ack);
+    }
+    m_txDaxEnabled = false;
+    if (m_rxStreamId)
+        m_api.send(QStringLiteral("stream remove %1").arg(hexId(m_rxStreamId)), ack);
+    if (m_txStreamId)
+        m_api.send(QStringLiteral("stream remove %1").arg(hexId(m_txStreamId)), ack);
+    m_rxStreamId = 0;
+    m_txStreamId = 0;
+    m_daxRxBound = false;
+    m_daxTxBound = false;
+    m_vita.stop();
+}
+
+// ── stato dalla radio ───────────────────────────────────────────────────────
+
+void FlexRadioLink::onStatus(const QString& object, const QMap<QString, QString>& kvs)
+{
+    // Scollegandosi la radio risponde ancora agli ultimi comandi: quello che
+    // racconta non deve riportare in uso una slice appena lasciata.
+    if (!m_wantConnected)
+        return;
+    if (object.startsWith(QLatin1String("slice "))) {
+        applySliceStatus(object.mid(6).toInt(), kvs);
+        return;
+    }
+    if (object.startsWith(QLatin1String("stream "))) {
+        noteStreamStatus(object, kvs);
+        return;
+    }
+    if (object == QLatin1String("transmit")) {
+        const auto dax = kvs.constFind(QStringLiteral("dax"));
+        if (dax != kvs.constEnd() && m_txDaxBefore < 0 && !m_txDaxEnabled)
+            m_txDaxBefore = dax->toInt();
+        const auto mox = kvs.constFind(QStringLiteral("mox"));
+        if (mox != kvs.constEnd()) {
+            const bool on = (*mox == QLatin1String("1"));
+            if (on != m_transmitting) {
+                m_transmitting = on;
+                emit stateChanged();
+            }
+        }
+        return;
+    }
+    if (object == QLatin1String("interlock")) {
+        const auto st = kvs.constFind(QStringLiteral("state"));
+        if (st != kvs.constEnd()) {
+            const bool on = (*st == QLatin1String("TRANSMITTING") || *st == QLatin1String("PTT_REQUESTED"));
+            if (on != m_transmitting) {
+                m_transmitting = on;
+                emit stateChanged();
+            }
+        }
+        return;
+    }
+    if (object == QLatin1String("meter")) {
+        // "7.src=SLC 7.num=0 7.nam=LEVEL": il LEVEL di una slice e' il suo S-meter.
+        for (auto it = kvs.constBegin(); it != kvs.constEnd(); ++it) {
+            if (!it.key().endsWith(QLatin1String(".nam")) || it.value() != QLatin1String("LEVEL"))
+                continue;
+            const QString id = it.key().section(QLatin1Char('.'), 0, 0);
+            if (kvs.value(id + QStringLiteral(".src")) != QLatin1String("SLC"))
+                continue;
+            m_levelMeterBySlice.insert(kvs.value(id + QStringLiteral(".num")).toInt(),
+                                       static_cast<quint16>(id.toUInt()));
+        }
+    }
+}
+
+bool FlexRadioLink::adoptable(const QMap<QString, QString>& kvs) const
+{
+    if (kvs.value(QStringLiteral("in_use"), QStringLiteral("1")) != QLatin1String("1"))
+        return false;
+    const QString letter = kvs.value(QStringLiteral("index_letter")).toUpper();
+    if (!m_preferredSlice.isEmpty())
+        return letter == m_preferredSlice;
+    // Da se': la slice attiva di SmartSDR, o quella che trasmette.
+    return kvs.value(QStringLiteral("active")) == QLatin1String("1")
+        || kvs.value(QStringLiteral("tx")) == QLatin1String("1");
+}
+
+void FlexRadioLink::adoptSlice(int index, const QMap<QString, QString>& kvs)
+{
+    m_slice = SliceState{};
+    m_slice.index = index;
+    m_slice.letter = kvs.value(QStringLiteral("index_letter"), QString::number(index)).toUpper();
+    m_sliceWatch.stop();
+    if (m_awaitingOwnSlice) {
+        m_awaitingOwnSlice = false;
+        if (m_createdSlice < 0)
+            m_createdSlice = index;
+    }
+    traceNote(QStringLiteral("uso la slice %1 (indice %2)").arg(m_slice.letter).arg(index));
+    emit linkedChanged();
+}
+
+void FlexRadioLink::applySliceStatus(int index, const QMap<QString, QString>& update)
+{
+    // Lo stato arriva a pezzi: si tiene quello intero di ogni slice.
+    QMap<QString, QString>& known = m_knownSlices[index];
+    if (&update != &known) {
+        for (auto it = update.constBegin(); it != update.constEnd(); ++it)
+            known.insert(it.key(), it.value());
+    }
+    const QMap<QString, QString> kvs = update;
+    if (index != m_slice.index && known.value(QStringLiteral("in_use")) == QLatin1String("0")) {
+        m_knownSlices.remove(index);
+        return;
+    }
+
+    if (m_slice.index < 0) {
+        const bool own = m_awaitingOwnSlice
+            && known.value(QStringLiteral("in_use"), QStringLiteral("1")) == QLatin1String("1");
+        if (!own && !adoptable(known))
+            return;
+        adoptSlice(index, known);
+        if (&update != &known) {
+            // Alla prima volta valgono tutti i campi gia' noti, non solo gli ultimi.
+            applySliceStatus(index, known);
+            return;
+        }
+    }
+    if (index != m_slice.index)
+        return;
+
+    if (kvs.value(QStringLiteral("in_use"), QStringLiteral("1")) == QLatin1String("0")) {
+        traceNote(QStringLiteral("la slice %1 non c'e' piu'").arg(m_slice.letter));
+        m_slice = SliceState{};
+        m_knownSlices.remove(index);
+        m_daxRxBound = false;
+        m_daxTxBound = false;
+        setStatusText(tr("The slice in use was closed"));
+        armSliceWatch();
+        emit linkedChanged();
+        emit stateChanged();
+        return;
+    }
+
+    bool changed = false;
+    const auto freq = kvs.constFind(QStringLiteral("RF_frequency"));
+    if (freq != kvs.constEnd()) {
+        bool ok = false;
+        const double mhz = freq->toDouble(&ok);
+        if (ok && mhz != m_slice.frequencyMhz) {
+            m_slice.frequencyMhz = mhz;
+            changed = true;
+        }
+    }
+    const auto mode = kvs.constFind(QStringLiteral("mode"));
+    if (mode != kvs.constEnd() && *mode != m_slice.mode) {
+        m_slice.mode = *mode;
+        changed = true;
+    }
+    const auto letter = kvs.constFind(QStringLiteral("index_letter"));
+    if (letter != kvs.constEnd() && letter->toUpper() != m_slice.letter) {
+        m_slice.letter = letter->toUpper();
+        changed = true;
+    }
+    const auto tx = kvs.constFind(QStringLiteral("tx"));
+    if (tx != kvs.constEnd())
+        m_slice.transmitSlice = (*tx == QLatin1String("1"));
+    const auto active = kvs.constFind(QStringLiteral("active"));
+    if (active != kvs.constEnd())
+        m_slice.active = (*active == QLatin1String("1"));
+    const auto dax = kvs.constFind(QStringLiteral("dax"));
+    bool rebind = false;
+    if (dax != kvs.constEnd()) {
+        const int channel = dax->toInt();
+        if (channel != m_slice.daxChannel) {
+            m_slice.daxChannel = channel;
+            rebind = true;
+        }
+    }
+    if (rebind || !m_daxTxBound || (!m_daxRxBound && m_rxStreamId != 0))
+        bindDaxToSlice();
+    if (changed)
+        emit stateChanged();
+}
+
+void FlexRadioLink::onMeters(const QHash<quint16, qint16>& meters)
+{
+    if (m_slice.index < 0)
+        return;
+    const quint16 id = m_levelMeterBySlice.value(m_slice.index, 0);
+    if (id == 0)
+        return;
+    const auto it = meters.constFind(id);
+    if (it == meters.constEnd())
+        return;
+    // I meter in dBm arrivano in 1/128 di dB.
+    const double dbm = static_cast<double>(*it) / 128.0;
+    if (std::abs(dbm - m_signalDbm) >= 0.5) {
+        m_signalDbm = dbm;
+        emit stateChanged();
+    }
+}
+
+void FlexRadioLink::onAudio(const std::vector<float>& mono24k)
+{
+    if (!m_audioSeen) {
+        m_audioSeen = true;
+        m_audioWatch.stop();
+        traceNote(QStringLiteral("primo pacchetto audio DAX: la ricezione funziona"));
+        emit statusChanged();
+        emit stateChanged();
+    }
+    m_rx12k.clear();
+    m_decimator.process(mono24k.data(), mono24k.size(), m_rx12k);
+    for (float v : m_rx12k) {
+        const float scaled = v * 32767.0f;
+        m_rxBatch.append(static_cast<short>(std::clamp(scaled, -32768.0f, 32767.0f)));
+    }
+    if (m_rxBatch.size() >= kRxBatchSamples) {
+        const quint64 ts = nowNs();
+        emit rxAudioProduced(m_rxBatch, ts, m_rxStreamId);
+        emit rxAudio(m_rxBatch, ts);
+        m_rxBatch.clear();
+    }
+}
+
+// ── comandi verso la radio ──────────────────────────────────────────────────
+
+void FlexRadioLink::setFrequency(qint64 hz)
+{
+    if (m_slice.index < 0 || hz <= 0)
+        return;
+    m_api.send(QStringLiteral("slice tune %1 %2 autopan=0")
+                   .arg(m_slice.index)
+                   .arg(static_cast<double>(hz) / 1.0e6, 0, 'f', 6));
+}
+
+void FlexRadioLink::tune(double hz)
+{
+    if (hz > 0.0)
+        setFrequency(static_cast<qint64>(std::llround(hz)));
+}
+
+void FlexRadioLink::setMode(decoport::Mode mode)
+{
+    const QString name = flexModeName(mode);
+    if (m_slice.index < 0 || name.isEmpty() || name == m_slice.mode)
+        return;
+    m_api.send(QStringLiteral("slice set %1 mode=%2").arg(m_slice.index).arg(name));
+}
+
+void FlexRadioLink::setModeName(const QString& name)
+{
+    const decoport::Mode mode = decoport::modeFromString(name);
+    if (mode != decoport::Mode::Unknown)
+        setMode(mode);
+}
+
+void FlexRadioLink::setPtt(bool on, quint64 whenNs)
+{
+    const quint64 now = nowNs();
+    if (whenNs > now + 5'000'000ull) {
+        const int delayMs = static_cast<int>((whenNs - now) / 1'000'000ull);
+        QTimer::singleShot(delayMs, Qt::PreciseTimer, this, [this, on] { applyPtt(on); });
+        return;
+    }
+    applyPtt(on);
+}
+
+void FlexRadioLink::applyPtt(bool on)
+{
+    if (!m_api.isConnected())
+        return;
+    if (on) {
+        m_pttRequested = true;
+        m_pttOffPending = false;
+        m_pttOffGuard.stop();
+        // La radio prende l'audio dalla slice che trasmette: se quella che
+        // usiamo non lo e', il PTT chiude e la nota resta altrove.
+        if (m_slice.index >= 0 && !m_slice.transmitSlice) {
+            traceNote(QStringLiteral("la slice %1 non e' quella di trasmissione: gliela do")
+                          .arg(m_slice.letter));
+            m_api.send(QStringLiteral("slice set %1 tx=1").arg(m_slice.index));
+            m_slice.transmitSlice = true;
+        }
+        if (!m_txDaxEnabled && m_txStreamId != 0) {
+            m_api.send(QStringLiteral("transmit set dax=1"));
+            m_txDaxEnabled = true;
+        }
+        m_api.send(QStringLiteral("xmit 1"));
+        return;
+    }
+    m_pttRequested = false;
+    // Fine trasmissione o interruzione: esce al piu' quello che sta nei
+    // prossimi 60 ms, poi il PTT si rilascia quando la coda e' vuota.
+    m_vita.pacer().truncate(60);
+    if (m_vita.pacer().idle()) {
+        sendPttOff();
+        return;
+    }
+    m_pttOffPending = true;
+    m_pttOffGuard.start();
+}
+
+void FlexRadioLink::sendPttOff()
+{
+    m_pttOffPending = false;
+    m_pttOffGuard.stop();
+    if (m_api.isConnected())
+        m_api.send(QStringLiteral("xmit 0"));
+}
+
+void FlexRadioLink::sendTxAudio(const QVector<short>& samples, quint64 playAtNs)
+{
+    if (m_txStreamId == 0 || samples.isEmpty())
+        return;
+    // Una trasmissione nuova parte da un filtro pulito: la coda di quella prima
+    // non deve entrare nella testa di questa.
+    if (m_vita.pacer().idle())
+        m_interpolator.reset();
+    m_txScratch.resize(static_cast<size_t>(samples.size()));
+    for (int i = 0; i < samples.size(); ++i)
+        m_txScratch[static_cast<size_t>(i)] = static_cast<float>(samples[i]) / 32768.0f;
+    m_tx24k.clear();
+    m_interpolator.process(m_txScratch.data(), m_txScratch.size(), m_tx24k);
+    m_vita.pacer().enqueue(std::move(m_tx24k), playAtNs);
+    m_tx24k = std::vector<float>();
+}
+
+// ── stato per il bridge ─────────────────────────────────────────────────────
+
+QString FlexRadioLink::rigLabel() const
+{
+    QString name = m_radio.displayName();
+    if (name.isEmpty())
+        name = QStringLiteral("FlexRadio");
+    if (!m_slice.letter.isEmpty())
+        name += tr(" slice %1").arg(m_slice.letter);
+    return name;
+}
+
+decoport::Context FlexRadioLink::state() const
+{
+    decoport::Context ctx;
+    ctx.setFrequency(static_cast<qint64>(std::llround(frequencyHz())));
+    ctx.setMode(decoport::modeFromString(m_slice.mode));
+    ctx.setPtt(m_transmitting);
+    ctx.setRigLabel(rigLabel());
+    quint32 flags = 0;
+    if (isLinked())
+        flags |= decoport::StateCatOnline;
+    if (m_audioSeen)
+        flags |= decoport::StateAudioIn;
+    if (m_txStreamId != 0)
+        flags |= decoport::StateAudioOut | decoport::StateCanTransmit;
+    ctx.setStateFlags(flags);
+    ctx.setSampleRate(12000);
+    ctx.setChannels(1);
+    ctx.setTxAudioLeadMs(static_cast<quint16>(txAudioLeadMs()));
+    ctx.setSMeterDbm(m_signalDbm);
+    return ctx;
+}
+
+QVariantMap FlexRadioLink::diagnostics() const
+{
+    return {
+        {QStringLiteral("packetsReceived"), static_cast<qulonglong>(m_vita.packetsReceived())},
+        {QStringLiteral("packetsLost"), static_cast<qulonglong>(m_vita.packetsLost())},
+        {QStringLiteral("packetsSent"), static_cast<qulonglong>(m_vita.packetsSent())},
+        {QStringLiteral("lateTicks"), static_cast<qulonglong>(m_vita.pacer().lateTicks())},
+        {QStringLiteral("rxStream"), m_rxStreamId ? hexId(m_rxStreamId) : QString()},
+        {QStringLiteral("txStream"), m_txStreamId ? hexId(m_txStreamId) : QString()},
+        {QStringLiteral("daxChannel"), m_daxChannel},
+        {QStringLiteral("slice"), m_slice.letter},
+        {QStringLiteral("radioVersion"), m_api.radioVersion()},
+    };
+}
+
+void FlexRadioLink::setDaxChannel(int channel)
+{
+    const int bounded = std::clamp(channel, 1, 8);
+    if (bounded == m_daxChannel)
+        return;
+    m_daxChannel = bounded;
+    saveSettings();
+    emit settingsChanged();
+    if (m_api.isConnected() && m_slice.index >= 0) {
+        // Cambiato dall'operatore: la slice si sposta sul canale chiesto.
+        m_api.send(QStringLiteral("slice set %1 dax=%2").arg(m_slice.index).arg(m_daxChannel));
+        if (m_rxStreamId) {
+            m_api.send(QStringLiteral("stream remove %1").arg(hexId(m_rxStreamId)));
+            m_rxStreamId = 0;
+            m_vita.setAudioStreamId(0);
+        }
+        m_slice.daxChannel = m_daxChannel;
+        m_daxRxBound = false;
+        m_daxTxBound = false;
+        m_audioSeen = false;
+        createDaxReceiveStream();
+    }
+}
+
+void FlexRadioLink::setPreferredSlice(const QString& letter)
+{
+    const QString wanted = letter.trimmed().toUpper();
+    if (wanted == m_preferredSlice)
+        return;
+    m_preferredSlice = wanted;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void FlexRadioLink::setDaxRxGain(int gain)
+{
+    const int bounded = std::clamp(gain, 0, 100);
+    if (bounded == m_daxRxGain)
+        return;
+    m_daxRxGain = bounded;
+    saveSettings();
+    emit settingsChanged();
+    if (m_rxStreamId && m_slice.index >= 0)
+        m_api.send(QStringLiteral("audio stream %1 slice %2 gain %3")
+                       .arg(hexId(m_rxStreamId)).arg(m_slice.index).arg(m_daxRxGain));
+}
+
+} // namespace decodium::flex

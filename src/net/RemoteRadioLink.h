@@ -37,6 +37,10 @@ public:
     // Quanto prima dell'istante voluto va consegnato l'audio da trasmettere,
     // perche' la rete e il buffer del gateway non lo facciano arrivare tardi.
     virtual int     txAudioLeadMs() const = 0;
+    // Fin dove in avanti il bridge consegna l'audio da trasmettere. Chi lo
+    // suona da un thread suo (il FlexRadio) lo prende tutto subito: un blocco
+    // del thread dell'interfaccia non deve aprire un buco nella trasmissione.
+    virtual int     txHorizonMs() const { return 1500; }
     virtual QString peerAddress() const = 0;
     // Identificatore del flusso audio, per chi deve distinguere piu' sorgenti
     // (SSTV). Zero se la strada non ne ha uno.

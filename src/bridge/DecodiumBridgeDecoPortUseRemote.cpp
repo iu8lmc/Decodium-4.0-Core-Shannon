@@ -122,8 +122,10 @@ void DecodiumBridge::setDecoPortUseRemote(bool on)
         if (m_monitoring)
             startAudioCapture(false);
     }
-    if (!on)
+    if (!on) {
         m_remoteIsDecolink = false;
+        m_remoteIsFlex = false;
+    }
     emit decoPortUseRemoteChanged();
 }
 

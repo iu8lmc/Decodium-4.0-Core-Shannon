@@ -229,6 +229,36 @@ target_include_directories (test_hash_seed_own_dirs PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_hash_seed_own_dirs Qt6::Test)
 add_test (NAME test_hash_seed_own_dirs COMMAND $<TARGET_FILE:test_hash_seed_own_dirs>)
 
+# FlexRadio nativo: VITA-49, annunci, stato, 24/12 kHz e il dialogo con una
+# radio finta.
+add_executable (test_flex_radio test_flex_radio.cpp
+  ../src/net/DecoPortPacket.cpp
+  ../src/net/RadioLink.h
+  ../src/net/RemoteRadioLink.h
+  ../src/net/flex/FlexVita.cpp
+  ../src/net/flex/FlexTrace.cpp
+  ../src/net/flex/FlexDiscovery.cpp
+  ../src/net/flex/FlexApiClient.cpp
+  ../src/net/flex/FlexNativeSend.cpp
+  ../src/net/flex/FlexVitaStream.cpp
+  ../src/net/flex/FlexVitaStream.h
+  ../src/net/flex/FlexDiscovery.h
+  ../src/net/flex/FlexApiClient.h
+  ../src/net/flex/FlexRadioLink.cpp
+  ../src/net/flex/FlexRadioLink.h)
+target_include_directories (test_flex_radio PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src/net)
+target_link_libraries (test_flex_radio Qt6::Test Qt6::Network)
+if (WIN32)
+  target_link_libraries (test_flex_radio winmm ws2_32)
+endif ()
+add_test (NAME test_flex_radio COMMAND $<TARGET_FILE:test_flex_radio>)
+set_tests_properties (test_flex_radio PROPERTIES TIMEOUT 60)
+
+# Un FlexRadio simulato per provare l'applicazione intera (--lab-flex).
+add_executable (flex_fake_radio EXCLUDE_FROM_ALL flex_fake_radio.cpp ../src/net/flex/FlexVita.cpp)
+target_include_directories (flex_fake_radio PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (flex_fake_radio Qt6::Network)
+
 # Interfacce di rete lette fuori dal thread principale (rotore, DecoPort).
 add_executable (test_local_interfaces_cache test_local_interfaces_cache.cpp)
 target_include_directories (test_local_interfaces_cache PRIVATE ${CMAKE_SOURCE_DIR})

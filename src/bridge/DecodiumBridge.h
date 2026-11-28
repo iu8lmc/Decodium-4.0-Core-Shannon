@@ -62,6 +62,7 @@ class DecoPortLink;
 class DecolinkLink;
 class RemoteRadioLink;
 class DecoPortRigDriver;
+namespace decodium::flex { class FlexRadioLink; }
 #include "DecodiumDxCluster.h"
 #include "DecodiumSpotShare.h"
 class DecodiumPskReporterLite;
@@ -387,6 +388,10 @@ class DecodiumBridge : public QObject
     Q_PROPERTY(QObject* decoPortLink READ decoPortLinkObject CONSTANT)
     Q_PROPERTY(QObject* decolinkLink READ decolinkLinkObject CONSTANT)
     Q_PROPERTY(bool decolinkUseRemote READ decolinkUseRemote NOTIFY decoPortUseRemoteChanged)
+    // FlexRadio nativo (API SmartSDR + DAX VITA-49): la terza radio remota,
+    // dietro la stessa interfaccia di DecoPort e Decolink.
+    Q_PROPERTY(QObject* flexLink READ flexLinkObject CONSTANT)
+    Q_PROPERTY(bool flexUseRemote READ flexUseRemote NOTIFY decoPortUseRemoteChanged)
     // Quando e' acceso, l'audio del decoder viene dalla radio remota invece che
     // dalla scheda locale, e la frequenza mostrata e' la sua.
     Q_PROPERTY(bool decoPortUseRemote READ decoPortUseRemote WRITE setDecoPortUseRemote NOTIFY decoPortUseRemoteChanged)
@@ -1140,6 +1145,9 @@ public:
     RemoteRadioLink* remoteLinkIfAny() const;
     bool decolinkUseRemote() const { return m_decoPortUseRemote && m_remoteIsDecolink; }
     Q_INVOKABLE void setDecolinkUseRemote(bool on);
+    QObject* flexLinkObject() const;
+    bool flexUseRemote() const { return m_decoPortUseRemote && m_remoteIsFlex; }
+    Q_INVOKABLE void setFlexUseRemote(bool on);
     // Accesso Decolink: i dati dell'ultimo collegamento (la password non esce
     // mai da qui, solo il fatto che sia salvata) e il collegamento stesso.
     Q_INVOKABLE QVariantMap decolinkSavedLogin() const;
@@ -3612,6 +3620,8 @@ private:
     mutable DecoPortLink*            m_decoPortLink {nullptr};
     mutable DecolinkLink*            m_decolinkLink {nullptr};
     bool                             m_remoteIsDecolink {false};
+    mutable decodium::flex::FlexRadioLink* m_flexLink {nullptr};
+    bool                             m_remoteIsFlex {false};
     DecodiumSpotShare*            m_spotShare     {nullptr};
     DecodiumAmplifier*            m_amplifier     {nullptr};
     QString                       m_catBackend    {"hamlib"};

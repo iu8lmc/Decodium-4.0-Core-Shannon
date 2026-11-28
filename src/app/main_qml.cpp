@@ -164,6 +164,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #endif
 
 #include "DecodiumBridge.h"
+#include "RemoteRadioLink.h"
 #include "JttyController.h"
 #include "CwController.h"
 #include "SsbController.h"
@@ -2726,6 +2727,10 @@ int main(int argc, char* argv[])
         QStringList {} << "lab-standard-wait-pounce-ms",
         QStringLiteral("Delay before enabling standard-mode Wait & Pounce in a runtime lab session."),
         QStringLiteral("ms"));
+    QCommandLineOption const labFlexOption(
+        QStringList {} << "lab-flex",
+        QStringLiteral("Runtime lab: connect to a FlexRadio (or a simulated one) at host[:port] and use it as the radio."),
+        QStringLiteral("host:port"));
     QCommandLineOption const labRxInjectOption(
         QStringList {} << "lab-rx-inject",
         QStringLiteral("Runtime lab: every new line appended to this file is fed to the FT2 async decode path as a decoded row (sequencer tests without a radio)."),
@@ -3027,6 +3032,7 @@ int main(int argc, char* argv[])
     parser.addOption(labStandardAutoCqMsOption);
     parser.addOption(labStandardWaitPounceMsOption);
     parser.addOption(labRxInjectOption);
+    parser.addOption(labFlexOption);
     parser.addOption(labTxPeriodOption);
     parser.addOption(labHeardCallOption);
     parser.addOption(labHeardGridOption);
@@ -4932,6 +4938,34 @@ int main(int argc, char* argv[])
                 << "mode=" << bridge.mode()
                 << "message=" << bridge.currentTxMessage();
         });
+    }
+    // Lab: un FlexRadio (vero, o simulato da tests/flex_fake_radio) come radio
+    // di Decodium, collegato e messo in uso senza passare dalla finestra.
+    QString const labFlexTarget = parser.value(labFlexOption).trimmed();
+    if (!labFlexTarget.isEmpty() && parser.isSet(testOption)) {
+        QTimer::singleShot(2000, &bridge, [&bridge, labFlexTarget]() {
+            auto* flex = qobject_cast<RemoteRadioLink*>(bridge.flexLinkObject());
+            if (!flex)
+                return;
+            QMetaObject::invokeMethod(flex, "connectToAddress", Qt::DirectConnection,
+                                      Q_ARG(QString, labFlexTarget));
+            qInfo().noquote() << "[LAB] flex connecting to" << labFlexTarget;
+            auto conn = std::make_shared<QMetaObject::Connection>();
+            *conn = QObject::connect(flex, &RemoteRadioLink::linkedChanged, &bridge,
+                                     [&bridge, flex, conn]() {
+                if (!flex->isLinked())
+                    return;
+                QObject::disconnect(*conn);
+                // Un attimo per i flussi DAX, che nascono dopo la slice.
+                QTimer::singleShot(1500, &bridge, [&bridge, flex]() {
+                    bridge.setFlexUseRemote(true);
+                    qInfo().noquote() << "[LAB] flex in use:" << flex->rigLabel()
+                                      << "remote=" << bridge.flexUseRemote();
+                });
+            });
+        });
+    } else if (!labFlexTarget.isEmpty()) {
+        qWarning() << "[LAB] --lab-flex ignored without --test-mode";
     }
     // Lab: righe decodificate finte, lette da un file a cui un "corrispondente
     // robot" aggiunge le risposte. Entrano dallo stesso ingresso del decode FT2

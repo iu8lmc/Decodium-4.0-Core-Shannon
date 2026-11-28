@@ -24,8 +24,8 @@ QObject* DecodiumBridge::decoPortLinkObject() const
         // accorgersi che la radio remota non c'e' piu'.
         auto* self = const_cast<DecodiumBridge*>(this);
         connect(m_decoPortLink, &DecoPortLink::linkedChanged, self, [self]() {
-            if (self->m_decoPortUseRemote && !self->m_remoteIsDecolink && self->m_decoPortLink
-                && !self->m_decoPortLink->isLinked())
+            if (self->m_decoPortUseRemote && !self->m_remoteIsDecolink && !self->m_remoteIsFlex
+                && self->m_decoPortLink && !self->m_decoPortLink->isLinked())
                 self->setDecoPortUseRemote(false);
         });
 #if DECODIUM_HAS_SSTV

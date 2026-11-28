@@ -79,7 +79,8 @@ void DecodiumBridge::decoPortPumpTxFrames()
         decoPortStopTx(QStringLiteral("link lost"));
         return;
     }
-    quint64 const horizon = decoport::nowUnixNs() + 1500000000ull;
+    quint64 const horizon = decoport::nowUnixNs()
+        + static_cast<quint64>(qMax(200, link->txHorizonMs())) * 1000000ull;
     quint64 const frameNs = 40000000ull;
     while (m_decoPortTxNextFrame < m_decoPortTxFrames.size()) {
         quint64 const playAt = m_decoPortTxStartNs

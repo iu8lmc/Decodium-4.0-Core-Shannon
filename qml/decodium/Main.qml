@@ -2156,6 +2156,16 @@ GlassApplicationWindow {
         }
     }
 
+    // FlexRadio nativo: API SmartSDR e DAX in rete, senza SmartSDR CAT ne' DAX.
+    function openFlexRadioWindow() {
+        flexRadioWindowLoader.active = true
+        if (flexRadioWindowLoader.item) {
+            flexRadioWindowLoader.item.show()
+            flexRadioWindowLoader.item.raise()
+            flexRadioWindowLoader.item.requestActivate()
+        }
+    }
+
     function openDecoPortWindow() {
         decoPortWindowLoader.active = true
         if (decoPortWindowLoader.item) {
@@ -2294,6 +2304,18 @@ GlassApplicationWindow {
         active: false
         asynchronous: true
         source: "components/DecolinkWindow.qml"
+        onLoaded: {
+            item.show()
+            item.raise()
+            item.requestActivate()
+        }
+    }
+
+    Loader {
+        id: flexRadioWindowLoader
+        active: false
+        asynchronous: true
+        source: "components/FlexRadioWindow.qml"
         onLoaded: {
             item.show()
             item.raise()
@@ -13610,6 +13632,24 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             text: qsTr("Decolink - remote radio through the server...")
             icon.source: ""
             onTriggered: mainWindow.openDecolinkWindow()
+
+            background: Rectangle {
+                color: parent.highlighted ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2) : "transparent"
+                radius: 6
+            }
+            contentItem: Text {
+                text: parent.text
+                font.pixelSize: 12
+                color: textPrimary
+                leftPadding: 10
+            }
+        }
+
+        MenuItem {
+            // FlexRadio nativo: API SmartSDR e DAX VITA-49 in rete.
+            text: qsTr("FlexRadio - native network connection...")
+            icon.source: ""
+            onTriggered: mainWindow.openFlexRadioWindow()
 
             background: Rectangle {
                 color: parent.highlighted ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2) : "transparent"

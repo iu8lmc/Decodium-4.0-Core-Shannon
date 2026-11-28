@@ -640,6 +640,20 @@ set (wsjtx_CXXSRCS
   src/net/DecolinkLossless.h
   src/net/DecolinkLink.cpp
   src/net/DecolinkLink.h
+  src/net/flex/FlexVita.cpp
+  src/net/flex/FlexVita.h
+  src/net/flex/FlexTrace.cpp
+  src/net/flex/FlexTrace.h
+  src/net/flex/FlexDiscovery.cpp
+  src/net/flex/FlexDiscovery.h
+  src/net/flex/FlexApiClient.cpp
+  src/net/flex/FlexApiClient.h
+  src/net/flex/FlexAudio.h
+  src/net/flex/FlexNativeSend.cpp
+  src/net/flex/FlexVitaStream.cpp
+  src/net/flex/FlexVitaStream.h
+  src/net/flex/FlexRadioLink.cpp
+  src/net/flex/FlexRadioLink.h
   src/net/DecodiumDecoPortGateway.cpp
   src/net/DecoPortRigDriver.cpp
   src/net/DecoPortCatFraming.cpp
@@ -2487,6 +2501,11 @@ if (OPENMP_FOUND)
 endif ()
 target_link_libraries (wsjtx Qt6::SerialPort Qt6::Quick Qt6::Qml Qt6::QuickControls2 Qt6::Network Qt6::Sql Qt6::WebSockets Qt6::Concurrent wsjt_qtmm ${FFTW3_LIBRARIES} ${LIBM_LIBRARIES})
 target_link_libraries (wsjtx decodium_cw)
+# FlexRadio nativo: la trasmissione DAX alza la risoluzione del timer (winmm)
+# e manda dalla socket VITA-49 con sendto (ws2_32).
+if (WIN32)
+  target_link_libraries (wsjtx winmm ws2_32)
+endif ()
 if (TARGET Decodium::SstvIntegration)
   target_link_libraries (wsjtx Decodium::SstvIntegration)
   target_link_libraries (wsjtx Decodium::SstvGallery)
@@ -2602,6 +2621,20 @@ add_executable (decodium_qml
   src/net/DecolinkLossless.h
   src/net/DecolinkLink.cpp
   src/net/DecolinkLink.h
+  src/net/flex/FlexVita.cpp
+  src/net/flex/FlexVita.h
+  src/net/flex/FlexTrace.cpp
+  src/net/flex/FlexTrace.h
+  src/net/flex/FlexDiscovery.cpp
+  src/net/flex/FlexDiscovery.h
+  src/net/flex/FlexApiClient.cpp
+  src/net/flex/FlexApiClient.h
+  src/net/flex/FlexAudio.h
+  src/net/flex/FlexNativeSend.cpp
+  src/net/flex/FlexVitaStream.cpp
+  src/net/flex/FlexVitaStream.h
+  src/net/flex/FlexRadioLink.cpp
+  src/net/flex/FlexRadioLink.h
   src/net/DecodiumDecoPortGateway.cpp
   src/net/DecoPortRigDriver.cpp
   src/net/DecoPortCatFraming.cpp
@@ -3278,6 +3311,10 @@ target_link_libraries (decodium_qml
   ${FFTW3_LIBRARIES}
   ${LIBM_LIBRARIES}
 )
+# FlexRadio nativo: timer ad alta risoluzione (winmm) e sendto (ws2_32).
+if (WIN32)
+  target_link_libraries (decodium_qml winmm ws2_32)
+endif ()
 if (TARGET Decodium::SstvIntegration)
   target_link_libraries (decodium_qml Decodium::SstvIntegration)
   target_link_libraries (decodium_qml Decodium::SstvGallery)
