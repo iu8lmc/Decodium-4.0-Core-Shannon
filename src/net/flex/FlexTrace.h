@@ -7,8 +7,11 @@
 // non si ripete: senza registro se ne torna con un ricordo ("non si sentiva
 // niente"), con il registro con un posto dove guardare.
 //
-// Il file si apre alla prima riga, cioe' solo se il FlexRadio si usa davvero,
-// si tronca a ogni avvio e si ferma a 4 MB dicendolo.
+// Il file si apre alla prima riga, cioe' solo se il FlexRadio si usa davvero, e
+// si tronca a ogni avvio. Arrivato a 4 MB tiene l'inizio della sessione (il
+// collegamento) e prosegue in `decodium-flex-recent.log`, che a sua volta a 4 MB
+// diventa `decodium-flex-recent.old.log` e ricomincia: un problema arriva di
+// solito dopo ore, e le righe che lo spiegano sono le ultime.
 #pragma once
 
 #include <QFile>
@@ -27,6 +30,8 @@ public:
     void note(const QString& text);
 
     QString path() const { return m_path; }
+    // La cartella dei registri: da mandare tutti i decodium-flex*.log.
+    QString folder() const;
 
 private:
     FlexTrace();
@@ -35,6 +40,8 @@ private:
     FlexTrace& operator=(const FlexTrace&) = delete;
 
     void write(QChar mark, const QString& text);
+    bool openLocked(const QString& path, const QString& headline);
+    void rotateLocked();
 
     static constexpr qint64 kMaxBytes = 4 * 1024 * 1024;
 
@@ -43,7 +50,7 @@ private:
     QTextStream m_out;
     QString     m_path;
     qint64      m_written{0};
-    bool        m_full{false};
+    bool        m_inRecent{false};   // si sta scrivendo nel file delle righe recenti
 };
 
 inline void traceSent(const QString& command)  { FlexTrace::instance().sent(command); }

@@ -231,11 +231,17 @@ public:
             } else if (cmd == QLatin1String("sub tx all")) {
                 send(QStringLiteral("S0|transmit freq=14.074000 dax=0 mox=0"));
             } else if (cmd.startsWith(QLatin1String("stream create type=dax_rx"))) {
-                body = QStringLiteral("0x%1").arg(kRxStream, 8, 16, QLatin1Char('0'));
+                // Come la radio vera: esadecimale senza "0x" e senza zeri davanti.
+                body = QString::number(kRxStream, 16);
                 rxStreaming = true;
                 rxTimer.start();
             } else if (cmd == QLatin1String("stream create type=dax_tx")) {
-                body = QStringLiteral("0x%1").arg(kTxStream, 8, 16, QLatin1Char('0'));
+                send(QStringLiteral("S0|stream 0x%1 type=dax_tx client_handle=0x1234ABCD tx=0")
+                         .arg(kTxStream, 8, 16, QLatin1Char('0')));
+                body = QString::number(kTxStream, 16);
+            } else if (cmd.startsWith(QLatin1String("stream set 0x")) && cmd.endsWith(QLatin1String(" tx=1"))) {
+                send(QStringLiteral("S0|stream %1 type=dax_tx client_handle=0x1234ABCD tx=1")
+                         .arg(cmd.section(QLatin1Char(' '), 2, 2)));
             } else if (cmd.startsWith(QLatin1String("slice tune 0 "))) {
                 send(QStringLiteral("S1234ABCD|slice 0 RF_frequency=%1").arg(cmd.section(QLatin1Char(' '), 3, 3)));
             } else if (cmd.startsWith(QLatin1String("slice set 0 mode="))) {

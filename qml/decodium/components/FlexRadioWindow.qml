@@ -273,6 +273,16 @@ GlassWindow {
                     font.bold: true
                     text: win.lnk ? win.lnk.status : ""
                 }
+                // Un problema da risolvere fuori da Decodium (un altro
+                // programma DAX sulla radio).
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    wrapMode: Text.Wrap
+                    color: win.cWarn
+                    font.pixelSize: 11
+                    text: win.lnk ? win.lnk.warning : ""
+                }
                 GridLayout {
                     columns: 2
                     columnSpacing: 12
@@ -319,7 +329,7 @@ GlassWindow {
                     wrapMode: Text.WrapAnywhere
                     color: win.cDim
                     font.pixelSize: 10
-                    text: qsTr("Log of the dialogue with the radio: %1").arg(win.lnk ? win.lnk.tracePath : "")
+                    text: qsTr("Logs of the dialogue with the radio (all the decodium-flex*.log files): %1").arg(win.lnk ? win.lnk.tracePath : "")
                 }
             }
 

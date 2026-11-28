@@ -204,6 +204,7 @@ void FlexTxPacer::run()
             for (const QByteArray& packet : outgoing) {
                 if (sendDatagram(packet)) {
                     m_sent.fetch_add(1);
+                    m_lastSendNs.store(nowNs());
                     if (!firstPacketNoted) {
                         firstPacketNoted = true;
                         traceNote(QStringLiteral("primo pacchetto di trasmissione verso %1:%2, "

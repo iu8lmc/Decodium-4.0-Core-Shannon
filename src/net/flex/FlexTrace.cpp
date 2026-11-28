@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QMutexLocker>
 #include <QStandardPaths>
 
@@ -20,20 +21,59 @@ FlexTrace::FlexTrace()
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     QDir().mkpath(dir);
     m_path = dir + QStringLiteral("/decodium-flex.log");
+    // Quelli della sessione prima non devono mescolarsi a questa.
+    QFile::remove(dir + QStringLiteral("/decodium-flex-recent.log"));
+    QFile::remove(dir + QStringLiteral("/decodium-flex-recent.old.log"));
+    // La revisione del modulo: la versione di Decodium da sola non distingue
+    // due build di prova date allo stesso tester.
+    openLocked(m_path, QStringLiteral("registro del dialogo con il FlexRadio (modulo Flex rev. 2: flussi in "
+                                      "esadecimale, trasmissione DAX presa e resa, guardia del PTT)"));
+}
 
-    m_file.setFileName(m_path);
+QString FlexTrace::folder() const
+{
+    return QFileInfo(m_path).absolutePath();
+}
+
+bool FlexTrace::openLocked(const QString& path, const QString& headline)
+{
+    m_file.setFileName(path);
     if (!m_file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
-        return;
-
+        return false;
     const QString version = QCoreApplication::applicationVersion();
     m_out.setDevice(&m_file);
-    m_out << QStringLiteral("# Decodium%1 - registro del dialogo con il FlexRadio\n")
-                 .arg(version.isEmpty() ? QString() : QLatin1Char(' ') + version)
+    m_out << QStringLiteral("# Decodium%1 - %2\n")
+                 .arg(version.isEmpty() ? QString() : QLatin1Char(' ') + version, headline)
           << QStringLiteral("# %1\n").arg(QDateTime::currentDateTime().toString(Qt::ISODate))
           << QStringLiteral("#   >  comando mandato alla radio\n")
           << QStringLiteral("#   <  riga arrivata dalla radio\n")
           << QStringLiteral("#   .  decisione presa da Decodium\n\n");
     m_out.flush();
+    m_written = 0;
+    return true;
+}
+
+void FlexTrace::rotateLocked()
+{
+    const QString dir = folder();
+    const QString recent = dir + QStringLiteral("/decodium-flex-recent.log");
+    if (!m_inRecent) {
+        // L'inizio della sessione resta com'e'.
+        m_out << QStringLiteral("\n# il registro continua in decodium-flex-recent.log\n");
+    } else {
+        m_out << QStringLiteral("\n# continua in un nuovo decodium-flex-recent.log\n");
+    }
+    m_out.flush();
+    m_out.setDevice(nullptr);
+    m_file.close();
+    if (m_inRecent) {
+        const QString old = dir + QStringLiteral("/decodium-flex-recent.old.log");
+        QFile::remove(old);
+        QFile::rename(recent, old);
+    }
+    m_inRecent = true;
+    openLocked(recent, QStringLiteral("seguito del registro FlexRadio (le righe piu' recenti; "
+                                      "l'inizio sta in decodium-flex.log)"));
 }
 
 FlexTrace::~FlexTrace()
@@ -47,15 +87,10 @@ FlexTrace::~FlexTrace()
 void FlexTrace::write(QChar mark, const QString& text)
 {
     QMutexLocker lock(&m_mutex);
-    if (!m_file.isOpen() || m_full)
+    if (m_file.isOpen() && m_written > kMaxBytes)
+        rotateLocked();
+    if (!m_file.isOpen())
         return;
-
-    if (m_written > kMaxBytes) {
-        m_full = true;
-        m_out << QStringLiteral("\n# il registro ha raggiunto il tetto e si ferma qui\n");
-        m_out.flush();
-        return;
-    }
 
     const QString line = QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss.zzz"))
                        + QLatin1Char(' ') + mark + QLatin1Char(' ') + text + QLatin1Char('\n');

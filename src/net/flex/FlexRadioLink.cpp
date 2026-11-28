@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace decodium::flex {
 
@@ -21,14 +22,18 @@ quint64 nowNs()
         std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
-// L'identificativo di un flusso in esadecimale, col prefisso o senza.
+// L'identificativo di un flusso (o di un client) e' sempre esadecimale: con lo
+// "0x" nelle righe di stato ("stream 0x84000002"), senza nelle risposte ai
+// comandi ("R15|0|84000002"). Letto in base 10 quel 84000002 diventava
+// 0x0501BD02 e la radio buttava via tutti i pacchetti di trasmissione (prima
+// prova su una FLEX-8600, 28/11/2026).
 quint32 parseStreamId(const QString& body)
 {
-    const QString text = body.trimmed().section(QLatin1Char(' '), 0, 0);
+    QString text = body.trimmed().section(QLatin1Char(' '), 0, 0);
+    if (text.startsWith(QLatin1String("0x"), Qt::CaseInsensitive))
+        text = text.mid(2);
     bool ok = false;
-    quint32 id = text.toUInt(&ok, 0);
-    if (!ok)
-        id = text.toUInt(&ok, 16);
+    const quint32 id = text.toUInt(&ok, 16);
     return ok ? id : 0;
 }
 
@@ -99,6 +104,10 @@ FlexRadioLink::FlexRadioLink(QObject* parent)
             });
         }, Qt::QueuedConnection);
     });
+
+    m_clock.start();
+    m_pttGuard.setInterval(250);
+    connect(&m_pttGuard, &QTimer::timeout, this, &FlexRadioLink::checkPttGuard);
 
     m_pttOffGuard.setSingleShot(true);
     m_pttOffGuard.setInterval(1500);
@@ -172,9 +181,19 @@ void FlexRadioLink::setStatusText(const QString& text)
     emit statusChanged();
 }
 
+void FlexRadioLink::setWarning(const QString& text)
+{
+    if (m_warning == text)
+        return;
+    m_warning = text;
+    if (!text.isEmpty())
+        traceNote(QStringLiteral("avviso: %1").arg(text));
+    emit statusChanged();
+}
+
 QString FlexRadioLink::tracePath() const
 {
-    return FlexTrace::instance().path();
+    return FlexTrace::instance().folder();
 }
 
 void FlexRadioLink::saveSettings() const
@@ -276,6 +295,7 @@ void FlexRadioLink::connectTo(const RadioInfo& radio)
     }
     m_radio = radio;
     m_wantConnected = true;
+    setWarning(QString());
     m_reconnect.start();
     saveSettings();
     setStatusText(tr("Connecting to %1...").arg(radio.displayName()));
@@ -327,6 +347,12 @@ void FlexRadioLink::onApiDisconnected()
     m_transmitting = false;
     m_pttRequested = false;
     m_pttOffPending = false;
+    m_guardReleased = false;
+    m_pttGuard.stop();
+    m_txClaimed = false;
+    m_foreignTxBefore = 0;
+    m_daxStreams.clear();
+    m_foreignDaxOwners.clear();
     m_createdSlice = -1;
     m_awaitingOwnSlice = false;
     m_levelMeterBySlice.clear();
@@ -410,6 +436,13 @@ void FlexRadioLink::bringUpStreams()
     m_audioSeen  = false;
     m_daxRxBound = false;
     m_daxTxBound = false;
+    // I flussi degli altri programmi possono essere gia' arrivati (rispondono
+    // alle iscrizioni): si azzerano alla perdita della radio, non qui.
+    m_txClaimed = false;
+    m_txClaimUnsupported = false;
+    m_daxContested = false;
+    m_daxResets.clear();
+    m_lastDaxAssertMs = -1;
 
     m_api.send(QStringLiteral("client udpport %1").arg(m_vita.boundPort()),
                [this](int code, const QString&) {
@@ -463,6 +496,8 @@ void FlexRadioLink::createDaxTransmitStream()
         if (id != 0) {
             m_txStreamId = id;
             m_vita.setTransmitStreamId(id);
+            traceNote(QStringLiteral("flusso DAX di trasmissione %1").arg(hexId(id)));
+            claimDaxTransmit();
         }
         // Da qui l'audio di trasmissione viene da noi e non dal microfono. Si
         // rimette com'era scollegandosi.
@@ -481,7 +516,7 @@ void FlexRadioLink::bindDaxToSlice()
     if (m_slice.index < 0)
         return;
 
-    if (m_slice.daxChannel > 0 && m_slice.daxChannel != m_daxChannel) {
+    if (m_slice.daxChannel > 0 && m_slice.daxChannel != m_daxChannel && !m_daxContested) {
         // La slice ha gia' il suo canale: si segue quello invece di imporne un
         // altro alla stazione che sta usando la radio.
         const int wanted = m_slice.daxChannel;
@@ -502,7 +537,7 @@ void FlexRadioLink::bindDaxToSlice()
     }
     if (m_slice.daxChannel <= 0) {
         // Nessun canale assegnato: senza, dal rubinetto non esce niente.
-        m_api.send(QStringLiteral("slice set %1 dax=%2").arg(m_slice.index).arg(m_daxChannel));
+        assertSliceDax();
     }
 
     if (!m_daxTxBound) {
@@ -518,6 +553,115 @@ void FlexRadioLink::bindDaxToSlice()
     }
 }
 
+// Il canale DAX sulla slice, al piu' una volta ogni due secondi: con un altro
+// programma DAX che lo toglie ogni volta, rimetterlo subito diventa una gara
+// infinita (13 comandi al secondo, e nessuno dei due riceve niente).
+void FlexRadioLink::assertSliceDax()
+{
+    if (m_slice.index < 0 || m_slice.daxChannel > 0 || m_daxContested || !m_api.isConnected())
+        return;
+    const qint64 now = m_clock.elapsed();
+    if (m_lastDaxAssertMs >= 0 && now - m_lastDaxAssertMs < kDaxAssertGapMs) {
+        if (!m_daxRetryScheduled) {
+            m_daxRetryScheduled = true;
+            const int waitMs = static_cast<int>(kDaxAssertGapMs - (now - m_lastDaxAssertMs));
+            QTimer::singleShot(waitMs, this, [this] {
+                m_daxRetryScheduled = false;
+                assertSliceDax();
+            });
+        }
+        return;
+    }
+    m_lastDaxAssertMs = now;
+    m_api.send(QStringLiteral("slice set %1 dax=%2").arg(m_slice.index).arg(m_daxChannel));
+}
+
+// Il canale DAX e' stato tolto alla slice (o cambiato) da qualcun altro mentre
+// lo usavamo. Una volta puo' essere l'operatore in SmartSDR; tre volte in
+// mezzo minuto e' un altro programma che lo vuole per se'.
+void FlexRadioLink::noteDaxTakenAway(int newChannel)
+{
+    const qint64 now = m_clock.elapsed();
+    m_daxResets.append(now);
+    while (!m_daxResets.isEmpty() && now - m_daxResets.first() > kDaxResetWindowMs)
+        m_daxResets.removeFirst();
+    traceNote(QStringLiteral("il canale DAX della slice %1 e' passato da %2 a %3 senza di noi (%4 volte in %5 s)")
+                  .arg(m_slice.letter).arg(m_daxChannel).arg(newChannel)
+                  .arg(m_daxResets.size()).arg(kDaxResetWindowMs / 1000));
+    if (m_daxContested || m_daxResets.size() < kDaxResetsToGiveUp)
+        return;
+    m_daxContested = true;
+    QString who;
+    for (quint32 owner : std::as_const(m_foreignDaxOwners))
+        who += (who.isEmpty() ? QString() : QStringLiteral(", ")) + hexId(owner);
+    setWarning(who.isEmpty()
+        ? tr("Another program keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: "
+             "close SmartSDR DAX (or the other DAX program) and connect again.")
+              .arg(m_daxChannel).arg(m_slice.letter)
+        : tr("Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 "
+             "away from slice %2. Decodium stops fighting over it: close that program and connect again.")
+              .arg(m_daxChannel).arg(m_slice.letter, who));
+    setStatusText(tr("DAX channel %1 is taken by another program").arg(m_daxChannel));
+}
+
+// Il nostro flusso dax_tx diventa quello da cui la radio trasmette. Con piu'
+// programmi DAX sulla stessa stazione lo e' uno solo (tx=1): senza questo il
+// PTT chiude e la radio manda l'audio di un altro, o niente.
+void FlexRadioLink::claimDaxTransmit()
+{
+    if (m_txStreamId == 0 || m_txClaimUnsupported || !m_api.isConnected())
+        return;
+    if (m_foreignTxBefore == 0) {
+        for (auto it = m_daxStreams.constBegin(); it != m_daxStreams.constEnd(); ++it) {
+            if (it->type == QLatin1String("dax_tx") && it->tx && it.key() != m_txStreamId
+                && it->owner != 0 && it->owner != m_api.clientHandle()) {
+                m_foreignTxBefore = it.key();
+                traceNote(QStringLiteral("la trasmissione DAX era del flusso %1 (client %2): la prendo e la rendo "
+                                         "scollegandomi").arg(hexId(it.key()), hexId(it->owner)));
+                break;
+            }
+        }
+    }
+    m_api.send(QStringLiteral("stream set %1 tx=1").arg(hexId(m_txStreamId)),
+               [this](int code, const QString& body) {
+                   if (code != 0) {
+                       m_txClaimUnsupported = true;
+                       traceNote(QStringLiteral("la radio rifiuta \"stream set tx=1\" (0x%1 %2)")
+                                     .arg(code, 0, 16).arg(body));
+                       return;
+                   }
+                   m_txClaimed = true;
+               });
+}
+
+// Un flusso DAX di un altro programma: lo si segnala una volta, se tocca la
+// nostra slice (stesso canale) o la trasmissione.
+void FlexRadioLink::noteForeignDax(quint32 id)
+{
+    const DaxStream info = m_daxStreams.value(id);
+    const bool sameChannel = info.type == QLatin1String("dax_rx") && info.channel == m_daxChannel;
+    const bool transmit = info.type == QLatin1String("dax_tx");
+    if (!sameChannel && !transmit)
+        return;
+    if (transmit && info.tx && m_txClaimed) {
+        m_txClaimed = false;
+        traceNote(QStringLiteral("il client %1 si e' ripreso la trasmissione DAX (flusso %2): la riprendo al "
+                                 "prossimo PTT").arg(hexId(info.owner), hexId(id)));
+    }
+    if (info.owner == 0 || m_foreignDaxOwners.contains(info.owner))
+        return;
+    m_foreignDaxOwners.insert(info.owner);
+    traceNote(QStringLiteral("un altro programma DAX (client %1) sulla radio: %2")
+                  .arg(hexId(info.owner),
+                       sameChannel ? QStringLiteral("ascolta il canale DAX %1").arg(m_daxChannel)
+                                   : QStringLiteral("ha un flusso di trasmissione DAX%1")
+                                         .arg(info.tx ? QStringLiteral(" attivo") : QString())));
+    if (m_warning.isEmpty())
+        setWarning(tr("Another DAX program (client %1, probably SmartSDR DAX) is connected to this radio. "
+                      "Decodium does not need it: if receive or transmit audio misbehaves, close it.")
+                       .arg(hexId(info.owner)));
+}
+
 void FlexRadioLink::noteStreamStatus(const QString& object, const QMap<QString, QString>& kvs)
 {
     // "stream 0x2000000 type=dax_rx dax_channel=1 ...": la risposta al comando
@@ -526,6 +670,9 @@ void FlexRadioLink::noteStreamStatus(const QString& object, const QMap<QString, 
     if (id == 0)
         return;
     if (kvs.contains(QStringLiteral("removed"))) {
+        m_daxStreams.remove(id);
+        if (id == m_foreignTxBefore)
+            m_foreignTxBefore = 0;
         if (id == m_rxStreamId) {
             m_rxStreamId = 0;
             m_vita.setAudioStreamId(0);
@@ -537,27 +684,50 @@ void FlexRadioLink::noteStreamStatus(const QString& object, const QMap<QString, 
         }
         return;
     }
+    // Lo stato arriva anche a pezzi: si tiene quello intero di ogni flusso.
     const QString type = kvs.value(QStringLiteral("type"));
-    if (type == QLatin1String("dax_rx")) {
-        if (kvs.value(QStringLiteral("dax_channel")).toInt() != m_daxChannel)
+    if (!type.isEmpty() && type != QLatin1String("dax_rx") && type != QLatin1String("dax_tx"))
+        return;
+    if (type.isEmpty() && !m_daxStreams.contains(id))
+        return;
+    DaxStream& info = m_daxStreams[id];
+    if (!type.isEmpty())
+        info.type = type;
+    if (kvs.contains(QStringLiteral("client_handle")))
+        info.owner = parseStreamId(kvs.value(QStringLiteral("client_handle")));
+    if (kvs.contains(QStringLiteral("dax_channel")))
+        info.channel = kvs.value(QStringLiteral("dax_channel")).toInt();
+    if (kvs.contains(QStringLiteral("tx")))
+        info.tx = kvs.value(QStringLiteral("tx")) == QLatin1String("1");
+    // Senza proprietario dichiarato si considera nostro.
+    const bool ours = info.owner == 0 || info.owner == m_api.clientHandle();
+
+    if (info.type == QLatin1String("dax_rx")) {
+        if (!ours) {
+            noteForeignDax(id);
             return;
-        // Solo i flussi di questo client.
-        const QString owner = kvs.value(QStringLiteral("client_handle"));
-        if (!owner.isEmpty() && owner.toUInt(nullptr, 0) != m_api.clientHandle())
+        }
+        if (info.channel != m_daxChannel)
             return;
         if (m_rxStreamId != id) {
             m_rxStreamId = id;
             m_vita.setAudioStreamId(id);
         }
         bindDaxToSlice();
-    } else if (type == QLatin1String("dax_tx")) {
-        const QString owner = kvs.value(QStringLiteral("client_handle"));
-        if (!owner.isEmpty() && owner.toUInt(nullptr, 0) != m_api.clientHandle())
+    } else if (info.type == QLatin1String("dax_tx")) {
+        if (!ours) {
+            noteForeignDax(id);
             return;
+        }
         if (m_txStreamId != id) {
             m_txStreamId = id;
             m_vita.setTransmitStreamId(id);
             emit statusChanged();
+        }
+        if (kvs.contains(QStringLiteral("tx")) && info.tx != m_txClaimed) {
+            m_txClaimed = info.tx;
+            traceNote(info.tx ? QStringLiteral("il nostro flusso DAX di trasmissione e' quello attivo")
+                              : QStringLiteral("il nostro flusso DAX di trasmissione non e' quello attivo"));
         }
     }
 }
@@ -582,6 +752,13 @@ void FlexRadioLink::tearDownStreams()
         m_api.send(QStringLiteral("transmit set dax=0"), ack);
     }
     m_txDaxEnabled = false;
+    if (m_foreignTxBefore != 0 && m_daxStreams.contains(m_foreignTxBefore)) {
+        // La trasmissione DAX torna a chi l'aveva prima di noi.
+        traceNote(QStringLiteral("rendo la trasmissione DAX al flusso %1").arg(hexId(m_foreignTxBefore)));
+        m_api.send(QStringLiteral("stream set %1 tx=1").arg(hexId(m_foreignTxBefore)), ack);
+    }
+    m_foreignTxBefore = 0;
+    m_txClaimed = false;
     if (m_rxStreamId)
         m_api.send(QStringLiteral("stream remove %1").arg(hexId(m_rxStreamId)), ack);
     if (m_txStreamId)
@@ -748,6 +925,9 @@ void FlexRadioLink::applySliceStatus(int index, const QMap<QString, QString>& up
     if (dax != kvs.constEnd()) {
         const int channel = dax->toInt();
         if (channel != m_slice.daxChannel) {
+            // Tolto o cambiato mentre ricevevamo su quel canale.
+            if (m_slice.daxChannel == m_daxChannel && m_rxStreamId != 0)
+                noteDaxTakenAway(channel);
             m_slice.daxChannel = channel;
             rebind = true;
         }
@@ -837,10 +1017,19 @@ void FlexRadioLink::setModeName(const QString& name)
 
 void FlexRadioLink::setPtt(bool on, quint64 whenNs)
 {
+    // Vale l'ultima richiesta: un "su" rimandato che scatta dopo un "giu'"
+    // lascerebbe la radio in trasmissione per sempre.
+    const quint64 serial = ++m_pttSerial;
     const quint64 now = nowNs();
     if (whenNs > now + 5'000'000ull) {
         const int delayMs = static_cast<int>((whenNs - now) / 1'000'000ull);
-        QTimer::singleShot(delayMs, Qt::PreciseTimer, this, [this, on] { applyPtt(on); });
+        QTimer::singleShot(delayMs, Qt::PreciseTimer, this, [this, on, serial] {
+            if (serial == m_pttSerial)
+                applyPtt(on);
+            else
+                traceNote(QStringLiteral("PTT %1 rimandato e superato da una richiesta piu' recente: ignorato")
+                              .arg(on ? QStringLiteral("su") : QStringLiteral("giu'")));
+        });
         return;
     }
     applyPtt(on);
@@ -851,25 +1040,18 @@ void FlexRadioLink::applyPtt(bool on)
     if (!m_api.isConnected())
         return;
     if (on) {
-        m_pttRequested = true;
-        m_pttOffPending = false;
-        m_pttOffGuard.stop();
-        // La radio prende l'audio dalla slice che trasmette: se quella che
-        // usiamo non lo e', il PTT chiude e la nota resta altrove.
-        if (m_slice.index >= 0 && !m_slice.transmitSlice) {
-            traceNote(QStringLiteral("la slice %1 non e' quella di trasmissione: gliela do")
-                          .arg(m_slice.letter));
-            m_api.send(QStringLiteral("slice set %1 tx=1").arg(m_slice.index));
-            m_slice.transmitSlice = true;
-        }
-        if (!m_txDaxEnabled && m_txStreamId != 0) {
-            m_api.send(QStringLiteral("transmit set dax=1"));
-            m_txDaxEnabled = true;
-        }
-        m_api.send(QStringLiteral("xmit 1"));
+        // Lo stesso "su" due volte nello stesso istante: il secondo non serve.
+        if (m_pttRequested && !m_guardReleased && m_lastXmitOnMs >= 0
+            && m_clock.elapsed() - m_lastXmitOnMs < 1000)
+            return;
+        traceNote(QStringLiteral("Decodium chiede il PTT"));
+        keyUp(false);
         return;
     }
+    traceNote(QStringLiteral("Decodium rilascia il PTT"));
     m_pttRequested = false;
+    m_guardReleased = false;
+    m_pttGuard.stop();
     // Fine trasmissione o interruzione: esce al piu' quello che sta nei
     // prossimi 60 ms, poi il PTT si rilascia quando la coda e' vuota.
     m_vita.pacer().truncate(60);
@@ -879,6 +1061,62 @@ void FlexRadioLink::applyPtt(bool on)
     }
     m_pttOffPending = true;
     m_pttOffGuard.start();
+}
+
+void FlexRadioLink::keyUp(bool afterGuard)
+{
+    m_pttRequested = true;
+    m_pttOffPending = false;
+    m_pttOffGuard.stop();
+    m_guardReleased = false;
+    m_pttOnNs = nowNs();
+    // La radio prende l'audio dalla slice che trasmette: se quella che
+    // usiamo non lo e', il PTT chiude e la nota resta altrove.
+    if (m_slice.index >= 0 && !m_slice.transmitSlice) {
+        traceNote(QStringLiteral("la slice %1 non e' quella di trasmissione: gliela do")
+                      .arg(m_slice.letter));
+        m_api.send(QStringLiteral("slice set %1 tx=1").arg(m_slice.index));
+        m_slice.transmitSlice = true;
+    }
+    if (!m_txDaxEnabled && m_txStreamId != 0) {
+        m_api.send(QStringLiteral("transmit set dax=1"));
+        m_txDaxEnabled = true;
+    }
+    // Un altro programma DAX puo' essersi ripreso la trasmissione.
+    if (!m_txClaimed)
+        claimDaxTransmit();
+    if (afterGuard)
+        traceNote(QStringLiteral("arriva altro audio con il PTT chiesto: lo rimetto su"));
+    m_api.send(QStringLiteral("xmit 1"));
+    m_lastXmitOnMs = m_clock.elapsed();
+    m_pttGuard.start();
+}
+
+// La guardia del PTT: Decodium l'ha chiesto, ma da un po' la radio non riceve
+// audio. Una trasmissione che finisce senza il suo "giu'" (un percorso del
+// sequencer che non lo manda) lascerebbe la radio a trasmettere aria finche'
+// qualcuno non se ne accorge: il FlexRadio non ha un tempo massimo di suo.
+void FlexRadioLink::checkPttGuard()
+{
+    if (!m_pttRequested || !m_api.isConnected()) {
+        m_pttGuard.stop();
+        return;
+    }
+    if (m_guardReleased || !m_vita.pacer().idle())
+        return;
+    const quint64 now = nowNs();
+    const quint64 last = m_vita.pacer().lastSendNs();
+    const bool played = last > m_pttOnNs;
+    const quint64 since = played ? last : m_pttOnNs;
+    const quint64 limitNs = static_cast<quint64>(played ? m_guardAfterAudioMs : m_guardNoAudioMs) * 1'000'000ull;
+    if (now < since + limitNs)
+        return;
+    const qulonglong quietMs = (now - since) / 1'000'000ull;
+    traceNote(played ? QStringLiteral("PTT ancora su %1 ms dopo la fine dell'audio, senza il rilascio di Decodium: "
+                                      "lo rilascio io").arg(quietMs)
+                     : QStringLiteral("PTT su da %1 ms senza audio: lo rilascio io").arg(quietMs));
+    m_guardReleased = true;
+    m_api.send(QStringLiteral("xmit 0"));
 }
 
 void FlexRadioLink::sendPttOff()
@@ -893,6 +1131,8 @@ void FlexRadioLink::sendTxAudio(const QVector<short>& samples, quint64 playAtNs)
 {
     if (m_txStreamId == 0 || samples.isEmpty())
         return;
+    if (m_pttRequested && m_guardReleased)
+        keyUp(true);
     // Una trasmissione nuova parte da un filtro pulito: la coda di quella prima
     // non deve entrare nella testa di questa.
     if (m_vita.pacer().idle())
@@ -952,6 +1192,8 @@ QVariantMap FlexRadioLink::diagnostics() const
         {QStringLiteral("daxChannel"), m_daxChannel},
         {QStringLiteral("slice"), m_slice.letter},
         {QStringLiteral("radioVersion"), m_api.radioVersion()},
+        {QStringLiteral("txClaimed"), m_txClaimed},
+        {QStringLiteral("daxContested"), m_daxContested},
     };
 }
 
@@ -965,6 +1207,10 @@ void FlexRadioLink::setDaxChannel(int channel)
     emit settingsChanged();
     if (m_api.isConnected() && m_slice.index >= 0) {
         // Cambiato dall'operatore: la slice si sposta sul canale chiesto.
+        m_daxContested = false;
+        m_daxResets.clear();
+        m_lastDaxAssertMs = m_clock.elapsed();
+        setWarning(QString());
         m_api.send(QStringLiteral("slice set %1 dax=%2").arg(m_slice.index).arg(m_daxChannel));
         if (m_rxStreamId) {
             m_api.send(QStringLiteral("stream remove %1").arg(hexId(m_rxStreamId)));

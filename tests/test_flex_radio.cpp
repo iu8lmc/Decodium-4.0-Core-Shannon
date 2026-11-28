@@ -10,12 +10,15 @@
 #include "src/net/flex/FlexAudio.h"
 #include "src/net/flex/FlexDiscovery.h"
 #include "src/net/flex/FlexRadioLink.h"
+#include "src/net/flex/FlexTrace.h"
 #include "src/net/flex/FlexVita.h"
 #include "src/net/flex/FlexVitaStream.h"
 
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QMutex>
 #include <QThread>
+#include <QTimer>
 #include <QNetworkDatagram>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -73,6 +76,13 @@ public:
     QElapsedTimer clock;
     static constexpr quint32 kRxStream = 0x04000008;
     static constexpr quint32 kTxStream = 0x84000000;
+    // Un altro programma DAX sulla stessa stazione (SmartSDR DAX), come sulla
+    // FLEX-8600 della prima prova: ascolta il canale 1 e ha la trasmissione DAX.
+    static constexpr quint32 kForeignRx = 0x04000007;
+    static constexpr quint32 kForeignTx = 0x84000001;
+    bool foreignDax {false};
+    // ...e toglie il canale DAX alla slice 80 ms dopo ogni volta che lo si rimette.
+    bool fightSliceDax {false};
 
     bool start()
     {
@@ -127,15 +137,43 @@ public:
             } else if (cmd == QLatin1String("sub slice all")) {
                 send(QStringLiteral("S11112222|slice 0 in_use=1 RF_frequency=14.074000 mode=DIGU index_letter=A dax=1 tx=1 active=1"));
             } else if (cmd == QLatin1String("sub tx all")) {
-                send(QStringLiteral("S0|transmit freq=14.074000 dax=0 mox=0"));
+                // Con SmartSDR DAX aperto la sorgente di trasmissione e' gia' DAX.
+                send(QStringLiteral("S0|transmit freq=14.074000 dax=%1 mox=0").arg(foreignDax ? 1 : 0));
+            } else if (cmd == QLatin1String("sub audio_stream all") && foreignDax) {
+                send(QStringLiteral("S0|stream 0x%1 type=dax_rx dax_channel=1 slice=A client_handle=0x693FFEBF gain=43")
+                         .arg(kForeignRx, 8, 16, QLatin1Char('0')));
+                send(QStringLiteral("S0|stream 0x%1 type=dax_tx client_handle=0x693FFEBF tx=1")
+                         .arg(kForeignTx, 8, 16, QLatin1Char('0')));
             } else if (cmd == QLatin1String("sub meter all")) {
                 send(QStringLiteral("S0|meter 7.src=SLC#7.num=0#7.nam=LEVEL#7.low=-150.0#7.hi=20.0#7.desc=Signal strength#7.unit=dBm#"));
             } else if (cmd.startsWith(QLatin1String("stream create type=dax_rx"))) {
-                body = QStringLiteral("0x%1").arg(kRxStream, 8, 16, QLatin1Char('0'));
+                // La radio vera risponde in esadecimale senza "0x" ne' zeri
+                // davanti: "R14|0|4000009".
+                body = QString::number(kRxStream, 16);
                 send(QStringLiteral("S1234ABCD|stream 0x%1 type=dax_rx dax_channel=1 client_handle=0x1234ABCD")
                          .arg(kRxStream, 8, 16, QLatin1Char('0')));
+                if (fightSliceDax)
+                    takeSliceDaxAway();
             } else if (cmd == QLatin1String("stream create type=dax_tx")) {
-                body = QStringLiteral("0x%1").arg(kTxStream, 8, 16, QLatin1Char('0'));
+                // Lo stato del flusso arriva prima della risposta, con tx=0.
+                send(QStringLiteral("S1234ABCD|stream 0x%1 type=dax_tx client_handle=0x1234ABCD tx=0")
+                         .arg(kTxStream, 8, 16, QLatin1Char('0')));
+                body = QString::number(kTxStream, 16);
+            } else if (cmd.startsWith(QLatin1String("stream set 0x")) && cmd.endsWith(QLatin1String(" tx=1"))) {
+                // Un flusso solo trasmette: chi lo prende lo toglie agli altri.
+                const quint32 id = cmd.section(QLatin1Char(' '), 2, 2).mid(2).toUInt(nullptr, 16);
+                const bool ours = id == kTxStream;
+                send(QStringLiteral("S0|stream 0x%1 type=dax_tx client_handle=%2 tx=1")
+                         .arg(id, 8, 16, QLatin1Char('0'))
+                         .arg(ours ? QStringLiteral("0x1234ABCD") : QStringLiteral("0x693FFEBF")));
+                if (foreignDax)
+                    send(QStringLiteral("S0|stream 0x%1 type=dax_tx client_handle=%2 tx=0")
+                             .arg(ours ? kForeignTx : kTxStream, 8, 16, QLatin1Char('0'))
+                             .arg(ours ? QStringLiteral("0x693FFEBF") : QStringLiteral("0x1234ABCD")));
+            } else if (cmd == QLatin1String("slice set 0 dax=1")) {
+                send(QStringLiteral("S0|slice 0 dax=1 dax_clients=2"));
+                if (fightSliceDax)
+                    takeSliceDaxAway();
             } else if (cmd.startsWith(QLatin1String("slice tune 0 "))) {
                 send(QStringLiteral("S1234ABCD|slice 0 RF_frequency=%1").arg(cmd.section(QLatin1Char(' '), 3, 3)));
             } else if (cmd == QLatin1String("xmit 1")) {
@@ -145,6 +183,11 @@ public:
             }
             send(QStringLiteral("R%1|0|%2").arg(seq, body));
         }
+    }
+
+    void takeSliceDaxAway()
+    {
+        QTimer::singleShot(80, this, [this] { send(QStringLiteral("S0|slice 0 dax=0 dax_clients=0")); });
     }
 
     // Pacchetti DAX di ricezione verso il client, come li manda la radio.
@@ -190,6 +233,13 @@ public:
         return ok;
     }
     quint16 apiPort() const { return m_port; }
+    void imitateSmartSdrDax(bool fightOverTheSlice)
+    {
+        QMetaObject::invokeMethod(m_fake, [this, fightOverTheSlice] {
+            m_fake->foreignDax = true;
+            m_fake->fightSliceDax = fightOverTheSlice;
+        }, Qt::BlockingQueuedConnection);
+    }
     QStringList commands() const { QMutexLocker lock(&m_fake->mutex); return m_fake->commands; }
     quint16 clientUdpPort() const { QMutexLocker lock(&m_fake->mutex); return m_fake->clientUdpPort; }
     QList<QByteArray> txPackets() const { QMutexLocker lock(&m_fake->mutex); return m_fake->txPackets; }
@@ -364,6 +414,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 3000);
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("transmit set dax=1")), 2000);
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("dax audio set 1 slice=0 tx=1")), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("stream set 0x84000000 tx=1")), 2000);
+        QCOMPARE(link.diagnostics().value(QStringLiteral("txStream")).toString(), QStringLiteral("0x84000000"));
+        QCOMPARE(link.diagnostics().value(QStringLiteral("rxStream")).toString(), QStringLiteral("0x04000008"));
+        QVERIFY(link.warning().isEmpty());
         QVERIFY(fake.clientUdpPort() != 0);
 
         // Ricezione: 1 kHz a 24 kHz deve arrivare come 1 kHz a 12 kHz.
@@ -425,6 +479,94 @@ private slots:
         QVERIFY(fake.commands().contains(QStringLiteral("stream remove 0x84000000")));
     }
 
+    // Le risposte della radio sono esadecimali senza "0x": in base 10 il flusso
+    // 84000002 diventava 0x0501BD02 (prima prova su una FLEX-8600).
+    void streamIdsInRepliesAreHex()
+    {
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(link.diagnostics().value(QStringLiteral("txStream")).toString(),
+                                  QStringLiteral("0x84000000"), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("audio stream 0x04000008 slice 0 gain 50")), 2000);
+        link.disconnectFromRadio();
+    }
+
+    // SmartSDR DAX aperto sulla stessa radio: la trasmissione DAX si prende e si
+    // rende, il canale della slice non si contende all'infinito, e l'operatore
+    // viene avvisato.
+    void anotherDaxProgramOnTheRadio()
+    {
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        fake.imitateSmartSdrDax(true);
+        FlexRadioLink link;
+        link.setDaxChannel(1);
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("stream set 0x84000000 tx=1")), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(!link.warning().isEmpty(), 3000);
+
+        // La gara sul canale della slice finisce in pochi secondi, non dura.
+        QTRY_VERIFY_WITH_TIMEOUT(link.diagnostics().value(QStringLiteral("daxContested")).toBool(), 10000);
+        const int asserts = static_cast<int>(fake.commands().count(QStringLiteral("slice set 0 dax=1")));
+        QVERIFY2(asserts <= 3, qPrintable(QString::number(asserts)));
+        QTest::qWait(2500);
+        QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("slice set 0 dax=1"))), asserts);
+        QVERIFY(link.warning().contains(QStringLiteral("0x693ffebf"), Qt::CaseInsensitive));
+
+        // Scollegandosi la trasmissione DAX torna a SmartSDR DAX, e la sorgente
+        // di trasmissione (gia' DAX prima di noi) resta com'era.
+        link.disconnectFromRadio();
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("stream set 0x84000001 tx=1")), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("stream remove 0x84000000")), 2000);
+        QVERIFY(!fake.commands().contains(QStringLiteral("transmit set dax=0")));
+    }
+
+    // Il PTT non resta su: chiesto due volte parte una volta, senza audio si
+    // rilascia da solo, con l'audio che torna si rimette su.
+    void pttGuardReleasesAStuckTransmitter()
+    {
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        link.setPttGuardTimes(300, 600);
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 5000);
+
+        link.setPtt(true, 0);
+        link.setPtt(true, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("xmit 1")), 2000);
+        QTest::qWait(100);
+        QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("xmit 1"))), 1);
+
+        // Nessun audio: dopo 600 ms la guardia lo rilascia.
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("xmit 0")), 2000);
+
+        // Arriva audio con il PTT ancora chiesto: di nuovo su, e di nuovo giu'
+        // 300 ms dopo la fine.
+        QVector<short> frame(480, 1000);
+        const quint64 at = static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()) * 1000000ull + 100000000ull;
+        link.sendTxAudio(frame, at);
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(fake.commands().count(QStringLiteral("xmit 1"))), 2, 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(fake.commands().count(QStringLiteral("xmit 0"))), 2, 3000);
+
+        // Un "su" rimandato non scatta piu' se nel frattempo e' arrivato un "giu'".
+        link.setPtt(false, 0);
+        const int onBefore = static_cast<int>(fake.commands().count(QStringLiteral("xmit 1")));
+        const quint64 later = static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()) * 1000000ull + 300000000ull;
+        link.setPtt(true, later);
+        link.setPtt(false, 0);
+        QTest::qWait(600);
+        QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("xmit 1"))), onBefore);
+        link.disconnectFromRadio();
+    }
+
     void disconnectRestoresTheRadio()
     {
         FakeFlexHost fake;
@@ -439,6 +581,26 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("transmit set dax=0")), 2000);
         QVERIFY(fake.commands().contains(QStringLiteral("stream remove 0x04000008")));
         QVERIFY(fake.commands().contains(QStringLiteral("stream remove 0x84000000")));
+    }
+
+    // Il registro pieno non si ferma piu': tiene l'inizio e prosegue nel file
+    // delle righe recenti (la prima prova vera si era fermata dopo 9 minuti).
+    void traceKeepsTheStartAndTheEnd()
+    {
+        const QString line(200, QLatin1Char('x'));
+        for (int i = 0; i < 4 * 1024 * 1024 / 200 + 500; ++i)
+            decodium::flex::traceNote(line);
+        decodium::flex::traceNote(QStringLiteral("ultima riga della prova"));
+        const QString dir = decodium::flex::FlexTrace::instance().folder();
+        QFile start(dir + QStringLiteral("/decodium-flex.log"));
+        QVERIFY(start.open(QIODevice::ReadOnly));
+        const QByteArray head = start.read(400);
+        QVERIFY(head.contains("modulo Flex rev."));
+        start.seek(start.size() - 80);
+        QVERIFY(start.readAll().contains("continua in decodium-flex-recent.log"));
+        QFile recent(dir + QStringLiteral("/decodium-flex-recent.log"));
+        QVERIFY(recent.open(QIODevice::ReadOnly));
+        QVERIFY(recent.readAll().contains("ultima riga della prova"));
     }
 };
 

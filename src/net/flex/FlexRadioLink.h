@@ -15,8 +15,16 @@
 //   stream create type=dax_rx dax_channel=<ch>
 //   audio stream 0x<id> slice <s> gain <g>
 //   stream create type=dax_tx
+//   stream set 0x<id> tx=1            -> il nostro e' il flusso DAX che trasmette
 //   transmit set dax=1                -> l'audio di trasmissione viene da noi
 //   xmit 1 / xmit 0                   -> PTT
+//
+// Gli identificativi dei flussi sono esadecimali anche quando la risposta non
+// ha lo "0x" davanti. Con un altro programma DAX sulla stessa radio (SmartSDR
+// DAX) la trasmissione DAX va a un flusso solo: la si prende con "stream set
+// tx=1" e la si rende scollegandosi; il canale DAX della slice non si contende
+// all'infinito (prima prova su una FLEX-8600, 28/11/2026: 7500 "slice set dax"
+// in nove minuti contro SmartSDR DAX).
 //
 // L'audio della radio sta a 24 kHz, quello di Decodium a 12 kHz: si converte
 // qui, in entrambi i sensi (FlexAudio.h).
@@ -32,6 +40,9 @@
 #include "FlexVitaStream.h"
 #include "../RemoteRadioLink.h"
 
+#include <QElapsedTimer>
+#include <QHash>
+#include <QSet>
 #include <QTimer>
 #include <QVariantList>
 
@@ -63,6 +74,7 @@ class FlexRadioLink : public RemoteRadioLink {
     Q_PROPERTY(bool ptt READ ptt NOTIFY stateChanged)
     Q_PROPERTY(double sMeterDbm READ sMeterDbm NOTIFY stateChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+    Q_PROPERTY(QString warning READ warning NOTIFY statusChanged)
     Q_PROPERTY(QString peerAddress READ peerAddress NOTIFY linkedChanged)
     Q_PROPERTY(QString sliceLetter READ sliceLetter NOTIFY stateChanged)
     Q_PROPERTY(QString boundStation READ boundStation NOTIFY linkedChanged)
@@ -103,6 +115,16 @@ public:
     QString lastAddress() const;
     bool audioFlowing() const { return m_audioSeen; }
     QString tracePath() const;
+    // Un problema che l'operatore deve risolvere fuori da Decodium (un altro
+    // programma DAX sulla radio); vuoto se non ce ne sono.
+    QString warning() const { return m_warning; }
+    // Per le prove: dopo quanto la guardia del PTT lo rilascia se l'audio e'
+    // finito (o non e' mai arrivato) e Decodium non l'ha ancora chiesto.
+    void setPttGuardTimes(int afterAudioMs, int noAudioMs)
+    {
+        m_guardAfterAudioMs = afterAudioMs;
+        m_guardNoAudioMs = noAudioMs;
+    }
 
     // ── RadioLink ───────────────────────────────────────────────────────
     bool    isLinked() const override { return m_api.isConnected() && m_slice.index >= 0; }
@@ -145,11 +167,18 @@ private slots:
 
 private:
     void setStatusText(const QString& text);
+    void setWarning(const QString& text);
     void connectTo(const RadioInfo& radio);
     void bringUpStreams();
     void createDaxReceiveStream();
     void createDaxTransmitStream();
     void bindDaxToSlice();
+    void assertSliceDax();
+    void noteDaxTakenAway(int newChannel);
+    void claimDaxTransmit();
+    void noteForeignDax(quint32 id);
+    void keyUp(bool afterGuard);
+    void checkPttGuard();
     void noteStreamStatus(const QString& object, const QMap<QString, QString>& kvs);
     void applySliceStatus(int index, const QMap<QString, QString>& kvs);
     void applyMeterStatus(const QString& body);
@@ -194,6 +223,39 @@ private:
     bool    m_pttRequested{false};
     std::atomic<bool> m_pttOffPending{false};
     double  m_signalDbm{-140.0};
+    QString m_warning;
+    QElapsedTimer m_clock;
+
+    // Tutti i flussi DAX della radio, nostri e degli altri programmi.
+    struct DaxStream {
+        QString type;
+        quint32 owner{0};
+        int     channel{0};
+        bool    tx{false};
+    };
+    QHash<quint32, DaxStream> m_daxStreams;
+    QSet<quint32> m_foreignDaxOwners;     // gia' segnalati
+    quint32 m_foreignTxBefore{0};         // il flusso che trasmetteva prima di noi
+    bool    m_txClaimed{false};           // il nostro dax_tx e' quello attivo
+    bool    m_txClaimUnsupported{false};  // la radio non conosce "stream set tx=1"
+
+    // Il canale DAX della slice: si rimette, ma non a raffica.
+    static constexpr int kDaxAssertGapMs = 2000;
+    static constexpr int kDaxResetWindowMs = 30000;
+    static constexpr int kDaxResetsToGiveUp = 3;
+    qint64  m_lastDaxAssertMs{-1};
+    bool    m_daxRetryScheduled{false};
+    bool    m_daxContested{false};
+    QList<qint64> m_daxResets;
+
+    // Il PTT: chi lo chiede per ultimo vince, e non resta su senza audio.
+    quint64 m_pttSerial{0};
+    qint64  m_lastXmitOnMs{-1};
+    quint64 m_pttOnNs{0};
+    bool    m_guardReleased{false};
+    QTimer  m_pttGuard;
+    int     m_guardAfterAudioMs{2000};
+    int     m_guardNoAudioMs{6000};
     QHash<int, quint16> m_levelMeterBySlice;   // indice di slice -> id del meter LEVEL
 
     Decimator2 m_decimator;

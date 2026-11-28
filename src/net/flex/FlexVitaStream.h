@@ -63,6 +63,9 @@ public:
 
     quint64 packetsSent() const { return m_sent.load(); }
     quint64 lateTicks() const { return m_late.load(); }
+    // Quando e' partito l'ultimo pacchetto (Unix, ns; 0 = mai): la guardia del
+    // PTT lo usa per capire da quanto la radio trasmette senza audio.
+    quint64 lastSendNs() const { return m_lastSendNs.load(); }
 
     // Il pacchetto DAX di trasmissione: 128 campioni mono duplicati sui due
     // canali, float32 big-endian, tipo IF Data con flusso. Pubblico per le prove.
@@ -94,6 +97,7 @@ private:
 
     std::atomic<quint64> m_sent {0};
     std::atomic<quint64> m_late {0};
+    std::atomic<quint64> m_lastSendNs {0};
 };
 
 class FlexVitaStream : public QObject {
