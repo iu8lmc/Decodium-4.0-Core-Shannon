@@ -196,7 +196,9 @@ GlassWindow {
                     Lbl { text: qsTr("Address") }
                     Field {
                         id: addressField
-                        placeholderText: "192.168.1.50"
+                        // Lo stile Material fa salire il suggerimento sopra il
+                        // testo scritto: lo si mostra solo a campo vuoto.
+                        placeholderText: text.length === 0 ? "192.168.1.50" : ""
                         onAccepted: win.lnk.connectToAddress(text)
                     }
                     Btn {
@@ -215,9 +217,12 @@ GlassWindow {
                     rowSpacing: 6
                     Layout.fillWidth: true
                     Lbl { text: qsTr("Slice") }
-                    ComboBox {
+                    DecoComboBox {
                         id: sliceBox
                         Layout.fillWidth: true
+                        font.pixelSize: 12
+                        // La rotella fa scorrere la finestra, non cambia la scelta.
+                        wheelEnabled: false
                         model: [qsTr("Automatic (active slice)"), "A", "B", "C", "D", "E", "F", "G", "H"]
                         currentIndex: win.lnk && win.lnk.preferredSlice.length === 1
                                       ? Math.max(0, "ABCDEFGH".indexOf(win.lnk.preferredSlice) + 1) : 0
@@ -226,8 +231,11 @@ GlassWindow {
                         }
                     }
                     Lbl { text: qsTr("DAX channel") }
-                    ComboBox {
+                    DecoComboBox {
                         Layout.fillWidth: true
+                        font.pixelSize: 12
+                        // La rotella fa scorrere la finestra, non cambia la scelta.
+                        wheelEnabled: false
                         model: ["1", "2", "3", "4", "5", "6", "7", "8"]
                         currentIndex: win.lnk ? win.lnk.daxChannel - 1 : 0
                         onActivated: function (i) { win.lnk.daxChannel = i + 1 }
@@ -239,6 +247,7 @@ GlassWindow {
                             id: gainSlider
                             Layout.fillWidth: true
                             from: 0; to: 100; stepSize: 1
+                            wheelEnabled: false
                             value: win.lnk ? win.lnk.daxRxGain : 50
                             onMoved: win.lnk.daxRxGain = Math.round(value)
                         }

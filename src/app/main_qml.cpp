@@ -6414,6 +6414,22 @@ int main(int argc, char* argv[])
     if (qmlLoadWatchdog.joinable())
         qmlLoadWatchdog.join();
     L(("engine.load() returned in " + QByteArray::number(loadTimer.elapsed()) + " ms").constData());
+    // Lab --lab-flex: si apre anche la finestra FlexRadio, cosi' la prova
+    // passa dalla sua QML e un errore li' finisce nel registro.
+    if (parser.isSet(testOption) && !parser.value(labFlexOption).trimmed().isEmpty()) {
+        QTimer::singleShot(9000, &engine, []() {
+            // La finestra principale arriva dal BootLoader: la si cerca fra le
+            // finestre di primo livello.
+            bool opened = false;
+            for (QWindow* window : QGuiApplication::topLevelWindows()) {
+                if (window->metaObject()->indexOfMethod("openFlexRadioWindow()") >= 0) {
+                    opened = QMetaObject::invokeMethod(window, "openFlexRadioWindow");
+                    break;
+                }
+            }
+            qInfo().noquote() << "[LAB] flex window open requested ok=" << opened;
+        });
+    }
 
 #ifdef Q_OS_WIN
     if (loadTimer.elapsed() > 60000) {

@@ -782,6 +782,10 @@ void FlexRadioLink::onAudio(const std::vector<float>& mono24k)
         m_audioSeen = true;
         m_audioWatch.stop();
         traceNote(QStringLiteral("primo pacchetto audio DAX: la ricezione funziona"));
+        // Il controllo a 8 s puo' aver gia' scritto "nessun audio": l'audio
+        // arrivato dopo lo smentisce.
+        setStatusText(tr("Receiving %1 slice %2 on DAX %3")
+                          .arg(m_radio.displayName(), m_slice.letter).arg(m_daxChannel));
         emit statusChanged();
         emit stateChanged();
     }
