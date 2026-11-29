@@ -36499,6 +36499,14 @@ Right click for insert and delete options.</source>
         <source>Listen to the radio (RX audio)</source>
         <translation>收听电台（RX 音频）</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX 增益</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>DAX TX 增益设置发送给电台的发射音频电平（100 = 满量程）。过高会使电台的 ALC 压缩信号并产生杂散；请降低到 ALC 几乎不动为止。</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

@@ -36512,6 +36512,14 @@ Klicken Sie mit der rechten Maustaste, um Optionen zum Einfügen und Löschen an
         <source>Listen to the radio (RX audio)</source>
         <translation>Das Funkgerät abhören (RX-Audio)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX-TX-Verstärkung</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>Die DAX-TX-Verstärkung stellt den Pegel des an das Funkgerät gesendeten Sendeaudios ein (100 = Vollaussteuerung). Zu hoch, und die ALC des Funkgeräts komprimiert das Signal und es splattert; senken Sie ihn, bis sich die ALC kaum noch bewegt.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

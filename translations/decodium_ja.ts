@@ -36501,6 +36501,14 @@ Right click for insert and delete options.</source>
         <source>Listen to the radio (RX audio)</source>
         <translation>無線機を聴く(RX音声)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX ゲイン</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>DAX TX ゲインは、無線機に送る送信音声のレベルを設定します (100 = フルスケール)。高すぎると無線機の ALC が信号を圧縮してスプラッタが出ます。ALC がわずかに動く程度まで下げてください。</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

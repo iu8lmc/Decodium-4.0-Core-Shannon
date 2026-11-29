@@ -457,6 +457,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(link.frequencyHz(), 7.074e6, 2000);
 
         // Trasmissione: mezzo secondo di tono, consegnato al ritmo della radio.
+        // (A fondo scala: qui si guarda la forma dei pacchetti, non il livello.)
+        link.setDaxTxGain(100);
         link.setPtt(true, 0);
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("xmit 1")), 2000);
         QTRY_VERIFY_WITH_TIMEOUT(link.ptt(), 2000);
@@ -576,6 +578,61 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("slice tune 0 7.074000 autopan=1")), 2000);
         QTest::qWait(600);
         QCOMPARE(link.frequencyHz(), 7.074e6);
+        link.disconnectFromRadio();
+    }
+
+    // Il livello dell'audio di trasmissione e' quello del cursore DAX TX (di
+    // partenza meta'), e non esce mai dal fondo scala: l'audio a fondo scala
+    // mandava in compressione l'ALC del FlexRadio e sporcava la trasmissione.
+    void txAudioLevelFollowsTheDaxTxGain()
+    {
+        const auto sendAndMeasure = [](FakeFlexHost& fake, FlexRadioLink& link, double& peak, double& at1500) {
+            const size_t before = static_cast<size_t>(fake.txPackets().size());
+            link.setPtt(true, 0);
+            QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("xmit 1")), 2000);
+            const auto txTone = tone(1500.0, 12000.0, 6000, 1.0);
+            const quint64 startNs = static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()) * 1000000ull + 150000000ull;
+            for (int off = 0; off < 6000; off += 480) {
+                QVector<short> frame;
+                for (int i = off; i < std::min(off + 480, 6000); ++i)
+                    frame.append(static_cast<short>(std::lround(txTone[static_cast<size_t>(i)] * 32767.0)));
+                link.sendTxAudio(frame, startNs + static_cast<quint64>(off) * 1000000000ull / 12000ull);
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(static_cast<size_t>(fake.txPackets().size()) >= before + 12000 / 128, 3000);
+            link.setPtt(false, 0);
+            std::vector<float> audio;
+            const auto packets = fake.txPackets();
+            for (int k = static_cast<int>(before); k < packets.size(); ++k) {
+                VitaPacket parsed;
+                QVERIFY(parseVitaPacket(packets[k], parsed));
+                std::vector<float> mono;
+                QVERIFY(FlexVitaStream::decodeAudio(parsed, mono));
+                audio.insert(audio.end(), mono.begin(), mono.end());
+            }
+            peak = 0.0;
+            for (float v : audio)
+                peak = std::max(peak, static_cast<double>(std::abs(v)));
+            at1500 = toneAmplitude(audio, 1500.0, 24000.0, 200);
+        };
+
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 5000);
+
+        QCOMPARE(link.daxTxGain(), 50);   // di partenza: meta'
+        double peak = 0.0, level = 0.0;
+        sendAndMeasure(fake, link, peak, level);
+        QVERIFY2(std::abs(level - 0.5) < 0.02, qPrintable(QString::number(level)));
+        QVERIFY2(peak <= 1.0, qPrintable(QString::number(peak)));
+
+        QTRY_VERIFY_WITH_TIMEOUT(!link.ptt(), 3000);
+        link.setDaxTxGain(100);
+        sendAndMeasure(fake, link, peak, level);
+        QVERIFY2(std::abs(level - 1.0) < 0.03, qPrintable(QString::number(level)));
+        QVERIFY2(peak <= 1.0, qPrintable(QString::number(peak)));   // mai oltre il fondo scala
         link.disconnectFromRadio();
     }
 

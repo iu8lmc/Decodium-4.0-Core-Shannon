@@ -36369,6 +36369,14 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
         <source>Listen to the radio (RX audio)</source>
         <translation>A rádió hallgatása (RX-hang)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX erősítés</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>A DAX TX erősítés a rádiónak küldött adási hang szintjét állítja (100 = teljes kivezérlés). Ha túl magas, a rádió ALC-je összenyomja a jelet, és az szétkenődik; csökkentse, amíg az ALC alig mozdul.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

@@ -81,6 +81,7 @@ class FlexRadioLink : public RemoteRadioLink {
     Q_PROPERTY(int daxChannel READ daxChannel WRITE setDaxChannel NOTIFY settingsChanged)
     Q_PROPERTY(QString preferredSlice READ preferredSlice WRITE setPreferredSlice NOTIFY settingsChanged)
     Q_PROPERTY(int daxRxGain READ daxRxGain WRITE setDaxRxGain NOTIFY settingsChanged)
+    Q_PROPERTY(int daxTxGain READ daxTxGain WRITE setDaxTxGain NOTIFY settingsChanged)
     Q_PROPERTY(QString lastAddress READ lastAddress NOTIFY settingsChanged)
     Q_PROPERTY(bool audioFlowing READ audioFlowing NOTIFY statusChanged)
     Q_PROPERTY(bool canTransmit READ canTransmit NOTIFY statusChanged)
@@ -112,6 +113,9 @@ public:
     void setPreferredSlice(const QString& letter);
     int  daxRxGain() const { return m_daxRxGain; }
     void setDaxRxGain(int gain);
+    // Livello dell'audio di trasmissione mandato alla radio (0-100, 100 = fondo scala).
+    int  daxTxGain() const { return m_daxTxGain; }
+    void setDaxTxGain(int gain);
     QString lastAddress() const;
     bool audioFlowing() const { return m_audioSeen; }
     QString tracePath() const;
@@ -212,6 +216,7 @@ private:
     int     m_daxChannel{1};
     QString m_preferredSlice;
     int     m_daxRxGain{50};
+    int     m_daxTxGain{50};
     bool    m_audioSeen{false};
     bool    m_daxRxBound{false};
     bool    m_daxTxBound{false};

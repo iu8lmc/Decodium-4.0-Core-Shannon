@@ -36512,6 +36512,14 @@ Højre klik for at indsætte eller slette elementer.</translation>
         <source>Listen to the radio (RX audio)</source>
         <translation>Lyt til radioen (RX-lyd)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX-forstærkning</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>DAX TX-forstærkningen indstiller niveauet af sendelyden, der sendes til radioen (100 = fuld skala). Er den for høj, komprimerer radioens ALC signalet, og det støjer; sænk den, til ALC'en knap bevæger sig.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

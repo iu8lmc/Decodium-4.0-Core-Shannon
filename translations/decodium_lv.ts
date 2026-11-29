@@ -36534,6 +36534,14 @@ Right click for insert and delete options.</translation>
         <source>Listen to the radio (RX audio)</source>
         <translation>Klausīties radio (RX audio)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX pastiprinājums</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>DAX TX pastiprinājums nosaka radio nosūtītā raidīšanas audio līmeni (100 = pilna skala). Ja tas ir pārāk augsts, radio ALC saspiež signālu un tas izplūst; samaziniet to, līdz ALC tikko kustas.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

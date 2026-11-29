@@ -3,6 +3,7 @@
 #include <QTimer>
 
 void decodiumBridgeAudioLevelLog(const QString&);
+qreal decodiumBridgeTxGainFromSlider(double);
 #define bridgeLog decodiumBridgeAudioLevelLog
 
 bool DecodiumBridge::decoPortSendTxWave(const QVector<float>& wave, double* durationSeconds)
@@ -30,8 +31,12 @@ bool DecodiumBridge::decoPortSendTxWave(const QVector<float>& wave, double* dura
     // gateway dichiara per questo flusso.
     int const outCount = wave.size() / 4;
     QVector<short> pcm(outCount);
+    // Il livello di uscita di Decodium (cursore TX) vale anche per la radio
+    // remota, come per la scheda audio locale: senza, l'audio partiva a fondo
+    // scala, senza nemmeno il margine del percorso locale.
+    float const txGain = static_cast<float>(decodiumBridgeTxGainFromSlider(m_txOutputLevel));
     for (int i = 0; i < outCount; ++i) {
-        float const v = wave[i * 4] * 32767.0f;
+        float const v = wave[i * 4] * txGain * 32767.0f;
         pcm[i] = static_cast<short>(v > 32767.0f ? 32767.0f : (v < -32768.0f ? -32768.0f : v));
     }
 

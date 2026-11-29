@@ -253,6 +253,19 @@ GlassWindow {
                         }
                         Text { text: Math.round(gainSlider.value); color: win.cText; font.pixelSize: 11 }
                     }
+                    Lbl { text: qsTr("DAX TX gain") }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Slider {
+                            id: txGainSlider
+                            Layout.fillWidth: true
+                            from: 0; to: 100; stepSize: 1
+                            wheelEnabled: false
+                            value: win.lnk ? win.lnk.daxTxGain : 50
+                            onMoved: win.lnk.daxTxGain = Math.round(value)
+                        }
+                        Text { text: Math.round(txGainSlider.value); color: win.cText; font.pixelSize: 11 }
+                    }
                 }
                 Text {
                     Layout.fillWidth: true
@@ -260,6 +273,13 @@ GlassWindow {
                     color: win.cDim
                     font.pixelSize: 11
                     text: qsTr("If the slice already has a DAX channel in SmartSDR, Decodium follows it. The transmit audio source of the radio is set to DAX while connected and put back when you disconnect.")
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    color: win.cDim
+                    font.pixelSize: 11
+                    text: qsTr("The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.")
                 }
             }
 

@@ -36523,6 +36523,14 @@ Rechtermuisklik voor invoeg- en verwijderopties.</translation>
         <source>Listen to the radio (RX audio)</source>
         <translation>Naar de radio luisteren (RX-audio)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX-versterking</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>De DAX TX-versterking stelt het niveau van de zendaudio naar de radio in (100 = volle schaal). Te hoog en de ALC van de radio comprimeert het signaal en het spat; verlaag hem tot de ALC nauwelijks beweegt.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

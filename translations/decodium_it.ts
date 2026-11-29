@@ -41372,6 +41372,14 @@ Fare clic con il tasto destro per inserire ed eliminare le opzioni.</translation
         <source>Listen to the radio (RX audio)</source>
         <translation>Ascolta la radio (audio RX)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>Guadagno DAX TX</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>Il guadagno DAX TX regola il livello dell'audio di trasmissione mandato alla radio (100 = fondo scala). Troppo alto e l'ALC della radio comprime il segnale e lo sporca; abbassalo finché l'ALC si muove appena.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

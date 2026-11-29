@@ -36500,6 +36500,14 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
         <source>Listen to the radio (RX audio)</source>
         <translation>Ascultă radioul (audio RX)</translation>
     </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>Câștig DAX TX</translation>
+    </message>
+    <message>
+        <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
+        <translation>Câștigul DAX TX stabilește nivelul audio de transmisie trimis radioului (100 = scară completă). Dacă e prea mare, ALC-ul radioului comprimă semnalul și acesta se împrăștie; reduceți-l până când ALC-ul abia se mișcă.</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>

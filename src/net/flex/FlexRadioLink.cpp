@@ -140,6 +140,7 @@ FlexRadioLink::FlexRadioLink(QObject* parent)
     m_daxChannel     = std::clamp(settings.value(QStringLiteral("daxChannel"), 1).toInt(), 1, 8);
     m_preferredSlice = settings.value(QStringLiteral("slice")).toString().trimmed().toUpper();
     m_daxRxGain      = std::clamp(settings.value(QStringLiteral("daxRxGain"), 50).toInt(), 0, 100);
+    m_daxTxGain      = std::clamp(settings.value(QStringLiteral("daxTxGain"), 50).toInt(), 0, 100);
     settings.endGroup();
 
     m_statusText = tr("Not connected");
@@ -203,6 +204,7 @@ void FlexRadioLink::saveSettings() const
     settings.setValue(QStringLiteral("daxChannel"), m_daxChannel);
     settings.setValue(QStringLiteral("slice"), m_preferredSlice);
     settings.setValue(QStringLiteral("daxRxGain"), m_daxRxGain);
+    settings.setValue(QStringLiteral("daxTxGain"), m_daxTxGain);
     if (!m_radio.address.isNull())
         settings.setValue(QStringLiteral("lastAddress"), m_radio.address.toString());
     settings.endGroup();
@@ -1177,11 +1179,19 @@ void FlexRadioLink::sendTxAudio(const QVector<short>& samples, quint64 playAtNs)
     // non deve entrare nella testa di questa.
     if (m_vita.pacer().idle())
         m_interpolator.reset();
+    // Un audio a fondo scala manda in compressione l'ALC del FlexRadio e sporca
+    // la trasmissione: il livello e' regolabile (finestra FlexRadio) e di
+    // partenza e' meta'.
+    const float gain = static_cast<float>(m_daxTxGain) / 100.0f;
     m_txScratch.resize(static_cast<size_t>(samples.size()));
     for (int i = 0; i < samples.size(); ++i)
-        m_txScratch[static_cast<size_t>(i)] = static_cast<float>(samples[i]) / 32768.0f;
+        m_txScratch[static_cast<size_t>(i)] = static_cast<float>(samples[i]) / 32768.0f * gain;
     m_tx24k.clear();
     m_interpolator.process(m_txScratch.data(), m_txScratch.size(), m_tx24k);
+    // L'interpolatore puo' superare di poco il fondo scala: un campione oltre
+    // 1,0 nel flusso float verrebbe tagliato dalla radio.
+    for (float& v : m_tx24k)
+        v = std::clamp(v, -1.0f, 1.0f);
     m_vita.pacer().enqueue(std::move(m_tx24k), playAtNs);
     m_tx24k = std::vector<float>();
 }
@@ -1271,6 +1281,16 @@ void FlexRadioLink::setPreferredSlice(const QString& letter)
     if (wanted == m_preferredSlice)
         return;
     m_preferredSlice = wanted;
+    saveSettings();
+    emit settingsChanged();
+}
+
+void FlexRadioLink::setDaxTxGain(int gain)
+{
+    const int bounded = std::clamp(gain, 0, 100);
+    if (bounded == m_daxTxGain)
+        return;
+    m_daxTxGain = bounded;
     saveSettings();
     emit settingsChanged();
 }
