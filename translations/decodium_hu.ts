@@ -14065,6 +14065,66 @@ Jobb kattintás: lecsatlakozás</translation>
         <source>SSB - PC microphone and radio controls...</source>
         <translation>SSB - PC-mikrofon és rádióvezérlők...</translation>
     </message>
+    <message>
+        <source>SHOW CW</source>
+        <translation>CW MUTATÁSA</translation>
+    </message>
+    <message>
+        <source>SHOW JTTY</source>
+        <translation>JTTY MUTATÁSA</translation>
+    </message>
+    <message>
+        <source>SHOW SSB</source>
+        <translation>SSB MUTATÁSA</translation>
+    </message>
+    <message>
+        <source>Show the CW window</source>
+        <translation>A CW ablak megjelenítése</translation>
+    </message>
+    <message>
+        <source>Show the JTTY window</source>
+        <translation>A JTTY ablak megjelenítése</translation>
+    </message>
+    <message>
+        <source>Show the SSB window</source>
+        <translation>Az SSB ablak megjelenítése</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>Fényerő</translation>
+    </message>
+    <message>
+        <source>Contrast</source>
+        <translation>Kontraszt</translation>
+    </message>
+    <message>
+        <source>FlexRadio - native network connection...</source>
+        <translation>FlexRadio - natív hálózati kapcsolat...</translation>
+    </message>
+    <message>
+        <source>CAT is already connected to %1. The automatic USB scan was skipped; open Setup only if you want to review or change the current CAT and audio configuration.</source>
+        <translation>A CAT már csatlakozik ehhez: %1. Az automatikus USB-keresés kimaradt; csak akkor nyissa meg a Beállításokat, ha át szeretné nézni vagy módosítani a jelenlegi CAT- és hangbeállításokat.</translation>
+    </message>
+    <message>
+        <source>the configured radio</source>
+        <translation>a beállított rádió</translation>
+    </message>
+    <message>
+        <source>Decodium is already connected to the radio. The guided setup is being shown because it was requested for the next launch.</source>
+        <translation>A Decodium már csatlakozik a rádióhoz. Az irányított beállítás azért jelenik meg, mert a következő indításra kérték.</translation>
+    </message>
+    <message>
+        <source>No serial device was found. Is the radio on and the USB cable connected?</source>
+        <translation>Nem található soros eszköz. Be van kapcsolva a rádió, és csatlakoztatva van az USB-kábel?</translation>
+    </message>
+    <message>
+        <source>Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.</source>
+        <translation>Találhatók soros eszközök, de egyetlen rádiómodellt sem sikerült automatikusan azonosítani. Nyissa meg a Beállításokat a CAT-háttérrendszer és a rádióprofil kiválasztásához.</translation>
+    </message>
+    <message>
+        <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
+        <translation>Nem sikerült automatikusan rádiót észlelni. Nyissa meg a Beállításokat a CAT-háttérrendszer, a rádióprofil és a hangeszközök kiválasztásához, vagy csatlakoztassa a rádiót, és próbálja újra.</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31553,6 +31613,14 @@ Extra CPU-ba kerül QSO-k alatt. Alapértelmezett: KI.</translation>
         <source>Decodium&apos;s radio</source>
         <translation>a Decodium rádiója</translation>
     </message>
+    <message>
+        <source>Connected, but not in use as the radio</source>
+        <translation>Csatlakozva, de nincs rádióként használatban</translation>
+    </message>
+    <message>
+        <source>Click to open FlexRadio</source>
+        <translation>Kattintson a FlexRadio megnyitásához</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36161,6 +36229,269 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
     <message>
         <source>LoTW user</source>
         <translation>LoTW-felhasználó</translation>
+    </message>
+</context>
+<context>
+    <name>FlexRadioWindow</name>
+    <message>
+        <source>FlexRadio - native network connection</source>
+        <translation>FlexRadio - natív hálózati kapcsolat</translation>
+    </message>
+    <message>
+        <source>RADIOS ON THE NETWORK</source>
+        <translation>RÁDIÓK A HÁLÓZATON</translation>
+    </message>
+    <message>
+        <source>Listening for FlexRadio announcements (UDP 4992)... A radio on another subnet does not reach here: write its address below.</source>
+        <translation>FlexRadio-bejelentések figyelése (UDP 4992)... Egy másik alhálózaton lévő rádió nem ér el idáig: írja be a címét alább.</translation>
+    </message>
+    <message>
+        <source>In use by: %1</source>
+        <translation>Használja: %1</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>Szabad</translation>
+    </message>
+    <message>
+        <source>firmware %1</source>
+        <translation>firmware %1</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Cím</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Csatlakozás</translation>
+    </message>
+    <message>
+        <source>SLICE AND DAX</source>
+        <translation>SLICE ÉS DAX</translation>
+    </message>
+    <message>
+        <source>Slice</source>
+        <translation>Slice</translation>
+    </message>
+    <message>
+        <source>Automatic (active slice)</source>
+        <translation>Automatikus (aktív slice)</translation>
+    </message>
+    <message>
+        <source>DAX channel</source>
+        <translation>DAX-csatorna</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX erősítés</translation>
+    </message>
+    <message>
+        <source>If the slice already has a DAX channel in SmartSDR, Decodium follows it. The transmit audio source of the radio is set to DAX while connected and put back when you disconnect.</source>
+        <translation>Ha a slice-nak már van DAX-csatornája a SmartSDR-ben, a Decodium azt követi. A rádió adási hangforrása a kapcsolat idejére DAX-ra áll, és leválasztáskor visszaáll.</translation>
+    </message>
+    <message>
+        <source>LINK</source>
+        <translation>KAPCSOLAT</translation>
+    </message>
+    <message>
+        <source>Radio</source>
+        <translation>Rádió</translation>
+    </message>
+    <message>
+        <source>Shared with</source>
+        <translation>Megosztva ezzel</translation>
+    </message>
+    <message>
+        <source>nobody (own GUI client)</source>
+        <translation>senkivel (saját GUI-kliens)</translation>
+    </message>
+    <message>
+        <source>Frequency</source>
+        <translation>Frekvencia</translation>
+    </message>
+    <message>
+        <source>S-meter</source>
+        <translation>S-méter</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Hang</translation>
+    </message>
+    <message>
+        <source>%1 packets received, %2 lost, %3 sent</source>
+        <translation>%1 csomag fogadva, %2 elveszett, %3 elküldve</translation>
+    </message>
+    <message>
+        <source>Transmit</source>
+        <translation>Adás</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>ADÁSBAN</translation>
+    </message>
+    <message>
+        <source>ready (DAX)</source>
+        <translation>kész (DAX)</translation>
+    </message>
+    <message>
+        <source>no DAX transmit stream</source>
+        <translation>nincs DAX adási adatfolyam</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Leválasztás</translation>
+    </message>
+    <message>
+        <source>Logs of the dialogue with the radio (all the decodium-flex*.log files): %1</source>
+        <translation>A rádióval folytatott párbeszéd naplói (az összes decodium-flex*.log fájl): %1</translation>
+    </message>
+    <message>
+        <source>USE AS MY RADIO</source>
+        <translation>HASZNÁLAT SAJÁT RÁDIÓKÉNT</translation>
+    </message>
+    <message>
+        <source>Decodium decodes the DAX audio of the slice and drives its frequency, mode and PTT through the SmartSDR API, instead of the local sound card and CAT. Turning it off brings the local ones back.</source>
+        <translation>A Decodium a slice DAX-hangját dekódolja, és annak frekvenciáját, üzemmódját és PTT-jét a SmartSDR API-n keresztül vezérli a helyi hangkártya és CAT helyett. Kikapcsolva a helyiek térnek vissza.</translation>
+    </message>
+    <message>
+        <source>Stop using the FlexRadio</source>
+        <translation>A FlexRadio használatának befejezése</translation>
+    </message>
+    <message>
+        <source>Use the FlexRadio</source>
+        <translation>A FlexRadio használata</translation>
+    </message>
+    <message>
+        <source>Listen to the radio (RX audio)</source>
+        <translation>A rádió hallgatása (RX-hang)</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexApiClient</name>
+    <message>
+        <source>The radio refused the client registration (code 0x%1)</source>
+        <translation>A rádió elutasította a kliens regisztrációját (kód: 0x%1)</translation>
+    </message>
+    <message>
+        <source>another station</source>
+        <translation>egy másik állomás</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexDiscovery</name>
+    <message>
+        <source>Cannot listen on UDP port %1: %2</source>
+        <translation>Nem lehet figyelni a(z) %1 UDP-porton: %2</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioLink</name>
+    <message>
+        <source>Sharing %1 with %2</source>
+        <translation>%1 megosztva ezzel: %2</translation>
+    </message>
+    <message>
+        <source>FlexRadio: %1</source>
+        <translation>FlexRadio: %1</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>Nincs csatlakozva</translation>
+    </message>
+    <message>
+        <source>Cannot listen for FlexRadio announcements on UDP 4992</source>
+        <translation>Nem lehet figyelni a FlexRadio-bejelentéseket az UDP 4992 porton</translation>
+    </message>
+    <message>
+        <source>That FlexRadio is no longer announcing itself</source>
+        <translation>Az a FlexRadio már nem jelentkezik</translation>
+    </message>
+    <message>
+        <source>Not a valid IPv4 address: %1</source>
+        <translation>Érvénytelen IPv4-cím: %1</translation>
+    </message>
+    <message>
+        <source>Connecting to %1...</source>
+        <translation>Csatlakozás ehhez: %1...</translation>
+    </message>
+    <message>
+        <source>Connected to %1</source>
+        <translation>Csatlakozva: %1</translation>
+    </message>
+    <message>
+        <source>Connection to %1 lost, retrying...</source>
+        <translation>A kapcsolat megszakadt ezzel: %1, újrapróbálkozás...</translation>
+    </message>
+    <message>
+        <source>Slice %1 is not open on %2</source>
+        <translation>A(z) %1 slice nincs megnyitva ezen: %2</translation>
+    </message>
+    <message>
+        <source>%1 has no slice to use - open one in SmartSDR</source>
+        <translation>%1: nincs használható slice - nyisson egyet a SmartSDR-ben</translation>
+    </message>
+    <message>
+        <source>Opening a slice on %1...</source>
+        <translation>Slice megnyitása ezen: %1...</translation>
+    </message>
+    <message>
+        <source>The radio has no slice and would not open one</source>
+        <translation>A rádiónak nincs slice-a, és nem is nyitott meg egyet</translation>
+    </message>
+    <message>
+        <source>Could not open the audio transport</source>
+        <translation>Nem sikerült megnyitni a hangátvitelt</translation>
+    </message>
+    <message>
+        <source>The radio rejected the UDP port registration</source>
+        <translation>A rádió elutasította az UDP-port regisztrációját</translation>
+    </message>
+    <message>
+        <source>No audio on DAX channel %1 - check the DAX channel of the slice in SmartSDR</source>
+        <translation>Nincs hang a(z) %1 DAX-csatornán - ellenőrizze a slice DAX-csatornáját a SmartSDR-ben</translation>
+    </message>
+    <message>
+        <source>The radio would not open DAX channel %1 (code 0x%2)</source>
+        <translation>A rádió nem nyitotta meg a(z) %1 DAX-csatornát (kód: 0x%2)</translation>
+    </message>
+    <message>
+        <source>Could not create the DAX transmit stream (code 0x%1)</source>
+        <translation>Nem sikerült létrehozni a DAX adási adatfolyamot (kód: 0x%1)</translation>
+    </message>
+    <message>
+        <source>Receiving %1 slice %2 on DAX %3</source>
+        <translation>Vétel: %1, %2 slice, DAX %3</translation>
+    </message>
+    <message>
+        <source>Another program keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close SmartSDR DAX (or the other DAX program) and connect again.</source>
+        <translation>Egy másik program folyamatosan elveszi a(z) %1 DAX-csatornát a(z) %2 slice-tól. A Decodium nem harcol tovább érte: zárja be a SmartSDR DAX-ot (vagy a másik DAX-programot), és csatlakozzon újra.</translation>
+    </message>
+    <message>
+        <source>Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close that program and connect again.</source>
+        <translation>Egy másik DAX-program ezen a rádión (%3 kliens, valószínűleg SmartSDR DAX) folyamatosan elveszi a(z) %1 DAX-csatornát a(z) %2 slice-tól. A Decodium nem harcol tovább érte: zárja be azt a programot, és csatlakozzon újra.</translation>
+    </message>
+    <message>
+        <source>DAX channel %1 is taken by another program</source>
+        <translation>A(z) %1 DAX-csatornát egy másik program foglalja</translation>
+    </message>
+    <message>
+        <source>Another DAX program (client %1, probably SmartSDR DAX) is connected to this radio. Decodium does not need it: if receive or transmit audio misbehaves, close it.</source>
+        <translation>Egy másik DAX-program (%1 kliens, valószínűleg SmartSDR DAX) csatlakozik ehhez a rádióhoz. A Decodiumnak nincs rá szüksége: ha a vételi vagy adási hang rendellenesen működik, zárja be.</translation>
+    </message>
+    <message>
+        <source>The slice in use was closed</source>
+        <translation>A használt slice bezárult</translation>
+    </message>
+    <message>
+        <source> slice %1</source>
+        <translation> slice %1</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexVitaStream</name>
+    <message>
+        <source>Cannot open the VITA-49 UDP socket: %1</source>
+        <translation>Nem lehet megnyitni a VITA-49 UDP-socketet: %1</translation>
     </message>
 </context>
 </TS>

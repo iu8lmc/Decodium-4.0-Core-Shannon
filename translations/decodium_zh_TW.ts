@@ -14060,6 +14060,66 @@ Right-click: disconnect</source>
         <source>SSB - PC microphone and radio controls...</source>
         <translation>SSB - PC 麥克風與電台控制...</translation>
     </message>
+    <message>
+        <source>SHOW CW</source>
+        <translation>顯示 CW</translation>
+    </message>
+    <message>
+        <source>SHOW JTTY</source>
+        <translation>顯示 JTTY</translation>
+    </message>
+    <message>
+        <source>SHOW SSB</source>
+        <translation>顯示 SSB</translation>
+    </message>
+    <message>
+        <source>Show the CW window</source>
+        <translation>顯示 CW 視窗</translation>
+    </message>
+    <message>
+        <source>Show the JTTY window</source>
+        <translation>顯示 JTTY 視窗</translation>
+    </message>
+    <message>
+        <source>Show the SSB window</source>
+        <translation>顯示 SSB 視窗</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>亮度</translation>
+    </message>
+    <message>
+        <source>Contrast</source>
+        <translation>對比</translation>
+    </message>
+    <message>
+        <source>FlexRadio - native network connection...</source>
+        <translation>FlexRadio - 原生網路連線...</translation>
+    </message>
+    <message>
+        <source>CAT is already connected to %1. The automatic USB scan was skipped; open Setup only if you want to review or change the current CAT and audio configuration.</source>
+        <translation>CAT 已連線到 %1。已略過 USB 自動掃描；僅在您想檢視或變更目前的 CAT 與音訊設定時才開啟設定。</translation>
+    </message>
+    <message>
+        <source>the configured radio</source>
+        <translation>已設定的電台</translation>
+    </message>
+    <message>
+        <source>Decodium is already connected to the radio. The guided setup is being shown because it was requested for the next launch.</source>
+        <translation>Decodium 已連線到電台。之所以顯示引導設定，是因為先前要求在下次啟動時顯示。</translation>
+    </message>
+    <message>
+        <source>No serial device was found. Is the radio on and the USB cable connected?</source>
+        <translation>找不到序列埠裝置。電台是否已開機並連接 USB 線？</translation>
+    </message>
+    <message>
+        <source>Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.</source>
+        <translation>找到了序列埠裝置，但無法自動識別電台型號。請開啟設定選擇 CAT 後端與電台設定檔。</translation>
+    </message>
+    <message>
+        <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
+        <translation>未自動偵測到電台。請開啟設定選擇 CAT 後端、電台設定檔與音訊裝置，或連接電台後重試。</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31679,6 +31739,14 @@ QSO 期間耗用額外 CPU。預設：OFF。</translation>
         <source>Decodium&apos;s radio</source>
         <translation>Decodium 的電台</translation>
     </message>
+    <message>
+        <source>Connected, but not in use as the radio</source>
+        <translation>已連線，但未用作電台</translation>
+    </message>
+    <message>
+        <source>Click to open FlexRadio</source>
+        <translation>點擊以開啟 FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36290,6 +36358,269 @@ Right click for insert and delete options.</source>
     <message>
         <source>LoTW user</source>
         <translation>LoTW 使用者</translation>
+    </message>
+</context>
+<context>
+    <name>FlexRadioWindow</name>
+    <message>
+        <source>FlexRadio - native network connection</source>
+        <translation>FlexRadio - 原生網路連線</translation>
+    </message>
+    <message>
+        <source>RADIOS ON THE NETWORK</source>
+        <translation>網路上的電台</translation>
+    </message>
+    <message>
+        <source>Listening for FlexRadio announcements (UDP 4992)... A radio on another subnet does not reach here: write its address below.</source>
+        <translation>正在監聽 FlexRadio 廣播 (UDP 4992)... 其他子網路中的電台無法到達這裡：請在下方輸入其位址。</translation>
+    </message>
+    <message>
+        <source>In use by: %1</source>
+        <translation>使用者：%1</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>閒置</translation>
+    </message>
+    <message>
+        <source>firmware %1</source>
+        <translation>韌體 %1</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>位址</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>連線</translation>
+    </message>
+    <message>
+        <source>SLICE AND DAX</source>
+        <translation>Slice 與 DAX</translation>
+    </message>
+    <message>
+        <source>Slice</source>
+        <translation>Slice</translation>
+    </message>
+    <message>
+        <source>Automatic (active slice)</source>
+        <translation>自動（目前 Slice）</translation>
+    </message>
+    <message>
+        <source>DAX channel</source>
+        <translation>DAX 通道</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX 增益</translation>
+    </message>
+    <message>
+        <source>If the slice already has a DAX channel in SmartSDR, Decodium follows it. The transmit audio source of the radio is set to DAX while connected and put back when you disconnect.</source>
+        <translation>如果該 Slice 在 SmartSDR 中已有 DAX 通道，Decodium 會沿用它。連線期間電台的發射音訊來源設為 DAX，中斷連線時恢復原設定。</translation>
+    </message>
+    <message>
+        <source>LINK</source>
+        <translation>連結</translation>
+    </message>
+    <message>
+        <source>Radio</source>
+        <translation>電台</translation>
+    </message>
+    <message>
+        <source>Shared with</source>
+        <translation>共用對象</translation>
+    </message>
+    <message>
+        <source>nobody (own GUI client)</source>
+        <translation>無（自有 GUI 用戶端）</translation>
+    </message>
+    <message>
+        <source>Frequency</source>
+        <translation>頻率</translation>
+    </message>
+    <message>
+        <source>S-meter</source>
+        <translation>S 表</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音訊</translation>
+    </message>
+    <message>
+        <source>%1 packets received, %2 lost, %3 sent</source>
+        <translation>已接收 %1 個封包，遺失 %2 個，傳送 %3 個</translation>
+    </message>
+    <message>
+        <source>Transmit</source>
+        <translation>發射</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>發射中</translation>
+    </message>
+    <message>
+        <source>ready (DAX)</source>
+        <translation>就緒 (DAX)</translation>
+    </message>
+    <message>
+        <source>no DAX transmit stream</source>
+        <translation>無 DAX 發射串流</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>中斷連線</translation>
+    </message>
+    <message>
+        <source>Logs of the dialogue with the radio (all the decodium-flex*.log files): %1</source>
+        <translation>與電台通訊的記錄（所有 decodium-flex*.log 檔案）：%1</translation>
+    </message>
+    <message>
+        <source>USE AS MY RADIO</source>
+        <translation>用作我的電台</translation>
+    </message>
+    <message>
+        <source>Decodium decodes the DAX audio of the slice and drives its frequency, mode and PTT through the SmartSDR API, instead of the local sound card and CAT. Turning it off brings the local ones back.</source>
+        <translation>Decodium 解碼該 Slice 的 DAX 音訊，並透過 SmartSDR API 取代本機音效卡與 CAT 控制其頻率、模式與 PTT。關閉後恢復本機設備。</translation>
+    </message>
+    <message>
+        <source>Stop using the FlexRadio</source>
+        <translation>停止使用 FlexRadio</translation>
+    </message>
+    <message>
+        <source>Use the FlexRadio</source>
+        <translation>使用 FlexRadio</translation>
+    </message>
+    <message>
+        <source>Listen to the radio (RX audio)</source>
+        <translation>收聽電台（RX 音訊）</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexApiClient</name>
+    <message>
+        <source>The radio refused the client registration (code 0x%1)</source>
+        <translation>電台拒絕了用戶端註冊（代碼 0x%1）</translation>
+    </message>
+    <message>
+        <source>another station</source>
+        <translation>另一個台站</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexDiscovery</name>
+    <message>
+        <source>Cannot listen on UDP port %1: %2</source>
+        <translation>無法在 UDP 連接埠 %1 上監聽：%2</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioLink</name>
+    <message>
+        <source>Sharing %1 with %2</source>
+        <translation>%1 與 %2 共用</translation>
+    </message>
+    <message>
+        <source>FlexRadio: %1</source>
+        <translation>FlexRadio：%1</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>未連線</translation>
+    </message>
+    <message>
+        <source>Cannot listen for FlexRadio announcements on UDP 4992</source>
+        <translation>無法在 UDP 4992 上監聽 FlexRadio 廣播</translation>
+    </message>
+    <message>
+        <source>That FlexRadio is no longer announcing itself</source>
+        <translation>該 FlexRadio 已不再廣播</translation>
+    </message>
+    <message>
+        <source>Not a valid IPv4 address: %1</source>
+        <translation>無效的 IPv4 位址：%1</translation>
+    </message>
+    <message>
+        <source>Connecting to %1...</source>
+        <translation>正在連線至 %1...</translation>
+    </message>
+    <message>
+        <source>Connected to %1</source>
+        <translation>已連線到 %1</translation>
+    </message>
+    <message>
+        <source>Connection to %1 lost, retrying...</source>
+        <translation>與 %1 的連線已中斷，正在重試...</translation>
+    </message>
+    <message>
+        <source>Slice %1 is not open on %2</source>
+        <translation>Slice %1 未在 %2 上開啟</translation>
+    </message>
+    <message>
+        <source>%1 has no slice to use - open one in SmartSDR</source>
+        <translation>%1 沒有可用的 Slice - 請在 SmartSDR 中開啟一個</translation>
+    </message>
+    <message>
+        <source>Opening a slice on %1...</source>
+        <translation>正在 %1 上開啟 Slice...</translation>
+    </message>
+    <message>
+        <source>The radio has no slice and would not open one</source>
+        <translation>電台沒有 Slice，且拒絕開啟新的 Slice</translation>
+    </message>
+    <message>
+        <source>Could not open the audio transport</source>
+        <translation>無法開啟音訊傳輸</translation>
+    </message>
+    <message>
+        <source>The radio rejected the UDP port registration</source>
+        <translation>電台拒絕了 UDP 連接埠註冊</translation>
+    </message>
+    <message>
+        <source>No audio on DAX channel %1 - check the DAX channel of the slice in SmartSDR</source>
+        <translation>DAX 通道 %1 上沒有音訊 - 請在 SmartSDR 中檢查該 Slice 的 DAX 通道</translation>
+    </message>
+    <message>
+        <source>The radio would not open DAX channel %1 (code 0x%2)</source>
+        <translation>電台拒絕開啟 DAX 通道 %1（代碼 0x%2）</translation>
+    </message>
+    <message>
+        <source>Could not create the DAX transmit stream (code 0x%1)</source>
+        <translation>無法建立 DAX 發射串流（代碼 0x%1）</translation>
+    </message>
+    <message>
+        <source>Receiving %1 slice %2 on DAX %3</source>
+        <translation>正在透過 DAX %3 接收 %1 的 Slice %2</translation>
+    </message>
+    <message>
+        <source>Another program keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close SmartSDR DAX (or the other DAX program) and connect again.</source>
+        <translation>另一個程式不斷從 Slice %2 奪走 DAX 通道 %1。Decodium 不再爭搶：請關閉 SmartSDR DAX（或其他 DAX 程式）後重新連線。</translation>
+    </message>
+    <message>
+        <source>Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close that program and connect again.</source>
+        <translation>此電台上的另一個 DAX 程式（用戶端 %3，可能是 SmartSDR DAX）不斷從 Slice %2 奪走 DAX 通道 %1。Decodium 不再爭搶：請關閉該程式後重新連線。</translation>
+    </message>
+    <message>
+        <source>DAX channel %1 is taken by another program</source>
+        <translation>DAX 通道 %1 已被另一個程式佔用</translation>
+    </message>
+    <message>
+        <source>Another DAX program (client %1, probably SmartSDR DAX) is connected to this radio. Decodium does not need it: if receive or transmit audio misbehaves, close it.</source>
+        <translation>另一個 DAX 程式（用戶端 %1，可能是 SmartSDR DAX）已連線到此電台。Decodium 不需要它：如果接收或發射音訊異常，請將其關閉。</translation>
+    </message>
+    <message>
+        <source>The slice in use was closed</source>
+        <translation>正在使用的 Slice 已被關閉</translation>
+    </message>
+    <message>
+        <source> slice %1</source>
+        <translation> Slice %1</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexVitaStream</name>
+    <message>
+        <source>Cannot open the VITA-49 UDP socket: %1</source>
+        <translation>無法開啟 VITA-49 UDP 通訊端：%1</translation>
     </message>
 </context>
 </TS>

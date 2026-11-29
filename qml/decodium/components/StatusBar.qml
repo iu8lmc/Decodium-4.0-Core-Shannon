@@ -496,6 +496,72 @@ Rectangle {
             }
         }
 
+        // ── FlexRadio ───────────────────────────────────────────────────────
+        // Compare solo con un FlexRadio collegato in rete. Verde: audio DAX in
+        // arrivo e nessun avviso; arancione: manca qualcosa (il perche' sta nel
+        // tooltip e nella finestra); rosso: in trasmissione.
+        Rectangle {
+            width: 1
+            height: footerSeparatorHeight
+            visible: flexRow.visible
+            color: Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.1)
+        }
+
+        RowLayout {
+            id: flexRow
+            spacing: 4
+
+            readonly property var lnk: bridge ? bridge.flexLink : null
+            readonly property bool inUse: !!(bridge && bridge.flexUseRemote)
+            readonly property bool onAir: !!(lnk && lnk.ptt)
+            readonly property bool healthy: !!(lnk && lnk.linked && lnk.audioFlowing
+                                               && lnk.warning.length === 0)
+
+            visible: !!(lnk && lnk.connected)
+
+            Rectangle {
+                width: 8
+                height: 8
+                radius: 4
+                color: flexRow.onAir ? colorRed : (flexRow.healthy ? accentGreen : colorOrange)
+            }
+
+            Text {
+                text: "FLEX: " + (flexRow.lnk ? flexRow.lnk.rigLabel : "")
+                font.pixelSize: 10
+                color: flexRow.healthy ? accentGreen : colorOrange
+                elide: Text.ElideRight
+                Layout.maximumWidth: 220
+
+                MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (typeof mainWindow !== 'undefined' && mainWindow.openFlexRadioWindow)
+                        mainWindow.openFlexRadioWindow()
+                    ToolTip {
+                        visible: parent.containsMouse
+                        delay: 500
+                        // Gli avvisi sono lunghi: si va a capo invece di
+                        // allargarsi oltre la finestra.
+                        width: Math.min(implicitWidth, 460)
+                        text: {
+                            var lnk = flexRow.lnk
+                            if (!lnk)
+                                return ""
+                            var lines = [lnk.status]
+                            if (lnk.warning.length > 0)
+                                lines.push(lnk.warning)
+                            if (!flexRow.inUse)
+                                lines.push(qsTr("Connected, but not in use as the radio"))
+                            lines.push(qsTr("Click to open FlexRadio"))
+                            return lines.join("\n")
+                        }
+                    }
+                }
+            }
+        }
+
             Rectangle {
                 width: 1
                 height: footerSeparatorHeight

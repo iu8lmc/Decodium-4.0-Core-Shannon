@@ -14091,6 +14091,66 @@ Labais klikšķis: atvienot</translation>
         <source>SSB - PC microphone and radio controls...</source>
         <translation>SSB - PC mikrofons un radio vadība...</translation>
     </message>
+    <message>
+        <source>SHOW CW</source>
+        <translation>RĀDĪT CW</translation>
+    </message>
+    <message>
+        <source>SHOW JTTY</source>
+        <translation>RĀDĪT JTTY</translation>
+    </message>
+    <message>
+        <source>SHOW SSB</source>
+        <translation>RĀDĪT SSB</translation>
+    </message>
+    <message>
+        <source>Show the CW window</source>
+        <translation>Rādīt CW logu</translation>
+    </message>
+    <message>
+        <source>Show the JTTY window</source>
+        <translation>Rādīt JTTY logu</translation>
+    </message>
+    <message>
+        <source>Show the SSB window</source>
+        <translation>Rādīt SSB logu</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>Spilgtums</translation>
+    </message>
+    <message>
+        <source>Contrast</source>
+        <translation>Kontrasts</translation>
+    </message>
+    <message>
+        <source>FlexRadio - native network connection...</source>
+        <translation>FlexRadio - tiešs tīkla savienojums...</translation>
+    </message>
+    <message>
+        <source>CAT is already connected to %1. The automatic USB scan was skipped; open Setup only if you want to review or change the current CAT and audio configuration.</source>
+        <translation>CAT jau ir savienots ar %1. Automātiskā USB meklēšana tika izlaista; atveriet Iestatījumus tikai tad, ja vēlaties pārskatīt vai mainīt pašreizējo CAT un audio konfigurāciju.</translation>
+    </message>
+    <message>
+        <source>the configured radio</source>
+        <translation>konfigurēto radio</translation>
+    </message>
+    <message>
+        <source>Decodium is already connected to the radio. The guided setup is being shown because it was requested for the next launch.</source>
+        <translation>Decodium jau ir savienots ar radio. Vadītā iestatīšana tiek rādīta, jo tā tika pieprasīta nākamajai palaišanai.</translation>
+    </message>
+    <message>
+        <source>No serial device was found. Is the radio on and the USB cable connected?</source>
+        <translation>Netika atrasta neviena seriālā ierīce. Vai radio ir ieslēgts un USB kabelis pievienots?</translation>
+    </message>
+    <message>
+        <source>Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.</source>
+        <translation>Tika atrastas seriālās ierīces, bet automātiski neizdevās noteikt nevienu radio modeli. Atveriet Iestatījumus, lai izvēlētos CAT aizmugursistēmu un radio profilu.</translation>
+    </message>
+    <message>
+        <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
+        <translation>Automātiski netika noteikts neviens radio. Atveriet Iestatījumus, lai izvēlētos CAT aizmugursistēmu, radio profilu un audio ierīces, vai pievienojiet radio un mēģiniet vēlreiz.</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31712,6 +31772,14 @@ QSO laikā tērē papildu CPU. Noklusējums: IZSL.</translation>
         <source>Decodium&apos;s radio</source>
         <translation>Decodium radiostacija</translation>
     </message>
+    <message>
+        <source>Connected, but not in use as the radio</source>
+        <translation>Savienots, bet netiek izmantots kā radio</translation>
+    </message>
+    <message>
+        <source>Click to open FlexRadio</source>
+        <translation>Noklikšķiniet, lai atvērtu FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36326,6 +36394,269 @@ Right click for insert and delete options.</translation>
     <message>
         <source>LoTW user</source>
         <translation>LoTW lietotājs</translation>
+    </message>
+</context>
+<context>
+    <name>FlexRadioWindow</name>
+    <message>
+        <source>FlexRadio - native network connection</source>
+        <translation>FlexRadio - tiešs tīkla savienojums</translation>
+    </message>
+    <message>
+        <source>RADIOS ON THE NETWORK</source>
+        <translation>RADIO TĪKLĀ</translation>
+    </message>
+    <message>
+        <source>Listening for FlexRadio announcements (UDP 4992)... A radio on another subnet does not reach here: write its address below.</source>
+        <translation>Gaida FlexRadio paziņojumus (UDP 4992)... Radio citā apakštīklā šeit nenonāk: ierakstiet tā adresi zemāk.</translation>
+    </message>
+    <message>
+        <source>In use by: %1</source>
+        <translation>Izmanto: %1</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>Brīvs</translation>
+    </message>
+    <message>
+        <source>firmware %1</source>
+        <translation>programmaparatūra %1</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Adrese</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Savienoties</translation>
+    </message>
+    <message>
+        <source>SLICE AND DAX</source>
+        <translation>SLICE UN DAX</translation>
+    </message>
+    <message>
+        <source>Slice</source>
+        <translation>Slice</translation>
+    </message>
+    <message>
+        <source>Automatic (active slice)</source>
+        <translation>Automātiski (aktīvā slice)</translation>
+    </message>
+    <message>
+        <source>DAX channel</source>
+        <translation>DAX kanāls</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX pastiprinājums</translation>
+    </message>
+    <message>
+        <source>If the slice already has a DAX channel in SmartSDR, Decodium follows it. The transmit audio source of the radio is set to DAX while connected and put back when you disconnect.</source>
+        <translation>Ja slice jau ir DAX kanāls SmartSDR, Decodium seko tam. Radio raidīšanas audio avots savienojuma laikā tiek iestatīts uz DAX un atjaunots, kad atvienojaties.</translation>
+    </message>
+    <message>
+        <source>LINK</source>
+        <translation>SAVIENOJUMS</translation>
+    </message>
+    <message>
+        <source>Radio</source>
+        <translation>Radio</translation>
+    </message>
+    <message>
+        <source>Shared with</source>
+        <translation>Koplietots ar</translation>
+    </message>
+    <message>
+        <source>nobody (own GUI client)</source>
+        <translation>neviens (savs GUI klients)</translation>
+    </message>
+    <message>
+        <source>Frequency</source>
+        <translation>Frekvence</translation>
+    </message>
+    <message>
+        <source>S-meter</source>
+        <translation>S-metrs</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Audio</translation>
+    </message>
+    <message>
+        <source>%1 packets received, %2 lost, %3 sent</source>
+        <translation>%1 paketes saņemtas, %2 zaudētas, %3 nosūtītas</translation>
+    </message>
+    <message>
+        <source>Transmit</source>
+        <translation>Pārraide</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>ĒTERĀ</translation>
+    </message>
+    <message>
+        <source>ready (DAX)</source>
+        <translation>gatavs (DAX)</translation>
+    </message>
+    <message>
+        <source>no DAX transmit stream</source>
+        <translation>nav DAX raidīšanas plūsmas</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Atvienot</translation>
+    </message>
+    <message>
+        <source>Logs of the dialogue with the radio (all the decodium-flex*.log files): %1</source>
+        <translation>Dialoga ar radio žurnāli (visi decodium-flex*.log faili): %1</translation>
+    </message>
+    <message>
+        <source>USE AS MY RADIO</source>
+        <translation>LIETOT KĀ MANU RADIO</translation>
+    </message>
+    <message>
+        <source>Decodium decodes the DAX audio of the slice and drives its frequency, mode and PTT through the SmartSDR API, instead of the local sound card and CAT. Turning it off brings the local ones back.</source>
+        <translation>Decodium dekodē slice DAX audio un vada tās frekvenci, režīmu un PTT caur SmartSDR API vietējās skaņas kartes un CAT vietā. Izslēdzot, atgriežas vietējie.</translation>
+    </message>
+    <message>
+        <source>Stop using the FlexRadio</source>
+        <translation>Beigt lietot FlexRadio</translation>
+    </message>
+    <message>
+        <source>Use the FlexRadio</source>
+        <translation>Lietot FlexRadio</translation>
+    </message>
+    <message>
+        <source>Listen to the radio (RX audio)</source>
+        <translation>Klausīties radio (RX audio)</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexApiClient</name>
+    <message>
+        <source>The radio refused the client registration (code 0x%1)</source>
+        <translation>Radio noraidīja klienta reģistrāciju (kods 0x%1)</translation>
+    </message>
+    <message>
+        <source>another station</source>
+        <translation>cita stacija</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexDiscovery</name>
+    <message>
+        <source>Cannot listen on UDP port %1: %2</source>
+        <translation>Nevar klausīties UDP portā %1: %2</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioLink</name>
+    <message>
+        <source>Sharing %1 with %2</source>
+        <translation>%1 koplietots ar %2</translation>
+    </message>
+    <message>
+        <source>FlexRadio: %1</source>
+        <translation>FlexRadio: %1</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>Nav savienots</translation>
+    </message>
+    <message>
+        <source>Cannot listen for FlexRadio announcements on UDP 4992</source>
+        <translation>Nevar klausīties FlexRadio paziņojumus UDP 4992</translation>
+    </message>
+    <message>
+        <source>That FlexRadio is no longer announcing itself</source>
+        <translation>Šis FlexRadio vairs sevi nepaziņo</translation>
+    </message>
+    <message>
+        <source>Not a valid IPv4 address: %1</source>
+        <translation>Nederīga IPv4 adrese: %1</translation>
+    </message>
+    <message>
+        <source>Connecting to %1...</source>
+        <translation>Savieno ar %1...</translation>
+    </message>
+    <message>
+        <source>Connected to %1</source>
+        <translation>Savienots ar %1</translation>
+    </message>
+    <message>
+        <source>Connection to %1 lost, retrying...</source>
+        <translation>Savienojums ar %1 zaudēts, mēģina vēlreiz...</translation>
+    </message>
+    <message>
+        <source>Slice %1 is not open on %2</source>
+        <translation>Slice %1 nav atvērta uz %2</translation>
+    </message>
+    <message>
+        <source>%1 has no slice to use - open one in SmartSDR</source>
+        <translation>%1 nav izmantojamas slice - atveriet to SmartSDR</translation>
+    </message>
+    <message>
+        <source>Opening a slice on %1...</source>
+        <translation>Atver slice uz %1...</translation>
+    </message>
+    <message>
+        <source>The radio has no slice and would not open one</source>
+        <translation>Radio nav slice, un tas negribēja to atvērt</translation>
+    </message>
+    <message>
+        <source>Could not open the audio transport</source>
+        <translation>Neizdevās atvērt audio transportu</translation>
+    </message>
+    <message>
+        <source>The radio rejected the UDP port registration</source>
+        <translation>Radio noraidīja UDP porta reģistrāciju</translation>
+    </message>
+    <message>
+        <source>No audio on DAX channel %1 - check the DAX channel of the slice in SmartSDR</source>
+        <translation>Nav audio DAX kanālā %1 - pārbaudiet slice DAX kanālu SmartSDR</translation>
+    </message>
+    <message>
+        <source>The radio would not open DAX channel %1 (code 0x%2)</source>
+        <translation>Radio negribēja atvērt DAX kanālu %1 (kods 0x%2)</translation>
+    </message>
+    <message>
+        <source>Could not create the DAX transmit stream (code 0x%1)</source>
+        <translation>Neizdevās izveidot DAX raidīšanas plūsmu (kods 0x%1)</translation>
+    </message>
+    <message>
+        <source>Receiving %1 slice %2 on DAX %3</source>
+        <translation>Uztver %1 slice %2 uz DAX %3</translation>
+    </message>
+    <message>
+        <source>Another program keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close SmartSDR DAX (or the other DAX program) and connect again.</source>
+        <translation>Cita programma atkārtoti atņem DAX kanālu %1 slice %2. Decodium vairs necīnās par to: aizveriet SmartSDR DAX (vai citu DAX programmu) un savienojieties vēlreiz.</translation>
+    </message>
+    <message>
+        <source>Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close that program and connect again.</source>
+        <translation>Cita DAX programma šajā radio (klients %3, iespējams, SmartSDR DAX) atkārtoti atņem DAX kanālu %1 slice %2. Decodium vairs necīnās par to: aizveriet šo programmu un savienojieties vēlreiz.</translation>
+    </message>
+    <message>
+        <source>DAX channel %1 is taken by another program</source>
+        <translation>DAX kanālu %1 aizņem cita programma</translation>
+    </message>
+    <message>
+        <source>Another DAX program (client %1, probably SmartSDR DAX) is connected to this radio. Decodium does not need it: if receive or transmit audio misbehaves, close it.</source>
+        <translation>Cita DAX programma (klients %1, iespējams, SmartSDR DAX) ir savienota ar šo radio. Decodium tā nav vajadzīga: ja uztveršanas vai raidīšanas audio darbojas nepareizi, aizveriet to.</translation>
+    </message>
+    <message>
+        <source>The slice in use was closed</source>
+        <translation>Izmantotā slice tika aizvērta</translation>
+    </message>
+    <message>
+        <source> slice %1</source>
+        <translation> slice %1</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexVitaStream</name>
+    <message>
+        <source>Cannot open the VITA-49 UDP socket: %1</source>
+        <translation>Nevar atvērt VITA-49 UDP ligzdu: %1</translation>
     </message>
 </context>
 </TS>

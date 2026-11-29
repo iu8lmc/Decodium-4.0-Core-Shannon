@@ -14063,6 +14063,66 @@ Right-click: disconnect</source>
         <source>SSB - PC microphone and radio controls...</source>
         <translation>SSB - PCマイクと無線機コントロール...</translation>
     </message>
+    <message>
+        <source>SHOW CW</source>
+        <translation>CW を表示</translation>
+    </message>
+    <message>
+        <source>SHOW JTTY</source>
+        <translation>JTTY を表示</translation>
+    </message>
+    <message>
+        <source>SHOW SSB</source>
+        <translation>SSB を表示</translation>
+    </message>
+    <message>
+        <source>Show the CW window</source>
+        <translation>CW ウィンドウを表示</translation>
+    </message>
+    <message>
+        <source>Show the JTTY window</source>
+        <translation>JTTY ウィンドウを表示</translation>
+    </message>
+    <message>
+        <source>Show the SSB window</source>
+        <translation>SSB ウィンドウを表示</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>明るさ</translation>
+    </message>
+    <message>
+        <source>Contrast</source>
+        <translation>コントラスト</translation>
+    </message>
+    <message>
+        <source>FlexRadio - native network connection...</source>
+        <translation>FlexRadio - ネイティブネットワーク接続...</translation>
+    </message>
+    <message>
+        <source>CAT is already connected to %1. The automatic USB scan was skipped; open Setup only if you want to review or change the current CAT and audio configuration.</source>
+        <translation>CAT は既に %1 に接続されています。USB の自動検索はスキップしました。現在の CAT とオーディオの設定を確認または変更したい場合のみ、設定を開いてください。</translation>
+    </message>
+    <message>
+        <source>the configured radio</source>
+        <translation>設定済みの無線機</translation>
+    </message>
+    <message>
+        <source>Decodium is already connected to the radio. The guided setup is being shown because it was requested for the next launch.</source>
+        <translation>Decodium は既に無線機に接続されています。次回起動時の表示が要求されていたため、ガイド付きセットアップを表示しています。</translation>
+    </message>
+    <message>
+        <source>No serial device was found. Is the radio on and the USB cable connected?</source>
+        <translation>シリアルデバイスが見つかりません。無線機の電源は入っていて、USB ケーブルは接続されていますか?</translation>
+    </message>
+    <message>
+        <source>Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.</source>
+        <translation>シリアルデバイスは見つかりましたが、無線機の機種を自動で特定できませんでした。設定を開いて CAT バックエンドと無線機プロファイルを選択してください。</translation>
+    </message>
+    <message>
+        <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
+        <translation>無線機を自動検出できませんでした。設定を開いて CAT バックエンド、無線機プロファイル、オーディオデバイスを選択するか、無線機を接続してもう一度お試しください。</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31681,6 +31741,14 @@ QSO 中に余分な CPU を消費します。デフォルト: OFF。</translatio
         <source>Decodium&apos;s radio</source>
         <translation>Decodium の無線機</translation>
     </message>
+    <message>
+        <source>Connected, but not in use as the radio</source>
+        <translation>接続済みですが、無線機としては使用していません</translation>
+    </message>
+    <message>
+        <source>Click to open FlexRadio</source>
+        <translation>クリックして FlexRadio を開く</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36293,6 +36361,269 @@ Right click for insert and delete options.</source>
     <message>
         <source>LoTW user</source>
         <translation>LoTW ユーザー</translation>
+    </message>
+</context>
+<context>
+    <name>FlexRadioWindow</name>
+    <message>
+        <source>FlexRadio - native network connection</source>
+        <translation>FlexRadio - ネイティブネットワーク接続</translation>
+    </message>
+    <message>
+        <source>RADIOS ON THE NETWORK</source>
+        <translation>ネットワーク上の無線機</translation>
+    </message>
+    <message>
+        <source>Listening for FlexRadio announcements (UDP 4992)... A radio on another subnet does not reach here: write its address below.</source>
+        <translation>FlexRadio のアナウンスを待機中 (UDP 4992)... 別のサブネットにある無線機はここには届きません。下にそのアドレスを入力してください。</translation>
+    </message>
+    <message>
+        <source>In use by: %1</source>
+        <translation>使用中: %1</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>空き</translation>
+    </message>
+    <message>
+        <source>firmware %1</source>
+        <translation>ファームウェア %1</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>アドレス</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>接続</translation>
+    </message>
+    <message>
+        <source>SLICE AND DAX</source>
+        <translation>スライスと DAX</translation>
+    </message>
+    <message>
+        <source>Slice</source>
+        <translation>スライス</translation>
+    </message>
+    <message>
+        <source>Automatic (active slice)</source>
+        <translation>自動 (アクティブなスライス)</translation>
+    </message>
+    <message>
+        <source>DAX channel</source>
+        <translation>DAX チャンネル</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX ゲイン</translation>
+    </message>
+    <message>
+        <source>If the slice already has a DAX channel in SmartSDR, Decodium follows it. The transmit audio source of the radio is set to DAX while connected and put back when you disconnect.</source>
+        <translation>スライスに SmartSDR で既に DAX チャンネルがある場合、Decodium はそれに従います。接続中は無線機の送信音声ソースが DAX に設定され、切断時に元に戻ります。</translation>
+    </message>
+    <message>
+        <source>LINK</source>
+        <translation>リンク</translation>
+    </message>
+    <message>
+        <source>Radio</source>
+        <translation>無線機</translation>
+    </message>
+    <message>
+        <source>Shared with</source>
+        <translation>共有相手</translation>
+    </message>
+    <message>
+        <source>nobody (own GUI client)</source>
+        <translation>なし (独自の GUI クライアント)</translation>
+    </message>
+    <message>
+        <source>Frequency</source>
+        <translation>周波数</translation>
+    </message>
+    <message>
+        <source>S-meter</source>
+        <translation>Sメーター</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>音声</translation>
+    </message>
+    <message>
+        <source>%1 packets received, %2 lost, %3 sent</source>
+        <translation>%1 パケット受信、%2 欠落、%3 送信</translation>
+    </message>
+    <message>
+        <source>Transmit</source>
+        <translation>送信</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>送信中</translation>
+    </message>
+    <message>
+        <source>ready (DAX)</source>
+        <translation>準備完了 (DAX)</translation>
+    </message>
+    <message>
+        <source>no DAX transmit stream</source>
+        <translation>DAX 送信ストリームなし</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>切断</translation>
+    </message>
+    <message>
+        <source>Logs of the dialogue with the radio (all the decodium-flex*.log files): %1</source>
+        <translation>無線機との通信ログ (decodium-flex*.log ファイルすべて): %1</translation>
+    </message>
+    <message>
+        <source>USE AS MY RADIO</source>
+        <translation>自分の無線機として使う</translation>
+    </message>
+    <message>
+        <source>Decodium decodes the DAX audio of the slice and drives its frequency, mode and PTT through the SmartSDR API, instead of the local sound card and CAT. Turning it off brings the local ones back.</source>
+        <translation>Decodium はスライスの DAX 音声をデコードし、ローカルのサウンドカードと CAT の代わりに SmartSDR API を通じてその周波数・モード・PTT を制御します。オフにするとローカルに戻ります。</translation>
+    </message>
+    <message>
+        <source>Stop using the FlexRadio</source>
+        <translation>FlexRadio の使用をやめる</translation>
+    </message>
+    <message>
+        <source>Use the FlexRadio</source>
+        <translation>FlexRadio を使う</translation>
+    </message>
+    <message>
+        <source>Listen to the radio (RX audio)</source>
+        <translation>無線機を聴く(RX音声)</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexApiClient</name>
+    <message>
+        <source>The radio refused the client registration (code 0x%1)</source>
+        <translation>無線機がクライアント登録を拒否しました (コード 0x%1)</translation>
+    </message>
+    <message>
+        <source>another station</source>
+        <translation>別のステーション</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexDiscovery</name>
+    <message>
+        <source>Cannot listen on UDP port %1: %2</source>
+        <translation>UDP ポート %1 で待ち受けできません: %2</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioLink</name>
+    <message>
+        <source>Sharing %1 with %2</source>
+        <translation>%1 を %2 と共有中</translation>
+    </message>
+    <message>
+        <source>FlexRadio: %1</source>
+        <translation>FlexRadio: %1</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>未接続</translation>
+    </message>
+    <message>
+        <source>Cannot listen for FlexRadio announcements on UDP 4992</source>
+        <translation>UDP 4992 で FlexRadio のアナウンスを待ち受けできません</translation>
+    </message>
+    <message>
+        <source>That FlexRadio is no longer announcing itself</source>
+        <translation>その FlexRadio はアナウンスしなくなりました</translation>
+    </message>
+    <message>
+        <source>Not a valid IPv4 address: %1</source>
+        <translation>有効な IPv4 アドレスではありません: %1</translation>
+    </message>
+    <message>
+        <source>Connecting to %1...</source>
+        <translation>%1 に接続中...</translation>
+    </message>
+    <message>
+        <source>Connected to %1</source>
+        <translation>%1 に接続しました</translation>
+    </message>
+    <message>
+        <source>Connection to %1 lost, retrying...</source>
+        <translation>%1 との接続が切れました。再試行中...</translation>
+    </message>
+    <message>
+        <source>Slice %1 is not open on %2</source>
+        <translation>スライス %1 は %2 で開かれていません</translation>
+    </message>
+    <message>
+        <source>%1 has no slice to use - open one in SmartSDR</source>
+        <translation>%1 に使用できるスライスがありません - SmartSDR で開いてください</translation>
+    </message>
+    <message>
+        <source>Opening a slice on %1...</source>
+        <translation>%1 でスライスを開いています...</translation>
+    </message>
+    <message>
+        <source>The radio has no slice and would not open one</source>
+        <translation>無線機にスライスがなく、新しく開くこともできませんでした</translation>
+    </message>
+    <message>
+        <source>Could not open the audio transport</source>
+        <translation>音声トランスポートを開けませんでした</translation>
+    </message>
+    <message>
+        <source>The radio rejected the UDP port registration</source>
+        <translation>無線機が UDP ポートの登録を拒否しました</translation>
+    </message>
+    <message>
+        <source>No audio on DAX channel %1 - check the DAX channel of the slice in SmartSDR</source>
+        <translation>DAX チャンネル %1 に音声がありません - SmartSDR でスライスの DAX チャンネルを確認してください</translation>
+    </message>
+    <message>
+        <source>The radio would not open DAX channel %1 (code 0x%2)</source>
+        <translation>無線機が DAX チャンネル %1 を開きませんでした (コード 0x%2)</translation>
+    </message>
+    <message>
+        <source>Could not create the DAX transmit stream (code 0x%1)</source>
+        <translation>DAX 送信ストリームを作成できませんでした (コード 0x%1)</translation>
+    </message>
+    <message>
+        <source>Receiving %1 slice %2 on DAX %3</source>
+        <translation>%1 スライス %2 を DAX %3 で受信中</translation>
+    </message>
+    <message>
+        <source>Another program keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close SmartSDR DAX (or the other DAX program) and connect again.</source>
+        <translation>別のプログラムがスライス %2 から DAX チャンネル %1 を何度も奪っています。Decodium は取り合いをやめます。SmartSDR DAX (または別の DAX プログラム) を閉じて、もう一度接続してください。</translation>
+    </message>
+    <message>
+        <source>Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close that program and connect again.</source>
+        <translation>この無線機上の別の DAX プログラム (クライアント %3、おそらく SmartSDR DAX) がスライス %2 から DAX チャンネル %1 を何度も奪っています。Decodium は取り合いをやめます。そのプログラムを閉じて、もう一度接続してください。</translation>
+    </message>
+    <message>
+        <source>DAX channel %1 is taken by another program</source>
+        <translation>DAX チャンネル %1 は別のプログラムに使用されています</translation>
+    </message>
+    <message>
+        <source>Another DAX program (client %1, probably SmartSDR DAX) is connected to this radio. Decodium does not need it: if receive or transmit audio misbehaves, close it.</source>
+        <translation>別の DAX プログラム (クライアント %1、おそらく SmartSDR DAX) がこの無線機に接続されています。Decodium には不要です。受信または送信の音声がおかしい場合は閉じてください。</translation>
+    </message>
+    <message>
+        <source>The slice in use was closed</source>
+        <translation>使用中のスライスが閉じられました</translation>
+    </message>
+    <message>
+        <source> slice %1</source>
+        <translation> スライス %1</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexVitaStream</name>
+    <message>
+        <source>Cannot open the VITA-49 UDP socket: %1</source>
+        <translation>VITA-49 UDP ソケットを開けません: %1</translation>
     </message>
 </context>
 </TS>

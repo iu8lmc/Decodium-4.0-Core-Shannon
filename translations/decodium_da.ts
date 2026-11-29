@@ -14073,6 +14073,66 @@ Højreklik: afbryd</translation>
         <source>SSB - PC microphone and radio controls...</source>
         <translation>SSB - PC-mikrofon og radiokontroller...</translation>
     </message>
+    <message>
+        <source>SHOW CW</source>
+        <translation>VIS CW</translation>
+    </message>
+    <message>
+        <source>SHOW JTTY</source>
+        <translation>VIS JTTY</translation>
+    </message>
+    <message>
+        <source>SHOW SSB</source>
+        <translation>VIS SSB</translation>
+    </message>
+    <message>
+        <source>Show the CW window</source>
+        <translation>Vis CW-vinduet</translation>
+    </message>
+    <message>
+        <source>Show the JTTY window</source>
+        <translation>Vis JTTY-vinduet</translation>
+    </message>
+    <message>
+        <source>Show the SSB window</source>
+        <translation>Vis SSB-vinduet</translation>
+    </message>
+    <message>
+        <source>Brightness</source>
+        <translation>Lysstyrke</translation>
+    </message>
+    <message>
+        <source>Contrast</source>
+        <translation>Kontrast</translation>
+    </message>
+    <message>
+        <source>FlexRadio - native network connection...</source>
+        <translation>FlexRadio - indbygget netværksforbindelse...</translation>
+    </message>
+    <message>
+        <source>CAT is already connected to %1. The automatic USB scan was skipped; open Setup only if you want to review or change the current CAT and audio configuration.</source>
+        <translation>CAT er allerede forbundet til %1. Den automatiske USB-søgning blev sprunget over; åbn kun Opsætning, hvis du vil gennemse eller ændre den aktuelle CAT- og lydkonfiguration.</translation>
+    </message>
+    <message>
+        <source>the configured radio</source>
+        <translation>den konfigurerede radio</translation>
+    </message>
+    <message>
+        <source>Decodium is already connected to the radio. The guided setup is being shown because it was requested for the next launch.</source>
+        <translation>Decodium er allerede forbundet til radioen. Den guidede opsætning vises, fordi den blev bestilt til næste start.</translation>
+    </message>
+    <message>
+        <source>No serial device was found. Is the radio on and the USB cable connected?</source>
+        <translation>Ingen seriel enhed fundet. Er radioen tændt og USB-kablet tilsluttet?</translation>
+    </message>
+    <message>
+        <source>Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.</source>
+        <translation>Der blev fundet serielle enheder, men ingen radiomodel kunne identificeres automatisk. Åbn Opsætning for at vælge CAT-backend og radioprofil.</translation>
+    </message>
+    <message>
+        <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
+        <translation>Ingen radio blev fundet automatisk. Åbn Opsætning for at vælge CAT-backend, radioprofil og lydenheder, eller tilslut radioen og prøv igen.</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31690,6 +31750,14 @@ Koster ekstra CPU under QSO&apos;er. Standard: OFF.</translation>
         <source>Decodium&apos;s radio</source>
         <translation>Decodiums radio</translation>
     </message>
+    <message>
+        <source>Connected, but not in use as the radio</source>
+        <translation>Forbundet, men ikke i brug som radio</translation>
+    </message>
+    <message>
+        <source>Click to open FlexRadio</source>
+        <translation>Klik for at åbne FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36304,6 +36372,269 @@ Højre klik for at indsætte eller slette elementer.</translation>
     <message>
         <source>LoTW user</source>
         <translation>LoTW-bruger</translation>
+    </message>
+</context>
+<context>
+    <name>FlexRadioWindow</name>
+    <message>
+        <source>FlexRadio - native network connection</source>
+        <translation>FlexRadio - indbygget netværksforbindelse</translation>
+    </message>
+    <message>
+        <source>RADIOS ON THE NETWORK</source>
+        <translation>RADIOER PÅ NETVÆRKET</translation>
+    </message>
+    <message>
+        <source>Listening for FlexRadio announcements (UDP 4992)... A radio on another subnet does not reach here: write its address below.</source>
+        <translation>Lytter efter FlexRadio-meddelelser (UDP 4992)... En radio på et andet subnet når ikke hertil: skriv dens adresse nedenfor.</translation>
+    </message>
+    <message>
+        <source>In use by: %1</source>
+        <translation>I brug af: %1</translation>
+    </message>
+    <message>
+        <source>Free</source>
+        <translation>Ledig</translation>
+    </message>
+    <message>
+        <source>firmware %1</source>
+        <translation>firmware %1</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Adresse</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Opret forbindelse</translation>
+    </message>
+    <message>
+        <source>SLICE AND DAX</source>
+        <translation>SLICE OG DAX</translation>
+    </message>
+    <message>
+        <source>Slice</source>
+        <translation>Slice</translation>
+    </message>
+    <message>
+        <source>Automatic (active slice)</source>
+        <translation>Automatisk (aktiv slice)</translation>
+    </message>
+    <message>
+        <source>DAX channel</source>
+        <translation>DAX-kanal</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX-forstærkning</translation>
+    </message>
+    <message>
+        <source>If the slice already has a DAX channel in SmartSDR, Decodium follows it. The transmit audio source of the radio is set to DAX while connected and put back when you disconnect.</source>
+        <translation>Hvis slicen allerede har en DAX-kanal i SmartSDR, følger Decodium den. Radioens lydkilde til sending sættes til DAX, mens der er forbindelse, og stilles tilbage, når du afbryder.</translation>
+    </message>
+    <message>
+        <source>LINK</source>
+        <translation>FORBINDELSE</translation>
+    </message>
+    <message>
+        <source>Radio</source>
+        <translation>Radio</translation>
+    </message>
+    <message>
+        <source>Shared with</source>
+        <translation>Delt med</translation>
+    </message>
+    <message>
+        <source>nobody (own GUI client)</source>
+        <translation>ingen (egen GUI-klient)</translation>
+    </message>
+    <message>
+        <source>Frequency</source>
+        <translation>Frekvens</translation>
+    </message>
+    <message>
+        <source>S-meter</source>
+        <translation>S-meter</translation>
+    </message>
+    <message>
+        <source>Audio</source>
+        <translation>Lyd</translation>
+    </message>
+    <message>
+        <source>%1 packets received, %2 lost, %3 sent</source>
+        <translation>%1 pakker modtaget, %2 tabt, %3 sendt</translation>
+    </message>
+    <message>
+        <source>Transmit</source>
+        <translation>Send</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>I LUFTEN</translation>
+    </message>
+    <message>
+        <source>ready (DAX)</source>
+        <translation>klar (DAX)</translation>
+    </message>
+    <message>
+        <source>no DAX transmit stream</source>
+        <translation>ingen DAX-sendestrøm</translation>
+    </message>
+    <message>
+        <source>Disconnect</source>
+        <translation>Afbryd</translation>
+    </message>
+    <message>
+        <source>Logs of the dialogue with the radio (all the decodium-flex*.log files): %1</source>
+        <translation>Logfiler over dialogen med radioen (alle decodium-flex*.log-filer): %1</translation>
+    </message>
+    <message>
+        <source>USE AS MY RADIO</source>
+        <translation>BRUG SOM MIN RADIO</translation>
+    </message>
+    <message>
+        <source>Decodium decodes the DAX audio of the slice and drives its frequency, mode and PTT through the SmartSDR API, instead of the local sound card and CAT. Turning it off brings the local ones back.</source>
+        <translation>Decodium afkoder slicens DAX-lyd og styrer dens frekvens, mode og PTT via SmartSDR-API&apos;et i stedet for det lokale lydkort og CAT. Slås det fra, vender de lokale tilbage.</translation>
+    </message>
+    <message>
+        <source>Stop using the FlexRadio</source>
+        <translation>Stop med at bruge FlexRadio</translation>
+    </message>
+    <message>
+        <source>Use the FlexRadio</source>
+        <translation>Brug FlexRadio</translation>
+    </message>
+    <message>
+        <source>Listen to the radio (RX audio)</source>
+        <translation>Lyt til radioen (RX-lyd)</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexApiClient</name>
+    <message>
+        <source>The radio refused the client registration (code 0x%1)</source>
+        <translation>Radioen afviste klientregistreringen (kode 0x%1)</translation>
+    </message>
+    <message>
+        <source>another station</source>
+        <translation>en anden station</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexDiscovery</name>
+    <message>
+        <source>Cannot listen on UDP port %1: %2</source>
+        <translation>Kan ikke lytte på UDP-port %1: %2</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioLink</name>
+    <message>
+        <source>Sharing %1 with %2</source>
+        <translation>Deler %1 med %2</translation>
+    </message>
+    <message>
+        <source>FlexRadio: %1</source>
+        <translation>FlexRadio: %1</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>Ikke forbundet</translation>
+    </message>
+    <message>
+        <source>Cannot listen for FlexRadio announcements on UDP 4992</source>
+        <translation>Kan ikke lytte efter FlexRadio-meddelelser på UDP 4992</translation>
+    </message>
+    <message>
+        <source>That FlexRadio is no longer announcing itself</source>
+        <translation>Den FlexRadio melder sig ikke længere</translation>
+    </message>
+    <message>
+        <source>Not a valid IPv4 address: %1</source>
+        <translation>Ikke en gyldig IPv4-adresse: %1</translation>
+    </message>
+    <message>
+        <source>Connecting to %1...</source>
+        <translation>Opretter forbindelse til %1...</translation>
+    </message>
+    <message>
+        <source>Connected to %1</source>
+        <translation>Forbundet til %1</translation>
+    </message>
+    <message>
+        <source>Connection to %1 lost, retrying...</source>
+        <translation>Forbindelsen til %1 er tabt, prøver igen...</translation>
+    </message>
+    <message>
+        <source>Slice %1 is not open on %2</source>
+        <translation>Slice %1 er ikke åben på %2</translation>
+    </message>
+    <message>
+        <source>%1 has no slice to use - open one in SmartSDR</source>
+        <translation>%1 har ingen slice at bruge - åbn en i SmartSDR</translation>
+    </message>
+    <message>
+        <source>Opening a slice on %1...</source>
+        <translation>Åbner en slice på %1...</translation>
+    </message>
+    <message>
+        <source>The radio has no slice and would not open one</source>
+        <translation>Radioen har ingen slice og ville ikke åbne en</translation>
+    </message>
+    <message>
+        <source>Could not open the audio transport</source>
+        <translation>Kunne ikke åbne lydtransporten</translation>
+    </message>
+    <message>
+        <source>The radio rejected the UDP port registration</source>
+        <translation>Radioen afviste registreringen af UDP-porten</translation>
+    </message>
+    <message>
+        <source>No audio on DAX channel %1 - check the DAX channel of the slice in SmartSDR</source>
+        <translation>Ingen lyd på DAX-kanal %1 - kontroller slicens DAX-kanal i SmartSDR</translation>
+    </message>
+    <message>
+        <source>The radio would not open DAX channel %1 (code 0x%2)</source>
+        <translation>Radioen ville ikke åbne DAX-kanal %1 (kode 0x%2)</translation>
+    </message>
+    <message>
+        <source>Could not create the DAX transmit stream (code 0x%1)</source>
+        <translation>Kunne ikke oprette DAX-sendestrømmen (kode 0x%1)</translation>
+    </message>
+    <message>
+        <source>Receiving %1 slice %2 on DAX %3</source>
+        <translation>Modtager %1 slice %2 på DAX %3</translation>
+    </message>
+    <message>
+        <source>Another program keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close SmartSDR DAX (or the other DAX program) and connect again.</source>
+        <translation>Et andet program bliver ved med at tage DAX-kanal %1 fra slice %2. Decodium holder op med at kæmpe om den: luk SmartSDR DAX (eller det andet DAX-program) og opret forbindelse igen.</translation>
+    </message>
+    <message>
+        <source>Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close that program and connect again.</source>
+        <translation>Et andet DAX-program på denne radio (klient %3, sandsynligvis SmartSDR DAX) bliver ved med at tage DAX-kanal %1 fra slice %2. Decodium holder op med at kæmpe om den: luk det program og opret forbindelse igen.</translation>
+    </message>
+    <message>
+        <source>DAX channel %1 is taken by another program</source>
+        <translation>DAX-kanal %1 er optaget af et andet program</translation>
+    </message>
+    <message>
+        <source>Another DAX program (client %1, probably SmartSDR DAX) is connected to this radio. Decodium does not need it: if receive or transmit audio misbehaves, close it.</source>
+        <translation>Et andet DAX-program (klient %1, sandsynligvis SmartSDR DAX) er forbundet til denne radio. Decodium har ikke brug for det: hvis modtage- eller sendelyden opfører sig forkert, så luk det.</translation>
+    </message>
+    <message>
+        <source>The slice in use was closed</source>
+        <translation>Den slice, der var i brug, blev lukket</translation>
+    </message>
+    <message>
+        <source> slice %1</source>
+        <translation> slice %1</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexVitaStream</name>
+    <message>
+        <source>Cannot open the VITA-49 UDP socket: %1</source>
+        <translation>Kan ikke åbne VITA-49 UDP-socket: %1</translation>
     </message>
 </context>
 </TS>
