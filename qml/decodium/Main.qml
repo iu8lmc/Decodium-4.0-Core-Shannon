@@ -12698,8 +12698,18 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             }
         }
 
+        // Il dialogo delle Impostazioni e' un Popup modale grande quanto la
+        // finestra: sta nell'overlay, copre le maniglie messe nel contenuto e
+        // l'overlay scarta gli eventi del mouse di tutto cio' che non e' dentro
+        // il popup. Risultato: la finestra non si poteva ridimensionare, e una
+        // misura salvata troppo piccola restava per sempre. Le maniglie vanno
+        // quindi dentro il popup stesso (il genitore dell'intestazione e'
+        // l'elemento del popup), sopra tutto il resto.
         FloatingResizeHandles {
-            z: 100
+            parent: settingsDialogLoader.item && settingsDialogLoader.item.header
+                    ? settingsDialogLoader.item.header.parent
+                    : settingsFloatingWindow.contentItem
+            z: 100000
             targetWindow: settingsFloatingWindow
             maxWidth: 2400
             maxHeight: 1600
