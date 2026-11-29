@@ -83,6 +83,13 @@ public:
     bool foreignDax {false};
     // ...e toglie il canale DAX alla slice 80 ms dopo ogni volta che lo si rimette.
     bool fightSliceDax {false};
+    // Come la radio vera (FLEX-8600, cambio da 20 a 80 m): una frequenza fuori dal
+    // panadapter, senza autopan, stacca la slice e la frequenza non viene piu'
+    // riportata. Con autopan il panadapter segue e la frequenza viene riportata.
+    double panCenterMhz {14.074};
+    double panHalfWidthMhz {0.1};
+    // ...oppure la radio non riporta mai la frequenza dopo una sintonia.
+    bool silentTune {false};
 
     bool start()
     {
@@ -175,7 +182,15 @@ public:
                 if (fightSliceDax)
                     takeSliceDaxAway();
             } else if (cmd.startsWith(QLatin1String("slice tune 0 "))) {
-                send(QStringLiteral("S1234ABCD|slice 0 RF_frequency=%1").arg(cmd.section(QLatin1Char(' '), 3, 3)));
+                const double mhz = cmd.section(QLatin1Char(' '), 3, 3).toDouble();
+                const bool autopan = cmd.endsWith(QLatin1String("autopan=1"));
+                if (silentTune || (std::abs(mhz - panCenterMhz) > panHalfWidthMhz && !autopan)) {
+                    send(QStringLiteral("S1234ABCD|slice 0 detached=1"));
+                } else {
+                    if (autopan)
+                        panCenterMhz = mhz;
+                    send(QStringLiteral("S1234ABCD|slice 0 RF_frequency=%1").arg(cmd.section(QLatin1Char(' '), 3, 3)));
+                }
             } else if (cmd == QLatin1String("xmit 1")) {
                 send(QStringLiteral("S0|interlock state=TRANSMITTING source=SW"));
             } else if (cmd == QLatin1String("xmit 0")) {
@@ -239,6 +254,10 @@ public:
             m_fake->foreignDax = true;
             m_fake->fightSliceDax = fightOverTheSlice;
         }, Qt::BlockingQueuedConnection);
+    }
+    void setSilentTune(bool on)
+    {
+        QMetaObject::invokeMethod(m_fake, [this, on] { m_fake->silentTune = on; }, Qt::BlockingQueuedConnection);
     }
     QStringList commands() const { QMutexLocker lock(&m_fake->mutex); return m_fake->commands; }
     quint16 clientUdpPort() const { QMutexLocker lock(&m_fake->mutex); return m_fake->clientUdpPort; }
@@ -430,7 +449,7 @@ private slots:
 
         // Frequenza.
         link.tune(7074000.0);
-        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("slice tune 0 7.074000 autopan=0")), 2000);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("slice tune 0 7.074000 autopan=1")), 2000);
         QTRY_COMPARE_WITH_TIMEOUT(link.frequencyHz(), 7.074e6, 2000);
 
         // Trasmissione: mezzo secondo di tono, consegnato al ritmo della radio.
@@ -525,6 +544,53 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("stream set 0x84000001 tx=1")), 2000);
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("stream remove 0x84000000")), 2000);
         QVERIFY(!fake.commands().contains(QStringLiteral("transmit set dax=0")));
+    }
+
+    // Cambio banda fuori dal panadapter (collaudo su una FLEX-8600: da 20 a 80 m la
+    // radio staccava la slice e non riportava piu' la frequenza, e Decodium
+    // riportava sul quadrante quella vecchia): il comando chiede il panadapter
+    // che segue, e la frequenza chiesta vale subito anche se la radio tace.
+    void tuneOutsideThePanadapterFollows()
+    {
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.isLinked(), 5000);
+        QCOMPARE(link.frequencyHz(), 14.074e6);
+
+        link.tune(3.573e6);
+        QCOMPARE(link.frequencyHz(), 3.573e6);   // subito, senza aspettare la radio
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("slice tune 0 3.573000 autopan=1")), 2000);
+        QTest::qWait(600);
+        QCOMPARE(link.frequencyHz(), 3.573e6);   // e la risposta della radio non la smentisce
+
+        // Una radio che non riporta mai la frequenza non fa tornare indietro quella chiesta.
+        fake.setSilentTune(true);
+        link.tune(7.074e6);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("slice tune 0 7.074000 autopan=1")), 2000);
+        QTest::qWait(600);
+        QCOMPARE(link.frequencyHz(), 7.074e6);
+        link.disconnectFromRadio();
+    }
+
+    // Un secondo clic sulla stessa radio non chiude e riapre il collegamento.
+    void connectingTwiceToTheSameRadioKeepsTheLink()
+    {
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        const QString target = QStringLiteral("127.0.0.1:%1").arg(fake.apiPort());
+        link.connectToAddress(target);
+        QTRY_VERIFY_WITH_TIMEOUT(link.isLinked(), 5000);
+        link.connectToAddress(target);
+        link.connectToAddress(target);
+        QTest::qWait(800);
+        QVERIFY(link.isLinked());
+        QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("client program Decodium"))), 1);
+        link.disconnectFromRadio();
     }
 
     // Il PTT non resta su: chiesto due volte parte una volta, senza audio si

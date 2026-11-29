@@ -289,10 +289,18 @@ void FlexRadioLink::connectToAddress(const QString& host)
 
 void FlexRadioLink::connectTo(const RadioInfo& radio)
 {
-    if (m_api.isConnected() || m_api.state() == LinkState::Connecting
-        || m_api.state() == LinkState::Handshaking) {
-        disconnectFromRadio();
+    const bool busy = m_api.isConnected() || m_api.state() == LinkState::Connecting
+                      || m_api.state() == LinkState::Handshaking;
+    // Un secondo clic sulla stessa radio (elenco e pulsante Connetti) non deve
+    // chiudere e riaprire il collegamento: lo faceva ogni volta, con il flusso
+    // DAX rifatto da capo.
+    if (busy && m_wantConnected && radio.address == m_radio.address && radio.port == m_radio.port) {
+        traceNote(QStringLiteral("gia' collegato (o in collegamento) a %1: richiesta ignorata")
+                      .arg(radio.address.toString()));
+        return;
     }
+    if (busy)
+        disconnectFromRadio();
     m_radio = radio;
     m_wantConnected = true;
     setWarning(QString());
@@ -989,9 +997,33 @@ void FlexRadioLink::setFrequency(qint64 hz)
 {
     if (m_slice.index < 0 || hz <= 0)
         return;
-    m_api.send(QStringLiteral("slice tune %1 %2 autopan=0")
-                   .arg(m_slice.index)
-                   .arg(static_cast<double>(hz) / 1.0e6, 0, 'f', 6));
+    const double mhz = static_cast<double>(hz) / 1.0e6;
+    // autopan=1: se la frequenza cade fuori dal panadapter la radio lo sposta.
+    // Con autopan=0 (primo collaudo su una FLEX-8600, cambio banda da 20 a 80 m)
+    // la slice usciva dal panadapter, la radio rispondeva solo "detached=1" e
+    // non mandava piu' RF_frequency: Decodium restava con la frequenza vecchia
+    // e la riportava sul quadrante dell'applicazione.
+    const int slice = m_slice.index;
+    const double previous = m_slice.frequencyMhz;
+    m_api.send(QStringLiteral("slice tune %1 %2 autopan=1")
+                   .arg(slice)
+                   .arg(mhz, 0, 'f', 6),
+               [this, slice, mhz, previous](int code, const QString&) {
+                   // Rifiutata: si torna a quella che la radio ha davvero.
+                   if (code != 0 && slice == m_slice.index && m_slice.frequencyMhz == mhz) {
+                       traceNote(QStringLiteral("la radio ha rifiutato la sintonia a %1 MHz (codice 0x%2)")
+                                     .arg(mhz, 0, 'f', 6).arg(code, 0, 16));
+                       m_slice.frequencyMhz = previous;
+                       emit stateChanged();
+                   }
+               });
+    // Accettata o no, la radio puo' non riportare la frequenza (slice staccata
+    // dal panadapter): quella chiesta vale subito, lo stato della radio la
+    // correggera' se serve.
+    if (mhz != m_slice.frequencyMhz) {
+        m_slice.frequencyMhz = mhz;
+        emit stateChanged();
+    }
 }
 
 void FlexRadioLink::tune(double hz)
