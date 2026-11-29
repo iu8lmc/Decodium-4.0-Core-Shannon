@@ -26577,6 +26577,10 @@ Noklusējums: IZSL.</translation>
         <source>A second Decodium with its own settings profile. It does not take the serial port - this one keeps it and shares it.</source>
         <translation>Otrs Decodium ar savu iestatījumu profilu. Seriālo portu tas neaizņem: to patur šī instance un koplieto.</translation>
     </message>
+    <message>
+        <source>Native network connection to a FlexRadio (SmartSDR API and DAX): opens its window</source>
+        <translation>Tiešs tīkla savienojums ar FlexRadio (SmartSDR API un DAX): atver tā logu</translation>
+    </message>
 </context>
 <context>
     <name>SettingsTab10</name>

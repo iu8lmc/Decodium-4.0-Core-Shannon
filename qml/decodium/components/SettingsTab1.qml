@@ -183,7 +183,9 @@ SettingsPageScroll {
         Rectangle { Layout.fillWidth: true; Layout.columnSpan: pageColumns; height: 1; color: Qt.rgba(secondaryCyan.r,secondaryCyan.g,secondaryCyan.b,0.3) }
 
         Text { text: qsTr("Backend:"); color: textSecondary; font.pixelSize: 12; Layout.preferredWidth: 100 }
-        Row {
+        // Flow e non Row: con cinque pulsanti la riga va a capo invece di
+        // uscire dal bordo destro della pagina.
+        Flow {
             Layout.fillWidth: true; Layout.columnSpan: Math.max(1, pageColumns - 1); spacing: 6
             Repeater {
                 model: [["hamlib",qsTr("Hamlib (300+ radios)")],["tci","TCI"],["omnirig","OmniRig"],["cat4om","Cat4OM"]]
@@ -205,6 +207,40 @@ SettingsPageScroll {
                     }
                 }
             }
+
+            // FlexRadio: non e' un backend CAT ma una radio in rete (API SmartSDR
+            // e audio DAX): il pulsante e' acceso quando la si sta usando e apre
+            // la sua finestra, dove si sceglie la radio e si preme "Usa".
+            Rectangle {
+                id: flexBackendButton
+                property bool active: !!(bridge && bridge.flexUseRemote)
+                width: 170; height: 30; radius: 6
+                color: active ? Qt.rgba(primaryBlue.r,primaryBlue.g,primaryBlue.b,0.25) : (flexMA.containsMouse ? Qt.rgba(1,1,1,0.05) : "transparent")
+                border.color: active ? primaryBlue : glassBorder
+                Text { anchors.centerIn: parent; text: "FlexRadio"; color: flexBackendButton.active ? primaryBlue : textSecondary; font.pixelSize: 11 }
+                MouseArea {
+                    id: flexMA
+                    anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                    onClicked: if (typeof mainWindow !== 'undefined' && mainWindow.openFlexRadioWindow) mainWindow.openFlexRadioWindow()
+                }
+                DecoTemplates.ToolTip.visible: flexMA.containsMouse
+                DecoTemplates.ToolTip.delay: 500
+                DecoTemplates.ToolTip.text: qsTr("Native network connection to a FlexRadio (SmartSDR API and DAX): opens its window")
+            }
+        }
+
+        // Stato del FlexRadio, solo quando e' collegato o in uso.
+        Text {
+            readonly property var flexLink: bridge ? bridge.flexLink : null
+            visible: !!(flexLink && (flexLink.connected || (bridge && bridge.flexUseRemote)))
+            Layout.columnSpan: pageColumns
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            font.pixelSize: 11
+            color: (flexLink && flexLink.warning && flexLink.warning.length > 0) ? "#ffb84a"
+                   : ((flexLink && flexLink.linked && flexLink.audioFlowing) ? accentGreen : textSecondary)
+            text: flexLink ? ("FlexRadio: " + flexLink.status
+                              + (flexLink.warning && flexLink.warning.length > 0 ? "  -  " + flexLink.warning : "")) : ""
         }
 
         Text { text: qsTr("Profile:"); color: textSecondary; font.pixelSize: 12; Layout.preferredWidth: 100 }

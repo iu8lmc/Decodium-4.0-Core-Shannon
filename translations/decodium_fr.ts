@@ -26557,6 +26557,10 @@ En cas de doute, utilisez Élevée.</translation>
         <source>A second Decodium with its own settings profile. It does not take the serial port - this one keeps it and shares it.</source>
         <translation>Un deuxième Decodium avec son propre profil de réglages. Il ne prend pas le port série : celui-ci reste ici, et lui est partagé.</translation>
     </message>
+    <message>
+        <source>Native network connection to a FlexRadio (SmartSDR API and DAX): opens its window</source>
+        <translation>Connexion réseau native à un FlexRadio (API SmartSDR et DAX) : ouvre sa fenêtre</translation>
+    </message>
 </context>
 <context>
     <name>SettingsTab10</name>

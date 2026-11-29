@@ -26418,6 +26418,10 @@ Ha bizonytalan vagy, használd a Magas beállítást.</translation>
         <source>A second Decodium with its own settings profile. It does not take the serial port - this one keeps it and shares it.</source>
         <translation>Egy második Decodium saját beállítási profillal. A soros portot nem veszi el: az ennél marad, amely megosztja.</translation>
     </message>
+    <message>
+        <source>Native network connection to a FlexRadio (SmartSDR API and DAX): opens its window</source>
+        <translation>Natív hálózati kapcsolat egy FlexRadióhoz (SmartSDR API és DAX): megnyitja az ablakát</translation>
+    </message>
 </context>
 <context>
     <name>SettingsTab10</name>

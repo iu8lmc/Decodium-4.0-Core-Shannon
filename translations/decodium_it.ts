@@ -26661,6 +26661,10 @@ Nel dubbio, usa Alta.</translation>
         <source>These checks read the current state; they do not change radio or audio settings.</source>
         <translation>Questi controlli leggono lo stato attuale e non modificano le impostazioni radio o audio.</translation>
     </message>
+    <message>
+        <source>Native network connection to a FlexRadio (SmartSDR API and DAX): opens its window</source>
+        <translation>Collegamento nativo in rete a un FlexRadio (API SmartSDR e DAX): apre la sua finestra</translation>
+    </message>
 </context>
 <context>
     <name>SettingsTab10</name>
