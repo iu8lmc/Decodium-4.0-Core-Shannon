@@ -2731,6 +2731,10 @@ int main(int argc, char* argv[])
         QStringList {} << "lab-flex",
         QStringLiteral("Runtime lab: connect to a FlexRadio (or a simulated one) at host[:port] and use it as the radio."),
         QStringLiteral("host:port"));
+    QCommandLineOption const labFlexTuneOption(
+        QStringList {} << "lab-flex-tune",
+        QStringLiteral("Runtime lab, with --lab-flex: press Tune on the radio in use after the link is up and release it after <ms> milliseconds."),
+        QStringLiteral("ms"));
     QCommandLineOption const labRxInjectOption(
         QStringList {} << "lab-rx-inject",
         QStringLiteral("Runtime lab: every new line appended to this file is fed to the FT2 async decode path as a decoded row (sequencer tests without a radio)."),
@@ -3033,6 +3037,7 @@ int main(int argc, char* argv[])
     parser.addOption(labStandardWaitPounceMsOption);
     parser.addOption(labRxInjectOption);
     parser.addOption(labFlexOption);
+    parser.addOption(labFlexTuneOption);
     parser.addOption(labTxPeriodOption);
     parser.addOption(labHeardCallOption);
     parser.addOption(labHeardGridOption);
@@ -4943,7 +4948,8 @@ int main(int argc, char* argv[])
     // di Decodium, collegato e messo in uso senza passare dalla finestra.
     QString const labFlexTarget = parser.value(labFlexOption).trimmed();
     if (!labFlexTarget.isEmpty() && parser.isSet(testOption)) {
-        QTimer::singleShot(2000, &bridge, [&bridge, labFlexTarget]() {
+        const int tuneLabMs = parser.value(labFlexTuneOption).toInt();
+        QTimer::singleShot(2000, &bridge, [&bridge, labFlexTarget, tuneLabMs]() {
             auto* flex = qobject_cast<RemoteRadioLink*>(bridge.flexLinkObject());
             if (!flex)
                 return;
@@ -4952,15 +4958,26 @@ int main(int argc, char* argv[])
             qInfo().noquote() << "[LAB] flex connecting to" << labFlexTarget;
             auto conn = std::make_shared<QMetaObject::Connection>();
             *conn = QObject::connect(flex, &RemoteRadioLink::linkedChanged, &bridge,
-                                     [&bridge, flex, conn]() {
+                                     [&bridge, flex, conn, tuneLabMs]() {
                 if (!flex->isLinked())
                     return;
                 QObject::disconnect(*conn);
                 // Un attimo per i flussi DAX, che nascono dopo la slice.
-                QTimer::singleShot(1500, &bridge, [&bridge, flex]() {
+                QTimer::singleShot(1500, &bridge, [&bridge, flex, tuneLabMs]() {
                     bridge.setFlexUseRemote(true);
                     qInfo().noquote() << "[LAB] flex in use:" << flex->rigLabel()
                                       << "remote=" << bridge.flexUseRemote();
+                    const int tuneMs = tuneLabMs;
+                    if (tuneMs > 0) {
+                        QTimer::singleShot(4000, &bridge, [&bridge, tuneMs]() {
+                            qInfo().noquote() << "[LAB] pressing Tune";
+                            bridge.startTune();
+                            QTimer::singleShot(tuneMs, &bridge, [&bridge]() {
+                                qInfo().noquote() << "[LAB] releasing Tune tuning=" << bridge.tuning();
+                                bridge.stopTune();
+                            });
+                        });
+                    }
                 });
             });
         });

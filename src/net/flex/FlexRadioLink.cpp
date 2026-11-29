@@ -798,6 +798,14 @@ void FlexRadioLink::onStatus(const QString& object, const QMap<QString, QString>
         const auto dax = kvs.constFind(QStringLiteral("dax"));
         if (dax != kvs.constEnd() && m_txDaxBefore < 0 && !m_txDaxEnabled)
             m_txDaxBefore = dax->toInt();
+        // Il DAX di trasmissione spento da fuori (il tasto DAX di SmartSDR): il
+        // PTT successivo aprirebbe il microfono invece di mandare il nostro
+        // audio. Lo si rimette con il prossimo PTT (keyUp), non subito: chi l'ha
+        // spento non deve trovarselo riacceso mentre non trasmettiamo.
+        if (dax != kvs.constEnd() && m_txDaxEnabled && dax->toInt() == 0) {
+            m_txDaxEnabled = false;
+            traceNote(QStringLiteral("il DAX di trasmissione e' stato spento da fuori: lo rimetto al prossimo PTT"));
+        }
         const auto mox = kvs.constFind(QStringLiteral("mox"));
         if (mox != kvs.constEnd()) {
             const bool on = (*mox == QLatin1String("1"));

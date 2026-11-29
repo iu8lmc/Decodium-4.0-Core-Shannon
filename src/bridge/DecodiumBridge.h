@@ -3589,6 +3589,9 @@ private:
     void decoPortPumpTxFrames();
     QVector<QVector<short>> m_decoPortTxFrames;
     quint64    m_decoPortTxStartNs {0};
+    // Tune sulla radio remota: il numero serve a non fermare con un timer vecchio
+    // un Tune nuovo.
+    quint64    m_remoteTuneSerial {0};
     int        m_decoPortTxNextFrame {0};
     QTimer*    m_decoPortTxPacer {nullptr};
     void decoPortPlayTxAudio(const QVector<short>& samples, bool fromRtty = false);

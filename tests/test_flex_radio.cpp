@@ -255,6 +255,10 @@ public:
             m_fake->fightSliceDax = fightOverTheSlice;
         }, Qt::BlockingQueuedConnection);
     }
+    void sendStatus(const QString& line)
+    {
+        QMetaObject::invokeMethod(m_fake, [this, line] { m_fake->send(line); }, Qt::BlockingQueuedConnection);
+    }
     void setSilentTune(bool on)
     {
         QMetaObject::invokeMethod(m_fake, [this, on] { m_fake->silentTune = on; }, Qt::BlockingQueuedConnection);
@@ -572,6 +576,34 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("slice tune 0 7.074000 autopan=1")), 2000);
         QTest::qWait(600);
         QCOMPARE(link.frequencyHz(), 7.074e6);
+        link.disconnectFromRadio();
+    }
+
+    // Il tasto DAX di SmartSDR spento mentre Decodium e' collegato: il PTT
+    // successivo aprirebbe il microfono. Il DAX di trasmissione si rimette prima
+    // dell'"xmit 1".
+    void txDaxSwitchedOffFromOutsideIsRestoredAtPtt()
+    {
+        FakeFlexHost fake;
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("transmit set dax=1")), 2000);
+        const int before = static_cast<int>(fake.commands().count(QStringLiteral("transmit set dax=1")));
+
+        fake.sendStatus(QStringLiteral("S0|transmit dax=0"));
+        QTest::qWait(300);
+        // Spento da fuori: finche' non si trasmette non lo si tocca.
+        QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("transmit set dax=1"))), before);
+
+        link.setPtt(true, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(fake.commands().contains(QStringLiteral("xmit 1")), 2000);
+        const QStringList cmds = fake.commands();
+        QCOMPARE(static_cast<int>(cmds.count(QStringLiteral("transmit set dax=1"))), before + 1);
+        QVERIFY(cmds.lastIndexOf(QStringLiteral("transmit set dax=1")) < cmds.lastIndexOf(QStringLiteral("xmit 1")));
+        link.setPtt(false, 0);
         link.disconnectFromRadio();
     }
 

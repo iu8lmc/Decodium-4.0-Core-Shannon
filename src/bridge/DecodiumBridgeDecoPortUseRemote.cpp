@@ -33,6 +33,11 @@ void DecodiumBridge::setDecoPortUseRemote(bool on)
         stopRx();
     }
 
+    // Un Tune in corso sulla radio remota va fermato prima di lasciarla: dopo
+    // non ci sarebbe piu' chi abbassa il suo PTT.
+    if (!on && m_decoPortUseRemote && m_tuning)
+        stopTune();
+
     m_decoPortUseRemote = on;
     m_decoPortRemoteSamples = 0;
 

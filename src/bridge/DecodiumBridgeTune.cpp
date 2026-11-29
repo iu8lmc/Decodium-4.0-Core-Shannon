@@ -93,6 +93,42 @@ void DecodiumBridge::startTune()
         setCurrentTx(6);
     }
 
+    // Radio remota (FlexRadio, DecoPort, Decolink): il tono non va alla scheda
+    // audio di questo computer ma alla radio, dal suo stesso percorso della
+    // trasmissione normale. Senza questo ramo il Tune scendeva sul percorso
+    // locale: il PTT saliva sulla radio remota ma il tono finiva sulla scheda
+    // audio del PC, e la radio trasmetteva silenzio (o, con il DAX spento, il
+    // microfono): la potenza non saliva.
+    if (m_decoPortUseRemote) {
+        const double freq = effectiveTxAudioFrequencyHz() > 0 ? effectiveTxAudioFrequencyHz() : 1500.0;
+        // Il tono dura quanto il limite del Tune (con un tetto: la forma d'onda
+        // si prepara tutta in anticipo).
+        const bool watchdogOn = getSetting(QStringLiteral("TuneWatchdog"), true).toBool();
+        const int configured = getSetting(QStringLiteral("TuneWatchdogTime"), 90).toInt();
+        const int seconds = qBound(5, (watchdogOn && configured > 0) ? configured : 120, 120);
+        const QVector<float> wave = buildTuneWaveform(freq, 48000, seconds);
+        double waveSeconds = 0.0;
+        if (!decoPortSendTxWave(wave, &waveSeconds)) {
+            disarmTuneWatchdog(QStringLiteral("remote-tune-refused"));
+            bridgeLog(QStringLiteral("startTune(remote): the remote radio refused the transmission"));
+            return;
+        }
+        m_tuning = true;
+        emit tuningChanged();
+        suspendNonAudioTxWork(QStringLiteral("tune-remote"));
+        const quint64 serial = ++m_remoteTuneSerial;
+        const int holdMs = static_cast<int>(waveSeconds * 1000.0)
+                           + qMax(200, static_cast<int>(remoteLink()->txAudioLeadMs())) + 250;
+        QTimer::singleShot(holdMs, this, [this, serial]() {
+            if (serial == m_remoteTuneSerial && m_tuning && m_decoPortUseRemote)
+                stopTune();
+        });
+        bridgeLog(QStringLiteral("startTune(remote): %1 Hz tone for up to %2 s on %3")
+                      .arg(freq, 0, 'f', 0).arg(seconds).arg(remoteLink()->rigLabel()));
+        emit statusMessage(QStringLiteral("TUNE %1: %2 Hz").arg(remoteLink()->rigLabel()).arg(static_cast<int>(freq)));
+        return;
+    }
+
     if (usingLegacyBackendForTx()) {
 #if defined(Q_OS_MAC)
         bridgeLog("startTune(mac): using bridge audio path while legacy TX backend is active");
@@ -411,6 +447,17 @@ void DecodiumBridge::stopTune()
     }
 
     disarmTuneWatchdog(QStringLiteral("stopTune"));
+
+    // Tune sulla radio remota: si ferma il tono e si abbassa il suo PTT.
+    if (m_decoPortUseRemote && m_tuning) {
+        ++m_remoteTuneSerial;
+        decoPortStopTx(QStringLiteral("stopTune"));
+        m_tuning = false;
+        emit tuningChanged();
+        emit statusMessage(tr("Tune finished"));
+        resumeNonAudioTxWork(QStringLiteral("stopTune"));
+        return;
+    }
 
     bool const catReportsPttActive =
         (m_catBackend == QStringLiteral("cat4om") && m_cat4OmCat && m_cat4OmCat->pttActive())
