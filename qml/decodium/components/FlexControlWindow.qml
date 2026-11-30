@@ -27,6 +27,7 @@ GlassWindow {
     readonly property var tx: c ? c.transmit : ({})
     readonly property var rd: c ? c.radio : ({})
     readonly property var atu: c ? c.atu : ({})
+    readonly property var tgxl: lnk ? lnk.tuner : null
     readonly property var mt: c ? c.meters : ({})
     property var info: ({})
 
@@ -90,6 +91,19 @@ GlassWindow {
         font.pixelSize: 12
         horizontalAlignment: Text.AlignRight
         Layout.preferredWidth: 54
+    }
+    component Field: TextField {
+        Layout.fillWidth: true
+        color: win.cText
+        placeholderTextColor: win.cDim
+        selectByMouse: true
+        font.pixelSize: 12
+        background: Rectangle {
+            radius: 4
+            color: "transparent"
+            border.width: 1
+            border.color: parent.activeFocus ? win.cAccent : win.cBorder
+        }
     }
     component Btn: Rectangle {
         id: btn
@@ -478,6 +492,110 @@ GlassWindow {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: qsTr("The tuner keys the radio for a moment.")
+                        }
+                    }
+
+                    // Il Tuner Genius XL della stazione (protocollo suo, TCP 9010).
+                    Card {
+                        id: tgxlCard
+                        heading: qsTr("TUNER GENIUS XL")
+                        readonly property bool up: !!(win.tgxl && win.tgxl.connected)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Rectangle {
+                                width: 10; height: 10; radius: 5
+                                color: !tgxlCard.up ? win.cDim
+                                       : (win.tgxl.tuning ? win.cWarn : (win.tgxl.operate ? win.cOk : win.cDim))
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                color: win.cText
+                                font.pixelSize: 12
+                                text: tgxlCard.up
+                                      ? ((win.tgxl.nickname || "Tuner Genius XL") + "  " + win.tgxl.address
+                                         + (win.tgxl.version ? "  v" + win.tgxl.version : ""))
+                                      : (win.tgxl && win.tgxl.searching
+                                         ? qsTr("Searching for the Tuner Genius XL...")
+                                         : qsTr("Not found. If it is on another network, write its address."))
+                            }
+                        }
+                        RowLayout {
+                            visible: tgxlCard.up
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Btn { label: "STBY"; lit: !win.tgxl.operate; onClicked: win.tgxl.setOperate(false) }
+                            Btn { label: "OPER"; lit: win.tgxl.operate; onClicked: win.tgxl.setOperate(true) }
+                            Btn { label: "BYP"; lit: win.tgxl.bypass; onClicked: win.tgxl.setBypass(!win.tgxl.bypass) }
+                            Btn { label: "TUNE"; lit: win.tgxl.tuning; onClicked: win.tgxl.autotune() }
+                            Item { Layout.fillWidth: true }
+                            Text {
+                                visible: win.tgxl.tuning
+                                color: win.cWarn
+                                font.pixelSize: 12
+                                text: qsTr("Tuning...")
+                            }
+                        }
+                        MeterBar {
+                            visible: tgxlCard.up
+                            title: qsTr("Forward power")
+                            valid: true
+                            value: tgxlCard.up ? win.tgxl.forwardWatts : 0
+                            from: 0; to: 1500
+                            text: (tgxlCard.up ? win.tgxl.forwardWatts : 0).toFixed(0) + " W"
+                        }
+                        MeterBar {
+                            visible: tgxlCard.up
+                            title: "SWR"
+                            valid: tgxlCard.up && win.tgxl.swrValid
+                            value: tgxlCard.up ? win.tgxl.swr : 1
+                            from: 1; to: 4
+                            warnAbove: 2; dangerAbove: 3
+                            text: (tgxlCard.up ? win.tgxl.swr : 1).toFixed(2)
+                        }
+                        Lbl {
+                            visible: tgxlCard.up
+                            Layout.fillWidth: true
+                            text: "C1 " + win.tgxl.relayC1 + "   L " + win.tgxl.relayL + "   C2 " + win.tgxl.relayC2
+                        }
+                        Text {
+                            visible: !!(win.tgxl && win.tgxl.message.length > 0)
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            color: win.cWarn
+                            font.pixelSize: 12
+                            text: win.tgxl ? win.tgxl.message : ""
+                        }
+                        RowLayout {
+                            visible: !!(win.tgxl && win.tgxl.error.length > 0)
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                color: win.cDanger
+                                font.pixelSize: 12
+                                text: win.tgxl ? win.tgxl.error : ""
+                            }
+                            Btn { label: qsTr("Dismiss"); onClicked: win.tgxl.clearError() }
+                        }
+                        RowLayout {
+                            visible: !tgxlCard.up
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Lbl { text: qsTr("Address") }
+                            Field {
+                                id: tgxlAddress
+                                placeholderText: text.length === 0 ? "192.168.1.60" : ""
+                                Component.onCompleted: if (win.tgxl && win.tgxl.lastAddress.length > 0) text = win.tgxl.lastAddress
+                                onAccepted: if (win.tgxl) win.tgxl.connectToAddress(text)
+                            }
+                            Btn {
+                                label: qsTr("Connect")
+                                live: tgxlAddress.text.length > 0
+                                onClicked: win.tgxl.connectToAddress(tgxlAddress.text)
+                            }
                         }
                     }
 

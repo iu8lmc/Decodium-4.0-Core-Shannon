@@ -36961,6 +36961,22 @@ Right click for insert and delete options.</translation>
         <source>Address</source>
         <translation>Adrese</translation>
     </message>
+    <message>
+        <source>TUNER GENIUS XL</source>
+        <translation>TUNER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Searching for the Tuner Genius XL...</source>
+        <translation>Meklē Tuner Genius XL...</translation>
+    </message>
+    <message>
+        <source>Not found. If it is on another network, write its address.</source>
+        <translation>Nav atrasts. Ja tas ir citā tīklā, ierakstiet tā adresi.</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Savienot</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36979,6 +36995,21 @@ Right click for insert and delete options.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>raidīšanas profilu</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::TunerGeniusLink</name>
+    <message>
+        <source>The tuner stopped answering</source>
+        <translation>Saskaņotājs vairs neatbild</translation>
+    </message>
+    <message>
+        <source>The tuner asks for an access code (connection from outside its network)</source>
+        <translation>Saskaņotājs prasa piekļuves kodu (savienojums ārpus tā tīkla)</translation>
+    </message>
+    <message>
+        <source>The tuner refused %1 (code %2)</source>
+        <translation>Saskaņotājs noraidīja %1 (kods %2)</translation>
     </message>
 </context>
 </TS>

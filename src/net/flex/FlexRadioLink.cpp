@@ -348,11 +348,14 @@ void FlexRadioLink::onApiConnected()
                       : tr("Sharing %1 with %2").arg(m_radio.displayName(), m_api.boundTo()));
     bringUpStreams();
     armSliceWatch();
+    // Con un FlexRadio in rete si cerca anche il Tuner Genius XL della stazione.
+    m_tuner.start();
     emit linkedChanged();
 }
 
 void FlexRadioLink::onApiDisconnected()
 {
+    m_tuner.stop();
     m_rxStreamId = 0;
     m_txStreamId = 0;
     m_slice = SliceState{};

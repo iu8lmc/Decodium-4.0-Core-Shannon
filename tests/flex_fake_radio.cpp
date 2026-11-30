@@ -18,6 +18,8 @@
 #include "src/net/flex/FlexVita.h"
 
 #include <QCommandLineParser>
+#include <memory>
+#include "tunergenius_fake.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -480,7 +482,9 @@ int main(int argc, char** argv)
     QCommandLineOption txOpt(QStringLiteral("tx-dir"), QStringLiteral("where to write the transmitted audio"), QStringLiteral("dir"), QStringLiteral("."));
     QCommandLineOption secondsOpt(QStringLiteral("seconds"), QStringLiteral("run time"), QStringLiteral("s"), QStringLiteral("120"));
     QCommandLineOption logOpt(QStringLiteral("log"), QStringLiteral("log file"), QStringLiteral("file"), QStringLiteral("flex_fake_radio.log"));
-    parser.addOptions({portOpt, wavsOpt, txOpt, secondsOpt, logOpt});
+    QCommandLineOption tgxlOpt(QStringLiteral("tgxl"), QStringLiteral("also simulate a Tuner Genius XL (TCP and UDP 9010 on localhost)"));
+    QCommandLineOption tgxlOnlyOpt(QStringLiteral("tgxl-only"), QStringLiteral("only the Tuner Genius XL, no radio (when a radio is already running)"));
+    parser.addOptions({portOpt, wavsOpt, txOpt, secondsOpt, logOpt, tgxlOpt, tgxlOnlyOpt});
     parser.process(app);
 
     FakeRadio radio;
@@ -494,11 +498,37 @@ int main(int argc, char** argv)
         for (const QString& n : dir.entryList({QStringLiteral("*.wav")}, QDir::Files, QDir::Name))
             radio.wavs << dir.filePath(n);
     }
-    if (!radio.start(static_cast<quint16>(parser.value(portOpt).toUInt())))
-        return 2;
-    radio.prepareRx();
+    const bool tgxlOnly = parser.isSet(tgxlOnlyOpt);
+    if (!tgxlOnly) {
+        if (!radio.start(static_cast<quint16>(parser.value(portOpt).toUInt())))
+            return 2;
+        radio.prepareRx();
+    }
+    std::unique_ptr<FakeTunerGenius> tuner;
+    QTimer tunerAnnounce;
+    if (parser.isSet(tgxlOpt) || tgxlOnly) {
+        tuner = std::make_unique<FakeTunerGenius>();
+        if (tuner->start(9010)) {
+            tuner->operate = false;
+            tuner->fwdDbm = -100.0;
+            QObject::connect(&tunerAnnounce, &QTimer::timeout, [&] { tuner->announceTo(9010); });
+            tunerAnnounce.start(1000);
+            // Un po' di vita: ogni tanto passa potenza, cosi' si vedono potenza e SWR.
+            static QTimer pulse;
+            QObject::connect(&pulse, &QTimer::timeout, [&] {
+                static int n = 0;
+                const bool on = (n++ % 6) < 2;
+                tuner->fwdDbm = on ? 41.0 : -100.0;
+                tuner->returnLossDb = on ? -17.0 : -60.0;
+            });
+            pulse.start(2500);
+        } else {
+            std::fprintf(stderr, "cannot listen on TCP 9010 for the Tuner Genius\n");
+        }
+    }
     QTimer::singleShot(parser.value(secondsOpt).toInt() * 1000, &app, [&] {
-        radio.finish();
+        if (!tgxlOnly)
+            radio.finish();
         app.quit();
     });
     return app.exec();

@@ -39,6 +39,7 @@
 #include "FlexDiscovery.h"
 #include "FlexVitaStream.h"
 #include "FlexRadioControls.h"
+#include "TunerGeniusLink.h"
 #include "../RemoteRadioLink.h"
 
 #include <QElapsedTimer>
@@ -85,6 +86,8 @@ class FlexRadioLink : public RemoteRadioLink {
     Q_PROPERTY(int daxTxGain READ daxTxGain WRITE setDaxTxGain NOTIFY settingsChanged)
     // I controlli della radio (potenza, ATU, NB, NR, AGC, filtri, antenne...).
     Q_PROPERTY(QObject* controls READ controlsObject CONSTANT)
+    // Il Tuner Genius XL della stazione, se c'e' (protocollo suo, TCP 9010).
+    Q_PROPERTY(QObject* tuner READ tunerObject CONSTANT)
     Q_PROPERTY(QString lastAddress READ lastAddress NOTIFY settingsChanged)
     Q_PROPERTY(bool audioFlowing READ audioFlowing NOTIFY statusChanged)
     Q_PROPERTY(bool canTransmit READ canTransmit NOTIFY statusChanged)
@@ -122,6 +125,8 @@ public:
     QString lastAddress() const;
     QObject* controlsObject() { return &m_controls; }
     FlexRadioControls& controls() { return m_controls; }
+    QObject* tunerObject() { return &m_tuner; }
+    TunerGeniusLink& tuner() { return m_tuner; }
     // Per il pannello: modello, versione del firmware, indirizzo.
     Q_INVOKABLE QVariantMap radioInfo() const;
     bool audioFlowing() const { return m_audioSeen; }
@@ -203,6 +208,7 @@ private:
     void saveSettings() const;
 
     FlexRadioControls m_controls{this};
+    TunerGeniusLink   m_tuner{this};
     FlexDiscovery  m_discovery;
     FlexApiClient  m_api;
     FlexVitaStream m_vita;

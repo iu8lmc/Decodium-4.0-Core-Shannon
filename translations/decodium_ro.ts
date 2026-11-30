@@ -36927,6 +36927,22 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
         <source>Address</source>
         <translation>Adresă</translation>
     </message>
+    <message>
+        <source>TUNER GENIUS XL</source>
+        <translation>TUNER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Searching for the Tuner Genius XL...</source>
+        <translation>Se caută Tuner Genius XL...</translation>
+    </message>
+    <message>
+        <source>Not found. If it is on another network, write its address.</source>
+        <translation>Negăsit. Dacă este în altă rețea, scrieți adresa lui.</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Conectare</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36945,6 +36961,21 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>profilul de transmisie</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::TunerGeniusLink</name>
+    <message>
+        <source>The tuner stopped answering</source>
+        <translation>Acordorul nu mai răspunde</translation>
+    </message>
+    <message>
+        <source>The tuner asks for an access code (connection from outside its network)</source>
+        <translation>Acordorul cere un cod de acces (conexiune din afara rețelei sale)</translation>
+    </message>
+    <message>
+        <source>The tuner refused %1 (code %2)</source>
+        <translation>Acordorul a refuzat %1 (cod %2)</translation>
     </message>
 </context>
 </TS>

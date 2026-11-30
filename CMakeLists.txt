@@ -656,6 +656,8 @@ set (wsjtx_CXXSRCS
   src/net/flex/FlexRadioLink.h
   src/net/flex/FlexRadioControls.cpp
   src/net/flex/FlexRadioControls.h
+  src/net/flex/TunerGeniusLink.cpp
+  src/net/flex/TunerGeniusLink.h
   src/net/DecodiumDecoPortGateway.cpp
   src/net/DecoPortRigDriver.cpp
   src/net/DecoPortCatFraming.cpp
@@ -2639,6 +2641,8 @@ add_executable (decodium_qml
   src/net/flex/FlexRadioLink.h
   src/net/flex/FlexRadioControls.cpp
   src/net/flex/FlexRadioControls.h
+  src/net/flex/TunerGeniusLink.cpp
+  src/net/flex/TunerGeniusLink.h
   src/net/DecodiumDecoPortGateway.cpp
   src/net/DecoPortRigDriver.cpp
   src/net/DecoPortCatFraming.cpp

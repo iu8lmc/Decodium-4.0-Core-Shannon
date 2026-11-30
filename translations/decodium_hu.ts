@@ -36796,6 +36796,22 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
         <source>Address</source>
         <translation>Cím</translation>
     </message>
+    <message>
+        <source>TUNER GENIUS XL</source>
+        <translation>TUNER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Searching for the Tuner Genius XL...</source>
+        <translation>A Tuner Genius XL keresése...</translation>
+    </message>
+    <message>
+        <source>Not found. If it is on another network, write its address.</source>
+        <translation>Nem található. Ha másik hálózaton van, írja be a címét.</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Csatlakozás</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36814,6 +36830,21 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>az adásprofilt</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::TunerGeniusLink</name>
+    <message>
+        <source>The tuner stopped answering</source>
+        <translation>A hangoló nem válaszol többé</translation>
+    </message>
+    <message>
+        <source>The tuner asks for an access code (connection from outside its network)</source>
+        <translation>A hangoló hozzáférési kódot kér (a hálózatán kívülről csatlakozik)</translation>
+    </message>
+    <message>
+        <source>The tuner refused %1 (code %2)</source>
+        <translation>A hangoló elutasította: %1 (kód: %2)</translation>
     </message>
 </context>
 </TS>

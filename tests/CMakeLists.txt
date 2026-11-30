@@ -247,7 +247,9 @@ add_executable (test_flex_radio test_flex_radio.cpp
   ../src/net/flex/FlexRadioLink.cpp
   ../src/net/flex/FlexRadioLink.h
   ../src/net/flex/FlexRadioControls.cpp
-  ../src/net/flex/FlexRadioControls.h)
+  ../src/net/flex/FlexRadioControls.h
+  ../src/net/flex/TunerGeniusLink.cpp
+  ../src/net/flex/TunerGeniusLink.h)
 target_include_directories (test_flex_radio PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src/net)
 target_link_libraries (test_flex_radio Qt6::Test Qt6::Network)
 if (WIN32)
@@ -267,8 +269,18 @@ target_link_libraries (test_flex_controls Qt6::Test)
 add_test (NAME test_flex_controls COMMAND $<TARGET_FILE:test_flex_controls>)
 set_tests_properties (test_flex_controls PROPERTIES TIMEOUT 60)
 
+# Tuner Genius XL: il protocollo del costruttore provato contro un accordatore finto.
+add_executable (test_tunergenius test_tunergenius.cpp
+  ../src/net/flex/TunerGeniusLink.cpp
+  ../src/net/flex/TunerGeniusLink.h
+  tunergenius_fake.h)
+target_include_directories (test_tunergenius PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src/net)
+target_link_libraries (test_tunergenius Qt6::Test Qt6::Network)
+add_test (NAME test_tunergenius COMMAND $<TARGET_FILE:test_tunergenius>)
+set_tests_properties (test_tunergenius PROPERTIES TIMEOUT 90)
+
 # Un FlexRadio simulato per provare l'applicazione intera (--lab-flex).
-add_executable (flex_fake_radio EXCLUDE_FROM_ALL flex_fake_radio.cpp ../src/net/flex/FlexVita.cpp)
+add_executable (flex_fake_radio EXCLUDE_FROM_ALL flex_fake_radio.cpp tunergenius_fake.h ../src/net/flex/FlexVita.cpp)
 target_include_directories (flex_fake_radio PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (flex_fake_radio Qt6::Network)
 

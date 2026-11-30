@@ -37448,6 +37448,22 @@ Clic derecho para insertar y eliminar opciones.</translation>
         <source>Address</source>
         <translation>Dirección</translation>
     </message>
+    <message>
+        <source>TUNER GENIUS XL</source>
+        <translation>TUNER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Searching for the Tuner Genius XL...</source>
+        <translation>Buscando el Tuner Genius XL...</translation>
+    </message>
+    <message>
+        <source>Not found. If it is on another network, write its address.</source>
+        <translation>No encontrado. Si está en otra red, escriba su dirección.</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Conectar</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -37466,6 +37482,21 @@ Clic derecho para insertar y eliminar opciones.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>el perfil de transmisión</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::TunerGeniusLink</name>
+    <message>
+        <source>The tuner stopped answering</source>
+        <translation>El acoplador ha dejado de responder</translation>
+    </message>
+    <message>
+        <source>The tuner asks for an access code (connection from outside its network)</source>
+        <translation>El acoplador pide un código de acceso (conexión desde fuera de su red)</translation>
+    </message>
+    <message>
+        <source>The tuner refused %1 (code %2)</source>
+        <translation>El acoplador rechazó %1 (código %2)</translation>
     </message>
 </context>
 </TS>

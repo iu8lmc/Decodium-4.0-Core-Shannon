@@ -36950,6 +36950,22 @@ Rechtermuisklik voor invoeg- en verwijderopties.</translation>
         <source>Address</source>
         <translation>Adres</translation>
     </message>
+    <message>
+        <source>TUNER GENIUS XL</source>
+        <translation>TUNER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Searching for the Tuner Genius XL...</source>
+        <translation>Zoeken naar de Tuner Genius XL...</translation>
+    </message>
+    <message>
+        <source>Not found. If it is on another network, write its address.</source>
+        <translation>Niet gevonden. Staat hij op een ander netwerk, voer dan zijn adres in.</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>Verbinden</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36968,6 +36984,21 @@ Rechtermuisklik voor invoeg- en verwijderopties.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>het zendprofiel</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::TunerGeniusLink</name>
+    <message>
+        <source>The tuner stopped answering</source>
+        <translation>De tuner antwoordt niet meer</translation>
+    </message>
+    <message>
+        <source>The tuner asks for an access code (connection from outside its network)</source>
+        <translation>De tuner vraagt een toegangscode (verbinding van buiten zijn netwerk)</translation>
+    </message>
+    <message>
+        <source>The tuner refused %1 (code %2)</source>
+        <translation>De tuner weigerde %1 (code %2)</translation>
     </message>
 </context>
 </TS>

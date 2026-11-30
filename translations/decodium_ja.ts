@@ -36928,6 +36928,22 @@ Right click for insert and delete options.</source>
         <source>Address</source>
         <translation>アドレス</translation>
     </message>
+    <message>
+        <source>TUNER GENIUS XL</source>
+        <translation>TUNER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Searching for the Tuner Genius XL...</source>
+        <translation>Tuner Genius XL を検索中...</translation>
+    </message>
+    <message>
+        <source>Not found. If it is on another network, write its address.</source>
+        <translation>見つかりません。別のネットワークにある場合は、そのアドレスを入力してください。</translation>
+    </message>
+    <message>
+        <source>Connect</source>
+        <translation>接続</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36946,6 +36962,21 @@ Right click for insert and delete options.</source>
     <message>
         <source>the transmit profile</source>
         <translation>送信プロファイル</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::TunerGeniusLink</name>
+    <message>
+        <source>The tuner stopped answering</source>
+        <translation>チューナーが応答しなくなりました</translation>
+    </message>
+    <message>
+        <source>The tuner asks for an access code (connection from outside its network)</source>
+        <translation>チューナーがアクセスコードを要求しています (そのネットワークの外からの接続)</translation>
+    </message>
+    <message>
+        <source>The tuner refused %1 (code %2)</source>
+        <translation>チューナーが %1 を拒否しました (コード %2)</translation>
     </message>
 </context>
 </TS>
