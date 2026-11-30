@@ -14138,6 +14138,14 @@ Ausschalten, falls Dekodierungen falsch aussehen.</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - Bedienung...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>FlexRadio-Bedienung öffnen</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>FlexRadio-Verbindung öffnen</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27048,6 +27056,10 @@ Im Zweifel Hoch verwenden.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Standard-TX-Panel-Reihenfolge wiederherstellen</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (wenn verbunden)</translation>
     </message>
 </context>
 <context>

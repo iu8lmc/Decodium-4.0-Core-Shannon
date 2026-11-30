@@ -14149,6 +14149,14 @@ Opriți-l dacă vedeți decodări care par greșite.</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - comenzi...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>Deschide comenzile FlexRadio</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>Deschide conexiunea FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27039,6 +27047,10 @@ Dacă eziți, alege înaltă.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Readu ordinea implicită a panoului de emisie</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (când este conectat)</translation>
     </message>
 </context>
 <context>

@@ -14137,6 +14137,14 @@ Højreklik: afbryd</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - betjening...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>Åbn FlexRadio-betjeningen</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>Åbn FlexRadio-forbindelsen</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27046,6 +27054,10 @@ Hvis du er i tvivl, brug Høj.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Gendan standard TX-panelrækkefølge</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (når forbundet)</translation>
     </message>
 </context>
 <context>

@@ -14155,6 +14155,14 @@ Labais klikšķis: atvienot</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - vadība...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>Atvērt FlexRadio vadību</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>Atvērt FlexRadio savienojumu</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27068,6 +27076,10 @@ Noklusējums: IZSL.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Atjaunot noklusējuma TX paneļa secību</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (kad pievienots)</translation>
     </message>
 </context>
 <context>

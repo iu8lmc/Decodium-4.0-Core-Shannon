@@ -14129,6 +14129,14 @@ Jobb kattintás: lecsatlakozás</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - vezérlők...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>A FlexRadio vezérlőinek megnyitása</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>A FlexRadio kapcsolat megnyitása</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -26909,6 +26917,10 @@ Ha bizonytalan vagy, használd a Magas beállítást.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Alapértelmezett TX panel sorrend visszaállítása</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (csatlakoztatva)</translation>
     </message>
 </context>
 <context>

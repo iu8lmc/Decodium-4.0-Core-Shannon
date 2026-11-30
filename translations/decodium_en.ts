@@ -14141,6 +14141,14 @@ Right-click: disconnect</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - controls...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>Open the FlexRadio controls</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>Open FlexRadio connection</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27054,6 +27062,10 @@ If unsure, use High.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Restore default TX panel order</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (when connected)</translation>
     </message>
 </context>
 <context>

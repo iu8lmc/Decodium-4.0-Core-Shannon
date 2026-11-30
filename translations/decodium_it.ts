@@ -14178,6 +14178,14 @@ Disattivalo se vedi decodifiche che sembrano sbagliate.</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - controlli...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>Apri i controlli del FlexRadio</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>Apri il collegamento FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27152,6 +27160,10 @@ Nel dubbio, usa Alta.</translation>
         <location line="+33"/>
         <source>Restore default TX panel order</source>
         <translation>Ripristina l&apos;ordine predefinito del pannello TX</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (quando collegato)</translation>
     </message>
 </context>
 <context>

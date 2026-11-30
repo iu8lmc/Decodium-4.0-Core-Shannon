@@ -14302,6 +14302,14 @@ Desactívelo si ve decodificaciones que parecen erróneas.</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - controles...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>Abrir los controles del FlexRadio</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>Abrir la conexión FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27387,6 +27395,10 @@ En caso de duda, usa Alta.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Restaurar orden de panel TX predeterminado</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (cuando está conectado)</translation>
     </message>
 </context>
 <context>

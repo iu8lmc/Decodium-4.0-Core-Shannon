@@ -14145,6 +14145,14 @@ Rechtermuisklik: verbinding verbreken</translation>
         <source>FlexRadio - controls...</source>
         <translation>FlexRadio - bediening...</translation>
     </message>
+    <message>
+        <source>Open the FlexRadio controls</source>
+        <translation>FlexRadio-bediening openen</translation>
+    </message>
+    <message>
+        <source>Open FlexRadio connection</source>
+        <translation>FlexRadio-verbinding openen</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -27058,6 +27066,10 @@ Gebruik Hoog als u het niet zeker weet.</translation>
         <location filename="../qml/decodium/components/SettingsTab12.qml" line="166"/>
         <source>Restore default TX panel order</source>
         <translation>Standaard TX-paneelvolgorde herstellen</translation>
+    </message>
+    <message>
+        <source>FlexRadio (when connected)</source>
+        <translation>FlexRadio (indien verbonden)</translation>
     </message>
 </context>
 <context>

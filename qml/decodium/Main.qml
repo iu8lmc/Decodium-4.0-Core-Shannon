@@ -2446,13 +2446,15 @@ GlassApplicationWindow {
     // 1.0.569 — scorciatoia per entrare nel workspace DX-Pedition (il gemello
     // del pulsante EXIT che c'e' dentro il workspace).
     property bool uiBtnDxPedVisible:          settingBool("uiBtnDxPedVisible", true)
+    // Scorciatoia FlexRadio: compare solo con un FlexRadio collegato.
+    property bool uiBtnFlexVisible:           settingBool("uiBtnFlexVisible", true)
 
     // === Ordine pulsanti toolbar (drag&drop riordinabile, persistente) ===
-    readonly property string uiToolbarOrderDefault: "setup,rec,wav,sep1,log,macro,astro,layout,history,dxped,sep2,cat"
+    readonly property string uiToolbarOrderDefault: "setup,rec,wav,sep1,log,macro,astro,layout,history,dxped,sep2,cat,flex"
     property var uiToolbarOrder: parseToolbarOrder(String(bridge.getSetting("uiToolbarOrder", "") || ""))
 
     // Tutti gli id validi (pulsanti + separatori). Usato per validare/normalizzare.
-    readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","cat","sep1","sep2"]
+    readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","cat","flex","sep1","sep2"]
 
     function applyFt2LinkModeLayout() {
         if (typeof period1FloatingWindow !== "undefined" && period1FloatingWindow)
@@ -2591,6 +2593,7 @@ GlassApplicationWindow {
         case "history": return uiBtnFooterHistoryVisible
         case "dxped": return uiBtnDxPedVisible
         case "cat": return uiBtnCatVisible
+        case "flex": return uiBtnFlexVisible && !!(bridge && bridge.flexLink && bridge.flexLink.connected)
         case "sep1":
         case "sep2": return true
         default: return false
@@ -2609,6 +2612,7 @@ GlassApplicationWindow {
         case "history": return 68
         case "dxped": return 66
         case "cat": return 48
+        case "flex": return 58
         case "sep1":
         case "sep2": return 1
         default: return 0
@@ -3677,6 +3681,7 @@ GlassApplicationWindow {
     readonly property real headerReadabilityScale: bridge.themeManager.isLightTheme ? 1.18 : 1.0
     readonly property color headerLayoutColor: bridge.themeManager.isLightTheme ? "#8A4B00" : "#FFAF58"
     readonly property color headerDxPedColor: bridge.themeManager.isLightTheme ? "#05603F" : "#19FF88"
+    readonly property color headerFlexWarnColor: bridge.themeManager.isLightTheme ? "#A35A00" : "#FFB84A"
     readonly property color headerHistoryColor: bridge.themeManager.isLightTheme ? "#185A90" : "#58AFFF"
 
     function headerFontSize(baseSize, minimumSize) {
@@ -3776,6 +3781,8 @@ GlassApplicationWindow {
                 mainWindow.uiBtnAstroVisible = mainWindow.coerceBool(value, true)
             else if (key === "uiBtnCatVisible")
                 mainWindow.uiBtnCatVisible = mainWindow.coerceBool(value, true)
+            else if (key === "uiBtnFlexVisible")
+                mainWindow.uiBtnFlexVisible = mainWindow.coerceBool(value, true)
             else if (key === "uiToolbarOrder") {
                 mainWindow.uiToolbarOrder = mainWindow.parseToolbarOrder(String(value || ""))
             }
@@ -6191,6 +6198,7 @@ GlassApplicationWindow {
                                     case "history": return comp_history
                                     case "dxped": return comp_dxped
                                     case "cat":    return comp_cat
+                                    case "flex":   return comp_flex
                                     case "sep1":
                                     case "sep2":   return comp_sep
                                     default:       return null
@@ -6693,6 +6701,54 @@ GlassApplicationWindow {
                                     font.pixelSize: mainWindow.headerFontSize(9, 10)
                                     font.bold: true
                                     color: bridge.catConnected ? accentGreen : textPrimary
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+                    }
+
+                    // FlexRadio: scorciatoia ai controlli, solo con un FlexRadio collegato.
+                    // Verde = audio DAX che scorre, arancione = collegato con un avviso,
+                    // rosso = in trasmissione.
+                    Component {
+                        id: comp_flex
+                        Rectangle {
+                            id: flexBtn
+                            property bool hovered: false
+                            readonly property var lnk: bridge ? bridge.flexLink : null
+                            readonly property bool onAir: !!(lnk && lnk.ptt)
+                            readonly property bool healthy: !!(lnk && lnk.linked && lnk.audioFlowing
+                                                               && lnk.warning.length === 0)
+                            readonly property color stateColor: onAir ? bridge.themeManager.ledRed
+                                                                : (healthy ? accentGreen : headerFlexWarnColor)
+                            readonly property bool btnVisible: mainWindow.headerToolbarButtonVisible("flex")
+                            readonly property real prefWidth: 58
+                            readonly property string tip: lnk && lnk.linked
+                                ? qsTr("Open the FlexRadio controls") : qsTr("Open FlexRadio connection")
+                            function activate(mouse) {
+                                if (lnk && lnk.linked)
+                                    mainWindow.openFlexControlWindow()
+                                else
+                                    mainWindow.openFlexRadioWindow()
+                            }
+                            radius: 3
+                            color: hovered ? Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.15)
+                                           : Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.2)
+                            border.color: stateColor
+                            border.width: 1
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 3
+                                Rectangle {
+                                    width: 8; height: 8; radius: 4
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: flexBtn.stateColor
+                                }
+                                Text {
+                                    text: "FLEX"
+                                    font.pixelSize: mainWindow.headerFontSize(9, 10)
+                                    font.bold: true
+                                    color: flexBtn.stateColor
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
