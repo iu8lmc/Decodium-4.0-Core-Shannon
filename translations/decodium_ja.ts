@@ -36944,6 +36944,30 @@ Right click for insert and delete options.</source>
         <source>Connect</source>
         <translation>接続</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>スタンバイ</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>オペレート</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>送信中</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>障害</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>起動中</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36962,6 +36986,10 @@ Right click for insert and delete options.</source>
     <message>
         <source>the transmit profile</source>
         <translation>送信プロファイル</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>アンプのオペレート/スタンバイ切り替え</translation>
     </message>
 </context>
 <context>

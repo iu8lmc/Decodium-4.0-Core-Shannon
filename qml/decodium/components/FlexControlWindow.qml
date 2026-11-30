@@ -28,6 +28,7 @@ GlassWindow {
     readonly property var rd: c ? c.radio : ({})
     readonly property var atu: c ? c.atu : ({})
     readonly property var tgxl: lnk ? lnk.tuner : null
+    readonly property var amps: c ? c.amplifiers : []
     readonly property var mt: c ? c.meters : ({})
     property var info: ({})
 
@@ -492,6 +493,53 @@ GlassWindow {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: qsTr("The tuner keys the radio for a moment.")
+                        }
+                    }
+
+                    // Gli amplificatori che la radio conosce (Power Genius XL): operate/standby
+                    // passano dalla radio ("amplifier set <handle> operate=1|0").
+                    Card {
+                        heading: qsTr("POWER GENIUS XL")
+                        visible: win.amps.length > 0
+                        Repeater {
+                            model: win.amps
+                            delegate: RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Rectangle {
+                                    width: 10; height: 10; radius: 5
+                                    color: modelData.fault ? win.cDanger
+                                           : (modelData.transmitting ? win.cDanger
+                                              : (modelData.starting ? win.cWarn
+                                                 : (modelData.operate ? win.cOk : win.cDim)))
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    color: win.cText
+                                    font.pixelSize: 12
+                                    text: (modelData.model || "Power Genius XL") + "  " + {
+                                        "STANDBY": qsTr("Standby"),
+                                        "IDLE": qsTr("Operate"),
+                                        "OPERATE": qsTr("Operate"),
+                                        "TRANSMIT_A": qsTr("Transmitting"),
+                                        "TRANSMIT_B": qsTr("Transmitting"),
+                                        "FAULT": qsTr("Fault"),
+                                        "POWERUP": qsTr("Starting"),
+                                        "SELFCHECK": qsTr("Starting")
+                                    }[modelData.state] || modelData.state
+                                }
+                                Btn {
+                                    label: "STBY"
+                                    lit: !modelData.operate
+                                    onClicked: win.c.setAmplifierOperate(modelData.handle, false)
+                                }
+                                Btn {
+                                    label: "OPER"
+                                    lit: modelData.operate
+                                    onClicked: win.c.setAmplifierOperate(modelData.handle, true)
+                                }
+                            }
                         }
                     }
 

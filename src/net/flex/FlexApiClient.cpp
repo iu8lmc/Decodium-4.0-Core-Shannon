@@ -403,6 +403,8 @@ void FlexApiClient::subscribeEverything()
     send(QStringLiteral("sub audio_stream all"));
     send(QStringLiteral("sub radio all"));
     send(QStringLiteral("sub atu all"));
+    // Gli amplificatori (Power Genius XL) che la radio conosce.
+    send(QStringLiteral("sub amplifier all"));
 
     m_keepalive.start();
     setState(LinkState::Connected);

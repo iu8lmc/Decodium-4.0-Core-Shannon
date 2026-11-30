@@ -120,6 +120,7 @@ public:
     QMap<QString, QString> txFields;
     QMap<QString, QString> radioFields;
     QString txProfile {QStringLiteral("Default")};
+    QString ampState {QStringLiteral("STANDBY")};
     QTimer meterTimer;
     QTimer atuTimer;
     quint8 meterCount {0};
@@ -208,6 +209,13 @@ public:
     }
 
     void sendTuneStatus(const char* status) { send(QStringLiteral("S0|atu status=%1").arg(QLatin1String(status))); }
+
+    // Un Power Genius XL come lo riferisce la radio (solo questi campi).
+    void sendAmplifierStatus()
+    {
+        send(QStringLiteral("S0|amplifier 0x7BFE73CC ip=192.168.0.14 model=PowerGeniusXL serial_num=2-50/18-0005 "
+                            "ant=ANT1:PORTA,ANT2:PORTB state=%1").arg(ampState));
+    }
 
     void note(const QString& text)
     {
@@ -338,6 +346,15 @@ public:
                 send(QStringLiteral("S0|radio ") + join(radioFields));
             } else if (cmd == QLatin1String("sub atu all")) {
                 sendTuneStatus("TUNE_NOT_STARTED");
+            } else if (cmd == QLatin1String("sub amplifier all")) {
+                sendAmplifierStatus();
+            } else if (cmd.startsWith(QLatin1String("amplifier set 0x7BFE73CC operate="))) {
+                // L'amplificatore risponde dopo un giro radio -> amplificatore -> radio.
+                const bool on = cmd.endsWith(QLatin1Char('1'));
+                QTimer::singleShot(600, this, [this, on] {
+                    ampState = on ? QStringLiteral("IDLE") : QStringLiteral("STANDBY");
+                    sendAmplifierStatus();
+                });
             } else if (cmd == QLatin1String("sub meter all")) {
                 sendMeterList();
                 meterTimer.start();

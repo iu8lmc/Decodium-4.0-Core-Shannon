@@ -36966,6 +36966,30 @@ Rechtermuisklik voor invoeg- en verwijderopties.</translation>
         <source>Connect</source>
         <translation>Verbinden</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>Standby</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>Operate</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>Zendt</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>Fout</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>Start op</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36984,6 +37008,10 @@ Rechtermuisklik voor invoeg- en verwijderopties.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>het zendprofiel</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>het schakelen van de versterker tussen operate en standby</translation>
     </message>
 </context>
 <context>

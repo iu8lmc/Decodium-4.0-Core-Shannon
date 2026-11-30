@@ -3,6 +3,7 @@
 #include "FlexTrace.h"
 
 #include <QMetaObject>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <cmath>
@@ -199,6 +200,8 @@ void FlexRadioControls::reset()
     m_transmit.clear();
     m_radio.clear();
     m_atu.clear();
+    m_amplifiers.clear();
+    m_amplifierWanted.clear();
     m_txProfiles.clear();
     m_txProfile.clear();
     m_meterDefs.clear();
@@ -269,6 +272,13 @@ void FlexRadioControls::applyStatus(const QString& object, const QMap<QString, Q
         merge(m_radio, kvs);
     } else if (object == QLatin1String("atu")) {
         merge(m_atu, kvs);
+    } else if (object.startsWith(QLatin1String("amplifier "))) {
+        // "amplifier 0x7BFE73CC ip=... model=PowerGeniusXL serial_num=... ant=... state=IDLE"
+        const QString handle = object.mid(10).trimmed();
+        if (!handle.isEmpty() && (!kvs.isEmpty() || m_amplifiers.contains(handle))) {
+            merge(m_amplifiers[handle], kvs);
+            emitChanged();
+        }
     } else if (object == QLatin1String("profile tx")) {
         const auto list = kvs.constFind(QStringLiteral("list"));
         if (list != kvs.constEnd()) {
@@ -533,6 +543,69 @@ bool FlexRadioControls::setMixer(const QString& output, const QString& what, int
                        QStringLiteral("mixer %1 mute %2").arg(output, on ? QStringLiteral("on") : QStringLiteral("off")));
     }
     return false;
+}
+
+QVariantList FlexRadioControls::amplifiers() const
+{
+    QVariantList out;
+    for (auto it = m_amplifiers.constBegin(); it != m_amplifiers.constEnd(); ++it) {
+        const QMap<QString, QString>& f = it.value();
+        const QString state = f.value(QStringLiteral("state")).toUpper();
+        QVariantMap m;
+        m.insert(QStringLiteral("handle"), it.key());
+        m.insert(QStringLiteral("model"), f.value(QStringLiteral("model")));
+        m.insert(QStringLiteral("serial"), f.value(QStringLiteral("serial_num")));
+        m.insert(QStringLiteral("ip"), f.value(QStringLiteral("ip")));
+        m.insert(QStringLiteral("ant"), f.value(QStringLiteral("ant")));
+        m.insert(QStringLiteral("state"), state);
+        // Come FlexLib: e' in operate ogni stato che non sia STANDBY. Per qualche
+        // istante dopo la richiesta si mostra quella, senza aspettare il giro
+        // radio -> amplificatore -> radio.
+        bool operate = !state.isEmpty() && state != QLatin1String("STANDBY");
+        const auto touched = m_touchedMs.constFind(QStringLiteral("amp:") + it.key());
+        if (touched != m_touchedMs.constEnd() && m_clock.elapsed() - *touched < 1500
+            && m_amplifierWanted.contains(it.key()))
+            operate = m_amplifierWanted.value(it.key());
+        m.insert(QStringLiteral("operate"), operate);
+        m.insert(QStringLiteral("fault"), state == QLatin1String("FAULT"));
+        m.insert(QStringLiteral("transmitting"), state.startsWith(QLatin1String("TRANSMIT")));
+        m.insert(QStringLiteral("starting"),
+                 state == QLatin1String("POWERUP") || state == QLatin1String("SELFCHECK"));
+        out << m;
+    }
+    return out;
+}
+
+bool FlexRadioControls::setAmplifierOperate(const QString& handle, bool operate)
+{
+    if (!m_sender || !m_amplifiers.contains(handle))
+        return false;
+    // L'handle finisce in un comando: solo cifre esadecimali, con o senza 0x.
+    static const QRegularExpression ok(QStringLiteral("^(0[xX])?[0-9A-Fa-f]+$"));
+    if (!ok.match(handle).hasMatch())
+        return false;
+    const QString key = QStringLiteral("amp:") + handle;
+    const bool hadWanted = m_amplifierWanted.contains(handle);
+    const bool previousWanted = m_amplifierWanted.value(handle, false);
+    const qint64 previousTouched = m_touchedMs.value(key, -1);
+    m_amplifierWanted.insert(handle, operate);
+    m_touchedMs.insert(key, m_clock.elapsed());
+    emitChanged();
+    // Passato lo scudo si torna a quello che dice la radio.
+    QTimer::singleShot(1600, this, [this] { emitChanged(); });
+    sendNow(QStringLiteral("amplifier set %1 operate=%2").arg(handle).arg(operate ? 1 : 0),
+            tr("the amplifier operate/standby change"),
+            [this, handle, key, hadWanted, previousWanted, previousTouched] {
+                if (hadWanted)
+                    m_amplifierWanted.insert(handle, previousWanted);
+                else
+                    m_amplifierWanted.remove(handle);
+                if (previousTouched >= 0)
+                    m_touchedMs.insert(key, previousTouched);
+                else
+                    m_touchedMs.remove(key);
+            });
+    return true;
 }
 
 void FlexRadioControls::atuStart()

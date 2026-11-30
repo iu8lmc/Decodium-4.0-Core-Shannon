@@ -36955,6 +36955,30 @@ Klicken Sie mit der rechten Maustaste, um Optionen zum Einfügen und Löschen an
         <source>Connect</source>
         <translation>Verbinden</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>Standby</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>Operate</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>Sendet</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>Fehler</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>Startet</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36973,6 +36997,10 @@ Klicken Sie mit der rechten Maustaste, um Optionen zum Einfügen und Löschen an
     <message>
         <source>the transmit profile</source>
         <translation>das Sendeprofil</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>das Umschalten des Verstärkers zwischen Operate und Standby</translation>
     </message>
 </context>
 <context>

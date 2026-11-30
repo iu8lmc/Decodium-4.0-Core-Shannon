@@ -36955,6 +36955,30 @@ Højre klik for at indsætte eller slette elementer.</translation>
         <source>Connect</source>
         <translation>Forbind</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>Standby</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>Operate</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>Sender</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>Fejl</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>Starter</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36973,6 +36997,10 @@ Højre klik for at indsætte eller slette elementer.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>sendeprofilen</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>skiftet mellem operate og standby på forstærkeren</translation>
     </message>
 </context>
 <context>

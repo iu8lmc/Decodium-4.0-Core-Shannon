@@ -244,6 +244,116 @@ private slots:
         QVERIFY(!b.controls.radio().contains(QStringLiteral("level")));
     }
 
+    // Un Power Genius XL come lo riferisce la radio: handle esadecimale e pochi campi.
+    void amplifierStatusIsKept()
+    {
+        Bench b;
+        QVERIFY(b.controls.amplifiers().isEmpty());
+        QMap<QString, QString> amp;
+        amp.insert(QStringLiteral("model"), QStringLiteral("PowerGeniusXL"));
+        amp.insert(QStringLiteral("serial_num"), QStringLiteral("2-50/18-0005"));
+        amp.insert(QStringLiteral("ip"), QStringLiteral("192.168.0.14"));
+        amp.insert(QStringLiteral("ant"), QStringLiteral("ANT1:PORTA,ANT2:PORTB"));
+        amp.insert(QStringLiteral("state"), QStringLiteral("STANDBY"));
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), amp);
+        QVariantList list = b.controls.amplifiers();
+        QCOMPARE(list.size(), 1);
+        QVariantMap a = list.first().toMap();
+        QCOMPARE(a.value(QStringLiteral("handle")).toString(), QStringLiteral("0x7BFE73CC"));
+        QCOMPARE(a.value(QStringLiteral("model")).toString(), QStringLiteral("PowerGeniusXL"));
+        QCOMPARE(a.value(QStringLiteral("serial")).toString(), QStringLiteral("2-50/18-0005"));
+        QVERIFY(!a.value(QStringLiteral("operate")).toBool());
+
+        const auto stateIs = [&b](const char* state) {
+            QMap<QString, QString> u;
+            u.insert(QStringLiteral("state"), QString::fromLatin1(state));
+            b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), u);
+            return b.controls.amplifiers().first().toMap();
+        };
+        a = stateIs("IDLE");
+        QVERIFY(a.value(QStringLiteral("operate")).toBool());
+        QVERIFY(!a.value(QStringLiteral("transmitting")).toBool());
+        QCOMPARE(a.value(QStringLiteral("model")).toString(), QStringLiteral("PowerGeniusXL"));   // i campi si fondono
+        a = stateIs("TRANSMIT_A");
+        QVERIFY(a.value(QStringLiteral("operate")).toBool());
+        QVERIFY(a.value(QStringLiteral("transmitting")).toBool());
+        a = stateIs("FAULT");
+        QVERIFY(a.value(QStringLiteral("fault")).toBool());
+        a = stateIs("POWERUP");
+        QVERIFY(a.value(QStringLiteral("starting")).toBool());
+        a = stateIs("STANDBY");
+        QVERIFY(!a.value(QStringLiteral("operate")).toBool());
+        // Un secondo amplificatore ha il suo posto; uno stato senza campi non ne crea.
+        b.controls.applyStatus(QStringLiteral("amplifier 0x11111111"), {});
+        QCOMPARE(b.controls.amplifiers().size(), 1);
+        // Una radio senza amplificatori, o lo stato di un'altra cosa, non ne mostra.
+        Bench other;
+        other.controls.applyStatus(QStringLiteral("radio"), amp);
+        QVERIFY(other.controls.amplifiers().isEmpty());
+    }
+
+    void amplifierOperateIsSentShownAtOnceAndConfirmedByTheRadio()
+    {
+        Bench b;
+        QMap<QString, QString> amp;
+        amp.insert(QStringLiteral("model"), QStringLiteral("PowerGeniusXL"));
+        amp.insert(QStringLiteral("state"), QStringLiteral("STANDBY"));
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), amp);
+        QVERIFY(b.controls.setAmplifierOperate(QStringLiteral("0x7BFE73CC"), true));
+        QVERIFY(b.commands.contains(QStringLiteral("amplifier set 0x7BFE73CC operate=1")));
+        QVERIFY(b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+        // Lo stato che torna subito (ancora quello vecchio) non lo riporta indietro...
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), amp);
+        QVERIFY(b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+        // ...quello nuovo lo conferma...
+        QMap<QString, QString> idle;
+        idle.insert(QStringLiteral("state"), QStringLiteral("IDLE"));
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), idle);
+        QVERIFY(b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+        // ...e standby si manda con operate=0.
+        QVERIFY(b.controls.setAmplifierOperate(QStringLiteral("0x7BFE73CC"), false));
+        QVERIFY(b.commands.contains(QStringLiteral("amplifier set 0x7BFE73CC operate=0")));
+        QVERIFY(!b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+    }
+
+    // Se la radio non conferma, dopo lo scudo si torna a quello che dice lei.
+    void amplifierWishExpiresWhenTheRadioDoesNotFollow()
+    {
+        Bench b;
+        QMap<QString, QString> amp;
+        amp.insert(QStringLiteral("state"), QStringLiteral("STANDBY"));
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), amp);
+        QVERIFY(b.controls.setAmplifierOperate(QStringLiteral("0x7BFE73CC"), true));
+        QVERIFY(b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+        QTest::qWait(1700);
+        QVERIFY(!b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+    }
+
+    void amplifierRefusalIsUndoneAndExplained()
+    {
+        Bench b;
+        QMap<QString, QString> amp;
+        amp.insert(QStringLiteral("state"), QStringLiteral("STANDBY"));
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), amp);
+        b.replyCode = 0x500000A7;   // amplificatore non trovato
+        QVERIFY(b.controls.setAmplifierOperate(QStringLiteral("0x7BFE73CC"), true));
+        QVERIFY(!b.controls.amplifiers().first().toMap().value(QStringLiteral("operate")).toBool());
+        QVERIFY(!b.controls.lastError().isEmpty());
+    }
+
+    void amplifierHandleIsCheckedBeforeItGoesInACommand()
+    {
+        Bench b;
+        QMap<QString, QString> amp;
+        amp.insert(QStringLiteral("state"), QStringLiteral("STANDBY"));
+        b.controls.applyStatus(QStringLiteral("amplifier 0x7BFE73CC"), amp);
+        b.controls.applyStatus(QStringLiteral("amplifier 0xZZ;slice"), amp);
+        const int before = b.commands.size();
+        QVERIFY(!b.controls.setAmplifierOperate(QStringLiteral("0x99999999"), true));   // sconosciuto
+        QVERIFY(!b.controls.setAmplifierOperate(QStringLiteral("0xZZ;slice"), true));   // non esadecimale
+        QCOMPARE(b.commands.size(), before);
+    }
+
     // Il fattore dei meter: 1/128 per i dB, e dove la documentazione dice due
     // cose (volt, temperatura, SWR) vale quello che porta il valore nel suo intervallo.
     void meterScaling()

@@ -36812,6 +36812,30 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
         <source>Connect</source>
         <translation>Csatlakozás</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>Standby</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>Operate</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>Adásban</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>Hiba</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>Indul</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36830,6 +36854,10 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>az adásprofilt</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>az erősítő operate/standby váltása</translation>
     </message>
 </context>
 <context>

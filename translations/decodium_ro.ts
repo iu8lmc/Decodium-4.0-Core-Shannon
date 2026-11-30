@@ -36943,6 +36943,30 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
         <source>Connect</source>
         <translation>Conectare</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>Standby</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>Operate</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>În emisie</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>Defect</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>Pornește</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -36961,6 +36985,10 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
     <message>
         <source>the transmit profile</source>
         <translation>profilul de transmisie</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>trecerea amplificatorului între operate și standby</translation>
     </message>
 </context>
 <context>

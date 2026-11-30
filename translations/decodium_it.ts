@@ -41815,6 +41815,30 @@ Fare clic con il tasto destro per inserire ed eliminare le opzioni.</translation
         <source>Connect</source>
         <translation>Collega</translation>
     </message>
+    <message>
+        <source>POWER GENIUS XL</source>
+        <translation>POWER GENIUS XL</translation>
+    </message>
+    <message>
+        <source>Standby</source>
+        <translation>Standby</translation>
+    </message>
+    <message>
+        <source>Operate</source>
+        <translation>Operate</translation>
+    </message>
+    <message>
+        <source>Transmitting</source>
+        <translation>In trasmissione</translation>
+    </message>
+    <message>
+        <source>Fault</source>
+        <translation>Guasto</translation>
+    </message>
+    <message>
+        <source>Starting</source>
+        <translation>Avvio</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexRadioControls</name>
@@ -41833,6 +41857,10 @@ Fare clic con il tasto destro per inserire ed eliminare le opzioni.</translation
     <message>
         <source>the transmit profile</source>
         <translation>il profilo di trasmissione</translation>
+    </message>
+    <message>
+        <source>the amplifier operate/standby change</source>
+        <translation>il passaggio operate/standby dell&apos;amplificatore</translation>
     </message>
 </context>
 <context>
