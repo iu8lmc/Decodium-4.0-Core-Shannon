@@ -66,6 +66,16 @@ public:
     // Quando e' partito l'ultimo pacchetto (Unix, ns; 0 = mai): la guardia del
     // PTT lo usa per capire da quanto la radio trasmette senza audio.
     quint64 lastSendNs() const { return m_lastSendNs.load(); }
+    // Statistiche di una trasmissione: pacchetti partiti, intervallo piu' lungo
+    // fra due pacchetti (un buco nel flusso e' un click per la radio), giri in
+    // ritardo. Si azzerano con resetTxStats() all'inizio di ogni trasmissione.
+    void resetTxStats() { m_txStatSent.store(0); m_txMaxGapNs.store(0); m_txGapsOver15.store(0); m_txFirstSendNs.store(0); m_txMaxGapAtNs.store(0); m_txStatLate.store(m_late.load()); m_txPrevSendNs.store(0); }
+    quint64 txStatSent() const { return m_txStatSent.load(); }
+    quint64 txMaxGapNs() const { return m_txMaxGapNs.load(); }
+    quint64 txGapsOver15() const { return m_txGapsOver15.load(); }
+    // Dopo quanto dal primo pacchetto e' avvenuto l'intervallo piu' lungo.
+    quint64 txMaxGapAfterFirstNs() const { return m_txMaxGapAtNs.load() > m_txFirstSendNs.load() ? m_txMaxGapAtNs.load() - m_txFirstSendNs.load() : 0; }
+    quint64 txStatLate() const { return m_late.load() - m_txStatLate.load(); }
 
     // Il pacchetto DAX di trasmissione: 128 campioni mono duplicati sui due
     // canali, float32 big-endian, tipo IF Data con flusso. Pubblico per le prove.
@@ -98,6 +108,13 @@ private:
     std::atomic<quint64> m_sent {0};
     std::atomic<quint64> m_late {0};
     std::atomic<quint64> m_lastSendNs {0};
+    std::atomic<quint64> m_txStatSent {0};
+    std::atomic<quint64> m_txMaxGapNs {0};
+    std::atomic<quint64> m_txStatLate {0};
+    std::atomic<quint64> m_txPrevSendNs {0};
+    std::atomic<quint64> m_txGapsOver15 {0};
+    std::atomic<quint64> m_txFirstSendNs {0};
+    std::atomic<quint64> m_txMaxGapAtNs {0};
 };
 
 class FlexVitaStream : public QObject {

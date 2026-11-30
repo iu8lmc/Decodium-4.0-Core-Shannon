@@ -492,6 +492,20 @@ private slots:
         // circa mezzo secondo.
         const qint64 spreadMs = fake.txArrivalMs().last() - fake.txArrivalMs().first();
         QVERIFY2(spreadMs >= 380 && spreadMs <= 700, qPrintable(QString::number(spreadMs)));
+        // ...e regolare: un pacchetto dura 5,33 ms. Su Windows l'attesa di 2 ms del
+        // thread durava 15,6 ms: un intervallo su cinque era oltre i 15 ms e gli
+        // altri partivano in raffica, e il FlexRadio ne faceva una trasmissione
+        // "nervosa". L'ultimo pacchetto (la coda corta) puo' partire in ritardo.
+        {
+            const QList<qint64> arrivals = fake.txArrivalMs();
+            int longGaps = 0;
+            for (int i = 1; i + 1 < arrivals.size(); ++i) {
+                if (arrivals[i] - arrivals[i - 1] > 15)
+                    ++longGaps;
+            }
+            QVERIFY2(longGaps * 20 <= arrivals.size(),
+                     qPrintable(QStringLiteral("%1 intervalli oltre 15 ms su %2 pacchetti").arg(longGaps).arg(arrivals.size())));
+        }
 
         // Il programma che esce in trasmissione deve rilasciare il PTT.
         link.setPtt(true, 0);

@@ -1112,6 +1112,9 @@ void FlexRadioLink::keyUp(bool afterGuard)
     m_pttOffGuard.stop();
     m_guardReleased = false;
     m_pttOnNs = nowNs();
+    m_txPeak = 0.0f;
+    m_txStatsDue = true;
+    m_vita.pacer().resetTxStats();
     // La radio prende l'audio dalla slice che trasmette: se quella che
     // usiamo non lo e', il PTT chiude e la nota resta altrove.
     if (m_slice.index >= 0 && !m_slice.transmitSlice) {
@@ -1165,6 +1168,21 @@ void FlexRadioLink::sendPttOff()
 {
     m_pttOffPending = false;
     m_pttOffGuard.stop();
+    // Com'e' andata: il registro dice se il flusso verso la radio aveva buchi
+    // o era in ritardo, e a che livello e' partito l'audio.
+    if (m_txStatsDue) {
+        traceNote(QStringLiteral("trasmissione: %1 pacchetti, picco %2 del fondo scala, intervallo massimo fra "
+                                 "due pacchetti %3 ms (a %6 ms dall'inizio), pause oltre 15 ms %7, giri in ritardo %4, "
+                                 "guadagno DAX TX %5")
+                      .arg(m_vita.pacer().txStatSent())
+                      .arg(static_cast<double>(m_txPeak), 0, 'f', 3)
+                      .arg(static_cast<double>(m_vita.pacer().txMaxGapNs()) / 1.0e6, 0, 'f', 1)
+                      .arg(m_vita.pacer().txStatLate())
+                      .arg(m_daxTxGain)
+                      .arg(static_cast<double>(m_vita.pacer().txMaxGapAfterFirstNs()) / 1.0e6, 0, 'f', 0)
+                      .arg(m_vita.pacer().txGapsOver15()));
+        m_txStatsDue = false;
+    }
     if (m_api.isConnected())
         m_api.send(QStringLiteral("xmit 0"));
 }
@@ -1190,8 +1208,10 @@ void FlexRadioLink::sendTxAudio(const QVector<short>& samples, quint64 playAtNs)
     m_interpolator.process(m_txScratch.data(), m_txScratch.size(), m_tx24k);
     // L'interpolatore puo' superare di poco il fondo scala: un campione oltre
     // 1,0 nel flusso float verrebbe tagliato dalla radio.
-    for (float& v : m_tx24k)
+    for (float& v : m_tx24k) {
         v = std::clamp(v, -1.0f, 1.0f);
+        m_txPeak = std::max(m_txPeak, std::abs(v));
+    }
     m_vita.pacer().enqueue(std::move(m_tx24k), playAtNs);
     m_tx24k = std::vector<float>();
 }

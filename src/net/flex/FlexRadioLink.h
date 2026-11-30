@@ -269,6 +269,8 @@ private:
     QVector<short> m_rxBatch;
     std::vector<float> m_txScratch;
     std::vector<float> m_tx24k;
+    bool  m_txStatsDue{false};   // una trasmissione da raccontare nel registro
+    float m_txPeak{0.0f};   // picco dell'audio mandato nella trasmissione in corso
 };
 
 } // namespace decodium::flex

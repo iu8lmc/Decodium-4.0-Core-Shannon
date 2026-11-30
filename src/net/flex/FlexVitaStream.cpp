@@ -19,6 +19,10 @@ namespace decodium::flex {
 
 bool nativeSendTo(std::intptr_t descriptor, std::uint32_t ipv4, std::uint16_t port,
                   const char* data, int length);
+void* nativeCreatePrecisionTimer();
+void nativePrecisionSleepUs(void* timer, int microseconds);
+void nativeDestroyPrecisionTimer(void* timer);
+void nativeRaiseThreadPriority();
 
 namespace {
 
@@ -143,6 +147,14 @@ void FlexTxPacer::run()
 #ifdef _WIN32
     timeBeginPeriod(1);
 #endif
+    nativeRaiseThreadPriority();
+    void* const precisionTimer = nativeCreatePrecisionTimer();
+    // Attesa fuori dal blocco del mutex: chi accoda audio non deve aspettarla.
+    const auto pause = [&](std::unique_lock<std::mutex>& lk, int microseconds) {
+        lk.unlock();
+        nativePrecisionSleepUs(precisionTimer, microseconds);
+        lk.lock();
+    };
     std::vector<QByteArray> outgoing;
     std::function<void()> drained;
     std::unique_lock<std::mutex> lock(m_mutex);
@@ -157,7 +169,7 @@ void FlexTxPacer::run()
         if (!m_streaming) {
             if (now + static_cast<quint64>(kLeadNs) < m_queueStartNs) {
                 const auto waitNs = m_queueStartNs - now - static_cast<quint64>(kLeadNs);
-                m_wake.wait_for(lock, std::chrono::nanoseconds(qMin<quint64>(waitNs, 2'000'000ull)));
+                pause(lock, static_cast<int>(qMin<quint64>(waitNs, 1'000'000ull) / 1000ull));
                 continue;
             }
             m_streaming = true;
@@ -168,7 +180,9 @@ void FlexTxPacer::run()
         // Quanti campioni devono essere partiti adesso, compreso l'anticipo.
         const qint64 elapsed = static_cast<qint64>(now) + kLeadNs - static_cast<qint64>(m_streamStartNs);
         const quint64 due = elapsed > 0 ? static_cast<quint64>(elapsed) * kRate / 1'000'000'000ull : 0;
-        if (due > m_samplesOut + 4 * kFramesPerPacket)
+        // In ritardo solo se c'e' un pacchetto intero da mandare: l'attesa della
+        // coda corta di una trasmissione non e' un ritardo.
+        if (due > m_samplesOut + 4 * kFramesPerPacket && m_queue.size() >= static_cast<size_t>(kFramesPerPacket))
             m_late.fetch_add(1);
 
         const quint32 sid = m_streamId.load();
@@ -204,7 +218,21 @@ void FlexTxPacer::run()
             for (const QByteArray& packet : outgoing) {
                 if (sendDatagram(packet)) {
                     m_sent.fetch_add(1);
-                    m_lastSendNs.store(nowNs());
+                    const quint64 sentAt = nowNs();
+                    m_lastSendNs.store(sentAt);
+                    m_txStatSent.fetch_add(1);
+                    const quint64 prev = m_txPrevSendNs.exchange(sentAt);
+                    if (prev == 0) {
+                        m_txFirstSendNs.store(sentAt);
+                    } else {
+                        const quint64 gap = sentAt - prev;
+                        if (gap > 15'000'000ull)
+                            m_txGapsOver15.fetch_add(1);
+                        if (gap > m_txMaxGapNs.load()) {
+                            m_txMaxGapNs.store(gap);
+                            m_txMaxGapAtNs.store(sentAt);
+                        }
+                    }
                     if (!firstPacketNoted) {
                         firstPacketNoted = true;
                         traceNote(QStringLiteral("primo pacchetto di trasmissione verso %1:%2, "
@@ -227,8 +255,9 @@ void FlexTxPacer::run()
             continue;
         }
         if (m_streaming)
-            m_wake.wait_for(lock, std::chrono::milliseconds(2));
+            pause(lock, 1000);
     }
+    nativeDestroyPrecisionTimer(precisionTimer);
 #ifdef _WIN32
     timeEndPeriod(1);
 #endif
