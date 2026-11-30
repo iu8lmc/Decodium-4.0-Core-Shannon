@@ -14140,6 +14140,10 @@ Right-click: disconnect</source>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>Радиостанция не обнаружена автоматически. Откройте Настройки, чтобы выбрать бэкенд CAT, профиль радиостанции и звуковые устройства, или подключите радиостанцию и повторите попытку.</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - управление...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31783,6 +31787,10 @@ Costs extra CPU during QSOs. Default: OFF.</source>
         <source>Click to open FlexRadio</source>
         <translation>Нажмите, чтобы открыть FlexRadio</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>Нажмите, чтобы открыть управление FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36561,6 +36569,10 @@ Right click for insert and delete options.</source>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>Усиление DAX TX задаёт уровень звука передачи, отправляемого на радиостанцию (100 = полная шкала). Если оно слишком велико, ALC радиостанции сжимает сигнал, и он «сплёвывает»; снижайте его, пока ALC почти не двигается.</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>Управление...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36688,6 +36700,292 @@ Right click for insert and delete options.</source>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>Не удаётся открыть UDP-сокет VITA-49: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - управление</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>Слайс %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>Нет используемого слайса</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>В ЭФИРЕ</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>Подключение...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>Закрыть</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>Элементы управления появляются, когда подключён FlexRadio. Выберите радиостанцию через Подключение...</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>ПЕРЕДАЧА</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>ВЧ-мощность</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>Мощность настройки</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>Прямая мощность</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>Отражённая мощность</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>Температура УМ</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>Напряжение питания</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>Эта радиостанция ещё не объявила измерители передачи.</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>АНТЕННЫЙ ТЮНЕР</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>Настроить ATU</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Байпас</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>отчёта ещё нет</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>Настроен</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>Настройка...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>Настройка не удалась</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>В байпасе</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>Прервано</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>Ожидание</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>Тюнер на мгновение включает радиостанцию на передачу.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>ЗВУК ПЕРЕДАЧИ</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>Компандер</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>Речевой процессор</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Обычный</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>Усиление DAX TX</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>Уровень звука передачи, отправляемого на радиостанцию (100 = полная шкала). Снижайте, пока ALC почти не двигается.</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>Для цифровых режимов держите компандер и речевой процессор выключенными.</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>Профиль TX</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>Антенна TX</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>ПРИЁМ</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Режим</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>Антенна RX</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>Шаг настройки</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>Фильтр нижний</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>Фильтр верхний</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>Фильтр</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Выкл</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Медленный</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Средний</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Быстрый</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>Порог AGC</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>Уровень AGC выкл</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>ШУМ</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>Шумоподавитель</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>NB и WNB подавляют импульсные помехи; NR и ANF уменьшают постоянный шум и тоны; APF только для CW.</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>ЗВУК</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>Звук слайса</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>Отключить звук слайса</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>Усиление DAX RX</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>Линейный выход</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>без звука</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>Наушники</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>РАДИОСТАНЦИЯ</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Модель</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>Прошивка</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>Серийный номер</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Адрес</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>Радиостанция отклонила %1 (код 0x%2)</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>запуск тюнера</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>байпас тюнера</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>профиль передачи</translation>
     </message>
 </context>
 </TS>

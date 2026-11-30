@@ -69,6 +69,12 @@ FlexRadioLink::FlexRadioLink(QObject* parent)
 {
     connect(&m_discovery, &FlexDiscovery::radiosChanged, this, &FlexRadioLink::radiosChanged);
 
+    // I comandi del pannello escono dalla stessa connessione di tutti gli altri.
+    m_controls.setSender([this](const QString& command, FlexRadioControls::Reply reply) {
+        if (m_api.isConnected())
+            m_api.send(command, std::move(reply));
+    });
+
     connect(&m_api, &FlexApiClient::connected,    this, &FlexRadioLink::onApiConnected);
     connect(&m_api, &FlexApiClient::disconnected, this, &FlexRadioLink::onApiDisconnected);
     connect(&m_api, &FlexApiClient::boundToStation, this, [this](const QString& station) {
@@ -367,6 +373,7 @@ void FlexRadioLink::onApiDisconnected()
     m_awaitingOwnSlice = false;
     m_levelMeterBySlice.clear();
     m_knownSlices.clear();
+    m_controls.reset();
     m_audioWatch.stop();
     m_sliceWatch.stop();
     m_pttOffGuard.stop();
@@ -788,6 +795,9 @@ void FlexRadioLink::onStatus(const QString& object, const QMap<QString, QString>
     // racconta non deve riportare in uso una slice appena lasciata.
     if (!m_wantConnected)
         return;
+    if (object == QLatin1String("transmit") || object == QLatin1String("radio")
+        || object == QLatin1String("atu") || object == QLatin1String("profile tx"))
+        m_controls.applyStatus(object, kvs);
     if (object.startsWith(QLatin1String("slice "))) {
         applySliceStatus(object.mid(6).toInt(), kvs);
         return;
@@ -830,6 +840,7 @@ void FlexRadioLink::onStatus(const QString& object, const QMap<QString, QString>
         return;
     }
     if (object == QLatin1String("meter")) {
+        m_controls.applyMeterDefinitions(kvs);
         // "7.src=SLC 7.num=0 7.nam=LEVEL": il LEVEL di una slice e' il suo S-meter.
         for (auto it = kvs.constBegin(); it != kvs.constEnd(); ++it) {
             if (!it.key().endsWith(QLatin1String(".nam")) || it.value() != QLatin1String("LEVEL"))
@@ -903,6 +914,7 @@ void FlexRadioLink::applySliceStatus(int index, const QMap<QString, QString>& up
         traceNote(QStringLiteral("la slice %1 non c'e' piu'").arg(m_slice.letter));
         m_slice = SliceState{};
         m_knownSlices.remove(index);
+        m_controls.setSlice(-1, {});
         m_daxRxBound = false;
         m_daxTxBound = false;
         setStatusText(tr("The slice in use was closed"));
@@ -911,6 +923,13 @@ void FlexRadioLink::applySliceStatus(int index, const QMap<QString, QString>& up
         emit stateChanged();
         return;
     }
+
+    // I controlli del pannello seguono la slice in uso: la prima volta con tutto
+    // quello che se ne sa, poi con gli aggiornamenti.
+    if (m_controls.sliceIndex() != index)
+        m_controls.setSlice(index, known);
+    else
+        m_controls.applySliceUpdate(kvs);
 
     bool changed = false;
     const auto freq = kvs.constFind(QStringLiteral("RF_frequency"));
@@ -958,6 +977,7 @@ void FlexRadioLink::applySliceStatus(int index, const QMap<QString, QString>& up
 
 void FlexRadioLink::onMeters(const QHash<quint16, qint16>& meters)
 {
+    m_controls.applyMeterValues(meters);
     if (m_slice.index < 0)
         return;
     const quint16 id = m_levelMeterBySlice.value(m_slice.index, 0);
@@ -1313,6 +1333,18 @@ void FlexRadioLink::setDaxTxGain(int gain)
     m_daxTxGain = bounded;
     saveSettings();
     emit settingsChanged();
+}
+
+QVariantMap FlexRadioLink::radioInfo() const
+{
+    QVariantMap info;
+    info.insert(QStringLiteral("name"), m_radio.nickname);
+    info.insert(QStringLiteral("model"), m_radio.model);
+    info.insert(QStringLiteral("callsign"), m_radio.callsign);
+    info.insert(QStringLiteral("firmware"), m_radio.version);
+    info.insert(QStringLiteral("serial"), m_radio.serial);
+    info.insert(QStringLiteral("address"), m_radio.address.toString());
+    return info;
 }
 
 void FlexRadioLink::setDaxRxGain(int gain)

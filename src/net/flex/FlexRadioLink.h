@@ -38,6 +38,7 @@
 #include "FlexAudio.h"
 #include "FlexDiscovery.h"
 #include "FlexVitaStream.h"
+#include "FlexRadioControls.h"
 #include "../RemoteRadioLink.h"
 
 #include <QElapsedTimer>
@@ -82,6 +83,8 @@ class FlexRadioLink : public RemoteRadioLink {
     Q_PROPERTY(QString preferredSlice READ preferredSlice WRITE setPreferredSlice NOTIFY settingsChanged)
     Q_PROPERTY(int daxRxGain READ daxRxGain WRITE setDaxRxGain NOTIFY settingsChanged)
     Q_PROPERTY(int daxTxGain READ daxTxGain WRITE setDaxTxGain NOTIFY settingsChanged)
+    // I controlli della radio (potenza, ATU, NB, NR, AGC, filtri, antenne...).
+    Q_PROPERTY(QObject* controls READ controlsObject CONSTANT)
     Q_PROPERTY(QString lastAddress READ lastAddress NOTIFY settingsChanged)
     Q_PROPERTY(bool audioFlowing READ audioFlowing NOTIFY statusChanged)
     Q_PROPERTY(bool canTransmit READ canTransmit NOTIFY statusChanged)
@@ -117,6 +120,10 @@ public:
     int  daxTxGain() const { return m_daxTxGain; }
     void setDaxTxGain(int gain);
     QString lastAddress() const;
+    QObject* controlsObject() { return &m_controls; }
+    FlexRadioControls& controls() { return m_controls; }
+    // Per il pannello: modello, versione del firmware, indirizzo.
+    Q_INVOKABLE QVariantMap radioInfo() const;
     bool audioFlowing() const { return m_audioSeen; }
     QString tracePath() const;
     // Un problema che l'operatore deve risolvere fuori da Decodium (un altro
@@ -195,6 +202,7 @@ private:
     void createOwnSlice();
     void saveSettings() const;
 
+    FlexRadioControls m_controls{this};
     FlexDiscovery  m_discovery;
     FlexApiClient  m_api;
     FlexVitaStream m_vita;

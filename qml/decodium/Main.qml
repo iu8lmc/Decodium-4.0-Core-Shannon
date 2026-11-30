@@ -2166,6 +2166,16 @@ GlassApplicationWindow {
         }
     }
 
+    // FlexRadio nativo: i controlli della radio (potenza, ATU, NB, AGC...).
+    function openFlexControlWindow() {
+        flexControlWindowLoader.active = true
+        if (flexControlWindowLoader.item) {
+            flexControlWindowLoader.item.show()
+            flexControlWindowLoader.item.raise()
+            flexControlWindowLoader.item.requestActivate()
+        }
+    }
+
     function openDecoPortWindow() {
         decoPortWindowLoader.active = true
         if (decoPortWindowLoader.item) {
@@ -2316,6 +2326,18 @@ GlassApplicationWindow {
         active: false
         asynchronous: true
         source: "components/FlexRadioWindow.qml"
+        onLoaded: {
+            item.show()
+            item.raise()
+            item.requestActivate()
+        }
+    }
+
+    Loader {
+        id: flexControlWindowLoader
+        active: false
+        asynchronous: true
+        source: "components/FlexControlWindow.qml"
         onLoaded: {
             item.show()
             item.raise()
@@ -13660,6 +13682,26 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             text: qsTr("FlexRadio - native network connection...")
             icon.source: ""
             onTriggered: mainWindow.openFlexRadioWindow()
+
+            background: Rectangle {
+                color: parent.highlighted ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2) : "transparent"
+                radius: 6
+            }
+            contentItem: Text {
+                text: parent.text
+                font.pixelSize: 12
+                color: textPrimary
+                leftPadding: 10
+            }
+        }
+
+        MenuItem {
+            // I controlli del FlexRadio: solo per chi ne ha uno collegato.
+            text: qsTr("FlexRadio - controls...")
+            icon.source: ""
+            visible: !!(bridge && bridge.flexLink && bridge.flexLink.connected)
+            height: visible ? implicitHeight : 0
+            onTriggered: mainWindow.openFlexControlWindow()
 
             background: Rectangle {
                 color: parent.highlighted ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2) : "transparent"

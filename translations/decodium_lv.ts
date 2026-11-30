@@ -14151,6 +14151,10 @@ Labais klikšķis: atvienot</translation>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>Automātiski netika noteikts neviens radio. Atveriet Iestatījumus, lai izvēlētos CAT aizmugursistēmu, radio profilu un audio ierīces, vai pievienojiet radio un mēģiniet vēlreiz.</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - vadība...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31784,6 +31788,10 @@ QSO laikā tērē papildu CPU. Noklusējums: IZSL.</translation>
         <source>Click to open FlexRadio</source>
         <translation>Noklikšķiniet, lai atvērtu FlexRadio</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>Noklikšķiniet, lai atvērtu FlexRadio vadību</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36542,6 +36550,10 @@ Right click for insert and delete options.</translation>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>DAX TX pastiprinājums nosaka radio nosūtītā raidīšanas audio līmeni (100 = pilna skala). Ja tas ir pārāk augsts, radio ALC saspiež signālu un tas izplūst; samaziniet to, līdz ALC tikko kustas.</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>Vadība...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36669,6 +36681,292 @@ Right click for insert and delete options.</translation>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>Nevar atvērt VITA-49 UDP ligzdu: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - vadība</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>Slice %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>Neviena slice netiek lietota</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>ĒTERĀ</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>Savienojums...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>Aizvērt</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>Vadība parādās, kad ir pievienots FlexRadio. Izmantojiet Savienojums..., lai izvēlētos radio.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>RAIDĪŠANA</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>RF jauda</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>Tune jauda</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>Tiešā jauda</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>Atstarotā jauda</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>PA temperatūra</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>Barošanas spriegums</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>Šis radio vēl nav paziņojis savus raidīšanas mērītājus.</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>ANTENAS SASKAŅOTĀJS</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>Saskaņot ATU</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Bypass</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>vēl nav ziņojuma</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>Saskaņots</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>Saskaņo...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>Saskaņošana neizdevās</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>Bypass režīmā</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>Pārtraukts</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>Dīkstāvē</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>Saskaņotājs uz brīdi ieslēdz radio raidīšanu.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>RAIDĪŠANAS AUDIO</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>Kompanders</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>Runas procesors</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Normāls</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX pastiprinājums</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>Radio nosūtītā raidīšanas audio līmenis (100 = pilna skala). Samaziniet to, līdz ALC tikko kustas.</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>Ciparu režīmiem kompanderu un runas procesoru turiet izslēgtus.</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>TX profils</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>TX antena</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>UZTVERŠANA</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Režīms</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>RX antena</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>Noskaņošanas solis</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>Filtrs zems</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>Filtrs augsts</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>Filtrs</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Izslēgts</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Lēns</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Vidējs</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Ātrs</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>AGC slieksnis</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>AGC izslēgšanas līmenis</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>TROKSNIS</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>Squelch</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>NB un WNB nomāc impulsu troksni; NR un ANF samazina vienmērīgu troksni un toņus; APF ir tikai CW.</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>AUDIO</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>Slice audio</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>Izslēgt slice skaņu</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX pastiprinājums</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>Līnijas izeja</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>izslēgt skaņu</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>Austiņas</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>RADIO</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Modelis</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>Programmaparatūra</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>Sērijas numurs</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Adrese</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>Radio noraidīja %1 (kods 0x%2)</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>saskaņotāja palaišanu</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>saskaņotāja bypass</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>raidīšanas profilu</translation>
     </message>
 </context>
 </TS>

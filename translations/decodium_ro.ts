@@ -14145,6 +14145,10 @@ Opriți-l dacă vedeți decodări care par greșite.</translation>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>Niciun radio nu a fost detectat automat. Deschideți Setările pentru a alege backend-ul CAT, profilul radioului și dispozitivele audio, sau conectați radioul și încercați din nou.</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - comenzi...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31755,6 +31759,10 @@ Costă procesor în plus în timpul QSO-urilor. Implicit: oprit.</translation>
         <source>Click to open FlexRadio</source>
         <translation>Faceți clic pentru a deschide FlexRadio</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>Faceți clic pentru a deschide comenzile FlexRadio</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36508,6 +36516,10 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>Câștigul DAX TX stabilește nivelul audio de transmisie trimis radioului (100 = scară completă). Dacă e prea mare, ALC-ul radioului comprimă semnalul și acesta se împrăștie; reduceți-l până când ALC-ul abia se mișcă.</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>Comenzi...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36635,6 +36647,292 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>Nu se poate deschide socketul UDP VITA-49: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - comenzi</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>Slice %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>Niciun slice în uz</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>ÎN EMISIE</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>Conexiune...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>Închide</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>Comenzile apar când un FlexRadio este conectat. Folosiți Conexiune... pentru a alege radioul.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>TRANSMISIE</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>Putere RF</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>Putere de tune</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>Putere directă</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>Putere reflectată</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>Temperatură PA</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>Tensiune de alimentare</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>Acest radio nu și-a declarat încă măsurătorile de transmisie.</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>ACORDOR DE ANTENĂ</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>Acordă ATU</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Bypass</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>niciun raport încă</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>Acordat</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>Se acordă...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>Acordare eșuată</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>În bypass</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>Oprit</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>Inactiv</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>Acordorul pune radioul în transmisie pentru o clipă.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>AUDIO DE TRANSMISIE</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>Compander</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>Procesor de voce</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Normal</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>Câștig DAX TX</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>Nivelul audio de transmisie trimis radioului (100 = scară completă). Reduceți-l până când ALC-ul abia se mișcă.</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>Pentru modurile digitale păstrați compander-ul și procesorul de voce oprite.</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>Profil TX</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>Antenă TX</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>RECEPȚIE</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Mod</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>Antenă RX</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>Pas de acordare</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>Filtru jos</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>Filtru sus</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>Filtru</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Oprit</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Lent</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Mediu</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Rapid</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>Prag AGC</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>Nivel AGC oprit</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>ZGOMOT</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>Squelch</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>NB și WNB elimină zgomotul impulsiv; NR și ANF reduc zgomotul continuu și tonurile; APF este doar pentru CW.</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>AUDIO</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>Audio slice</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>Dezactivează sunetul slice</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>Câștig DAX RX</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>Ieșire linie</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>mut</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>Căști</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>RADIO</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Model</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>Firmware</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>Număr de serie</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Adresă</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>Radioul a refuzat %1 (cod 0x%2)</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>pornirea acordorului</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>bypass-ul acordorului</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>profilul de transmisie</translation>
     </message>
 </context>
 </TS>

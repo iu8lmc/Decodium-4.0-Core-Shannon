@@ -14137,6 +14137,10 @@ Right-click: disconnect</translation>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - controls...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31774,6 +31778,10 @@ Costs extra CPU during QSOs. Default: OFF.</translation>
         <source>Click to open FlexRadio</source>
         <translation>Click to open FlexRadio</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>Click to open the FlexRadio controls</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36507,6 +36515,10 @@ Right click for insert and delete options.</translation>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>Controls...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36634,6 +36646,292 @@ Right click for insert and delete options.</translation>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>Cannot open the VITA-49 UDP socket: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - controls</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>Slice %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>No slice in use</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>ON AIR</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>Connection...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>Dismiss</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>TRANSMIT</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>RF power</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>Tune power</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>Forward power</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>Reflected power</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>PA temperature</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>Supply voltage</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>No transmit meters from this radio yet.</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>ANTENNA TUNER</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>Tune ATU</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Bypass</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>no report yet</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>Tuned</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>Tuning...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>Tuning failed</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>Bypassed</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>Aborted</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>Idle</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>The tuner keys the radio for a moment.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>TRANSMIT AUDIO</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>Compander</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>Speech processor</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Normal</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX gain</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>For digital modes keep the compander and the speech processor off.</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>TX profile</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>TX antenna</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>RECEIVE</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Mode</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>RX antenna</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>Tuning step</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>Filter low</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>Filter high</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>Filter</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Slow</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Medium</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Fast</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>AGC threshold</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>AGC off level</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>NOISE</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>Squelch</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>AUDIO</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>Slice audio</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>Mute the slice</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX gain</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>Line out</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>mute</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>Headphones</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>RADIO</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Model</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>Firmware</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>Serial</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Address</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>The radio refused %1 (code 0x%2)</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>the antenna tuner start</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>the antenna tuner bypass</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>the transmit profile</translation>
     </message>
 </context>
 </TS>

@@ -112,6 +112,101 @@ public:
     QString txDir;
     quint64 txPackets {0};
 
+    // Controlli: lo stato che la radio racconta, come la FLEX-8600 vera (campi e
+    // valori presi dal suo registro), cambiato dai comandi del pannello.
+    QMap<QString, QString> sliceFields;
+    QMap<QString, QString> txFields;
+    QMap<QString, QString> radioFields;
+    QString txProfile {QStringLiteral("Default")};
+    QTimer meterTimer;
+    QTimer atuTimer;
+    quint8 meterCount {0};
+    int meterTick {0};
+
+    void initControls()
+    {
+        const auto put = [](QMap<QString, QString>& m, const char* k, const char* v) {
+            m.insert(QLatin1String(k), QLatin1String(v));
+        };
+        put(sliceFields, "in_use", "1"); put(sliceFields, "RF_frequency", "14.074000");
+        put(sliceFields, "mode", "DIGU"); put(sliceFields, "index_letter", "A");
+        put(sliceFields, "dax", "1"); put(sliceFields, "tx", "1"); put(sliceFields, "active", "1");
+        put(sliceFields, "filter_lo", "100"); put(sliceFields, "filter_hi", "2800");
+        put(sliceFields, "step", "100"); put(sliceFields, "step_list", "1,10,50,100,500,1000,2000,3000");
+        put(sliceFields, "agc_mode", "med"); put(sliceFields, "agc_threshold", "65"); put(sliceFields, "agc_off_level", "10");
+        put(sliceFields, "rxant", "ANT1"); put(sliceFields, "txant", "ANT1");
+        put(sliceFields, "ant_list", "ANT1,ANT2,XVTR"); put(sliceFields, "tx_ant_list", "ANT1,ANT2,XVTR");
+        put(sliceFields, "mode_list", "LSB,USB,AM,CW,DIGL,DIGU,SAM,FM,NFM,DFM,RTTY");
+        put(sliceFields, "rit_on", "0"); put(sliceFields, "rit_freq", "0"); put(sliceFields, "xit_on", "0"); put(sliceFields, "xit_freq", "0");
+        put(sliceFields, "audio_level", "50"); put(sliceFields, "audio_mute", "0");
+        put(sliceFields, "nb", "0"); put(sliceFields, "nb_level", "50"); put(sliceFields, "wnb", "0"); put(sliceFields, "wnb_level", "90");
+        put(sliceFields, "nr", "0"); put(sliceFields, "nr_level", "50"); put(sliceFields, "anf", "0"); put(sliceFields, "anf_level", "50");
+        put(sliceFields, "apf", "0"); put(sliceFields, "apf_level", "30"); put(sliceFields, "squelch", "0"); put(sliceFields, "squelch_level", "20");
+        put(txFields, "rfpower", "20"); put(txFields, "tunepower", "10"); put(txFields, "max_power_level", "100");
+        put(txFields, "compander", "1"); put(txFields, "compander_level", "70");
+        put(txFields, "speech_processor_enable", "1"); put(txFields, "speech_processor_level", "0");
+        put(txFields, "dax", "0"); put(txFields, "mox", "0"); put(txFields, "freq", "14.074000");
+        put(radioFields, "lineout_gain", "60"); put(radioFields, "lineout_mute", "0");
+        put(radioFields, "headphone_gain", "50"); put(radioFields, "headphone_mute", "0");
+        put(radioFields, "nickname", "Shack"); put(radioFields, "callsign", "IU8LMC");
+    }
+
+    static QString join(const QMap<QString, QString>& m)
+    {
+        QStringList parts;
+        for (auto it = m.constBegin(); it != m.constEnd(); ++it)
+            parts << it.key() + QLatin1Char('=') + it.value();
+        return parts.join(QLatin1Char(' '));
+    }
+
+    // Un valore di meter come lo manda la radio: coppie (id, valore a 16 bit).
+    void sendMeters()
+    {
+        if (clientPort == 0)
+            return;
+        ++meterTick;
+        const double fwdDbm = transmitting ? 43.0 + 0.4 * std::sin(meterTick * 0.7) : 0.0;   // ~20 W
+        const double refDbm = transmitting ? 23.0 : 0.0;
+        const double swr = transmitting ? 1.25 : 1.0;
+        const double alc = transmitting ? -9.0 + std::sin(meterTick * 0.5) : -60.0;
+        const double temp = 38.0 + (transmitting ? 2.0 : 0.0);
+        const double level = -96.0 + 6.0 * std::sin(meterTick * 0.3);
+        QByteArray payload;
+        const auto pair = [&payload](quint16 id, qint16 value) {
+            char buf[4];
+            qToBigEndian<quint16>(id, buf);
+            qToBigEndian<qint16>(value, buf + 2);
+            payload.append(buf, 4);
+        };
+        pair(6, static_cast<qint16>(std::lround(fwdDbm * 128)));
+        pair(7, static_cast<qint16>(std::lround(refDbm * 128)));
+        pair(8, static_cast<qint16>(std::lround(swr * 128)));
+        pair(9, static_cast<qint16>(std::lround(temp * 64)));
+        pair(4, static_cast<qint16>(std::lround(13.8 * 256)));
+        pair(19, static_cast<qint16>(std::lround(alc * 128)));
+        pair(13, static_cast<qint16>(std::lround(level * 128)));
+        const QByteArray packet = buildFlexDataPacket(VitaPacketType::IfDataWithStream, 0x700, FlexClass::Meter,
+                                                      payload.constData(), payload.size(), meterCount, 0);
+        meterCount = static_cast<quint8>((meterCount + 1) & 0x0F);
+        data.writeDatagram(packet, QHostAddress::LocalHost, clientPort);
+    }
+
+    void sendMeterList()
+    {
+        const auto def = [](int id, const char* src, int num, const char* name, const char* low, const char* hi,
+                            const char* unit) {
+            return QStringLiteral("%1.src=%2#%1.num=%3#%1.nam=%4#%1.low=%5#%1.hi=%6#%1.desc=%4#%1.unit=%7#%1.fps=20#")
+                .arg(id).arg(QLatin1String(src)).arg(num).arg(QLatin1String(name)).arg(QLatin1String(low))
+                .arg(QLatin1String(hi)).arg(QLatin1String(unit));
+        };
+        send(QStringLiteral("S0|meter ") + def(6, "TX-", 1, "FWDPWR", "0.0", "53.0", "dBm")
+             + def(7, "TX-", 2, "REFPWR", "0.0", "53.0", "dBm") + def(8, "TX-", 3, "SWR", "1.0", "999.0", "SWR")
+             + def(9, "TX-", 4, "PATEMP", "0.0", "120.0", "degC") + def(4, "RAD", 208, "+13.8A", "10.5", "15.0", "Volts")
+             + def(19, "TX-", 8, "ALC", "-150.0", "20.0", "dBFS") + def(13, "SLC", 0, "LEVEL", "-150.0", "20.0", "dBm"));
+    }
+
+    void sendTuneStatus(const char* status) { send(QStringLiteral("S0|atu status=%1").arg(QLatin1String(status))); }
+
     void note(const QString& text)
     {
         const QByteArray line = (QDateTime::currentDateTimeUtc().toString(QStringLiteral("HH:mm:ss.zzz"))
@@ -157,6 +252,11 @@ public:
         rxTimer.setTimerType(Qt::PreciseTimer);
         rxTimer.setInterval(5);
         connect(&rxTimer, &QTimer::timeout, this, [this] { pumpRx(); });
+        initControls();
+        meterTimer.setInterval(100);
+        connect(&meterTimer, &QTimer::timeout, this, [this] { sendMeters(); });
+        atuTimer.setSingleShot(true);
+        connect(&atuTimer, &QTimer::timeout, this, [this] { sendTuneStatus("TUNE_SUCCESSFUL"); });
         note(QStringLiteral("radio simulata in ascolto: API 127.0.0.1:%1, dati UDP 4991").arg(port));
         return true;
     }
@@ -227,9 +327,57 @@ public:
             } else if (cmd == QLatin1String("sub client all")) {
                 send(QStringLiteral("S0|client 0x11112222 connected local_ptt=1 client_id=AAAA-BBBB program=SmartSDR-Win station=Shack"));
             } else if (cmd == QLatin1String("sub slice all")) {
-                send(QStringLiteral("S11112222|slice 0 in_use=1 RF_frequency=14.074000 mode=DIGU index_letter=A dax=1 tx=1 active=1"));
+                send(QStringLiteral("S11112222|slice 0 ") + join(sliceFields));
             } else if (cmd == QLatin1String("sub tx all")) {
-                send(QStringLiteral("S0|transmit freq=14.074000 dax=0 mox=0"));
+                send(QStringLiteral("S0|transmit ") + join(txFields));
+                send(QStringLiteral("S0|profile tx list=Default^Digitale FT8^SO2R_TX1^SO2R_TX2^"));
+                send(QStringLiteral("S0|profile tx current=%1").arg(txProfile));
+            } else if (cmd == QLatin1String("sub radio all")) {
+                send(QStringLiteral("S0|radio ") + join(radioFields));
+            } else if (cmd == QLatin1String("sub atu all")) {
+                sendTuneStatus("TUNE_NOT_STARTED");
+            } else if (cmd == QLatin1String("sub meter all")) {
+                sendMeterList();
+                meterTimer.start();
+            } else if (cmd.startsWith(QLatin1String("slice set 0 ")) && cmd.contains(QLatin1Char('='))
+                       && !cmd.startsWith(QLatin1String("slice set 0 mode="))
+                       && !cmd.startsWith(QLatin1String("slice set 0 dax="))) {
+                // Un parametro per comando, come li manda il pannello.
+                const QString kv = cmd.mid(12);
+                const int eq = kv.indexOf(QLatin1Char('='));
+                sliceFields.insert(kv.left(eq), kv.mid(eq + 1));
+                send(QStringLiteral("S11112222|slice 0 %1").arg(kv));
+            } else if (cmd.startsWith(QLatin1String("filt 0 "))) {
+                const QStringList f = cmd.split(QLatin1Char(' '));
+                if (f.size() >= 4) {
+                    sliceFields.insert(QStringLiteral("filter_lo"), f.at(2));
+                    sliceFields.insert(QStringLiteral("filter_hi"), f.at(3));
+                    send(QStringLiteral("S11112222|slice 0 filter_lo=%1 filter_hi=%2").arg(f.at(2), f.at(3)));
+                }
+            } else if (cmd.startsWith(QLatin1String("transmit set ")) && !cmd.startsWith(QLatin1String("transmit set dax="))) {
+                const QString kv = cmd.mid(13);
+                const int eq = kv.indexOf(QLatin1Char('='));
+                if (eq > 0) {
+                    txFields.insert(kv.left(eq), kv.mid(eq + 1));
+                    send(QStringLiteral("S0|transmit %1").arg(kv));
+                }
+            } else if (cmd.startsWith(QLatin1String("mixer "))) {
+                // "mixer lineout gain 60" / "mixer headphone mute on"
+                const QStringList f = cmd.split(QLatin1Char(' '));
+                if (f.size() >= 4) {
+                    const QString value = f.at(2) == QLatin1String("mute")
+                        ? (f.at(3) == QLatin1String("on") ? QStringLiteral("1") : QStringLiteral("0")) : f.at(3);
+                    radioFields.insert(f.at(1) + QLatin1Char('_') + f.at(2), value);
+                    send(QStringLiteral("S0|radio %1_%2=%3").arg(f.at(1), f.at(2), value));
+                }
+            } else if (cmd == QLatin1String("atu start")) {
+                sendTuneStatus("TUNE_IN_PROGRESS");
+                atuTimer.start(1500);
+            } else if (cmd == QLatin1String("atu bypass")) {
+                sendTuneStatus("TUNE_BYPASS");
+            } else if (cmd.startsWith(QLatin1String("profile transmit load "))) {
+                txProfile = cmd.mid(22).remove(QLatin1Char('"'));
+                send(QStringLiteral("S0|profile tx current=%1").arg(txProfile));
             } else if (cmd.startsWith(QLatin1String("stream create type=dax_rx"))) {
                 // Come la radio vera: esadecimale senza "0x" e senza zeri davanti.
                 body = QString::number(kRxStream, 16);

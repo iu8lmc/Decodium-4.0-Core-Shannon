@@ -8,6 +8,7 @@
  */
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
 
@@ -29,6 +30,10 @@ GlassWindow {
     readonly property color cAccent: tm ? tm.accentColor   : "#19d0ff"
     readonly property color cOk:     tm ? tm.successColor  : "#25d366"
     readonly property color cWarn:   tm ? tm.warningColor  : "#ffb84a"
+
+    Material.theme: tm && tm.isLightTheme ? Material.Light : Material.Dark
+    Material.accent: cAccent
+    Material.foreground: cText
 
     title: qsTr("FlexRadio - native network connection")
     width: 580
@@ -334,6 +339,11 @@ GlassWindow {
                 }
                 RowLayout {
                     spacing: 8
+                    Btn {
+                        label: qsTr("Controls...")
+                        live: win.linked
+                        onClicked: { if (typeof mainWindow !== 'undefined' && mainWindow.openFlexControlWindow) mainWindow.openFlexControlWindow() }
+                    }
                     Btn {
                         label: qsTr("Disconnect")
                         danger: true

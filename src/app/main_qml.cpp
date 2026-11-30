@@ -2735,6 +2735,9 @@ int main(int argc, char* argv[])
         QStringList {} << "lab-flex-tune",
         QStringLiteral("Runtime lab, with --lab-flex: press Tune on the radio in use after the link is up and release it after <ms> milliseconds."),
         QStringLiteral("ms"));
+    QCommandLineOption const labFlexControlsOption(
+        QStringList {} << "lab-flex-controls",
+        QStringLiteral("Runtime lab, with --lab-flex: drive the FlexRadio controls (noise blanker, AGC, power, ATU, profile, filter, mixer) once the link is up."));
     QCommandLineOption const labRxInjectOption(
         QStringList {} << "lab-rx-inject",
         QStringLiteral("Runtime lab: every new line appended to this file is fed to the FT2 async decode path as a decoded row (sequencer tests without a radio)."),
@@ -3038,6 +3041,7 @@ int main(int argc, char* argv[])
     parser.addOption(labRxInjectOption);
     parser.addOption(labFlexOption);
     parser.addOption(labFlexTuneOption);
+    parser.addOption(labFlexControlsOption);
     parser.addOption(labTxPeriodOption);
     parser.addOption(labHeardCallOption);
     parser.addOption(labHeardGridOption);
@@ -4949,7 +4953,8 @@ int main(int argc, char* argv[])
     QString const labFlexTarget = parser.value(labFlexOption).trimmed();
     if (!labFlexTarget.isEmpty() && parser.isSet(testOption)) {
         const int tuneLabMs = parser.value(labFlexTuneOption).toInt();
-        QTimer::singleShot(2000, &bridge, [&bridge, labFlexTarget, tuneLabMs]() {
+        const bool controlsLab = parser.isSet(labFlexControlsOption);
+        QTimer::singleShot(2000, &bridge, [&bridge, labFlexTarget, tuneLabMs, controlsLab]() {
             auto* flex = qobject_cast<RemoteRadioLink*>(bridge.flexLinkObject());
             if (!flex)
                 return;
@@ -4958,15 +4963,44 @@ int main(int argc, char* argv[])
             qInfo().noquote() << "[LAB] flex connecting to" << labFlexTarget;
             auto conn = std::make_shared<QMetaObject::Connection>();
             *conn = QObject::connect(flex, &RemoteRadioLink::linkedChanged, &bridge,
-                                     [&bridge, flex, conn, tuneLabMs]() {
+                                     [&bridge, flex, conn, tuneLabMs, controlsLab]() {
                 if (!flex->isLinked())
                     return;
                 QObject::disconnect(*conn);
                 // Un attimo per i flussi DAX, che nascono dopo la slice.
-                QTimer::singleShot(1500, &bridge, [&bridge, flex, tuneLabMs]() {
+                QTimer::singleShot(1500, &bridge, [&bridge, flex, tuneLabMs, controlsLab]() {
                     bridge.setFlexUseRemote(true);
                     qInfo().noquote() << "[LAB] flex in use:" << flex->rigLabel()
                                       << "remote=" << bridge.flexUseRemote();
+                    if (controlsLab) {
+                        QTimer::singleShot(6000, &bridge, [flex]() {
+                            QObject* c = flex->property("controls").value<QObject*>();
+                            if (!c)
+                                return;
+                            qInfo().noquote() << "[LAB] driving the FlexRadio controls";
+                            const auto slice = [c](const char* key, const QVariant& v) {
+                                QMetaObject::invokeMethod(c, "setSliceOption", Q_ARG(QString, QString::fromLatin1(key)),
+                                                          Q_ARG(QVariant, v));
+                            };
+                            const auto tx = [c](const char* key, const QVariant& v) {
+                                QMetaObject::invokeMethod(c, "setTransmitOption", Q_ARG(QString, QString::fromLatin1(key)),
+                                                          Q_ARG(QVariant, v));
+                            };
+                            slice("nb", true);
+                            slice("nb_level", 70);
+                            slice("nr", true);
+                            slice("agc_mode", QStringLiteral("fast"));
+                            slice("agc_threshold", 40);
+                            tx("rfpower", 35);
+                            tx("compander", false);
+                            tx("speech_processor_enable", false);
+                            QMetaObject::invokeMethod(c, "setMixer", Q_ARG(QString, QStringLiteral("lineout")),
+                                                      Q_ARG(QString, QStringLiteral("gain")), Q_ARG(int, 40));
+                            QMetaObject::invokeMethod(c, "setSliceFilter", Q_ARG(int, 200), Q_ARG(int, 2700));
+                            QMetaObject::invokeMethod(c, "loadTxProfile", Q_ARG(QString, QStringLiteral("Digitale FT8")));
+                            QMetaObject::invokeMethod(c, "atuStart");
+                        });
+                    }
                     const int tuneMs = tuneLabMs;
                     if (tuneMs > 0) {
                         QTimer::singleShot(4000, &bridge, [&bridge, tuneMs]() {
@@ -6441,6 +6475,8 @@ int main(int argc, char* argv[])
             for (QWindow* window : QGuiApplication::topLevelWindows()) {
                 if (window->metaObject()->indexOfMethod("openFlexRadioWindow()") >= 0) {
                     opened = QMetaObject::invokeMethod(window, "openFlexRadioWindow");
+                    // ...e il pannello dei controlli, per vederlo nelle prove.
+                    QMetaObject::invokeMethod(window, "openFlexControlWindow");
                     break;
                 }
             }

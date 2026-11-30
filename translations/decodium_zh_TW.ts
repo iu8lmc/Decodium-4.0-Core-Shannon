@@ -14120,6 +14120,10 @@ Right-click: disconnect</source>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>未自動偵測到電台。請開啟設定選擇 CAT 後端、電台設定檔與音訊裝置，或連接電台後重試。</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - 控制...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31751,6 +31755,10 @@ QSO 期間耗用額外 CPU。預設：OFF。</translation>
         <source>Click to open FlexRadio</source>
         <translation>點擊以開啟 FlexRadio</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>點擊開啟 FlexRadio 控制</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36506,6 +36514,10 @@ Right click for insert and delete options.</source>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>DAX TX 增益設定送往電台的發射音訊電平（100 = 滿量程）。過高會使電台的 ALC 壓縮訊號並產生雜散；請降低到 ALC 幾乎不動為止。</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>控制...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36633,6 +36645,292 @@ Right click for insert and delete options.</source>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>無法開啟 VITA-49 UDP 通訊端：%1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - 控制</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>Slice %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>沒有正在使用的 Slice</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>發射中</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>連線...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>關閉</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>連線 FlexRadio 後會出現控制項。請用「連線...」選擇電台。</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>發射</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>射頻功率</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>調諧功率</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>順向功率</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>反射功率</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>功放溫度</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>供電電壓</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>此電台尚未提供發射表。</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>天線調諧器</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>調諧 ATU</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>旁路</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>尚無報告</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>已調諧</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>調諧中...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>調諧失敗</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>已旁路</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>已中止</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>閒置</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>調諧器會讓電台短暫進入發射。</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>發射音訊</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>壓擴器</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>語音處理器</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>一般</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX 增益</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>傳送給電台的發射音訊電平（100 = 滿量程）。請降低到 ALC 幾乎不動為止。</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>數位模式下請關閉壓擴器與語音處理器。</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>TX 設定檔</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>TX 天線</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>接收</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>模式</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>RX 天線</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>調諧步進</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>濾波下限</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>濾波上限</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>濾波器</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>關</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>慢</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>快</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>AGC 臨界值</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>AGC 關閉電平</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>雜訊</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>靜噪</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>NB 與 WNB 消除脈衝雜訊；NR 與 ANF 降低穩態雜訊和單音；APF 僅用於 CW。</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>音訊</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>Slice 音訊</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>將 Slice 靜音</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX 增益</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>線路輸出</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>靜音</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>耳機</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>電台</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>型號</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>韌體</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>序號</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>位址</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>電台拒絕了 %1（代碼 0x%2）</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>調諧器啟動</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>調諧器旁路</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>發射設定檔</translation>
     </message>
 </context>
 </TS>

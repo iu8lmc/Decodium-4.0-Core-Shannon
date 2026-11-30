@@ -14123,6 +14123,10 @@ Right-click: disconnect</source>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>無線機を自動検出できませんでした。設定を開いて CAT バックエンド、無線機プロファイル、オーディオデバイスを選択するか、無線機を接続してもう一度お試しください。</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - コントロール...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31753,6 +31757,10 @@ QSO 中に余分な CPU を消費します。デフォルト: OFF。</translatio
         <source>Click to open FlexRadio</source>
         <translation>クリックして FlexRadio を開く</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>クリックして FlexRadio のコントロールを開く</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36509,6 +36517,10 @@ Right click for insert and delete options.</source>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>DAX TX ゲインは、無線機に送る送信音声のレベルを設定します (100 = フルスケール)。高すぎると無線機の ALC が信号を圧縮してスプラッタが出ます。ALC がわずかに動く程度まで下げてください。</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>コントロール...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36636,6 +36648,292 @@ Right click for insert and delete options.</source>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>VITA-49 UDP ソケットを開けません: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - コントロール</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>スライス %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>使用中のスライスなし</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>送信中</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>接続...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>閉じる</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>FlexRadio が接続されるとコントロールが表示されます。「接続...」で無線機を選んでください。</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>送信</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>RF 出力</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>チューン出力</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>進行波電力</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>反射電力</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>PA 温度</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>電源電圧</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>この無線機はまだ送信メーターを通知していません。</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>アンテナチューナー</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>ATU を同調</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>バイパス</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>まだ報告なし</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>同調済み</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>同調中...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>同調に失敗</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>バイパス中</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>中断</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>待機中</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>チューナーは無線機を一瞬だけ送信状態にします。</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>送信音声</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>コンパンダー</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>スピーチプロセッサー</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>標準</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX ゲイン</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>無線機に送る送信音声のレベル (100 = フルスケール)。ALC がわずかに動く程度まで下げてください。</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>デジタルモードではコンパンダーとスピーチプロセッサーをオフにしてください。</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>TX プロファイル</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>TX アンテナ</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>受信</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>モード</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>RX アンテナ</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>チューニングステップ</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>フィルター下限</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>フィルター上限</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>フィルター</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>オフ</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>スロー</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>ミディアム</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>ファスト</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>AGC しきい値</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>AGC オフレベル</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>ノイズ</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>スケルチ</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>NB と WNB はパルス性ノイズを除去し、NR と ANF は連続ノイズとトーンを低減します。APF は CW 専用です。</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>音声</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>スライス音声</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>スライスをミュート</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX ゲイン</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>ライン出力</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>ミュート</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>ヘッドホン</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>無線機</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>モデル</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>ファームウェア</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>シリアル</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>アドレス</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>無線機が %1 を拒否しました (コード 0x%2)</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>チューナーの開始</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>チューナーのバイパス</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>送信プロファイル</translation>
     </message>
 </context>
 </TS>

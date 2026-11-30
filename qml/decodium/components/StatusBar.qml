@@ -537,8 +537,16 @@ Rectangle {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: if (typeof mainWindow !== 'undefined' && mainWindow.openFlexRadioWindow)
-                        mainWindow.openFlexRadioWindow()
+                    // In uso come radio: si apre il pannello dei controlli; altrimenti
+                    // la finestra del collegamento.
+                    onClicked: {
+                        if (typeof mainWindow === 'undefined')
+                            return
+                        if (flexRow.inUse && flexRow.lnk && flexRow.lnk.linked && mainWindow.openFlexControlWindow)
+                            mainWindow.openFlexControlWindow()
+                        else if (mainWindow.openFlexRadioWindow)
+                            mainWindow.openFlexRadioWindow()
+                    }
                     ToolTip {
                         visible: parent.containsMouse
                         delay: 500
@@ -554,7 +562,8 @@ Rectangle {
                                 lines.push(lnk.warning)
                             if (!flexRow.inUse)
                                 lines.push(qsTr("Connected, but not in use as the radio"))
-                            lines.push(qsTr("Click to open FlexRadio"))
+                            lines.push(flexRow.inUse ? qsTr("Click to open the FlexRadio controls")
+                                                     : qsTr("Click to open FlexRadio"))
                             return lines.join("\n")
                         }
                     }

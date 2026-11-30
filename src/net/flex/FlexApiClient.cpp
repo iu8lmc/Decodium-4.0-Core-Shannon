@@ -39,6 +39,25 @@ bool FlexApiClient::parseStatusLine(const QString& rest, QString* object, QMap<Q
         }
         return true;
     }
+    // I nomi dei profili hanno spazi ("Default FHM-1"): "profile tx list=A^B C^D"
+    // si legge come un valore solo, fino a fine riga.
+    if (body.startsWith(QLatin1String("profile "))) {
+        const QStringList head = body.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (head.size() >= 3) {
+            const int eq = body.indexOf(QLatin1Char('='));
+            const int firstSpace = body.indexOf(QLatin1Char(' '));
+            const int secondSpace = body.indexOf(QLatin1Char(' '), firstSpace + 1);
+            if (eq > secondSpace) {
+                if (object)
+                    *object = head.at(0) + QLatin1Char(' ') + head.at(1);
+                if (kvs) {
+                    kvs->clear();
+                    kvs->insert(body.mid(secondSpace + 1, eq - secondSpace - 1), body.mid(eq + 1));
+                }
+                return true;
+            }
+        }
+    }
     const QStringList parts = body.split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (parts.isEmpty())
         return false;
@@ -383,6 +402,7 @@ void FlexApiClient::subscribeEverything()
     send(QStringLiteral("sub dax all"));
     send(QStringLiteral("sub audio_stream all"));
     send(QStringLiteral("sub radio all"));
+    send(QStringLiteral("sub atu all"));
 
     m_keepalive.start();
     setState(LinkState::Connected);

@@ -245,7 +245,9 @@ add_executable (test_flex_radio test_flex_radio.cpp
   ../src/net/flex/FlexDiscovery.h
   ../src/net/flex/FlexApiClient.h
   ../src/net/flex/FlexRadioLink.cpp
-  ../src/net/flex/FlexRadioLink.h)
+  ../src/net/flex/FlexRadioLink.h
+  ../src/net/flex/FlexRadioControls.cpp
+  ../src/net/flex/FlexRadioControls.h)
 target_include_directories (test_flex_radio PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src/net)
 target_link_libraries (test_flex_radio Qt6::Test Qt6::Network)
 if (WIN32)
@@ -253,6 +255,17 @@ if (WIN32)
 endif ()
 add_test (NAME test_flex_radio COMMAND $<TARGET_FILE:test_flex_radio>)
 set_tests_properties (test_flex_radio PROPERTIES TIMEOUT 60)
+
+# FlexRadio nativo: i controlli del pannello (potenza, ATU, NB, NR, AGC, filtri,
+# profili, meter) provati senza una radio.
+add_executable (test_flex_controls test_flex_controls.cpp
+  ../src/net/flex/FlexTrace.cpp
+  ../src/net/flex/FlexRadioControls.cpp
+  ../src/net/flex/FlexRadioControls.h)
+target_include_directories (test_flex_controls PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/src/net)
+target_link_libraries (test_flex_controls Qt6::Test)
+add_test (NAME test_flex_controls COMMAND $<TARGET_FILE:test_flex_controls>)
+set_tests_properties (test_flex_controls PROPERTIES TIMEOUT 60)
 
 # Un FlexRadio simulato per provare l'applicazione intera (--lab-flex).
 add_executable (flex_fake_radio EXCLUDE_FROM_ALL flex_fake_radio.cpp ../src/net/flex/FlexVita.cpp)

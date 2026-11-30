@@ -14125,6 +14125,10 @@ Jobb kattintás: lecsatlakozás</translation>
         <source>No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.</source>
         <translation>Nem sikerült automatikusan rádiót észlelni. Nyissa meg a Beállításokat a CAT-háttérrendszer, a rádióprofil és a hangeszközök kiválasztásához, vagy csatlakoztassa a rádiót, és próbálja újra.</translation>
     </message>
+    <message>
+        <source>FlexRadio - controls...</source>
+        <translation>FlexRadio - vezérlők...</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -31625,6 +31629,10 @@ Extra CPU-ba kerül QSO-k alatt. Alapértelmezett: KI.</translation>
         <source>Click to open FlexRadio</source>
         <translation>Kattintson a FlexRadio megnyitásához</translation>
     </message>
+    <message>
+        <source>Click to open the FlexRadio controls</source>
+        <translation>Kattintson a FlexRadio vezérlők megnyitásához</translation>
+    </message>
 </context>
 <context>
     <name>StatusStrip</name>
@@ -36377,6 +36385,10 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
         <source>The DAX TX gain sets the level of the transmit audio sent to the radio (100 = full scale). Too high and the ALC of the radio compresses the signal and splatters; lower it until the ALC barely moves.</source>
         <translation>A DAX TX erősítés a rádiónak küldött adási hang szintjét állítja (100 = teljes kivezérlés). Ha túl magas, a rádió ALC-je összenyomja a jelet, és az szétkenődik; csökkentse, amíg az ALC alig mozdul.</translation>
     </message>
+    <message>
+        <source>Controls...</source>
+        <translation>Vezérlők...</translation>
+    </message>
 </context>
 <context>
     <name>decodium::flex::FlexApiClient</name>
@@ -36504,6 +36516,292 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
     <message>
         <source>Cannot open the VITA-49 UDP socket: %1</source>
         <translation>Nem lehet megnyitni a VITA-49 UDP-socketet: %1</translation>
+    </message>
+</context>
+<context>
+    <name>FlexControlWindow</name>
+    <message>
+        <source>FlexRadio - controls</source>
+        <translation>FlexRadio - vezérlők</translation>
+    </message>
+    <message>
+        <source>Slice %1</source>
+        <translation>Slice %1</translation>
+    </message>
+    <message>
+        <source>No slice in use</source>
+        <translation>Nincs használatban lévő slice</translation>
+    </message>
+    <message>
+        <source>ON AIR</source>
+        <translation>ADÁSBAN</translation>
+    </message>
+    <message>
+        <source>TUNE</source>
+        <translation>TUNE</translation>
+    </message>
+    <message>
+        <source>Connection...</source>
+        <translation>Kapcsolat...</translation>
+    </message>
+    <message>
+        <source>Dismiss</source>
+        <translation>Bezárás</translation>
+    </message>
+    <message>
+        <source>Controls appear when a FlexRadio is connected. Use Connection... to choose the radio.</source>
+        <translation>A vezérlők akkor jelennek meg, ha csatlakoztatva van egy FlexRadio. A rádió kiválasztásához használja a Kapcsolat... lehetőséget.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT</source>
+        <translation>ADÁS</translation>
+    </message>
+    <message>
+        <source>RF power</source>
+        <translation>RF teljesítmény</translation>
+    </message>
+    <message>
+        <source>Tune power</source>
+        <translation>Tune teljesítmény</translation>
+    </message>
+    <message>
+        <source>Forward power</source>
+        <translation>Előremenő teljesítmény</translation>
+    </message>
+    <message>
+        <source>Reflected power</source>
+        <translation>Visszavert teljesítmény</translation>
+    </message>
+    <message>
+        <source>PA temperature</source>
+        <translation>PA hőmérséklet</translation>
+    </message>
+    <message>
+        <source>Supply voltage</source>
+        <translation>Tápfeszültség</translation>
+    </message>
+    <message>
+        <source>No transmit meters from this radio yet.</source>
+        <translation>Ez a rádió még nem jelentette be az adásmérőit.</translation>
+    </message>
+    <message>
+        <source>ANTENNA TUNER</source>
+        <translation>ANTENNAHANGOLÓ</translation>
+    </message>
+    <message>
+        <source>Tune ATU</source>
+        <translation>ATU hangolása</translation>
+    </message>
+    <message>
+        <source>Bypass</source>
+        <translation>Bypass</translation>
+    </message>
+    <message>
+        <source>no report yet</source>
+        <translation>még nincs jelentés</translation>
+    </message>
+    <message>
+        <source>Tuned</source>
+        <translation>Hangolva</translation>
+    </message>
+    <message>
+        <source>Tuning...</source>
+        <translation>Hangolás...</translation>
+    </message>
+    <message>
+        <source>Tuning failed</source>
+        <translation>A hangolás sikertelen</translation>
+    </message>
+    <message>
+        <source>Bypassed</source>
+        <translation>Bypass</translation>
+    </message>
+    <message>
+        <source>Aborted</source>
+        <translation>Megszakítva</translation>
+    </message>
+    <message>
+        <source>Idle</source>
+        <translation>Tétlen</translation>
+    </message>
+    <message>
+        <source>The tuner keys the radio for a moment.</source>
+        <translation>A hangoló rövid időre adásba kapcsolja a rádiót.</translation>
+    </message>
+    <message>
+        <source>TRANSMIT AUDIO</source>
+        <translation>ADÁSHANG</translation>
+    </message>
+    <message>
+        <source>Compander</source>
+        <translation>Kompander</translation>
+    </message>
+    <message>
+        <source>Speech processor</source>
+        <translation>Beszédprocesszor</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Normál</translation>
+    </message>
+    <message>
+        <source>DAX TX gain</source>
+        <translation>DAX TX erősítés</translation>
+    </message>
+    <message>
+        <source>Level of the transmit audio sent to the radio (100 = full scale). Lower it until the ALC barely moves.</source>
+        <translation>A rádiónak küldött adáshang szintje (100 = teljes kivezérlés). Csökkentse, amíg az ALC alig mozdul.</translation>
+    </message>
+    <message>
+        <source>For digital modes keep the compander and the speech processor off.</source>
+        <translation>Digitális üzemmódokban tartsa kikapcsolva a kompandert és a beszédprocesszort.</translation>
+    </message>
+    <message>
+        <source>TX profile</source>
+        <translation>TX profil</translation>
+    </message>
+    <message>
+        <source>TX antenna</source>
+        <translation>TX antenna</translation>
+    </message>
+    <message>
+        <source>RECEIVE</source>
+        <translation>VÉTEL</translation>
+    </message>
+    <message>
+        <source>Mode</source>
+        <translation>Üzemmód</translation>
+    </message>
+    <message>
+        <source>RX antenna</source>
+        <translation>RX antenna</translation>
+    </message>
+    <message>
+        <source>Tuning step</source>
+        <translation>Hangolási lépés</translation>
+    </message>
+    <message>
+        <source>Filter low</source>
+        <translation>Szűrő alsó</translation>
+    </message>
+    <message>
+        <source>Filter high</source>
+        <translation>Szűrő felső</translation>
+    </message>
+    <message>
+        <source>Filter</source>
+        <translation>Szűrő</translation>
+    </message>
+    <message>
+        <source>AGC</source>
+        <translation>AGC</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Ki</translation>
+    </message>
+    <message>
+        <source>Slow</source>
+        <translation>Lassú</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Közepes</translation>
+    </message>
+    <message>
+        <source>Fast</source>
+        <translation>Gyors</translation>
+    </message>
+    <message>
+        <source>AGC threshold</source>
+        <translation>AGC küszöb</translation>
+    </message>
+    <message>
+        <source>AGC off level</source>
+        <translation>AGC kikapcsolt szint</translation>
+    </message>
+    <message>
+        <source>NOISE</source>
+        <translation>ZAJ</translation>
+    </message>
+    <message>
+        <source>Squelch</source>
+        <translation>Squelch</translation>
+    </message>
+    <message>
+        <source>NB and WNB blank impulse noise; NR and ANF reduce steady noise and tones; APF is for CW only.</source>
+        <translation>Az NB és a WNB elnyomja az impulzuszajt; az NR és az ANF csökkenti az egyenletes zajt és a hangokat; az APF csak CW-hez való.</translation>
+    </message>
+    <message>
+        <source>RIT / XIT</source>
+        <translation>RIT / XIT</translation>
+    </message>
+    <message>
+        <source>AUDIO</source>
+        <translation>HANG</translation>
+    </message>
+    <message>
+        <source>Slice audio</source>
+        <translation>Slice hang</translation>
+    </message>
+    <message>
+        <source>Mute the slice</source>
+        <translation>Slice némítása</translation>
+    </message>
+    <message>
+        <source>DAX RX gain</source>
+        <translation>DAX RX erősítés</translation>
+    </message>
+    <message>
+        <source>Line out</source>
+        <translation>Vonali kimenet</translation>
+    </message>
+    <message>
+        <source>mute</source>
+        <translation>néma</translation>
+    </message>
+    <message>
+        <source>Headphones</source>
+        <translation>Fejhallgató</translation>
+    </message>
+    <message>
+        <source>RADIO</source>
+        <translation>RÁDIÓ</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Modell</translation>
+    </message>
+    <message>
+        <source>Firmware</source>
+        <translation>Firmware</translation>
+    </message>
+    <message>
+        <source>Serial</source>
+        <translation>Sorozatszám</translation>
+    </message>
+    <message>
+        <source>Address</source>
+        <translation>Cím</translation>
+    </message>
+</context>
+<context>
+    <name>decodium::flex::FlexRadioControls</name>
+    <message>
+        <source>The radio refused %1 (code 0x%2)</source>
+        <translation>A rádió elutasította: %1 (kód: 0x%2)</translation>
+    </message>
+    <message>
+        <source>the antenna tuner start</source>
+        <translation>a hangoló indítását</translation>
+    </message>
+    <message>
+        <source>the antenna tuner bypass</source>
+        <translation>a hangoló bypass-át</translation>
+    </message>
+    <message>
+        <source>the transmit profile</source>
+        <translation>az adásprofilt</translation>
     </message>
 </context>
 </TS>
