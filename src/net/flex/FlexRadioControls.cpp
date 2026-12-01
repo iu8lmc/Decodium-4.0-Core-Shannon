@@ -214,10 +214,18 @@ void FlexRadioControls::reset()
 
 void FlexRadioControls::setMetersWanted(bool on)
 {
-    if (m_metersWanted == on)
-        return;
-    m_metersWanted = on;
-    emit metersWantedChanged();
+    setMetersUser(QStringLiteral("default"), on);
+}
+
+void FlexRadioControls::setMetersUser(const QString& who, bool on)
+{
+    const bool before = !m_meterUsers.isEmpty();
+    if (on)
+        m_meterUsers.insert(who);
+    else
+        m_meterUsers.remove(who);
+    if (before != !m_meterUsers.isEmpty())
+        emit metersWantedChanged();
 }
 
 void FlexRadioControls::setError(const QString& text)
@@ -368,7 +376,7 @@ void FlexRadioControls::applyMeterValues(const QHash<quint16, qint16>& raw)
             changedAny = true;
         }
     }
-    if (changedAny && m_metersWanted && m_metersClock.elapsed() >= kMetersGapMs) {
+    if (changedAny && !m_meterUsers.isEmpty() && m_metersClock.elapsed() >= kMetersGapMs) {
         m_metersClock.restart();
         emit metersChanged();
     }

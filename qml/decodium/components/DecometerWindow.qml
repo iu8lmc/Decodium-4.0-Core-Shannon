@@ -87,6 +87,21 @@ Item {
     // Sorgenti reali. Nessun valore viene inventato: se il rig non fornisce
     // il dato, il display resta muto.
     readonly property bool  catUp:     !!(typeof bridge !== "undefined" && bridge.catConnected)
+
+    // FlexRadio nativo: con la radio usata in rete non c'e' CAT, e potenza, ROS,
+    // ALC e S-meter arrivano dall'API della radio (i meter del pannello dei
+    // controlli). Il resto del frontalino non lo sa: legge le stesse grandezze.
+    readonly property var   flexLink:  (typeof bridge !== "undefined" && bridge) ? bridge.flexLink : null
+    readonly property bool  flexOn:    !!(typeof bridge !== "undefined" && bridge && bridge.flexUseRemote
+                                         && flexLink && flexLink.linked)
+    readonly property var   flexControls: flexLink ? flexLink.controls : null
+    readonly property var   flexMeters:   flexControls ? flexControls.meters : ({})
+    readonly property bool  flexTx:       flexOn && !!flexMeters.tx
+    // Una sorgente di misura c'e': il CAT oppure il FlexRadio in rete.
+    readonly property bool  linkUp:    catUp || flexOn
+    // Chi guarda lo strumento chiede i meter alla radio; chiuso, smette.
+    readonly property bool  wantFlexMeters: flexOn && (nativeHostWindow ? nativeHostWindow.visible : visible)
+    onWantFlexMetersChanged: if (flexControls) flexControls.setMetersUser("decometer", wantFlexMeters)
     // La telemetria CAT e' disponibile anche durante TUNE, quando Decodium
     // mantiene transmitting=false. Inoltre il PTT puo' essere comandato
     // direttamente dalla radio o da un altro client: in quel caso la potenza
@@ -94,15 +109,22 @@ Item {
     readonly property bool  appRfOn:   !!(typeof bridge !== "undefined"
                                          && (bridge.transmitting || bridge.tuning))
     readonly property real  rawFwd:    usingAmp ? amp.watts
-                                       : ((typeof bridge !== "undefined" && bridge.rigPowerWatts > 0) ? bridge.rigPowerWatts : 0)
+                                       : (flexOn ? Math.max(0, Number(flexMeters.fwdW || 0))
+                                          : ((typeof bridge !== "undefined" && bridge.rigPowerWatts > 0) ? bridge.rigPowerWatts : 0))
     readonly property real  rawSwr:    usingAmp ? Math.max(1, amp.swr)
-                                       : ((typeof bridge !== "undefined" && bridge.rigSwr >= 1) ? bridge.rigSwr : 1)
+                                       : (flexOn ? Math.max(1, Number(flexMeters.swr || 1))
+                                          : ((typeof bridge !== "undefined" && bridge.rigSwr >= 1) ? bridge.rigSwr : 1))
     readonly property bool  txOn:      appRfOn || rawFwd > 0.05
     readonly property bool  swrValid:  usingAmp ? true
-                                       : (catUp && (typeof bridge !== "undefined") && bridge.rigSwr >= 1)
-    readonly property bool  pwrValid:  usingAmp ? true : (catUp && rawFwd > 0)
-    readonly property real  rawAlc:    (typeof bridge !== "undefined") ? bridge.rigAlc : 0
-    readonly property bool  alcValid:  catUp && (typeof bridge !== "undefined") && bridge.rigAlcValid
+                                       : (flexOn ? (flexTx && flexMeters.swr !== undefined && rawFwd > 0.05)
+                                          : (catUp && (typeof bridge !== "undefined") && bridge.rigSwr >= 1))
+    readonly property bool  pwrValid:  usingAmp ? true : ((catUp || flexTx) && rawFwd > 0)
+    // L'ALC del Flex e' in dB (0 = al limite, sotto e' margine): sulla scala 0-100
+    // del frontalino, -30 dB sono 0 e 0 dB sono 100.
+    readonly property real  rawAlc:    flexOn ? Math.max(0, Math.min(100, (Number(flexMeters.alc || -30) + 30) / 30 * 100))
+                                              : ((typeof bridge !== "undefined") ? bridge.rigAlc : 0)
+    readonly property bool  alcValid:  flexOn ? (flexTx && flexMeters.alc !== undefined && rawFwd > 0.05)
+                                              : (catUp && (typeof bridge !== "undefined") && bridge.rigAlcValid)
 
     // S-meter (1.0.567). Si legge dal gestore CAT, che lo tiene aggiornato e
     // dichiara da se' se il valore e' stato letto davvero: uno zero, su questa
@@ -113,8 +135,11 @@ Item {
     // 0 e' S9, sopra si contano i "piu'" a decine come sul frontalino.
     readonly property var   catManager: (typeof bridge !== "undefined" && bridge.hamlibCat)
                                         ? bridge.hamlibCat : null
-    readonly property int   rawStrengthDb: catManager ? catManager.strengthDb : 0
-    readonly property bool  strengthValid: !!(catManager && catManager.strengthValid) && !txOn
+    // Col Flex l'S-meter e' in dBm: S9 sono -73 dBm (HF), come per i dB di Hamlib.
+    readonly property int   rawStrengthDb: flexOn ? Math.round(Number(flexLink.sMeterDbm) + 73)
+                                                  : (catManager ? catManager.strengthDb : 0)
+    readonly property bool  strengthValid: (flexOn ? Number(flexLink.sMeterDbm) > -139
+                                                   : !!(catManager && catManager.strengthValid)) && !txOn
     readonly property int   sUnit:  Math.max(0, Math.min(9, Math.round(9 + rawStrengthDb / 6)))
     readonly property int   sOver:  rawStrengthDb > 0 ? Math.round(rawStrengthDb / 10) * 10 : 0
     readonly property string sTesto: sOver > 0 ? "S9+" + sOver : "S" + sUnit
@@ -151,13 +176,18 @@ Item {
     property bool telemetryEnableDeferred: false
 
     function refreshTelemetryPolling() {
-        telemetryPolling = (typeof bridge !== "undefined")
-                           && (!!bridge.getSetting("PWRandSWR", false)
-                               || !!bridge.getSetting("CheckSWR", false))
+        telemetryPolling = flexOn
+                           || ((typeof bridge !== "undefined")
+                               && (!!bridge.getSetting("PWRandSWR", false)
+                                   || !!bridge.getSetting("CheckSWR", false)))
     }
+    onFlexOnChanged: refreshTelemetryPolling()
 
     function ensureTelemetryPolling() {
         refreshTelemetryPolling()
+        // Col FlexRadio i meter vengono dalla radio: l'opzione del CAT non c'entra.
+        if (flexOn)
+            return
         if (!visible || telemetryPolling || typeof bridge === "undefined")
             return
 
@@ -175,6 +205,13 @@ Item {
     }
 
     readonly property string statusLine: {
+        if (flexOn) {
+            if (rfActive && !pwrValid && !swrValid && !usingAmp)
+                return qsTr("RIG REPORTS NO METER")
+            if (usingAmp)
+                return qsTr("AMP") + ": " + qsTr("amplifier")
+            return "FLEX: " + String(flexLink.rigLabel || "").toUpperCase()
+        }
         if (!catUp)             return qsTr("NO CAT LINK")
         if (!telemetryPolling)  return qsTr("TELEMETRY OFF — ENABLE PWR/SWR")
         if (rfActive && !pwrValid && !swrValid) return qsTr("RIG REPORTS NO METER")
@@ -188,7 +225,7 @@ Item {
                 ? bridge.catRigName : qsTr("connected")
         return "CAT: " + n.toUpperCase()
     }
-    readonly property color statusColor: (!catUp || !telemetryPolling) ? colAmber : colDim
+    readonly property color statusColor: (!linkUp || !telemetryPolling) ? colAmber : colDim
 
     // ---------------------------------------------------- amplificatore
     // Sorgente indipendente dalla radio: se tace, la radio non se ne accorge.
@@ -310,7 +347,11 @@ Item {
             activateHostedPanel()
     }
 
-    Component.onCompleted: refreshTelemetryPolling()
+    Component.onCompleted: {
+        refreshTelemetryPolling()
+        if (flexControls) flexControls.setMetersUser("decometer", wantFlexMeters)
+    }
+    Component.onDestruction: { if (flexControls) flexControls.setMetersUser("decometer", false) }
 
     Connections {
         target: (typeof bridge !== "undefined") ? bridge : null
@@ -767,7 +808,7 @@ Item {
                     spacing: 5
                     // a riposo il display si attenua, ma un avviso deve restare
                     // leggibile: e' l'unico posto dove si spiega il silenzio
-                    opacity: (decometerWindow.txOn || !decometerWindow.catUp
+                    opacity: (decometerWindow.txOn || !decometerWindow.linkUp
                               || !decometerWindow.telemetryPolling) ? 1 : 0.45
 
                     Item {
@@ -987,7 +1028,7 @@ Item {
                                                && (Math.floor(decometerWindow.clock * 2.4) % 2 === 0)
                             case "alc": return decometerWindow.alcValid && decometerWindow.rawAlc >= 85
                             case "pwr": return decometerWindow.pwrValid
-                            case "cat": return decometerWindow.catUp
+                            case "cat": return decometerWindow.linkUp
                             }
                             return false
                         }

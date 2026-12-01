@@ -20,6 +20,7 @@
 #include <QHash>
 #include <QMap>
 #include <QObject>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QVariantMap>
@@ -83,8 +84,11 @@ public:
     QStringList txProfiles() const { return m_txProfiles; }
     QString txProfile() const { return m_txProfile; }
     QVariantMap meters() const { return m_meters; }
-    bool metersWanted() const { return m_metersWanted; }
+    bool metersWanted() const { return !m_meterUsers.isEmpty(); }
     void setMetersWanted(bool on);
+    // Piu' finestre possono volere i meter (pannello, Decometer): ognuna si
+    // dichiara col suo nome e i meter restano accesi finche' ne resta una.
+    Q_INVOKABLE void setMetersUser(const QString& who, bool on);
     QString lastError() const { return m_lastError; }
 
     // Un'opzione della slice ("nb", "nb_level", "agc_mode", "rit_freq"...).
@@ -154,7 +158,7 @@ private:
     QString     m_txProfile;
     QHash<quint16, MeterDef> m_meterDefs;
     QVariantMap m_meters;
-    bool        m_metersWanted{false};
+    QSet<QString> m_meterUsers;
     QElapsedTimer m_metersClock;
     QString     m_lastError;
 

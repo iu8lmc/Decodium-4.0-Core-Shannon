@@ -74,12 +74,12 @@ GlassWindow {
     function refreshInfo() { info = lnk ? lnk.radioInfo() : ({}) }
 
     onVisibleChanged: {
-        if (c) c.metersWanted = visible
+        if (c) c.setMetersUser("controls", visible)
         if (visible) refreshInfo()
     }
     Connections { target: win.lnk; function onLinkedChanged() { win.refreshInfo() } }
-    Component.onCompleted: { if (c) c.metersWanted = visible; refreshInfo() }
-    Component.onDestruction: { if (c) c.metersWanted = false }
+    Component.onCompleted: { if (c) c.setMetersUser("controls", visible); refreshInfo() }
+    Component.onDestruction: { if (c) c.setMetersUser("controls", false) }
 
     // ── elementi ───────────────────────────────────────────────────────────
     component Lbl: Text {

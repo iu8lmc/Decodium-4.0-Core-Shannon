@@ -6477,6 +6477,7 @@ int main(int argc, char* argv[])
                     opened = QMetaObject::invokeMethod(window, "openFlexRadioWindow");
                     // ...e il pannello dei controlli, per vederlo nelle prove.
                     QMetaObject::invokeMethod(window, "openFlexControlWindow");
+                    QMetaObject::invokeMethod(window, "openDecometerWindow");
                     break;
                 }
             }
