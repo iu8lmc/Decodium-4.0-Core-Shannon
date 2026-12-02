@@ -124,10 +124,11 @@ jobs:
           # libtiff5 ABI. Ubuntu 24.04 ships libtiff6, so provide the
           # compatible Jammy runtime for linuxdeploy's dependency scanner.
           if ! ldconfig -p | grep -q 'libtiff.so.5'; then
-            TIFF_DEB="${RUNNER_TEMP}/libtiff5_4.3.0-6ubuntu0.13_amd64.deb"
-            curl -fsSL -o "${TIFF_DEB}" \
-              "https://archive.ubuntu.com/ubuntu/pool/main/t/tiff/libtiff5_4.3.0-6ubuntu0.13_amd64.deb"
-            sudo dpkg -i "${TIFF_DEB}"
+            echo 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] http://security.ubuntu.com/ubuntu jammy-security main' | sudo tee /etc/apt/sources.list.d/decodium-jammy-security.list >/dev/null
+            sudo apt-get update -qq
+            (cd "${RUNNER_TEMP}" && apt-get download libtiff5:amd64)
+            sudo rm /etc/apt/sources.list.d/decodium-jammy-security.list
+            sudo dpkg -i "${RUNNER_TEMP}"/libtiff5_*_amd64.deb
             sudo ldconfig
           fi
           ldconfig -p | grep -q 'libtiff.so.5'
