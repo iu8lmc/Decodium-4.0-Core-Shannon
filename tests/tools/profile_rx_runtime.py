@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile native FT8/FT4/FT2 RX using a repeatable BlackHole audio fixture (macOS).
+"""Profile FT8/FT4/FT2 RX using a repeatable BlackHole audio fixture (macOS).
 
 CAT is disabled. No audio is routed to physical devices. Stack sampling is
 optional and must be disabled when comparing elapsed performance measurements.
@@ -29,6 +29,38 @@ from measure_runtime_baseline import collect_diagnostics, LAB_SANDBOX_POLICY as 
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def parse_panadapter_metrics(log):
+    metrics = {}
+    for metric, fields in re.findall(r'\[PANMETRIC\]\s+(\w+)\s+([^\r\n]+)', log):
+        values = {}
+        for key, value in re.findall(r'(\w+)\s*=\s*(\S+)', fields):
+            if re.fullmatch(r'-?\d+', value):
+                value = int(value)
+            elif re.fullmatch(r'-?\d+\.\d+', value):
+                value = float(value)
+            values[key] = value
+        if values:
+            metrics.setdefault(metric, []).append(values)
+    return metrics
+
+
+def observed_graphics(log):
+    apis = re.findall(r'Qt Quick graphics API(?: \([^\r\n]+\))?: (\w+)', log)
+    waterfall = re.findall(
+        r'\[GPUDBG\] Panadapter waterfall (GPU shader|GPU texture|CPU fallback) path active'
+        r'\s+api=\s*(\w+)', log)
+    fft = re.findall(r'\[PANDBG\] Panadapter FFT runtime backend\s+active=\s*([01])'
+                     r'\s+backend=\s*([^\r\n]+)', log)
+    cpu_fft_scheduled = bool(re.search(
+        r'\[PANDBG\] Panadapter visual FFT scheduling active\s+thread=QThreadPool\s+mode=async',
+        log))
+    return {'graphics_apis': list(dict.fromkeys(apis)),
+            'waterfall_paths': [{'path': path, 'api': api}
+                                for path, api in dict.fromkeys(waterfall)],
+            'fft_backends': [{'gpu_active': active == '1', 'backend': backend.strip()}
+                             for active, backend in dict.fromkeys(fft)],
+            'cpu_fft_scheduled': cpu_fft_scheduled}
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -42,10 +74,16 @@ def main():
     parser.add_argument('--expected-message', default='CQ K1ABC FN42')
     parser.add_argument('--ft-threads', type=int, choices=range(1, 9))
     parser.add_argument('--low-cpu', action='store_true')
+    parser.add_argument('--rx-backend', choices=('standalone', 'legacy'), default='standalone')
+    parser.add_argument('--graphics', choices=('native', 'software'), default='native')
+    parser.add_argument('--visual-fft', choices=('auto', 'cpu'), default='auto')
+    parser.add_argument('--waterfall-renderer', choices=('auto', 'colored'), default='auto')
     args = parser.parse_args()
     period = {'FT8': 15, 'FT4': 7.5, 'FT2': 3.75}[args.mode]
     if args.slots < 1 or args.seconds < args.slots * period + 30:
         parser.error(f'Allow 30 seconds plus {period} seconds per injected slot')
+    if args.rx_backend == 'legacy' and args.ft_threads is not None:
+        parser.error('--ft-threads verifies the standalone decoder dispatch')
     if subprocess.run(['pgrep', '-x', 'decodium.*|Decodium4'], capture_output=True).returncode == 0:
         parser.error('Another Decodium instance is running')
     devices = sd.query_devices()
@@ -99,7 +137,15 @@ def main():
             profile_ini.write_text('\n'.join(profile) + '\n')
             env = {k: v for k, v in os.environ.items()
                    if not k.startswith(('DECODIUM_', 'QT_', 'QSG_', 'QML_', 'OMP_'))}
-            env.update(DECODIUM_LAB_SETTINGS_DIR=settings, DECODIUM_FORCE_STANDALONE_UDP='1')
+            env['DECODIUM_LAB_SETTINGS_DIR'] = settings
+            if args.rx_backend == 'standalone':
+                env['DECODIUM_FORCE_STANDALONE_UDP'] = '1'
+            if args.graphics == 'software':
+                env['QT_QUICK_BACKEND'] = 'software'
+            if args.visual_fft == 'cpu':
+                env['DECODIUM_DISABLE_GPU_PANADAPTER_FFT'] = '1'
+            if args.waterfall_renderer == 'colored':
+                env['DECODIUM_DISABLE_WATERFALL_SHADER'] = '1'
             command = ['sandbox-exec', '-p', POLICY, str(binary), '--test-mode',
                        '--rig-name', rig, '--lab-no-cat', '--lab-mode', args.mode,
                        '--lab-callsign', 'IU8LMC', '--lab-grid', 'JM75',
@@ -163,13 +209,25 @@ def main():
             if args.mode in ('FT2', 'FT4'):
                 pattern = r'\[DECODEMETRIC\] mode=' + args.mode + r'(?:-async)? .*?threads_req=(\d+)'
                 dispatch_limits = [int(n) for n in re.findall(pattern, log_text)]
-            diagnostic_text = (args.output / 'rx.diagnostic.log').read_text() if diagnostics else ''
-            startup_profile = re.search(r'runtime CPU profile: low=(\d+) ft_threads=(\d+).*reason=startup', diagnostic_text)
-            profile_verified = (bool(dispatch_limits) and startup_profile is not None
-                                and int(startup_profile[1]) == int(args.low_cpu)
-                                and (args.ft_threads is None or
-                                     (int(startup_profile[2]) == min(args.ft_threads, 2 if args.low_cpu else args.ft_threads)
-                                      and all(n <= args.ft_threads for n in dispatch_limits))))
+            combined_log = log_text + '\n' + diagnostics
+            startup_profile = re.search(r'runtime CPU profile: low=(\d+) ft_threads=(\d+).*reason=startup', diagnostics)
+            low_cpu_verified = startup_profile is not None and int(startup_profile[1]) == int(args.low_cpu)
+            if args.rx_backend == 'legacy':
+                legacy_available = bool(re.search(r'legacy_backend_ms=[^\r\n]*\bavailable=\s*true', combined_log))
+                legacy_signal = bool(re.search(r'\[LegacyAudio\]\[PCM\][^\r\n]*\bnonzero=[1-9]\d*\b'
+                                               r'[^\r\n]*\bmonitor=1\b', combined_log))
+                legacy_decode = bool(re.search(r'legacy-mirror band delta:[^\r\n]*\baccepted=[1-9]\d*\b',
+                                               combined_log))
+                backend_verified = legacy_available and (legacy_signal or legacy_decode)
+                profile_verified = low_cpu_verified and backend_verified
+            else:
+                backend_verified = bool(dispatch_limits)
+                profile_verified = (low_cpu_verified and backend_verified
+                                    and (args.ft_threads is None or
+                                         (int(startup_profile[2]) == min(args.ft_threads, 2 if args.low_cpu else args.ft_threads)
+                                          and all(n <= args.ft_threads for n in dispatch_limits))))
+            graphics = observed_graphics(combined_log)
+            panadapter_metrics = parse_panadapter_metrics(diagnostics) or parse_panadapter_metrics(log_text)
             (args.output / 'final-settings.ini').write_text('\n'.join(
                 line for line in profile_ini.read_text().splitlines()
                 if line.startswith(('ftThreads=', 'ftThreadsAuto=', 'LowCpuMode='))))
@@ -185,13 +243,19 @@ def main():
                       'settings': 'fresh bridge and legacy test defaults, CLI identity/audio overrides',
                       'credential_isolation': 'macOS security executable denied by sandbox',
                       'requested_profile': {'ft_threads': args.ft_threads, 'low_cpu': args.low_cpu},
+                      'requested_rx_backend': args.rx_backend, 'rx_backend_verified': backend_verified,
+                      'requested_graphics': {'qt': args.graphics, 'visual_fft': args.visual_fft,
+                                             'waterfall_renderer': args.waterfall_renderer},
+                      'observed_graphics': graphics, 'panadapter_metrics': panadapter_metrics,
                       'observed_dispatch_limits': dispatch_limits,
                       'profile_verified': profile_verified,
                       'injected_slots': args.slots, 'mode': args.mode, 'period_seconds': period,
                       'stack_sampling': args.sample, 'messages': messages, 'samples': samples,
-                      'diagnostics_captured': bool(diagnostics), 'scope': f'native {args.mode} virtual-audio RX, no RF'}
+                      'diagnostics_captured': bool(diagnostics),
+                      'scope': f'{"native" if args.rx_backend == "standalone" else "legacy"} {args.mode} virtual-audio RX, no RF'}
             (args.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
-            summary = {k: v for k, v in result.items() if k not in ('samples', 'messages')}
+            summary = {k: v for k, v in result.items() if k not in ('samples', 'messages', 'panadapter_metrics')}
+            summary['panadapter_metric_windows'] = {name: len(windows) for name, windows in panadapter_metrics.items()}
             summary['decoded_rows'] = len(messages)
             summary['unique_messages'] = sorted({r['message'] for r in messages})
             print(json.dumps(summary), flush=True)

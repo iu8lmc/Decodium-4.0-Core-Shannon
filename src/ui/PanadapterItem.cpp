@@ -509,6 +509,21 @@ class PanadapterSpectrumOverlayNode final : public QSGSimpleTextureNode
 {
 };
 
+class PanadapterWaterfallImageNode final : public QSGSimpleTextureNode
+{
+public:
+    PanadapterWaterfallImageNode()
+    {
+        setOwnsTexture(true);
+        setFiltering(QSGTexture::Nearest);
+    }
+
+    // Keep the uploaded state with the texture across scene graph rebuilds.
+    qint64 sourceImageKey = 0;
+    int writeRow = -1;
+    QSize displaySize;
+};
+
 class PanadapterSpectrum3dNode final : public QSGNode
 {
 public:
@@ -6947,6 +6962,23 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
             paintWaterfallDisplayUs += monotonicUs() - displayStartUs;
         }
 
+        auto* wn = dynamic_cast<PanadapterWaterfallImageNode*>(waterfallChild);
+        QSize const displaySize(wfW, wfH);
+        QRectF const displayRect(0, specH, w, wfH);
+        qint64 const sourceKey = m_waterfallImage.cacheKey();
+        bool textureUsable = wn && wn->texture();
+#ifdef DECODIUM_QT_RHI_TEXTURE_UPLOAD
+        if (textureUsable) {
+            if (auto* texture = dynamic_cast<DecodiumRhiImageTexture*>(wn->texture()))
+                textureUsable = !texture->failed();
+        }
+#endif
+        if (textureUsable && wn->sourceImageKey == sourceKey
+            && wn->writeRow == m_wfWriteRow && wn->displaySize == displaySize) {
+            wn->setRect(displayRect);
+            return root;
+        }
+
         qint64 const displayStartUs = monotonicUs();
         if (m_waterfallDisplayImage.isNull() ||
             m_waterfallDisplayImage.width() != wfW ||
@@ -6960,14 +6992,16 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
         for (int y = 0; y < wfH; ++y) {
             // y=0 → riga più recente, y=wfH-1 → riga più vecchia
             int srcRow = ((m_wfWriteRow - 1 - y) % rows + rows) % rows;
-            memcpy(m_waterfallDisplayImage.scanLine(y), m_waterfallImage.scanLine(srcRow), wfW * 4);
+            memcpy(m_waterfallDisplayImage.scanLine(y), m_waterfallImage.constScanLine(srcRow), wfW * 4);
         }
         paintWaterfallDisplayUs += monotonicUs() - displayStartUs;
 
         qint64 const setupStartUs = monotonicUs();
-        QSGSimpleTextureNode* wn = dynamic_cast<QSGSimpleTextureNode*>(waterfallChild);
-        if (!wn) { wn = new QSGSimpleTextureNode(); wn->setOwnsTexture(true); root->appendChildNode(wn); }
+        bool const newNode = !wn;
+        if (newNode)
+            wn = new PanadapterWaterfallImageNode();
         paintWaterfallSetupUs += monotonicUs() - setupStartUs;
+        bool uploaded = false;
 #ifdef DECODIUM_QT_RHI_TEXTURE_UPLOAD
         qint64 const textureStartUs = monotonicUs();
         bool createdTexture = false;
@@ -6982,6 +7016,7 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
                 tex->setFiltering(QSGTexture::Nearest);
                 wn->setTexture(tex);
                 createdTexture = true;
+                uploaded = true;
             }
         } else {
             auto* tex = dynamic_cast<DecodiumRhiImageTexture*>(wn->texture());
@@ -6994,26 +7029,40 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
             }
             tex->uploadFullImage(m_waterfallDisplayImage, false);
             wn->setFiltering(QSGTexture::Nearest);
+            uploaded = true;
         }
         wn->setFiltering(QSGTexture::Nearest);
         paintWaterfallTextureUs += monotonicUs() - textureStartUs;
         if (createdTexture)
             ++paintTextureCreateCount;
-        paintTextureUploadRows += wfH;
-        ++paintTextureFullUploads;
 #else
         qint64 const textureStartUs = monotonicUs();
         auto* tex = window()->createTextureFromImage(m_waterfallDisplayImage, QQuickWindow::CreateTextureOptions(QQuickWindow::TextureIsOpaque));
-        tex->setFiltering(QSGTexture::Nearest);
-        wn->setTexture(tex);
+        if (tex) {
+            tex->setFiltering(QSGTexture::Nearest);
+            wn->setTexture(tex);
+            ++paintTextureCreateCount;
+            uploaded = true;
+        }
         paintWaterfallTextureUs += monotonicUs() - textureStartUs;
-        ++paintTextureCreateCount;
-        paintTextureUploadRows += wfH;
-        ++paintTextureFullUploads;
 #endif
+        if (newNode) {
+            if (!wn->texture()) {
+                delete wn;
+                return root;
+            }
+            root->appendChildNode(wn);
+        }
+        if (uploaded) {
+            wn->sourceImageKey = sourceKey;
+            wn->writeRow = m_wfWriteRow;
+            wn->displaySize = displaySize;
+            paintTextureUploadRows += wfH;
+            ++paintTextureFullUploads;
+        }
         {
             qint64 const setupRectStartUs = monotonicUs();
-	        wn->setRect(QRectF(0, specH, w, wfH));
+            wn->setRect(displayRect);
             paintWaterfallSetupUs += monotonicUs() - setupRectStartUs;
             qint64 const markStartUs = monotonicUs();
 	        wn->markDirty(QSGNode::DirtyGeometry | QSGNode::DirtyMaterial);
