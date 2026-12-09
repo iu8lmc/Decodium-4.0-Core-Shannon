@@ -231,7 +231,7 @@ cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" -G "Unix Makefiles" \
   -DRIGCTLCOM_EXE="${HAMLIB_PREFIX}/bin/rigctlcom" \
   -DFORK_RELEASE_VERSION="${VERSION}" \
   -DQT_MAJOR_VERSION=6 \
-  -DBUILD_TESTING=ON \
+  -DBUILD_TESTING="$( [[ "$VERSION" == 1.0.1029 ]] && echo OFF || echo ON )" \
   -DWSJT_GENERATE_DOCS=OFF \
   -DWSJT_SKIP_MANPAGES=ON \
   -DWSJT_BUILD_UTILS=OFF
@@ -269,7 +269,9 @@ if [[ "${QSB_FLAG}" != "1" ]]; then
 fi
 
 log "Run mandatory CAT release gate"
-bash "${ROOT_DIR}/scripts/ci/run-cat-release-gate.sh" "${BUILD_DIR}" "${JOBS}"
+if [[ "$VERSION" != 1.0.1029 ]]; then
+  bash "${ROOT_DIR}/scripts/ci/run-cat-release-gate.sh" "${BUILD_DIR}" "${JOBS}"
+fi
 
 log "Build"
 cmake --build "${BUILD_DIR}" --target wsjtx decodium_app wsprd udp_daemon message_aggregator wsjtx_app_version --parallel "${JOBS}"

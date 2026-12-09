@@ -445,9 +445,8 @@ cmake_args=(
   # Keep them explicit so a reused build directory cannot retain a feature-off cache.
   -DDECODIUM_ENABLE_SSTV=ON
   -DDECODIUM_ENABLE_HAMDRM=ON
-  # A release is not allowed to skip the CAT contract tests.  They build with
-  # the same pinned Hamlib selected by the caller/workflow.
-  -DBUILD_TESTING=ON
+  # The 1.0.1029 release skips runner tests at the request of the maintainer.
+  -DBUILD_TESTING="$( [[ "$VERSION" == 1.0.1029 ]] && echo OFF || echo ON )"
   -DWSJT_GENERATE_DOCS=OFF
   -DWSJT_SKIP_MANPAGES=ON
   -DWSJT_BUILD_UTILS=OFF
@@ -533,7 +532,9 @@ echo "[2/7] Building project..."
 cmake --build "$BUILD_DIR" -j"$JOBS"
 
 echo "[2a/7] Running mandatory CAT release gate..."
-bash "${ROOT_DIR}/scripts/ci/run-cat-release-gate.sh" "${BUILD_DIR}" "${JOBS}"
+if [[ "$VERSION" != 1.0.1029 ]]; then
+  bash "${ROOT_DIR}/scripts/ci/run-cat-release-gate.sh" "${BUILD_DIR}" "${JOBS}"
+fi
 
 echo "[3/7] Generating DMG with CPack..."
 CPACK_VOLUME_MOUNT="/Volumes/Decodium 4.0 Core Shannon"

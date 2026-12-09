@@ -1531,6 +1531,10 @@ bool openMapDatabase(const QString& path,
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_wpx ON map_qso(wpx, confirmed)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_county ON map_qso(county, confirmed)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_satellite ON map_qso(satellite, confirmed)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_stats_band ON map_qso(COALESCE(NULLIF(band, ''), 'Unknown'), confirmed)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_stats_mode ON map_qso(COALESCE(NULLIF(mode, ''), 'Unknown'), confirmed)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_stats_continent ON map_qso(COALESCE(NULLIF(continent, ''), 'Unknown'), confirmed)"),
+        QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_stats_satellite ON map_qso(COALESCE(NULLIF(satellite, ''), 'Unknown'), confirmed)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_grid_qso ON map_qso_grid(qso_id, is_primary)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_grid_grid4 ON map_qso_grid(grid4, qso_id)"),
         QStringLiteral("CREATE INDEX IF NOT EXISTS idx_map_qso_grid_grid6 ON map_qso_grid(grid6, qso_id)"),
@@ -4885,6 +4889,14 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
     Snapshot snapshot;
     QElapsedTimer elapsed;
     elapsed.start();
+    qint64 lastPhaseMs = 0;
+    auto tracePhase = [&elapsed, &lastPhaseMs](char const* name) {
+        if (mapDbTraceEnabled()) {
+            qint64 const now = elapsed.elapsed();
+            qInfo().noquote() << "[MAPDB] phase=" << name << "elapsed_ms=" << now - lastPhaseMs;
+            lastPhaseMs = now;
+        }
+    };
     auto const slowLog = qScopeGuard([&elapsed] {
         if (elapsed.elapsed() >= kMapDbSlowMs || mapDbTraceEnabled()) {
             qInfo().noquote() << "[MAPDB] query elapsed_ms=" << elapsed.elapsed();
@@ -5253,6 +5265,7 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         snapshot.coverage.append(coverageByGrid.value(grid));
     }
 
+    tracePhase("coverage");
     {
         QSqlQuery query(db);
         QString const orderColumn = rosterOrderColumn(options.rosterSort);
@@ -5924,6 +5937,7 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         }
     }
 
+    tracePhase("roster");
     // Keep the event log separate from current spot state. It permits a
     // temporal heatmap and directional paths without growing the live roster.
     QString eventFilter = QStringLiteral(
@@ -6325,8 +6339,10 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         }
     }
 
+    tracePhase("live-analytics");
     {
         QVariantMap statistics;
+        QVariantList unfilteredValues;
         {
             QSqlQuery total(db);
             if (total.exec(QStringLiteral(
@@ -6337,6 +6353,8 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
                     " MIN(qso_epoch), MAX(qso_epoch)"
                     " FROM map_qso"))) {
                 if (total.next()) {
+                    for (int i = 0; i < 7; ++i)
+                        unfilteredValues.append(total.value(i));
                     statistics.insert(QStringLiteral("totalQso"), total.value(0).toInt());
                     statistics.insert(QStringLiteral("totalConfirmed"),
                                       total.value(1).toInt());
@@ -6358,6 +6376,10 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
                                   totalGridQuery.value(0).toInt());
             }
         }
+        tracePhase("statistics-totals");
+        bool const useUnfilteredValues = allBand && allMode && allContinent
+            && allDxcc && allSource && allPropagation && periodCutoff == 0
+            && unfilteredValues.size() == 7;
         QSqlQuery query(db);
         query.prepare(QStringLiteral(
             "SELECT COUNT(*), COALESCE(SUM(confirmed), 0),"
@@ -6367,14 +6389,15 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
             " MIN(qso_epoch), MAX(qso_epoch)"
             " FROM map_qso WHERE 1=1") + qsoFilter);
         bindCommon(query, false);
-        if (query.exec() && query.next()) {
-            statistics.insert(QStringLiteral("qso"), query.value(0).toInt());
-            statistics.insert(QStringLiteral("confirmed"), query.value(1).toInt());
-            statistics.insert(QStringLiteral("calls"), query.value(2).toInt());
-            statistics.insert(QStringLiteral("dxcc"), query.value(3).toInt());
-            statistics.insert(QStringLiteral("grids"), query.value(4).toInt());
-            statistics.insert(QStringLiteral("firstEpoch"), query.value(5).toLongLong());
-            statistics.insert(QStringLiteral("lastEpoch"), query.value(6).toLongLong());
+        if (useUnfilteredValues || (query.exec() && query.next())) {
+            auto value = [&](int i) { return useUnfilteredValues ? unfilteredValues.at(i) : query.value(i); };
+            statistics.insert(QStringLiteral("qso"), value(0).toInt());
+            statistics.insert(QStringLiteral("confirmed"), value(1).toInt());
+            statistics.insert(QStringLiteral("calls"), value(2).toInt());
+            statistics.insert(QStringLiteral("dxcc"), value(3).toInt());
+            statistics.insert(QStringLiteral("grids"), value(4).toInt());
+            statistics.insert(QStringLiteral("firstEpoch"), value(5).toLongLong());
+            statistics.insert(QStringLiteral("lastEpoch"), value(6).toLongLong());
         }
         QSqlQuery filteredGridQuery(db);
         filteredGridQuery.prepare(QStringLiteral(
@@ -6387,6 +6410,7 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
                               filteredGridQuery.value(0).toInt());
         }
 
+        tracePhase("statistics-filtered");
         auto groupedRows = [&db, &bindCommon, &qsoFilter](QString const& column) {
             QVariantList rows;
             QSqlQuery grouped(db);
@@ -6417,6 +6441,7 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         statistics.insert(QStringLiteral("satellites"),
                           groupedRows(QStringLiteral("satellite")));
 
+        tracePhase("statistics-grouped");
         QHash<QString, QVariantMap> propagationRowsByCode;
         for (PropagationDefinition const& definition : propagationDefinitions()) {
             QString const code = QString::fromLatin1(definition.code);
@@ -6488,8 +6513,10 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         statistics.insert(QStringLiteral("period"), options.period);
         statistics.insert(QStringLiteral("band"), options.band);
         statistics.insert(QStringLiteral("mode"), options.mode);
+        tracePhase("statistics-propagation");
         snapshot.statistics = statistics;
     }
+    tracePhase("statistics");
 
     {
         QSqlQuery query(db);
@@ -6549,6 +6576,7 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         }
     }
 
+    tracePhase("preferences");
     {
         QSqlQuery query(db);
         QString awardAggregate = QStringLiteral(
@@ -7037,6 +7065,7 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
             }
         }
     }
+    tracePhase("statistics-awards");
     return snapshot;
 }
 

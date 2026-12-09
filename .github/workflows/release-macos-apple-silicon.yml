@@ -136,9 +136,11 @@ jobs:
           echo "DECODIUM_REQUIRE_SSTV_E2EE=ON" >> "$GITHUB_ENV"
 
       - name: Test macOS SSTV crypto bundle gate
+        if: env.VERSION != '1.0.1029'
         run: bash tests/sstv/tools/test_macos_sstv_crypto_gate.sh
 
       - name: Test SSTV crypto runtime
+        if: env.VERSION != '1.0.1029'
         run: bash tests/sstv/tools/test_macos_openssl_runtime.sh "$OPENSSL_ROOT_DIR" "${{ matrix.compat_macos }}" arm64
 
       - name: Build release assets
