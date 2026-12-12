@@ -47,6 +47,7 @@
 #include <QMediaDevices>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QThread>
 #include <QTimeZone>
 #include <QTimer>
 #include <QtEndian>
@@ -341,6 +342,7 @@ struct Options
   double dial {0.0};
   QString call;
   int depth {3};
+  int ft8MaxDecodeMs {0};
   int low {200};
   int high {4000};
   int rxFreq {1500};
@@ -414,6 +416,7 @@ public:
         r.nfb = std::max (options_.low + 50, options_.high);
         r.nzhsym = 50;
         r.ndepth = std::clamp (options_.depth, 1, 4);
+        r.maxDecodeMs = options_.ft8MaxDecodeMs;
         r.threadCount = threads;
         r.lft8apon = 1;
         r.apMyCallEnabled = !options_.call.isEmpty ();
@@ -499,7 +502,14 @@ struct Result
 class Decoder
 {
 public:
-  explicit Decoder (Options const& options) : options_ (options), thread_ ([this] { loop (); }) {}
+  explicit Decoder (Options const& options) : options_ (options), thread_ (QThread::create ([this] { loop (); }))
+  {
+    // The FT8 stage-4 decoder has sizeable stack-local arrays. macOS worker
+    // threads otherwise start with too little stack and fault on the first
+    // live slot even though a WAV decoded on the main thread succeeds.
+    thread_->setStackSize (16u * 1024u * 1024u);
+    thread_->start ();
+  }
 
   ~Decoder ()
   {
@@ -508,7 +518,7 @@ public:
       quit_ = true;
     }
     cv_.notify_all ();
-    thread_.join ();
+    thread_->wait ();
   }
 
   int submit (Job job)
@@ -600,7 +610,7 @@ private:
   std::deque<Result> results_;
   std::atomic<bool> busy_ {false};
   bool quit_ {false};
-  std::thread thread_;
+  std::unique_ptr<QThread> thread_;
 };
 
 // ── presentazione ──────────────────────────────────────────────────────────
@@ -911,6 +921,17 @@ QVector<short> readWav (QString const& path, QString* error)
 int main (int argc, char* argv[])
 {
   QCoreApplication app {argc, argv};
+  // Hash seeding can continue after a decode completes. Join these workers
+  // while Qt and its regular-expression statics are still alive, on every
+  // exit path (offline WAV, live receive, errors, or command-line help).
+  struct HashSeedShutdown
+  {
+    ~HashSeedShutdown ()
+    {
+      decodium::ft8::shutdownHashSeedWorker ();
+      decodium::ft4::shutdownHashSeedWorker ();
+    }
+  } hashSeedShutdown;
   QCoreApplication::setOrganizationName (QStringLiteral ("Decodium"));
   QCoreApplication::setApplicationName (QStringLiteral ("decodium-rx"));
 
@@ -930,6 +951,7 @@ int main (int argc, char* argv[])
   QCommandLineOption const devOpt ({QStringLiteral ("d"), QStringLiteral ("device")}, QStringLiteral ("Audio input: number or part of the name, see --list-devices."), QStringLiteral ("device"));
   QCommandLineOption const listOpt (QStringLiteral ("list-devices"), QStringLiteral ("List audio inputs and exit."));
   QCommandLineOption const depthOpt (QStringLiteral ("depth"), QStringLiteral ("Decode depth 1-3 (default 3)."), QStringLiteral ("n"), QStringLiteral ("3"));
+  QCommandLineOption const ft8MaxMsOpt (QStringLiteral ("ft8-max-ms"), QStringLiteral ("Internal FT8 decode budget in milliseconds (0 disables it)."), QStringLiteral ("ms"), QStringLiteral ("0"));
   QCommandLineOption const lowOpt (QStringLiteral ("low"), QStringLiteral ("Lowest audio frequency, Hz (default 200)."), QStringLiteral ("Hz"), QStringLiteral ("200"));
   QCommandLineOption const highOpt (QStringLiteral ("high"), QStringLiteral ("Highest audio frequency, Hz (default 4000)."), QStringLiteral ("Hz"), QStringLiteral ("4000"));
   QCommandLineOption const rxOpt (QStringLiteral ("rx-freq"), QStringLiteral ("Audio frequency of interest, Hz (default 1500)."), QStringLiteral ("Hz"), QStringLiteral ("1500"));
@@ -942,7 +964,7 @@ int main (int argc, char* argv[])
   QCommandLineOption const noColorOpt (QStringLiteral ("no-color"), QStringLiteral ("Plain output."));
   QCommandLineOption const wavOpt (QStringLiteral ("wav"), QStringLiteral ("Decode 12 kHz 16-bit mono WAV files (names end in _HHMMSS.wav) given as arguments, then exit."));
   QCommandLineOption const verboseOpt (QStringLiteral ("verbose"), QStringLiteral ("Show the decoders' diagnostic messages instead of writing them to decodium-rx-debug.log."));
-  for (auto const* o : {&modeOpt, &dialOpt, &callOpt, &devOpt, &listOpt, &depthOpt, &lowOpt, &highOpt, &rxOpt,
+  for (auto const* o : {&modeOpt, &dialOpt, &callOpt, &devOpt, &listOpt, &depthOpt, &ft8MaxMsOpt, &lowOpt, &highOpt, &rxOpt,
                         &cqOpt, &grepOpt, &logOpt, &noLogOpt, &saveOpt, &noColorOpt, &wavOpt, &verboseOpt})
     {
       parser.addOption (*o);
@@ -975,6 +997,13 @@ int main (int argc, char* argv[])
     }
   options.call = parser.value (callOpt).trimmed ().toUpper ();
   options.depth = std::clamp (parser.value (depthOpt).toInt (), 1, 3);
+  bool validFt8MaxMs = false;
+  options.ft8MaxDecodeMs = parser.value (ft8MaxMsOpt).toInt (&validFt8MaxMs);
+  if (!validFt8MaxMs || options.ft8MaxDecodeMs < 0)
+    {
+      std::fprintf (stderr, "decodium-rx: --ft8-max-ms requires a nonnegative integer\n");
+      return 1;
+    }
   options.low = parser.value (lowOpt).toInt ();
   options.high = parser.value (highOpt).toInt ();
   options.rxFreq = parser.value (rxOpt).toInt ();

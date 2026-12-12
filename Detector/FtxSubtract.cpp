@@ -395,7 +395,7 @@ struct Ft2SubtractFilter
 // campioni (167 ms, come FT8 in proporzione) a -12,9 dB. Al banco genpair (149
 // deboli accanto a un forte) il decode asincrono passa da 78 a 95 deboli
 // presi (da soli 111), soglia -12,9 -> -13,8 dB; scena L1 e rumore invariati.
-// Il prezzo e' la tolleranza alla deriva del forte: residuo -28,6 -> -27,9 dB
+// Il prezzo e' la tolleranza alla variazione di frequenza del forte: residuo -28,6 -> -27,9 dB
 // a 1 Hz/s, -28,3 -> -23,1 dB a 2 Hz/s. DECODIUM_FT2_SUB_NFILT=700 torna al
 // filtro classico (senza correzione ai bordi).
 constexpr int kFt2NFiltDefault = 2000;
@@ -691,6 +691,29 @@ void generate_ft4_reference (int const* itone, float f0, Complex* out)
     }
 }
 
+float ft8_subtract_band_energy (Ft8RealFft& rfft, float f0)
+{
+  fftwf_execute (rfft.plan);
+  float const df = kFt8SampleRate / static_cast<float> (kFt8NMax);
+  int ia = static_cast<int> ((f0 - 1.5f * 6.25f) / df);
+  int ib = static_cast<int> ((f0 + 8.5f * 6.25f) / df);
+  ia = std::max (0, std::min (ia, kFt8NMax / 2));
+  ib = std::max (0, std::min (ib, kFt8NMax / 2));
+  if (ib < ia)
+    {
+      return 0.0f;
+    }
+
+  float sqq = 0.0f;
+  for (int i = ia; i <= ib; ++i)
+    {
+      float const re = rfft.out[i][0];
+      float const im = rfft.out[i][1];
+      sqq += re * re + im * im;
+    }
+  return sqq;
+}
+
 float evaluate_subtract_metric (float const* source,
                                 Complex const* cref,
                                 int nstart,
@@ -755,25 +778,7 @@ float evaluate_subtract_metric (float const* source,
       return 0.0f;
     }
 
-  fftwf_execute (rfft.plan);
-  float const df = kFt8SampleRate / static_cast<float> (kFt8NMax);
-  int ia = static_cast<int> ((f0 - 1.5f * 6.25f) / df);
-  int ib = static_cast<int> ((f0 + 8.5f * 6.25f) / df);
-  ia = std::max (0, std::min (ia, kFt8NMax / 2));
-  ib = std::max (0, std::min (ib, kFt8NMax / 2));
-  if (ib < ia)
-    {
-      return 0.0f;
-    }
-
-  float sqq = 0.0f;
-  for (int i = ia; i <= ib; ++i)
-    {
-      float const re = rfft.out[i][0];
-      float const im = rfft.out[i][1];
-      sqq += re * re + im * im;
-    }
-  return sqq;
+  return ft8_subtract_band_energy (rfft, f0);
 }
 
 }
@@ -813,6 +818,36 @@ extern "C" void ftx_subtract_ft8_c (float* dd0, int const* itone, float f0, floa
       float sq0 = do_subtract (0, true, state.dd.data ());
       float const b = sqb - sqa;
       float const c = sqb + sqa - 2.0f * sq0;
+      static bool const check_endpoints = [] {
+        char const* setting = std::getenv ("DECODIUM_FT8_SUBTRACT_ENDPOINTS");
+        return !setting || (setting[0] == '1' && setting[1] == '\0');
+      } ();
+      // A concave or unresolved fit has no trustworthy interior minimum.
+      // Compare measured endpoints and the centre, then require a measured
+      // power reduction against the original audio at precisely that offset.
+      if (check_endpoints && !(c >= 1.0e-30f && std::abs (b) <= 2.0f * c))
+        {
+          if (!std::isfinite (sqa) || !std::isfinite (sqb) || !std::isfinite (sq0))
+            return;
+          int offset = 0;
+          float best = sq0;
+          if (sqa < best) { offset = -90; best = sqa; }
+          if (sqb < best) { offset = 90; best = sqb; }
+          auto& rfft = real_fft ();
+          if (!rfft.valid () || !complex_fft ().valid ()) return;
+          int const start = static_cast<int> (dt * kFt8SampleRate) + offset;
+          int const first = std::max (0, -start);
+          int const end = std::min (kFt8NFrame, kFt8NMax - start);
+          if (first >= end) return;
+          std::fill_n (rfft.in, kFt8NMax, 0.0f);
+          std::copy (dd0 + (start + first), dd0 + (start + end), rfft.in + first);
+          float const original = ft8_subtract_band_energy (rfft, f0);
+          if (!std::isfinite (original) || !(best < 0.9f * original)) return;
+          // The last residual in state.dd is the centre measurement.
+          if (offset != 0) do_subtract (offset, false, state.dd.data ());
+          std::copy (state.dd.begin (), state.dd.end (), dd0);
+          return;
+        }
       if (std::abs (c) < 1.0e-30f)
         {
           return;

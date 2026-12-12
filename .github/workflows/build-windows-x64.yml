@@ -386,6 +386,7 @@ jobs:
           cp -R sounds "${DIST}/sounds"
           cp -R Palettes "${DIST}/Palettes"
           cp COPYING \
+             THIRD_PARTY_NOTICES.md \
              doc/THIRD_PARTY_LICENSES_RTLSDR.md \
              doc/THIRD_PARTY_LICENSES_OPENJPEG.md \
              "${DIST}/"

@@ -737,6 +737,7 @@ struct Ft8TrellisConfig
   float min_esn0 {1.6f};        // gate on the pilot Es/N0 estimate (linear)
   int min_nsync {9};            // gate on the Costas hard-sync count
   float min_rms {2.2f};         // gate on the RMS of the unnormalised LLRs
+  bool wide_phase_retry {false};
   int osd_cap {2};              // upper bound on maxosd and norder in this round
   bool debug {false};
 };
@@ -761,6 +762,8 @@ Ft8TrellisConfig const& ft8_trellis_config ()
       c.min_nsync = std::max (0, std::min (21, std::atoi (v)));
     if (char const* v = std::getenv ("DECODIUM_FT8_TRELLIS_RMS"))
       c.min_rms = std::max (0.0f, static_cast<float> (std::atof (v)));
+    if (char const* v = std::getenv ("DECODIUM_FT8_TRELLIS_WIDE_RETRY"))
+      c.wide_phase_retry = std::strcmp (v, "1") == 0;
     c.debug = std::getenv ("DECODIUM_FT8_TRELLIS_DEBUG") != nullptr;
     return c;
   }();
@@ -3986,6 +3989,7 @@ struct Ft8Request
   int lapcqonly {};
   int napwid {};
   int ldiskdat {};
+  std::atomic<int>* wide_phase_attempts {};
   int ncandthin {100};
   int nft8cycles {1};
   int nft8rxfsens {1};
@@ -7407,13 +7411,31 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
   // failed. It works on the spectra of the plain (not tone-equalised) capture.
   Ft8TrellisConfig const& trellis = ft8_trellis_config ();
   bool const trellis_enabled = ft8_trellis_enabled (trellis, request);
-  int const total_attempts = metric_attempts + (trellis_enabled ? 1 : 0);
+  constexpr float wide_sigma_deg = 20.0f;
+  bool const allow_wide_retry = trellis_enabled && request.wide_phase_attempts
+      && !equalized_pipeline && !request.supplemental && request.nzhsym >= 50
+      && request.ndepth >= 3 && decode_pass == 1 && trellis.sigma_deg < wide_sigma_deg;
+  int const total_attempts = metric_attempts + (trellis_enabled ? 1 : 0) + (allow_wide_retry ? 1 : 0);
+  bool strong_failed_trellis = false;
   std::array<std::complex<float>, kFt8Nn * 8> plain_cs {};
   int plain_nsync = 0;    // Costas count of the capture plain_cs comes from
   int nsync = 0;
   for (int metric_attempt = 0; metric_attempt < total_attempts; ++metric_attempt)
     {
       bool const trellis_attempt = metric_attempt >= metric_attempts;
+      bool const wide_retry = metric_attempt > metric_attempts;
+      if (wide_retry)
+        {
+          // A wider phase model can help when most pilots lock but the
+          // ordinary model still fails CRC. Spend at most four blind retries
+          // across the frequency workers in this full Stage 4 invocation.
+          if (!strong_failed_trellis || stage4_should_cancel () || stage4_remaining_ms () < 300
+              || request.wide_phase_attempts->fetch_add (1, std::memory_order_relaxed) >= 4)
+            break;
+          if (trellis.debug)
+            std::fprintf (stderr, "TRELLIS_WIDE_RETRY f=%.1f nsync=%d\n",
+                          static_cast<double> (f1), plain_nsync);
+        }
       bool const equalized_metrics =
           trellis_attempt ? equalized_pipeline : (equalized_pipeline || metric_attempt != 0);
       if (!trellis_attempt)
@@ -7659,6 +7681,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
   int pass_first = 1;
   int pass_last = std::max (0, npasses);
   ftx_ft8_plan_pass_window_c (0, npasses, &pass_first, &pass_last);
+  if (wide_retry) pass_last = 1;
 
   std::array<float, 174> llrz {};
   std::array<int, 174> apmask {};
@@ -7702,7 +7725,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
   // decodifica (e rispettare lo spegnimento da interfaccia o di emergenza).
   Ft8BicmV2Config const& bicm_v2 = ft8_bicm_v2_config ();
   bool const bicm_v2_on = ft8_bicm_v2_enabled (bicm_v2);
-  bool usa_bicm = (!trellis_attempt || (bicm_v2_on && bicm_v2.trellis_rounds > 0))
+  bool usa_bicm = !wide_retry && (!trellis_attempt || (bicm_v2_on && bicm_v2.trellis_rounds > 0))
                  && ft8_bicm_giri () > 0 && ft8_use_superldpc () && !g_ft8_forza_classico
                  && superldpc_is_enabled_c () != 0;
   // Second version: the feedback is built inside the loop below, from the
@@ -7746,7 +7769,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
   std::array<float, 4> trellis_info {};
   if (trellis_attempt
       && (ftx_ft8_bitmetrics_trellis_c (plain_cs.data (), kFt8BitMetricScale,
-                                        trellis.sigma_deg, trellis.freq_walk,
+                                        wide_retry ? wide_sigma_deg : trellis.sigma_deg, trellis.freq_walk,
                                         trellis.em_rounds, trellis.min_esn0,
                                         trellis_llr.data (),
                                         trellis_info.data ()) == 0
@@ -7754,6 +7777,8 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
     {
       continue;           // gated out: not worth an LDPC decode
     }
+  if (trellis_attempt && !wide_retry && nsync >= 16)
+    strong_failed_trellis = true; // Reached the next iteration only if normal decoding fails.
 
   int const llr_attempts = (have_cq_history ? 2 : 1) + (usa_coerente ? 1 : 0)
                            + (usa_bicm ? (bicm_v2_attivo ? bicm_v2_giri : 1) : 0);
@@ -8120,7 +8145,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
             }
           bool const can_retry_local_cq_history_osd =
               (pass_nharderrors < 0 || pass_nharderrors > kFt8MaxHardErrors)
-              && call_grid_history_state
+              && !wide_retry && call_grid_history_state
               && decode_pass <= 2
               && pass_iaptype == 0
               && request.nzhsym >= 50
@@ -10604,6 +10629,11 @@ extern "C" void ftx_ft8_stage4_set_cancel_c (int cancel)
   stage4_cancel_requested ().store (cancel != 0, std::memory_order_relaxed);
 }
 
+extern "C" int ftx_ft8_stage4_cancelled_c ()
+{
+  return stage4_should_cancel () ? 1 : 0;
+}
+
 extern "C" void ftx_ft8_stage4_set_deadline_ms_c (long long deadline_ms)
 {
   stage4_deadline_ms ().store (deadline_ms, std::memory_order_relaxed);
@@ -10904,7 +10934,10 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
       requested_supplemental
       && request.nzhsym >= 50
       && requested_ndepth >= 3;
+  std::atomic<int> wide_phase_attempts {0};
   Ft8Request primary_request = request;
+  if (ft8_trellis_config ().wide_phase_retry)
+    primary_request.wide_phase_attempts = &wide_phase_attempts;
   primary_request.supplemental = false;
   if (run_supplemental_rescue)
     {

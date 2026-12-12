@@ -26,11 +26,18 @@ namespace
 
 thread_local std::atomic<std::uint64_t> const* cancel_generation = nullptr;
 thread_local std::uint64_t cancel_expected = 0;
+thread_local std::chrono::steady_clock::time_point recovery_deadline {};
+extern "C" void ftx_ft4_set_recovery_budget_c (int milliseconds)
+{
+  recovery_deadline = milliseconds > 0 ? std::chrono::steady_clock::now () + std::chrono::milliseconds (milliseconds)
+                                    : std::chrono::steady_clock::time_point {};
+}
 
 bool ft4_decode_cancelled ()
 {
-  return cancel_generation
-      && cancel_generation->load (std::memory_order_relaxed) != cancel_expected;
+  return (cancel_generation && cancel_generation->load (std::memory_order_relaxed) != cancel_expected)
+      || (recovery_deadline != std::chrono::steady_clock::time_point {}
+          && std::chrono::steady_clock::now () >= recovery_deadline);
 }
 
 constexpr int kFt4Bits {77};

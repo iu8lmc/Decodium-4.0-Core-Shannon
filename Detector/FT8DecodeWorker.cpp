@@ -32,6 +32,7 @@
 #include "Logger.hpp"
 #include "commons.h"
 #include "Detector/DecodeMetricLogging.hpp"
+#include "Detector/FtxFrequencyRecovery.hpp"
 #include "Detector/DecodeWorkerScheduling.hpp"
 #include "Detector/FortranRuntimeGuard.hpp"
 #ifdef _OPENMP
@@ -53,6 +54,7 @@ extern "C"
   int ftx_ft8_leve_adattive_attive_c ();
   void ftx_ft8_stage4_reset_c ();
   void ftx_ft8_stage4_set_cancel_c (int cancel);
+  int ftx_ft8_stage4_cancelled_c ();
   void ftx_ft8_stage4_set_deadline_ms_c (long long deadline_ms);
   void ftx_ft8_stage4_set_ldpc_osd_c (int maxosd, int norder);
   void ftx_ft8_stage4_set_decode_options_c (int low_thresholds, int subpass,
@@ -2926,6 +2928,74 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
                                  nullptr,
                                  &snrs[0], &dts[0], &freqs[0], &naps[0], &quals[0],
                                  &bits77[0], &decodeds[0], &nout);
+  // Search around the selected RX frequency after the ordinary full-slot decode.
+  // Each corrected candidate is decoded by the existing FT8 FEC/CRC path.
+  bool nearRx = false;
+  for (int i = 0; i < nout; ++i)
+    nearRx = nearRx || std::abs (freqs[i] - nfqso) <= 35.0f;
+  bool const frequencyRecoveryEnabled = !qEnvironmentVariableIsSet ("DECODIUM_FT_FREQUENCY_RECOVERY")
+      || qEnvironmentVariableIntValue ("DECODIUM_FT_FREQUENCY_RECOVERY") > 0;
+  int const recoveryDeadlineMs = request.maxDecodeMs > 0 ? request.maxDecodeMs
+      : static_cast<int> (decodeTimer.elapsed ()) + 1800;
+  if (frequencyRecoveryEnabled && !nearRx && nfqso >= nfa && nfqso <= nfb
+      && request.audio.size () >= 162000 && nzhsym >= 50 && !request.supplemental
+      && recoveryDeadlineMs - decodeTimer.elapsed () >= 700)
+    {
+      if (request.maxDecodeMs <= 0)
+        ftx_ft8_stage4_set_deadline_ms_c (ft8_stage4_deadline_ms_from_now (1800));
+      std::vector<double> input (iwave, iwave + kFt8SampleCount);
+      auto const hypotheses = FtxFrequencyRecovery::Search (input.data (), static_cast<int> (input.size ()),
+                                                  false, nfqso, 6.0, 150.0, [] { return ftx_ft8_stage4_cancelled_c () != 0; });
+      if (!hypotheses.empty () && ftx_ft8_stage4_cancelled_c () == 0
+          && recoveryDeadlineMs - decodeTimer.elapsed () >= 400)
+        {
+          std::vector<FtxFrequencyRecovery::cplx> analytic;
+          FtxFrequencyRecovery::Analytic (input.data (), static_cast<int> (input.size ()), analytic);
+          std::vector<double> corrected (input.size ());
+          std::vector<short> audio (input.size ());
+          for (auto const& hypothesis : hypotheses)
+            {
+              if (recoveryDeadlineMs - decodeTimer.elapsed () < 300
+                  || ftx_ft8_stage4_cancelled_c () != 0
+                  || m_shuttingDown.load (std::memory_order_relaxed)
+                  || m_latestDecodeSerial.load (std::memory_order_relaxed) == ~quint64(0)) break;
+              FtxFrequencyRecovery::CorrectPhase (analytic, static_cast<int> (audio.size ()), hypothesis, false, corrected.data ());
+              double peak = 1.0;
+              for (double value : corrected) peak = std::max (peak, std::abs (value));
+              double const scale = std::min (1.0, 32760.0 / peak);
+              for (size_t i = 0; i < audio.size (); ++i)
+                audio[i] = static_cast<short> (std::lround (corrected[i] * scale));
+              int rs[kFt8MaxLines] {}, ra[kFt8MaxLines] {}, rn = 0;
+              float rt[kFt8MaxLines] {}, rf[kFt8MaxLines] {}, rq[kFt8MaxLines] {};
+              signed char rb[kFt8MaxLines * kBitsPerMessage] {};
+              char rm[kFt8MaxLines * kDecodedChars] {};
+              int lo = std::max (nfa, static_cast<int> (hypothesis.frequency - 35));
+              int hi = std::min (nfb, static_cast<int> (hypothesis.frequency + 35));
+              if (hi <= lo) continue;
+              int rx = nfqso, tx = nftx, utc = nutc, half = nzhsym, depth = ndepth;
+              int qso = nqsoprogress, contest = ncontest, again = nagain, ap = lft8apon;
+              int a8 = ltry_a8, cq = lapcqonly, width = napwid, disk = ldiskdat;
+              float delay = emedelay;
+              ftx_ft8_async_decode_stage4_c (audio.data (), &qso, &rx, &tx, &utc, &lo, &hi,
+                  &half, &depth, &delay, &contest, &again, &ap, &a8, &cq, &width,
+                  mycall.constData (), hiscall.constData (), hisgrid.constData (), &disk, nullptr,
+                  rs, rt, rf, ra, rq, rb, rm, &rn);
+              for (int j = 0; j < rn && nout < kFt8MaxLines; ++j)
+                {
+                  bool duplicate = false;
+                  for (int i = 0; i < nout; ++i)
+                    if (std::abs (freqs[i] - rf[j]) <= 8.0f
+                        && std::memcmp (decodeds + i * kDecodedChars, rm + j * kDecodedChars, kDecodedChars) == 0)
+                      { duplicate = true; break; }
+                  if (duplicate) continue;
+                  snrs[nout] = rs[j]; dts[nout] = rt[j]; freqs[nout] = rf[j]; naps[nout] = ra[j]; quals[nout] = rq[j];
+                  std::copy_n (rb + j * kBitsPerMessage, kBitsPerMessage, bits77 + nout * kBitsPerMessage);
+                  std::copy_n (rm + j * kDecodedChars, kDecodedChars, decodeds + nout * kDecodedChars);
+                  ++nout;
+                }
+            }
+        }
+    }
   qint64 const decodeMs = decodeTimer.elapsed ();
   if (traceDecodeLifecycle)
     qInfo ().noquote () << "[HASHLIFE] mode=FT8 decoder_end serial=" << request.serial

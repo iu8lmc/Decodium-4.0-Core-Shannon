@@ -3806,6 +3806,7 @@ install (PROGRAMS
 install (FILES
   README.md
   COPYING
+  THIRD_PARTY_NOTICES.md
   AUTHORS
   doc/project/THANKS
   doc/RTL_SDR.md

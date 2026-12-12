@@ -35,6 +35,7 @@
 #include "Detector/HashSeedNewestFirst.hpp"
 #include "commons.h"
 #include "Detector/DecodeMetricLogging.hpp"
+#include "Detector/FtxFrequencyRecovery.hpp"
 #include "Detector/FortranRuntimeGuard.hpp"
 #ifdef _OPENMP
 #include <omp.h>
@@ -43,6 +44,7 @@ extern "C"
 {
   void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int* n22);
   void ftx_ft8_stage4_seed_hash_call_c (char const* call);
+  void ftx_ft4_set_recovery_budget_c (int milliseconds);
   void ftx_ft4_decode_c (short const* iwave, int* nqsoprogress, int* nfqso, int* nfa, int* nfb,
                          int* ndepth, int* lapcqonly, int* ncontest,
                          char const* mycall, char const* hiscall,
@@ -1386,6 +1388,71 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
                     static_cast<fortran_charlen_t> (12),
                     static_cast<fortran_charlen_t> (12),
                     static_cast<fortran_charlen_t> (kFt4MaxLines * kDecodedChars));
+  // An additional focused pass is available when the ordinary decode leaves time.
+  bool nearRx = false;
+  for (int i = 0; i < nout; ++i)
+    nearRx = nearRx || std::abs (freqs[i] - nfqso) <= 35.0f;
+  constexpr int totalBudgetMs = 1800;
+  bool const frequencyRecoveryEnabled = !qEnvironmentVariableIsSet ("DECODIUM_FT_FREQUENCY_RECOVERY")
+      || qEnvironmentVariableIntValue ("DECODIUM_FT_FREQUENCY_RECOVERY") > 0;
+  if (frequencyRecoveryEnabled && !nearRx && nfqso >= nfa && nfqso <= nfb
+      && request.audio.size () >= 72000
+      && totalBudgetMs - decodeTimer.elapsed () >= 700)
+    {
+      std::vector<double> input (iwave, iwave + kFt4SampleCount);
+      auto const hypotheses = FtxFrequencyRecovery::Search (input.data (), static_cast<int> (input.size ()),
+                                                  true, nfqso, 6.0, 220.0, [&] {
+                                                    return m_shuttingDown.load (std::memory_order_relaxed)
+                                                        || m_cancelGeneration.load (std::memory_order_relaxed) != cancelGeneration;
+                                                  });
+      if (!hypotheses.empty () && totalBudgetMs - decodeTimer.elapsed () >= 400
+          && m_cancelGeneration.load (std::memory_order_relaxed) == cancelGeneration)
+        {
+          std::vector<FtxFrequencyRecovery::cplx> analytic;
+          FtxFrequencyRecovery::Analytic (input.data (), static_cast<int> (input.size ()), analytic);
+          std::vector<double> corrected (input.size ());
+          std::vector<short> audio (input.size ());
+          for (auto const& hypothesis : hypotheses)
+            {
+              if (totalBudgetMs - decodeTimer.elapsed () < 300
+                  || m_shuttingDown.load (std::memory_order_relaxed)
+                  || m_cancelGeneration.load (std::memory_order_relaxed) != cancelGeneration) break;
+              FtxFrequencyRecovery::CorrectPhase (analytic, static_cast<int> (audio.size ()), hypothesis, true, corrected.data ());
+              double peak = 1.0;
+              for (double value : corrected) peak = std::max (peak, std::abs (value));
+              double const scale = std::min (1.0, 32760.0 / peak);
+              for (size_t i = 0; i < audio.size (); ++i)
+                audio[i] = static_cast<short> (std::lround (corrected[i] * scale));
+              int rs[kFt4MaxLines] {}, ra[kFt4MaxLines] {}, rn = 0;
+              float ry[kFt4MaxLines] {}, rt[kFt4MaxLines] {}, rf[kFt4MaxLines] {}, rq[kFt4MaxLines] {};
+              signed char rb[kFt4MaxLines * kBitsPerMessage] {};
+              char rm[kFt4MaxLines * kDecodedChars] {};
+              int lo = std::max (nfa, static_cast<int> (hypothesis.frequency - 35));
+              int hi = std::min (nfb, static_cast<int> (hypothesis.frequency + 35));
+              if (hi <= lo) continue;
+              int rx = nfqso, qso = nqsoprogress, depth = ndepth, cq = lapcqonly, contest = ncontest;
+              ftx_ft4_set_recovery_budget_c (std::max (1, totalBudgetMs - static_cast<int> (decodeTimer.elapsed ())));
+              ftx_ft4_decode_c (audio.data (), &qso, &rx, &lo, &hi, &depth, &cq, &contest,
+                  mycall.data (), hiscall.data (), ry, rs, rt, rf, ra, rq, rb, rm, &rn,
+                  static_cast<fortran_charlen_t> (12), static_cast<fortran_charlen_t> (12),
+                  static_cast<fortran_charlen_t> (kFt4MaxLines * kDecodedChars));
+              ftx_ft4_set_recovery_budget_c (0);
+              for (int j = 0; j < rn && nout < kFt4MaxLines; ++j)
+                {
+                  bool duplicate = false;
+                  for (int i = 0; i < nout; ++i)
+                    if (std::abs (freqs[i] - rf[j]) <= 8.0f
+                        && std::memcmp (decodeds + i * kDecodedChars, rm + j * kDecodedChars, kDecodedChars) == 0)
+                      { duplicate = true; break; }
+                  if (duplicate) continue;
+                  syncs[nout] = ry[j]; snrs[nout] = rs[j]; dts[nout] = rt[j]; freqs[nout] = rf[j]; naps[nout] = ra[j]; quals[nout] = rq[j];
+                  std::copy_n (rb + j * kBitsPerMessage, kBitsPerMessage, bits77 + nout * kBitsPerMessage);
+                  std::copy_n (rm + j * kDecodedChars, kDecodedChars, decodeds + nout * kDecodedChars);
+                  ++nout;
+                }
+            }
+        }
+    }
   qint64 const decodeMs = decodeTimer.elapsed ();
   if (traceLifecycle)
     qInfo ().noquote () << "[HASHLIFE] mode=FT4 decoder_end serial=" << request.serial

@@ -64,8 +64,15 @@ def decode_jt9_path(jt9, wav_fullpath, opts, workdir, timeout):
     try:
         res = subprocess.run(cmd, cwd=workdir, capture_output=True, text=True,
                              timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return set(), {}
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("jt9 timed out after %ss on %s" % (timeout, wav_fullpath)) from exc
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()[-2000:]
+        raise RuntimeError("jt9 failed on %s (exit %s): %s" %
+                           (wav_fullpath, res.returncode, detail))
+    if "error: unrecognised option" in (res.stdout + res.stderr).lower():
+        raise RuntimeError("jt9 rejected its command-line options on %s: %s" %
+                           (wav_fullpath, (res.stderr or res.stdout).strip()[-2000:]))
     decoded = set()
     snr_map = {}
     for line in res.stdout.splitlines():
