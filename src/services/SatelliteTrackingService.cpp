@@ -1,4 +1,5 @@
 #include "SatelliteTrackingService.h"
+#include "SatelliteUplinkDoppler.h"
 
 #include "RotatorService.h"
 
@@ -155,6 +156,22 @@ void SatelliteTrackingService::setObserverAltitudeMeters(double value)
     m_observerAltitudeMeters = normalized;
     refreshSelectedState();
     emit observerChanged();
+}
+
+double SatelliteTrackingService::uplinkTransmitFrequencyHz(double targetHz) const
+{
+    // Un calcolo vecchio di piu' di 10 s non descrive piu' la geometria attuale.
+    constexpr qint64 kMaxAgeMs = 10000;
+    if (!m_selectedState.value(QStringLiteral("valid")).toBool())
+        return 0.0;
+    qint64 const timestamp = m_selectedState.value(QStringLiteral("timestampMs")).toLongLong();
+    if (QDateTime::currentMSecsSinceEpoch() - timestamp > kMaxAgeMs)
+        return 0.0;
+    bool ok = false;
+    double const rangeRate = m_selectedState.value(QStringLiteral("rangeRateKmPerSec")).toDouble(&ok);
+    if (!ok)
+        return 0.0;
+    return decodium::satellite::uplinkTransmitFrequencyHz(targetHz, rangeRate);
 }
 
 void SatelliteTrackingService::setNominalFrequencyHz(double value)

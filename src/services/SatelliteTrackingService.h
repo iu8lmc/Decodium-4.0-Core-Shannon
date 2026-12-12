@@ -107,6 +107,10 @@ public:
     void setOfflineMode(bool offline);
 
     Q_INVOKABLE void refreshTle();
+    // Frequenza da trasmettere perche' il satellite riceva targetHz, con il moto
+    // radiale dell'ultimo calcolo. Zero se non c'e' un calcolo recente: in quel
+    // caso chi chiama usa la frequenza nominale e non corregge.
+    Q_INVOKABLE double uplinkTransmitFrequencyHz(double targetHz) const;
     Q_INVOKABLE void selectSatellite(const QString& name);
     Q_INVOKABLE bool setObserverGrid(const QString& grid);
     Q_INVOKABLE QVariantList predictPasses(int hours = 24, double minimumElevation = 0.0);
