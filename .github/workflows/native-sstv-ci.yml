@@ -36,6 +36,8 @@ on:
       - 'scripts/ci-build-linux-appimage-x64.sh'
       - 'scripts/release-macos.sh'
   push:
+    branches:
+      - '**'
     paths:
       - '.github/workflows/native-sstv-ci.yml'
       - 'Audio/soundout.*'

@@ -30,6 +30,8 @@ on:
       - 'doc/GITHUB_RELEASE_BODY_*.md'
       - '.github/workflows/test-runner.yml'
   push:
+    branches:
+      - '**'
     paths:
       - 'lib/ft2link/**'
       - 'controllers/FT2Link*'

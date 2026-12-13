@@ -3,6 +3,8 @@ name: Build HRD Probe Windows
 on:
   workflow_dispatch:
   push:
+    branches:
+      - '**'
     paths:
       - "tools/hrd_probe.py"
       - "tools/hrd_tap.py"

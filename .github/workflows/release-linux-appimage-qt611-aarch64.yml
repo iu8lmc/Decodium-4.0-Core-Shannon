@@ -1,8 +1,6 @@
 name: Release Linux AppImage Qt 6.11 aarch64
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       version:
