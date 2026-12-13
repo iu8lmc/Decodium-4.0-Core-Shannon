@@ -929,6 +929,13 @@ struct DecodiumTransceiverManagerPrivate
     QPointer<Transceiver> transceiver;            // owned via deleteLater
     QPointer<QThread>     xcvThread;               // owned via deleteLater / manager shutdown
     std::atomic<unsigned> seqNum    {0};
+    unsigned pendingPttOnSequence {0};
+    bool netRigPtt {false};
+    bool awaitingNetRx {false};
+    // A worker blocked in an earlier CAT read can outlive a whole PTT
+    // attempt. Invalidate queued ON states on release, never the OFF itself.
+    std::shared_ptr<std::atomic<quint64>> pttGeneration
+        {std::make_shared<std::atomic<quint64>>(0)};
     // Shared with queued worker closures; survives manager teardown until
     // those closures are discarded. Stop invalidates not-yet-executed sends.
     std::shared_ptr<std::atomic<quint64>> morseGeneration
@@ -2102,6 +2109,11 @@ void DecodiumTransceiverManager::connectRig()
     d->desired = Transceiver::TransceiverState {};
     d->desired.online(true);
     setConnecting(true);
+    d->pendingPttOnSequence = 0;
+    d->awaitingNetRx = false;
+    d->netRigPtt = params.ptt_type == TransceiverFactory::PTT_method_CAT
+        && params.rig_name.contains(QStringLiteral("rigctl"), Qt::CaseInsensitive)
+        && lowerPortType == QStringLiteral("network");
     m_startupPttBlocked = true;
     QTimer::singleShot(5000, this, [this, xcv]() {
         if (d->transceiver == xcv && m_connected) {
@@ -2196,9 +2208,8 @@ void DecodiumTransceiverManager::connectRig()
                 // state transaction processed by the CAT worker.  A queued
                 // report can cross a newer GUI request in transit (typically
                 // the initial CW snapshot crossing the first DATA-U request).
-                // Publish that report as the physical state below, but never
-                // copy it back over the newer desired state: doing so silently
-                // changed the next complete CAT transaction back to CW.
+                // Keep the telemetry, but never copy the crossed report
+                // over newer commands or use it to acknowledge PTT.
                 unsigned const latestRequestedSequence =
                     d->seqNum.load(std::memory_order_acquire);
                 bool const crossedInTransit = sequence < latestRequestedSequence;
@@ -2219,6 +2230,9 @@ void DecodiumTransceiverManager::connectRig()
                     auto const requestedDbSnr = d->desired.dbsnr();
                     auto const requestedTrPeriod = d->desired.trperiod();
                     d->desired = state;
+                    // Telemetry from a radio which has not released yet
+                    // must not turn a later unrelated write into an ON.
+                    if (d->awaitingNetRx) d->desired.ptt(false);
                     d->desired.audio(requestedAudio);
                     d->desired.period(requestedPeriod);
                     d->desired.blocksize(requestedBlocksize);
@@ -2294,7 +2308,11 @@ void DecodiumTransceiverManager::connectRig()
                         << "rig=" << m_rigName;
                     emit radioActionCompleted(QStringLiteral("Power on"), true, {});
                 }
-                if (freq > 0 && m_frequency != freq) {
+                // A crossed Fake It dial echo can trigger a split write, which
+                // would release the PTT requested by the newer transaction.
+                bool const staleSplit = crossedInTransit && onl && !becameOnline
+                    && m_splitMode.compare(QStringLiteral("emulate"), Qt::CaseInsensitive) == 0;
+                if (!staleSplit && freq > 0 && m_frequency != freq) {
                     double const previousFrequency = m_frequency;
                     m_frequency = freq;
                     qInfo().noquote()
@@ -2306,10 +2324,36 @@ void DecodiumTransceiverManager::connectRig()
                         << "ptt=" << ptt;
                     emit frequencyChanged();
                 }
-                if (txf  > 0 && m_txFrequency != txf) { m_txFrequency = txf; emit txFrequencyChanged(); }
-                if (m_mode    != mode) { m_mode    = mode; emit modeChanged(); }
-                if (m_pttActive != ptt) { m_pttActive = ptt; emit pttActiveChanged(); }
-                if (m_split   != spl)  { m_split   = spl;  emit splitChanged(); }
+                if (!staleSplit && txf > 0 && m_txFrequency != txf) { m_txFrequency = txf; emit txFrequencyChanged(); }
+                if (!staleSplit && m_mode != mode) { m_mode = mode; emit modeChanged(); }
+                // The worker forces an update after set(). Only the latest
+                // transaction can acknowledge an ON, even if an old ON was
+                // cached while a previous OFF was still in flight.
+                if (sequence == d->seqNum.load(std::memory_order_acquire) || !onl) {
+                    if (onl && d->awaitingNetRx) {
+                        if (!ptt) d->awaitingNetRx = false;
+                        else if (m_pttActive)
+                            emit statusUpdate(tr("CAT release unconfirmed. Check whether the radio is still transmitting."));
+                    }
+                    bool const pending = d->pendingPttOnSequence && d->pendingPttOnSequence == sequence;
+                    bool const acknowledgement = pending && ptt && onl;
+                    bool const rejected = pending && !ptt && onl && d->netRigPtt;
+                    d->pendingPttOnSequence = 0;
+                    if (m_pttActive != ptt || acknowledgement) {
+                        m_pttActive = ptt;
+                        emit pttActiveChanged();
+                    }
+                    if (rejected) {
+                        qWarning().noquote() << "[TX-TL] cat_ptt_unconfirmed seq=" << sequence;
+                        emit pttOnRejected();
+                        // The bridge normally releases synchronously. A
+                        // standalone client must also undo the Fake It QSY.
+                        if (d->transceiver == xcv && d->seqNum.load() == sequence
+                            && m_splitMode.compare(QStringLiteral("emulate"), Qt::CaseInsensitive) == 0)
+                            setRigPtt(false);
+                    }
+                }
+                if (!staleSplit && m_split != spl) { m_split = spl; emit splitChanged(); }
                 updateTelemetry(static_cast<double>(state.power()) / 1000.0,
                                 static_cast<double>(state.swr()) / 100.0,
                                 static_cast<double>(state.alc()),
@@ -2483,6 +2527,7 @@ void DecodiumTransceiverManager::disconnectRig()
 
 void DecodiumTransceiverManager::disconnectRigInternal(bool reconnectAfterDisconnect)
 {
+    ++*d->pttGeneration;
     ++*d->morseGeneration;
     emit morseStopRequested();
     // La sessione si chiude: lo stato "spenta via CAT" non vale per la prossima.
@@ -2645,27 +2690,47 @@ void DecodiumTransceiverManager::updateTelemetry(double powerWatts, double swr, 
 
 // ── sendState: invia TransceiverState al rig sul suo thread ───────────────
 // Chiamato solo dal main thread → nessuna race condition su desired
-static void sendState(DecodiumTransceiverManagerPrivate* d)
-{
-    if (!d->transceiver) return;
-    auto* xcv  = d->transceiver.data();
-    auto  st   = d->desired;                    // copia locale (valore)
-    unsigned seq = ++(d->seqNum);
-    QMetaObject::invokeMethod(xcv, [xcv, st, seq]() {
-        xcv->set(st, seq);
-    }, Qt::QueuedConnection);
-}
-
-static void sendStateAsync(DecodiumTransceiverManagerPrivate* d, char const* context)
+static void sendState(DecodiumTransceiverManagerPrivate* d, char const* context = nullptr,
+                      bool pttCommand = false)
 {
     if (!d->transceiver) return;
     auto* xcv = d->transceiver.data();
-    auto  st  = d->desired;
-    unsigned seq = ++(d->seqNum);
-    qInfo().noquote() << "[CAT-QUEUE] Hamlib state queued"
-                      << "context=" << context << "seq=" << seq;
-    QMetaObject::invokeMethod(xcv, [xcv, st, seq]() {
+    auto st = d->desired;
+    unsigned const seq = ++d->seqNum;
+    auto const generation = d->pttGeneration;
+    if (!st.ptt()) {
+        ++*generation;
+        if (d->netRigPtt && pttCommand) d->awaitingNetRx = true;
+        d->pendingPttOnSequence = 0;
+    } else if (pttCommand || d->pendingPttOnSequence) {
+        d->pendingPttOnSequence = seq;
+    }
+    auto const ticket = generation->load();
+    if (context) {
+        qInfo().noquote() << "[CAT-QUEUE] Hamlib state queued"
+                          << "context=" << context << "seq=" << seq;
+    }
+    QElapsedTimer timer;
+    timer.start();
+    if (st.ptt() && d->pendingPttOnSequence) {
+        bool const bounded = d->netRigPtt;
+        st.guard_ptt_on([generation, ticket, timer, bounded]() {
+            // Reserve time for the relay to confirm ON and start the audio.
+            // Never send a stale key-up after a long NET rigctl call.
+            return generation->load() == ticket && (!bounded || timer.elapsed() < 300);
+        });
+    }
+    QMetaObject::invokeMethod(xcv, [xcv, st, seq, pttCommand, timer, generation, ticket]() {
+        auto const queuedMs = timer.elapsed();
+        if (st.ptt() && generation->load() != ticket) {
+            qInfo().noquote() << "[TX-TL] cancelled_queued_ptt_on seq=" << seq << "queue_ms=" << queuedMs;
+            return;
+        }
         xcv->set(st, seq);
+        if (pttCommand) {
+            qInfo().noquote() << "[TX-TL] cat_ptt_worker seq=" << seq << "on=" << st.ptt()
+                              << "queue_ms=" << queuedMs << "worker_ms=" << timer.elapsed() - queuedMs;
+        }
     }, Qt::QueuedConnection);
 }
 
@@ -2814,6 +2879,11 @@ bool DecodiumTransceiverManager::restoreSatelliteHalfDuplexRx(double rxHz)
 
 void DecodiumTransceiverManager::setRigTxFrequencyAndPtt(double hz, bool on)
 {
+    if (on && d->awaitingNetRx) {
+        qWarning().noquote() << "[TX-TL] cat_ptt_blocked_waiting_for_rx";
+        emit pttOnRejected();
+        return;
+    }
     if (on && m_startupPttBlocked) {
         qWarning().noquote() << "[CATDBG] Blocking startup PTT ON with TX frequency request";
         on = false;
@@ -2851,7 +2921,7 @@ void DecodiumTransceiverManager::setRigTxFrequencyAndPtt(double hz, bool on)
         << "rxHz=" << QString::number(static_cast<double>(d->desired.frequency()), 'f', 0)
         << "txHz=" << QString::number(hz, 'f', 0);
     d->desired.ptt(on);
-    sendStateAsync(d.get(), "setRigTxFrequencyAndPtt");
+    sendState(d.get(), "setRigTxFrequencyAndPtt", true);
     DIAG_INFO(QStringLiteral("[TX-TL] hamlib_set_tx_frequency_ptt queued_ms=%1 splitMode=%2 on=%3 rxHz=%4 txHz=%5")
                   .arg(totalTimer.elapsed())
                   .arg(m_splitMode)
@@ -2862,6 +2932,11 @@ void DecodiumTransceiverManager::setRigTxFrequencyAndPtt(double hz, bool on)
 
 void DecodiumTransceiverManager::setRigTxFrequencyAndPttAsync(double hz, bool on)
 {
+    if (on && d->awaitingNetRx) {
+        qWarning().noquote() << "[TX-TL] cat_ptt_blocked_waiting_for_rx";
+        emit pttOnRejected();
+        return;
+    }
     if (on && m_startupPttBlocked) {
         qWarning().noquote() << "[CATDBG] Blocking startup PTT ON with async TX frequency request";
         on = false;
@@ -2899,7 +2974,7 @@ void DecodiumTransceiverManager::setRigTxFrequencyAndPttAsync(double hz, bool on
         << "rxHz=" << QString::number(static_cast<double>(d->desired.frequency()), 'f', 0)
         << "txHz=" << QString::number(hz, 'f', 0);
     d->desired.ptt(on);
-    sendState(d.get());
+    sendState(d.get(), "setRigTxFrequencyAndPtt", true);
     DIAG_INFO(QStringLiteral("[TX-TL] hamlib_set_tx_frequency_ptt_async schedule_ms=%1 splitMode=%2 on=%3 rxHz=%4 txHz=%5")
                   .arg(totalTimer.elapsed())
                   .arg(m_splitMode)
@@ -2910,6 +2985,11 @@ void DecodiumTransceiverManager::setRigTxFrequencyAndPttAsync(double hz, bool on
 
 void DecodiumTransceiverManager::setRigPtt(bool on)
 {
+    if (on && d->awaitingNetRx) {
+        qWarning().noquote() << "[TX-TL] cat_ptt_blocked_waiting_for_rx";
+        emit pttOnRejected();
+        return;
+    }
     if (on && m_startupPttBlocked) {
         qWarning().noquote() << "[CATDBG] Blocking startup PTT ON request";
         return;
@@ -2926,7 +3006,7 @@ void DecodiumTransceiverManager::setRigPtt(bool on)
     d->desired.ptt(on);
     // PTT ON/OFF resta nella stessa coda serializzata. Il bridge aggiorna
     // il proprio stato TX localmente e il worker completa il comando Hamlib.
-    sendStateAsync(d.get(), on ? "setRigPtt:on" : "setRigPtt:off");
+    sendState(d.get(), on ? "setRigPtt:on" : "setRigPtt:off", true);
 }
 
 void DecodiumTransceiverManager::setRigMode(const QString& mode)
@@ -3074,7 +3154,7 @@ void DecodiumTransceiverManager::setRigTune(bool on)
 {
     d->desired.online(true);
     d->desired.tune(on);
-    sendStateAsync(d.get(), on ? "setRigTune:on" : "setRigTune:off");
+    sendState(d.get(), on ? "setRigTune:on" : "setRigTune:off");
 }
 
 void DecodiumTransceiverManager::requestAtuTune()
@@ -3418,7 +3498,7 @@ void DecodiumTransceiverManager::startRigTxAudio(const QString& mode, unsigned s
     d->desired.dbsnr(dbsnr);
     d->desired.trperiod(trPeriod);
     d->desired.tx_audio(true);
-    sendStateAsync(d.get(), "startRigTxAudio");
+    sendState(d.get(), "startRigTxAudio");
 }
 
 void DecodiumTransceiverManager::stopRigTxAudio(bool quick)

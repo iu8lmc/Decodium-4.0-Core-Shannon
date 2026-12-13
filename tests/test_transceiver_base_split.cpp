@@ -26,6 +26,8 @@ namespace
     QStringList commands;
     bool reject_rx {false};   // a rig that refuses the RX frequency change
     bool state_commands_available {true};
+    bool lose_off {false};
+    void report_rx () {update_PTT (false);}
 
   protected:
     int do_start () override {return 0;}
@@ -58,7 +60,7 @@ namespace
     void do_ptt (bool on) override
     {
       commands << (on ? QStringLiteral ("ptt:on") : QStringLiteral ("ptt:off"));
-      update_PTT (on);
+      if (on || !lose_off) update_PTT (on);
     }
   };
 
@@ -202,6 +204,46 @@ private slots:
     rig_->commands.clear ();
     send (request (kRx, kTx1, false));
     QVERIFY2 (rig_->commands.isEmpty (), qPrintable (rig_->commands.join (',')));
+  }
+
+  void expiredBeforeWorkerDoesNotRetuneOrKey ()
+  {
+    auto state = request (kRx, kTx1, true);
+    state.guard_ptt_on ([] {return false;});
+    send (state);
+    QVERIFY (rig_->commands.isEmpty ());
+    send (request (kRx, kTx1, true));
+    QVERIFY (rig_->commands.contains ("ptt:on"));
+  }
+
+  void cancelledDuringFakeItRetuneNeverKeys ()
+  {
+    auto * wrapped = new RecordingRig {&logger_};
+    EmulateSplitTransceiver fake {&logger_, std::unique_ptr<Transceiver> {wrapped}};
+    fake.set (request (kRx, 0, false), 1);
+    wrapped->commands.clear ();
+    auto state = request (kRx, kTx1, true);
+    state.split (true);
+    state.guard_ptt_on ([wrapped] {return wrapped->commands.isEmpty ();});
+    fake.set (state, 2);
+    QCOMPARE (wrapped->commands, QStringList {QStringLiteral ("rx:%1").arg (kTx1)});
+    fake.set (request (kRx, 0, false), 3);
+    QCOMPARE (wrapped->commands.last (), QStringLiteral ("rx:%1").arg (kRx));
+    QVERIFY (!wrapped->commands.contains ("ptt:on"));
+  }
+
+  void lateRxFeedbackAllowsFreshOnAfterFailedOff ()
+  {
+    send (request (kRx, 0, true));
+    rig_->lose_off = true;
+    auto stop = request (kRx, 0, false);
+    stop.guard_ptt_on ([] {return false;});
+    send (stop);
+    QCOMPARE (rig_->commands.last (), QStringLiteral ("ptt:off"));
+    rig_->report_rx ();
+    rig_->commands.clear ();
+    send (request (kRx, 0, true));
+    QCOMPARE (rig_->commands, QStringList {"ptt:on"});
   }
 
   void pttOffAfterSplitDoesNotTouchTx ()

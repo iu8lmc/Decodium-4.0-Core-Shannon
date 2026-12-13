@@ -2,6 +2,8 @@
 #define TRANSCEIVER_HPP__
 
 #include <iosfwd>
+#include <functional>
+#include <utility>
 
 #include <boost/log/trivial.hpp>
 #include <boost/log/sources/severity_channel_logger.hpp>
@@ -180,6 +182,10 @@ public:
     void split (bool state) {split_ = state ? Split::on : Split::off;}
     void mode (MODE m) {mode_ = m;}
     void ptt (bool state) {ptt_ = state;}
+    // One-shot command metadata. Fake It copies this with the request, but
+    // it is never part of the actual rig state or state comparisons.
+    void guard_ptt_on (std::function<bool ()> valid) {ptt_guard_ = std::move (valid);}
+    bool ptt_on_allowed () const {return !ptt_guard_ || ptt_guard_ ();}
     void audio (bool state) {audio_ = state;}
     void tx_audio (bool state) {tx_audio_ = state;}
     void tune (bool state) {tune_ = state;}
@@ -223,6 +229,7 @@ public:
     MODE mode_;
     enum class Split {unknown, off, on} split_;
     bool ptt_;
+    std::function<bool ()> ptt_guard_;
     bool audio_;
     bool tx_audio_;
     bool tune_;

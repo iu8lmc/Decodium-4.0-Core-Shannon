@@ -452,8 +452,16 @@ void SoundOutput::restart(QIODevice* source)
   static_cast<void>(restartImpl(source));
 }
 
-bool SoundOutput::restartImpl(QIODevice* source)
+#if defined(Q_OS_MACOS)
+bool SoundOutput::restartGuarded(QIODevice* source, std::function<bool()> beforeFirstWrite)
 {
+  return m_trackedSessionId == 0U && restartImpl(source, beforeFirstWrite);
+}
+#endif
+
+bool SoundOutput::restartImpl(QIODevice* source, const std::function<bool()>& beforeFirstWrite)
+{
+  Q_UNUSED(beforeFirstWrite)
   if (!source) {
     emitErrorMessage(tr("Audio TX output start failed: the generated source is null."));
     return false;
@@ -482,6 +490,10 @@ bool SoundOutput::restartImpl(QIODevice* source)
       && m_stream->state() != QAudio::StoppedState) {
     QElapsedTimer phaseTimer;
     phaseTimer.start();
+    if (beforeFirstWrite && !beforeFirstWrite()) {
+      stop();
+      return false;
+    }
     m_coreAudioKeepAlive = false;
     armTrackedPlaybackClock(true);
     m_sourceDevice = source;
@@ -605,7 +617,6 @@ bool SoundOutput::restartImpl(QIODevice* source)
   configMs = phaseTimer.elapsed();
 
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
-  m_sourceDevice = source;
   phaseTimer.restart();
   m_streamDevice = m_stream->start();
   startMs = phaseTimer.elapsed();
@@ -617,6 +628,11 @@ bool SoundOutput::restartImpl(QIODevice* source)
                             audioErrorName(m_stream->error())));
     return false;
   }
+  if (beforeFirstWrite && !beforeFirstWrite()) {
+    stop();
+    return false;
+  }
+  m_sourceDevice = source;
   armTrackedPlaybackClock(false);
   qInfo().noquote() << "TX SoundOutput start"
                     << "state=" << audioStateName(m_stream->state())

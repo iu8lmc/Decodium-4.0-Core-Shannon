@@ -124,6 +124,7 @@ void TransceiverBase::set (TransceiverState const& s,
         }
       if (requested_.online ())
         {
+          if (s.ptt () && !s.ptt_on_allowed ()) return;
           bool audio_cmd {false};
           if (requested_.blocksize() != s.blocksize()) {
             do_blocksize (s.blocksize());
@@ -256,6 +257,9 @@ void TransceiverBase::set (TransceiverState const& s,
             }
           if (ptt_on)
             {
+              // A QSY (including Fake It) can block after the worker
+              // dequeues ON. Recheck cancellation at the actual key edge.
+              if (!s.ptt_on_allowed ()) return;
               do_ptt (true);
               do_post_ptt (true);
               sleep_non_gui_thread (100); // some rigs cannot process CAT
@@ -406,6 +410,10 @@ void TransceiverBase::update_mode (MODE m)
 void TransceiverBase::update_PTT (bool state)
 {
   CAT_TRACE ("state: " << state);
+  // An OFF may time out with requested_ still at TX. When late
+  // hardware feedback finally confirms RX, the next key-up must be
+  // dispatched as a new edge, never acknowledged from cached state.
+  if (!state && actual_.ptt ()) requested_.ptt (false);
   actual_.ptt (state);
 }
 

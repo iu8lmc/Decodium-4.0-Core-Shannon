@@ -67,7 +67,9 @@ void DecodiumBridge::beginLegacyPttTransition(
         return;
     }
 
-    if (activeCatReportsPttActive()) {
+    // Hamlib reports completion of the queued command even if the cached
+    // state was already ON. An old ON can precede a still-pending OFF.
+    if (m_catBackend != QStringLiteral("hamlib") && activeCatReportsPttActive()) {
         QTimer::singleShot(0, this, [this, serial]() {
             if (serial != m_pttTransitionSerial || !m_pttPending) return;
             confirmLegacyPttTransition(QStringLiteral("already-active"));
@@ -174,14 +176,21 @@ void DecodiumBridge::requestLegacyPttOffOnce(const QString& reason)
                         m_omniRigCat, m_legacyBackend);
         txTimelineLog(QStringLiteral("[TX-TL] ptt_off_once reason=%1 backend=%2")
                           .arg(reason, m_catBackend));
-        // CI-V/Hamlib can acknowledge the local request before the Icom has
-        // physically left TX.  Recheck after the serial polling interval and
-        // issue one unconditional RX retry if the radio still reports TX.
+        // A normal return to RX clears the transition and increments its
+        // serial. Keep the safety retry in RX, but never interrupt a new TX.
         QTimer::singleShot(2300, this, [this, reason]() {
+            if (!decodium::tx::shouldRetryLegacyPttOff(m_txRequested, m_transmitting, m_tuning)) {
+                txTimelineLog(QStringLiteral("[TX-TL] ptt_off_retry_skipped reason=%1 backend=%2 requested=%3 transmitting=%4 tuning=%5")
+                                  .arg(reason, m_catBackend)
+                                  .arg(m_txRequested ? 1 : 0)
+                                  .arg(m_transmitting ? 1 : 0)
+                                  .arg(m_tuning ? 1 : 0));
+                return;
+            }
             if (!activeCatCanPtt(this, m_hamlibCat, m_catBackend,
                                  m_omniRigCat, m_legacyBackend)) return;
             const bool stillActive = activeCatReportsPttActive();
-            // Always send the follow-up RX command.  The cached state can be
+            // Repeat OFF even with negative feedback. The cached state can be
             // stale/false on Hamlib even while the physical rig is in TX.
             activeCatSetPtt(this, m_hamlibCat, m_catBackend, false,
                             m_omniRigCat, m_legacyBackend);

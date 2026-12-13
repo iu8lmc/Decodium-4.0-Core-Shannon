@@ -421,4 +421,9 @@ void DecodiumBridge::initialiseCatConnections()
     connectCatSignals(m_cat4OmCat, "cat4om");
     connectCatSignals(m_omniRigCat, "omnirig");
     connectCatSignals(m_hamlibCat, "hamlib");
+    connect(m_hamlibCat, &DecodiumTransceiverManager::pttOnRejected, this, [this]() {
+        if (m_shuttingDown || !m_pttPending || !m_pttOnDispatched
+            || m_catBackend != QStringLiteral("hamlib")) return;
+        failLegacyPttTransition(tr("CAT did not confirm PTT. TX cancelled. Check the radio connection."), false);
+    });
 }

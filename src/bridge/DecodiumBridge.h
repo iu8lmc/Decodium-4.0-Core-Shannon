@@ -5196,7 +5196,8 @@ private:
     quint64 armPendingLegacyBridgeAudioStart(const QString& reason);
     bool consumePendingLegacyBridgeAudioStart(quint64 serial, const QString& reason);
     void cancelPendingLegacyBridgeAudioStart(const QString& reason);
-    bool startBridgeAudioForLegacyDigitalTx(const QString& reason);
+    bool startBridgeAudioForLegacyDigitalTx(const QString& reason,
+                                             decodium::tx::LegacyFrameWindow window = {});
     void stopBridgeAudioForLegacyDigitalTx(const QString& reason);
     bool useModernSpectrumFeedWithLegacy() const;
     bool useDedicatedModernAudioCaptureWithLegacy() const;

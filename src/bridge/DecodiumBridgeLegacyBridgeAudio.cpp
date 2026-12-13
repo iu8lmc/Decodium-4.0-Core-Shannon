@@ -28,7 +28,8 @@ qreal decodiumBridgeTxGainFromSlider(double);
 #define txAttenuationFromSlider decodiumBridgeTxAttenuationFromSlider
 #define txGainFromSlider decodiumBridgeTxGainFromSlider
 
-bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
+bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason,
+                                                         decodium::tx::LegacyFrameWindow window)
 {
 #if defined(Q_OS_MAC)
     MainThreadTraceScope trace(QStringLiteral("legacy_bridge_audio_start_main"),
@@ -90,6 +91,7 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
         return false;
     }
 
+    auto const mode = m_mode;
     QElapsedTimer phaseTimer;
     phaseTimer.start();
     QString msg = currentBridgeTxRepresentativeMessage();
@@ -185,11 +187,10 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
         modStopMs = phaseTimer.elapsed();
     }
 
-    if (m_currentTx == m_lastNtx) {
-        ++m_txRetryCount;
-    } else {
-        m_txRetryCount = 1;
-        m_lastNtx = m_currentTx;
+    if (mode != m_mode || !window.allows(correctedUtcEpochMs())) {
+        txTimelineLog(QStringLiteral("[TX-TL] late_audio_prepare mode=%1 latest_ms=%2")
+                          .arg(mode).arg(window.deadlineMs));
+        return false;
     }
 
     bool const txCarries73Payload =
@@ -206,13 +207,31 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
         && (m_qsoProgress > 1)
         && (m_mode == QStringLiteral("FT4") || m_mode == QStringLiteral("FT8"))
         && !m_logAfterOwn73;
-    if (ft2DeferredSignoff || autoCqDeferredSignoff) {
-        m_ft2DeferredLogPending = true;
-        capturePendingAutoLogSnapshot();
-    }
-
-    m_lastTransmittedMessage = msg.trimmed();
-    m_lastTxActivityUtc = QDateTime::currentDateTimeUtc();
+    // A cold device open can still cancel a guarded frame. Only count
+    // retries, process a sign-off or log audio once the sink accepts it.
+    auto const recordStart = [this, msg, mode, txNumber = m_currentTx,
+                              signoff = ft2DeferredSignoff || autoCqDeferredSignoff,
+                              recording = m_recordTxEnabled ? wave : QVector<float>{}] {
+        if (txNumber == m_lastNtx) {
+            ++m_txRetryCount;
+        } else {
+            m_txRetryCount = 1;
+            m_lastNtx = txNumber;
+        }
+        if (signoff) {
+            m_ft2DeferredLogPending = true;
+            capturePendingAutoLogSnapshot();
+        }
+        m_lastTransmittedMessage = msg.trimmed();
+        m_lastTxActivityUtc = QDateTime::currentDateTimeUtc();
+        if (mode == QStringLiteral("FT8") && !m_tuning)
+            m_lastFt8MessageTxMs = QDateTime::currentMSecsSinceEpoch();
+        appendTxDecodeEntry(msg);
+        if (!recording.isEmpty()) {
+            saveTxRecordingAsync(buildTxRecordingPath(mode, false), recording, 48000,
+                                 QStringLiteral("TX legacy bridge"));
+        }
+    };
     m_activeTxNumber = m_currentTx;
     m_activeTxMessage = msg.trimmed();
     // The embedded backend owns its own PTT-edge cadence accounting.
@@ -232,9 +251,6 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
         m_transmitting = true;
         emit transmittingChanged();
     }
-    if (m_mode == QStringLiteral("FT8") && !m_tuning) {
-        m_lastFt8MessageTxMs = QDateTime::currentMSecsSinceEpoch();
-    }
     m_bridgeAudioLegacyTxActive = true;
     suspendNonAudioTxWork(QStringLiteral("legacy-bridge-tx"));
 
@@ -244,12 +260,7 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
         pauseRxAudioForTx(QStringLiteral("legacy bridge TX"));
     }
 
-    appendTxDecodeEntry(msg);
-
-    if (m_recordTxEnabled) {
-        QString const txRecordPath = buildTxRecordingPath(m_mode, false);
-        saveTxRecordingAsync(txRecordPath, wave, 48000, QStringLiteral("TX legacy bridge"));
-    }
+    if (!window.periodMs) recordStart();
 
     qint64 const txPayloadMs = qMax<qint64>(
         1, qRound64(static_cast<double>(wave.size()) * 1000.0 / 48000.0));
@@ -286,7 +297,8 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
     QString const launchReason = reason;
     QString const launchMessage = msg.trimmed();
     QTimer::singleShot(0, this, [this, bufferGuard, soundOutputGuard, audioLaunchScheduledAtMs,
-                                 txPlaybackMs, launchReason, launchMessage]() {
+                                 txPlaybackMs, launchReason, launchMessage, window, mode,
+                                 syncInitialSilenceMs, pcmFmt, recordStart]() {
         QElapsedTimer launchTimer;
         launchTimer.start();
         qint64 const queueDelayMs = QDateTime::currentMSecsSinceEpoch() - audioLaunchScheduledAtMs;
@@ -303,7 +315,35 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
             return;
         }
 
-        soundOutputGuard->restart(m_txPcmBuffer);
+        if (window.periodMs) {
+            // CoreAudio may block on a cold open. Check the original period
+            // after opening and consume only elapsed silence, never symbols.
+            auto const canWrite = [&]() {
+                qint64 const now = correctedUtcEpochMs();
+                if (m_mode != mode || !m_pttConfirmed || !m_transmitting || !bufferGuard
+                    || bufferGuard != m_txPcmBuffer || !window.allows(now))
+                    return false;
+                int const skipMs = window.elapsedSilence(now, txSyncLeadInMsForMode(mode),
+                                                         syncInitialSilenceMs);
+                if (skipMs > 0) {
+                    auto const frames = pcmFmt.sampleRate() * skipMs / 1000;
+                    if (!bufferGuard->seek(pcmFmt.bytesForFrames(frames))) return false;
+                }
+                return true;
+            };
+            if (!soundOutputGuard->restartGuarded(m_txPcmBuffer, canWrite)) {
+                txTimelineLog(QStringLiteral("[TX-TL] guarded_audio_cancel mode=%1 elapsed_ms=%2 latest_ms=%3")
+                                  .arg(mode).arg(correctedUtcEpochMs() - window.slotStartMs)
+                                  .arg(window.deadlineMs));
+                m_txAudioRestartPending = false;
+                abortLegacyBridgeTxRequest(QStringLiteral("guarded-audio-start"));
+                emit statusMessage(tr("TX cancelled before audio playback."));
+                return;
+            }
+            recordStart();
+        } else {
+            soundOutputGuard->restart(m_txPcmBuffer);
+        }
         qint64 const restartMs = launchTimer.elapsed();
         m_txAudioRestartPending = false;
         txTimelineLog(QStringLiteral("[TX-TL] legacy_bridge_audio_launch reason=%1 queue_delay_ms=%2 restart_ms=%3 bufPos=%4/%5 msg=[%6]")
@@ -363,6 +403,7 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason)
     return true;
 #else
     Q_UNUSED(reason)
+    Q_UNUSED(window)
     return false;
 #endif
 }

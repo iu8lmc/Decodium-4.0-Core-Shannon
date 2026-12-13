@@ -573,9 +573,15 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif ()
 add_test (NAME test_bridge_txformat_ab COMMAND $<TARGET_FILE:test_bridge_txformat_ab>)
 
-add_executable (test_ptt_transition_policy test_ptt_transition_policy.cpp)
+add_executable (test_ptt_transition_policy test_ptt_transition_policy.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxPolicy.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxTimingMath.cpp)
 target_link_libraries (test_ptt_transition_policy Qt6::Test Qt6::Core)
 add_test (NAME test_ptt_transition_policy COMMAND $<TARGET_FILE:test_ptt_transition_policy>)
+
+add_executable (test_net_rig_ptt_monitor test_net_rig_ptt_monitor.cpp)
+target_link_libraries (test_net_rig_ptt_monitor Qt6::Test Qt6::Core Qt6::Network)
+add_test (NAME test_net_rig_ptt_monitor COMMAND $<TARGET_FILE:test_net_rig_ptt_monitor>)
 
 add_executable (test_mam_tx_payload_policy test_mam_tx_payload_policy.cpp)
 target_compile_definitions (test_mam_tx_payload_policy
@@ -1160,6 +1166,7 @@ set (_decodium_regression_test_targets
   test_ft8_auto_tx_decode_gate
   test_tx_pipeline
   test_ptt_transition_policy
+  test_net_rig_ptt_monitor
   test_mam_tx_payload_policy
   test_fox_elastic_cycle
   test_fox_power_budget

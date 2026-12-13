@@ -285,6 +285,7 @@ signals:
     void txFrequencyChanged();
     void modeChanged();
     void pttActiveChanged();
+    void pttOnRejected();
     void splitChanged();
     void powerWattsChanged();
     void strengthChanged();

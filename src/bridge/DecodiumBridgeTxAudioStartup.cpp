@@ -6,11 +6,43 @@
 #include <QDebug>
 #include <QTimer>
 
+#if defined(Q_OS_MACOS)
+#include <AudioToolbox/AudioToolbox.h>
+#include <QElapsedTimer>
+#include <QThreadPool>
+#include <mutex>
+
+namespace {
+void warmUpCoreAudioRegistry()
+{
+    // The first HAL lookup can wait for macOS to scan audio components.
+    // Do it off the TX path, without creating an audio unit or opening a device.
+    static std::once_flag scheduled;
+    std::call_once(scheduled, [] {
+        QThreadPool::globalInstance()->start([] {
+            QElapsedTimer timer;
+            timer.start();
+            AudioComponentDescription const halOutput {
+                kAudioUnitType_Output, kAudioUnitSubType_HALOutput,
+                kAudioUnitManufacturer_Apple, 0, 0
+            };
+            bool const found = AudioComponentFindNext(nullptr, &halOutput) != nullptr;
+            qInfo().noquote() << "[TX-TL] coreaudio_registry_warmup elapsed_ms=" << timer.elapsed()
+                              << "hal_output_found=" << int(found);
+        });
+    });
+}
+} // namespace
+#endif
+
 void decodiumBridgeDecodeFlowLog(const QString&);
 #define bridgeLog decodiumBridgeDecodeFlowLog
 
 void DecodiumBridge::initialiseTxAudioOutput()
 {
+#if defined(Q_OS_MACOS)
+    warmUpCoreAudioRegistry();
+#endif
     // TX audio: Modulator (QIODevice pull) + SoundOutput (QAudioSink Qt6)
     m_modulator  = new Modulator(48000, 15.0, this);
     m_soundOutput = new SoundOutput();

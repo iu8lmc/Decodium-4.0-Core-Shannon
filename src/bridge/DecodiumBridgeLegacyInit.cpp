@@ -3,6 +3,7 @@
 #include "DecodiumLegacyBackend.h"
 #include "Network/UdpClientId.hpp"
 #include "PttTransitionPolicy.h"
+#include "LegacyAudioWindow.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -112,15 +113,32 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                         }
 
                         clearLegacyPttTransition(QStringLiteral("new-legacy-ptt-on"));
+                        auto const mode = m_mode;
+                        auto const window = decodium::tx::legacyAudioWindow(
+                            mode, correctedUtcEpochMs(), effectivePeriodMsForMode(mode),
+                            m_monitoring && !m_ft2LinkTxActive, shouldAlignTxAudioToCurrentSyncSlot(), m_asyncTxEnabled,
+                            m_ft2ConservativeTiming, m_foxElasticTxNow, m_ftxImmediateClickTx);
                         if (!preflightLegacyBridgeTxBeforePtt(QStringLiteral("legacy-ptt-on"))) {
                             abortLegacyBridgeTxRequest(QStringLiteral("legacy-ptt-on-preflight"));
                             return;
                         }
 
-                        auto startConfirmedBridgeAudio = [this]() -> bool {
+                        if (mode != m_mode || !window.allows(correctedUtcEpochMs())) {
+                            txTimelineLog(QStringLiteral("[TX-TL] late_preflight mode=%1 latest_ms=%2")
+                                          .arg(mode).arg(window.deadlineMs));
+                            abortLegacyBridgeTxRequest(QStringLiteral("late-preflight"));
+                            emit statusMessage(tr("TX skipped because the frame no longer fits this slot."));
+                            return;
+                        }
+
+                        auto startConfirmedBridgeAudio = [this, window, mode]() -> bool {
                             syncLegacyBackendState();
+                            if (mode != m_mode || !window.allows(correctedUtcEpochMs())) {
+                                failLegacyPttTransition(tr("PTT arrived too late for this slot."), false);
+                                return true; // failure handled here, no automatic retry
+                            }
                             bool const started = startBridgeAudioForLegacyDigitalTx(
-                                QStringLiteral("legacy-ptt-confirmed"));
+                                QStringLiteral("legacy-ptt-confirmed"), window);
                             if (!started) {
                                 bridgeLog(QStringLiteral("legacyPttRequested: bridge TX audio failed after PTT confirmation"));
                             }
@@ -180,8 +198,8 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                         }
 
                         // Do not reconnect a serial/CAT backend from the TX
-                        // path.  The 650 ms transition timer will cancel and
-                        // requeue this message; normal CAT recovery remains
+                        // path. The feedback timer will cancel this attempt.
+                        // Normal CAT recovery remains
                         // independent and cannot stall the scene graph.
                         bridgeLog(QStringLiteral("legacyPttRequested: CAT PTT unavailable; waiting for asynchronous timeout"));
                         return;

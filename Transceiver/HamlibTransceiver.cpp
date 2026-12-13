@@ -1,6 +1,8 @@
 #include "HamlibTransceiver.hpp"
 #include "src/cw/CwCatText.h"
+#include "NetRigPttMonitor.hpp"
 
+#include <memory>
 #include <cstring>
 #include <cmath>
 #include <algorithm>
@@ -261,6 +263,7 @@ public:
 
   HamlibTransceiver::logger_type mutable * logger_;
   unsigned model_;
+  std::unique_ptr<NetRigPttMonitor> ptt_monitor_;
   struct RIGDeleter {static void cleanup (RIG *);};
   QScopedPointer<RIG, RIGDeleter> rig_;
 
@@ -1227,6 +1230,26 @@ int HamlibTransceiver::do_start ()
   frequency_poll_skip_ticks_ = 0;
   frequency_poll_backoff_ticks_ = kFrequencyPollInitialBackoffTicks_;
 
+  // Keep the very first optional PTT read off the local command
+  // socket as well. A blocked get_ptt can consume an entire TX window.
+  if (m_->model_ == RIG_MODEL_NETRIGCTL && poll_ptt_state_
+      && RIG_PTT_NONE != m_->rig_->state.pttport.type.ptt
+      && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_PTT))
+    {
+      QHostAddress address;
+      quint16 port = 0;
+      auto const endpoint = QString::fromLatin1 (m_->get_conf ("rig_pathname").constData ());
+      if (NetRigPttMonitor::loopbackEndpoint (endpoint, address, port))
+        {
+          m_->ptt_monitor_ = std::make_unique<NetRigPttMonitor> (address, port, [this] (bool active) {
+              if (!active) ptt_off_failed_recently_ = false;
+              if (ptt_on_ == active) return;
+              ptt_on_ = active;
+              update_PTT (active);
+              update_complete (true);
+          });
+        }
+    }
   do_poll ();
   start_cat_keep_alive_timer ();
 
@@ -1248,6 +1271,7 @@ void HamlibTransceiver::do_stop ()
 {
   stop_cat_keep_alive_timer ();
   stop_polling ();
+  m_->ptt_monitor_.reset ();
 
   if (m_->is_dummy_ && !m_->ptt_only_)
     {
@@ -1271,7 +1295,7 @@ void HamlibTransceiver::do_stop ()
   // thread viene terminato prima di rig_close() e la COM resta aperta.
   if (m_->rig_ && !m_->is_dummy_ && !rig_powered_off_
       && RIG_PTT_NONE != m_->rig_->state.pttport.type.ptt
-      && (ptt_on_ || state ().ptt ()))
+      && (ptt_on_ || state ().ptt () || ptt_off_failed_recently_))
     {
       int const attempts = ptt_off_attempt_limit (true);
       int rc = -RIG_EIO;
@@ -1580,6 +1604,15 @@ bool HamlibTransceiver::poll_vfo_frequency (vfo_t vfo, freq_t * frequency, QStri
   int const rc = rig_get_freq (m_->rig_.data (), vfo, frequency);
   if (RIG_OK == rc)
     {
+      // A desynchronised rigctl relay can return a meter value or CW
+      // speed (e.g. 21) as the dial. Never feed it into Fake It or QSY.
+      if (m_->model_ == RIG_MODEL_NETRIGCTL && state ().frequency () > 10000
+          && (!std::isfinite (*frequency) || *frequency < 1000))
+        {
+          qWarning ().noquote () << "[CATDBG] Ignoring invalid NET rigctl dial reading"
+                                 << "reportedHz=" << *frequency << "currentHz=" << state ().frequency ();
+          return false;
+        }
       note_frequency_poll_success ();
       return true;
     }
@@ -1963,7 +1996,11 @@ void HamlibTransceiver::do_poll ()
         }
     }
 
-  if (poll_ptt_state_
+  if (m_->ptt_monitor_)
+    {
+      m_->ptt_monitor_->poll ();
+    }
+  else if (poll_ptt_state_
       && RIG_PTT_NONE != m_->rig_->state.pttport.type.ptt
       && rig_get_function_ptr (m_->model_, RIG_FUNCTION_GET_PTT))
   {
@@ -2536,16 +2573,28 @@ void HamlibTransceiver::schedule_transmit_telemetry_burst ()
 
 void HamlibTransceiver::do_ptt (bool on)
 {
-    CAT_TRACE ("PTT: " << on << " " << state () << " reversed=" << m_->reversed_);
+  if (m_->ptt_monitor_) m_->ptt_monitor_->invalidate ();
+  CAT_TRACE ("PTT: " << on << " " << state () << " reversed=" << m_->reversed_);
   if (on)
     {
        if (RIG_PTT_NONE != m_->rig_->state.pttport.type.ptt)
         {
           CAT_TRACE ("rig_set_ptt PTT=true");
           auto ptt_type = rig_get_caps_int (m_->model_, RIG_CAPS_PTT_TYPE);
-          m_->error_check (rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR
-                                        , RIG_PTT_RIG_MICDATA == ptt_type && m_->back_ptt_port_
-                                        ? RIG_PTT_ON_DATA : RIG_PTT_ON), tr ("setting PTT on"));
+          int const rc = rig_set_ptt (m_->rig_.data (), RIG_VFO_CURR,
+                                      RIG_PTT_RIG_MICDATA == ptt_type && m_->back_ptt_port_
+                                      ? RIG_PTT_ON_DATA : RIG_PTT_ON);
+          if (m_->model_ == RIG_MODEL_NETRIGCTL && (rc == -RIG_ERJCTED || rc == -RIG_EINVAL))
+            {
+              // A live relay can explicitly decline a key-up. Keep the
+              // session for OFF and the Fake It return to the RX dial.
+              qWarning ().noquote () << "[TX-TL] netrigctl_ptt_rejected rc=" << rc;
+              do_ptt (false);
+              // Even when release is still pending, never promote a
+              // rejected ON. The bridge keeps retrying the release.
+              if (!ptt_on_ || !ptt_off_failed_recently_) return;
+            }
+          m_->error_check (rc, tr ("setting PTT on"));
           ptt_on_ = true;   // set AFTER successful rig_set_ptt
         }
     }

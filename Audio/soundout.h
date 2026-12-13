@@ -2,6 +2,7 @@
 #ifndef SOUNDOUT_H__
 #define SOUNDOUT_H__
 
+#include <functional>
 #include <QObject>
 #include <QString>
 #include <QByteArray>
@@ -52,6 +53,11 @@ public:
   ~SoundOutput() override;
 
   qreal attenuation() const;
+#if defined(Q_OS_MACOS)
+  // Run the clock check after a potentially blocking CoreAudio open,
+  // before making any PCM available to the first write.
+  bool restartGuarded(QIODevice* source, std::function<bool()> beforeFirstWrite);
+#endif
 
   // Session-scoped playback is used by long, fail-safe transmissions such as
   // SSTV.  The session id is copied into every asynchronous sink diagnostic,
@@ -82,7 +88,7 @@ Q_SIGNALS:
   void playbackUnderrun(quint64 sessionId, QString message) const;
 
 private:
-  bool restartImpl(QIODevice* source);
+  bool restartImpl(QIODevice* source, const std::function<bool()>& beforeFirstWrite = {});
   bool checkStream();
   void emitErrorMessage(QString const& message);
   void emitUnderrunMessage(QString const& message);
