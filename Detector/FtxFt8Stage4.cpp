@@ -8807,8 +8807,6 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                       AsyncCollector& collector, bool equalized_pipeline)
 {
   std::vector<float> candidate (static_cast<size_t> (4 * kFt8MaxCand), 0.0f);
-  std::array<int, kFt8Nn> itone {};
-  std::array<signed char, kFt8Bits> message77 {};
   int npass = 5;
   if (request.ndepth <= 2)
     {
@@ -8987,19 +8985,17 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                                          candidate.data (), ncand, shifted_pass,
                                          fp_isolate,
                                          fp_isolate ? ft8_freqpart_bins () : 0);
-      std::vector<float> fp_dd_snapshot, fp_dd_accum;
-      if (fp_isolate)
-        {
-          copy_state_dd_to (fp_dd_snapshot);
-          fp_dd_accum = fp_dd_snapshot;
-        }
       int const fp_nbins = fp_isolate ? ft8_freqpart_bins () : 1;
       std::vector<std::vector<float>> fp_dd_bins (static_cast<size_t> (fp_isolate ? fp_nbins : 0));
       std::mutex fp_commit_mtx;
       auto fp_process_bin = [&] (int fp_b)
         {
+          // Each candidate overwrites these outputs before the commit lock.
+          std::array<int, kFt8Nn> itone {};
+          std::array<signed char, kFt8Bits> message77 {};
           std::vector<float> fp_dd_bin;
-          if (fp_isolate) fp_dd_bin = fp_dd_snapshot;
+          // In isolated passes state.dd is read-only until the OpenMP barrier.
+          if (fp_isolate) fp_dd_bin.assign (state.dd.cbegin (), state.dd.cend ());
           float* const fp_dd = fp_isolate ? fp_dd_bin.data () : state.dd.data ();
           int pass_newdat = 1;
           Ft8CqSignalHistoryState fp_cq_hist;
@@ -9576,14 +9572,27 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
       if (fp_isolate)
         {
           freqpart_bins_used ().store (fp_nbins, std::memory_order_relaxed);
-          for (int fp_b = 0; fp_b < fp_nbins; ++fp_b)
+          // Only completed bins publish their audio. Reuse the first one for
+          // the sum, retaining the original rounding and bin order even when
+          // earlier bins were cancelled. Commit only the complete result.
+          float* accumulated = nullptr;
+          for (auto& bin : fp_dd_bins)
             {
-              std::vector<float> const& fp_bin = fp_dd_bins[static_cast<size_t> (fp_b)];
-              if (fp_bin.size () != fp_dd_accum.size ()) continue;
-              for (size_t fp_s = 0; fp_s < fp_dd_accum.size (); ++fp_s)
-                fp_dd_accum[fp_s] += fp_bin[fp_s] - fp_dd_snapshot[fp_s];
+              if (bin.size () != state.dd.size ()) continue;
+              if (!accumulated)
+                {
+                  accumulated = bin.data ();
+                  for (size_t i = 0; i < bin.size (); ++i)
+                    accumulated[i] = state.dd[i] + (bin[i] - state.dd[i]);
+                }
+              else
+                {
+                  for (size_t i = 0; i < bin.size (); ++i)
+                    accumulated[i] += bin[i] - state.dd[i];
+                }
             }
-          std::copy (fp_dd_accum.begin (), fp_dd_accum.end (), state.dd.begin ());
+          if (accumulated)
+            std::copy_n (accumulated, state.dd.size (), state.dd.begin ());
         }
       if (shifted_pass)
         {

@@ -297,7 +297,6 @@ Ft2SubtractWorkspace& ft2_workspace ()
 struct Ft4SubtractWorkspace
 {
   std::vector<Complex> cref = std::vector<Complex> (static_cast<size_t> (kFt4NFrame));
-  std::vector<float> dd = std::vector<float> (static_cast<size_t> (kFt4NMax));
 };
 
 Ft4SubtractWorkspace& ft4_workspace ()
@@ -1003,8 +1002,7 @@ extern "C" void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, floa
     }
 
   auto& state = ft4_workspace ();
-  if (state.cref.size () != static_cast<size_t> (kFt4NFrame)
-      || state.dd.size () != static_cast<size_t> (kFt4NMax))
+  if (state.cref.size () != static_cast<size_t> (kFt4NFrame))
     {
       return;
     }
@@ -1016,7 +1014,6 @@ extern "C" void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, floa
     }
 
   generate_ft4_reference (itone, f0, state.cref.data ());
-  std::copy (dd0, dd0 + kFt4NMax, state.dd.begin ());
 
   Complex* cfilt = fft.values ();
   std::fill (cfilt, cfilt + kFt4NMax, Complex {});
@@ -1038,17 +1035,16 @@ extern "C" void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, floa
     }
   fftwf_execute (fft.inverse);
 
+  // The FFT input no longer depends on the original samples.
   for (int i = 0; i < kFt4NFrame; ++i)
     {
       int const sample_index = nstart - 1 + i;
       if (sample_index >= 0 && sample_index < kFt4NMax)
         {
           Complex const z = cfilt[i] * state.cref[static_cast<size_t> (i)];
-          state.dd[static_cast<size_t> (sample_index)] -= 2.0f * z.real ();
+          dd0[sample_index] -= 2.0f * z.real ();
         }
     }
-
-  std::copy (state.dd.begin (), state.dd.end (), dd0);
 }
 
 extern "C" void subtractft2_ (float* dd0, int* itone, float* f0, float* dt)

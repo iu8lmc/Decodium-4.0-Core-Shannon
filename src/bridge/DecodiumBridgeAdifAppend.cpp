@@ -42,7 +42,10 @@ bool DecodiumBridge::appendAdifRecord(const QString& dxCall, const QString& dxGr
     QDir().mkpath(QFileInfo(logPath).absolutePath());
 
     QFile f(logPath);
-    bool newFile = !f.exists();
+    QFileInfo const previous(logPath);
+    bool const newFile = !previous.exists();
+    auto const previousModified = previous.lastModified();
+    qint64 const previousSize = newFile ? -1 : previous.size();
     if (!f.open(QIODevice::Append | QIODevice::Text)) {
         return false;
     }
@@ -63,8 +66,9 @@ bool DecodiumBridge::appendAdifRecord(const QString& dxCall, const QString& dxGr
         return false;
     }
     f.close();
+    QByteArray const bytes = adifRecord.toUtf8();
     if (m_callsignIntelligence)
-        m_callsignIntelligence->enqueueClubLogQso(adifRecord.toUtf8(), m_callsign);
+        m_callsignIntelligence->enqueueClubLogQso(bytes, m_callsign);
 
     m_workedCalls.insert(dxCall.toUpper());
     QString const qsoDate = (timeOnUtc.isValid() ? timeOnUtc.toUTC() : QDateTime::currentDateTimeUtc())
@@ -74,8 +78,7 @@ bool DecodiumBridge::appendAdifRecord(const QString& dxCall, const QString& dxGr
     if (m_qsoCountCache >= 0) {
         ++m_qsoCountCache;
     }
-    invalidateQsoSearchCache();
-    warmLogCacheAsync();
+    startLogCacheWarmup(logPath, previousModified, previousSize, bytes);
     decodium::decode_ui::WorkedFilterOptions const workedFilters = workedFilterOptions();
     if (workedFilters.hideWorkedBand
         || workedFilters.hideWorkedToday
@@ -87,7 +90,7 @@ bool DecodiumBridge::appendAdifRecord(const QString& dxCall, const QString& dxGr
     emit qsoCountChanged();
     emit workedCountChanged();
     if (m_mapIntelligenceService) {
-        m_mapIntelligenceService->appendAdifRecord(adifRecord.toUtf8());
+        m_mapIntelligenceService->appendAdifRecord(bytes);
     }
     return true;
 }

@@ -87,7 +87,7 @@ Popup {
     readonly property int outerMargin: 10
     readonly property int innerMargin: 6
 
-    property var qsoList: []
+    property var qsoList: null
     property var stats: ({})
     property int selectedIndex: -1
     property var selectedQso: null
@@ -238,11 +238,11 @@ Popup {
             // checked again on the next fallback tick.
             var manager = appEngine.logManager
             var revision = manager.qsoLogRevision ? manager.qsoLogRevision() : ""
-            qsoList = appEngine.logManager.searchQsos(
-                searchField.text,
+            if (!qsoList)
+                qsoList = manager.createQsoListModel(logWindow)
+            stats = manager.refreshQsoListModel(qsoList, searchField.text,
                 bandFilter.currentText === "All" ? "" : bandFilter.currentText,
-                modeFilter.currentText === "All" ? "" : modeFilter.currentText, "", "")
-            stats = statsFromRows(qsoList)
+                modeFilter.currentText === "All" ? "" : modeFilter.currentText)
             displayedLogRevision = revision
         }
     }
@@ -348,34 +348,6 @@ Popup {
                 bridge.exportSelectedToAdif(path, rows)
             else
                 appEngine.logManager.exportToAdif(path)
-        }
-    }
-
-    function statsFromRows(rows) {
-        var calls = ({})
-        var grids = ({})
-        var maxDistance = 0
-        var farthestCall = ""
-        for (var i = 0; i < rows.length; ++i) {
-            var row = rows[i] || ({})
-            var call = String(row.call || "").toUpperCase()
-            var grid = String(row.grid || "").toUpperCase()
-            var distance = Number(row.distanceKm || 0)
-            if (call.length > 0)
-                calls[call] = true
-            if (grid.length > 0)
-                grids[grid] = true
-            if (distance > maxDistance) {
-                maxDistance = distance
-                farthestCall = call
-            }
-        }
-        return {
-            totalQsos: rows.length,
-            uniqueCalls: Object.keys(calls).length,
-            uniqueGrids: Object.keys(grids).length,
-            maxDistance: maxDistance,
-            farthestCall: farthestCall
         }
     }
 
@@ -1025,10 +997,12 @@ Popup {
                 }
 
                 delegate: Rectangle {
+                    required property int index
+                    required property var qso
                     width: qsoListView.width - 8
                     height: 26
                     radius: 3
-                    color: (logWindow.exportSelection[String(modelData.exportIndex)] !== undefined || index === selectedIndex)
+                    color: (logWindow.exportSelection[String(qso.exportIndex)] !== undefined || index === selectedIndex)
                            ? Qt.rgba(primaryBlue.r, primaryBlue.g, primaryBlue.b, 0.3)
                            : qsoRowMA.containsMouse
                              ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.18)
@@ -1045,19 +1019,19 @@ Popup {
                                 clearSelection()
                             } else {
                                 selectedIndex = index
-                                selectedQso = modelData
+                                selectedQso = qso
                                 // Populate edit fields
-                                editCall.text = modelData.call || ""
-                                editGrid.text = modelData.grid || ""
-                                editBand.text = modelData.band || ""
-                                editMode.text = modelData.mode || ""
-                                editSent.text = modelData.reportSent || ""
-                                editRcvd.text = modelData.reportReceived || ""
-                                editComment.text = modelData.comment || ""
+                                editCall.text = qso.call || ""
+                                editGrid.text = qso.grid || ""
+                                editBand.text = qso.band || ""
+                                editMode.text = qso.mode || ""
+                                editSent.text = qso.reportSent || ""
+                                editRcvd.text = qso.reportReceived || ""
+                                editComment.text = qso.comment || ""
                             }
                         }
                         onDoubleClicked: {
-                            if (appEngine) { appEngine.dxCall = modelData.call; appEngine.dxGrid = modelData.grid }
+                            if (appEngine) { appEngine.dxCall = qso.call; appEngine.dxGrid = qso.grid }
                         }
                     }
 
@@ -1065,7 +1039,7 @@ Popup {
                     // a quick clipboard action for a logged station.
                     TapHandler {
                         acceptedButtons: Qt.RightButton
-                        enabled: String(modelData.call || "").trim().length > 0
+                        enabled: String(qso.call || "").trim().length > 0
                         onTapped: qsoCallContextMenu.popup()
                     }
 
@@ -1073,7 +1047,7 @@ Popup {
                         id: qsoCallContextMenu
                         MenuItem {
                             text: qsTr("Select/deselect for export")
-                            onTriggered: logWindow.toggleExportRow(modelData)
+                            onTriggered: logWindow.toggleExportRow(qso)
                         }
                         MenuItem {
                             text: qsTr("Export selected QSOs (%1)").arg(logWindow.exportSelectionCount)
@@ -1085,7 +1059,7 @@ Popup {
                             height: 32
                             onTriggered: {
                                 if (bridge)
-                                    bridge.copyToClipboard(String(modelData.call || "").trim())
+                                    bridge.copyToClipboard(String(qso.call || "").trim())
                             }
                             contentItem: Text {
                                 text: parent.text
@@ -1117,8 +1091,8 @@ Popup {
                             Layout.preferredWidth: 12
                             Layout.preferredHeight: 22
                             padding: 0
-                            checked: logWindow.exportSelection[String(modelData.exportIndex)] !== undefined
-                            onClicked: logWindow.toggleExportRow(modelData)
+                            checked: logWindow.exportSelection[String(qso.exportIndex)] !== undefined
+                            onClicked: logWindow.toggleExportRow(qso)
                             indicator: Rectangle {
                                 width: 10; height: 10
                                 y: (parent.height - height) / 2
@@ -1129,22 +1103,22 @@ Popup {
                             DecoTemplates.ToolTip.visible: hovered
                             DecoTemplates.ToolTip.text: qsTr("Select QSO for ADIF export")
                         }
-                        Text { text: modelData.dateTime || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textSecondary; Layout.preferredWidth: 136 }
-                        Text { text: modelData.call || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; font.bold: true; color: accentGreen; Layout.preferredWidth: 100 }
-                        Text { text: modelData.grid || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: secondaryCyan; Layout.preferredWidth: 60 }
-                        Text { text: modelData.band || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textPrimary; Layout.preferredWidth: 55 }
-                        Text { text: modelData.mode || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textPrimary; Layout.preferredWidth: 55 }
-                        Text { text: modelData.reportSent || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 45 }
-                        Text { text: modelData.reportReceived || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 45 }
-                        Text { text: logWindow.formatDistanceText(modelData.distance || 0, true); font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: accentOrange; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 60 }
-                        Text { text: modelData.comment || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.45); Layout.fillWidth: true; elide: Text.ElideRight }
+                        Text { text: qso.dateTime || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textSecondary; Layout.preferredWidth: 136 }
+                        Text { text: qso.call || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; font.bold: true; color: accentGreen; Layout.preferredWidth: 100 }
+                        Text { text: qso.grid || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: secondaryCyan; Layout.preferredWidth: 60 }
+                        Text { text: qso.band || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textPrimary; Layout.preferredWidth: 55 }
+                        Text { text: qso.mode || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textPrimary; Layout.preferredWidth: 55 }
+                        Text { text: qso.reportSent || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 45 }
+                        Text { text: qso.reportReceived || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: textSecondary; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 45 }
+                        Text { text: logWindow.formatDistanceText(qso.distanceKm || 0, true); font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: accentOrange; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: 60 }
+                        Text { text: qso.comment || ""; font.family: decodiumMonoFontFamily; font.pixelSize: 11; color: Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.45); Layout.fillWidth: true; elide: Text.ElideRight }
                     }
                 }
 
                 // Empty state
                 Column {
                     anchors.centerIn: parent; spacing: 6
-                    visible: qsoList.length === 0
+                    visible: qsoListView.count === 0
                     Text { anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("No QSOs found"); font.pixelSize: 13; font.bold: true; color: textSecondary }
                     Text { anchors.horizontalCenter: parent.horizontalCenter; text: searchField.text.length > 0 ? "Try a different search" : "Start making contacts!"; font.pixelSize: 10; color: Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.35) }
                 }
@@ -1439,7 +1413,7 @@ Popup {
                 Column {
                     spacing: 0
                     Text { text: "SHOWING"; font.pixelSize: 8; color: Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.5); font.letterSpacing: 1; font.bold: true }
-                    Text { text: qsoList.length + " QSOs"; font.pixelSize: 14; font.bold: true; color: textPrimary; font.family: decodiumMonoFontFamily }
+                    Text { text: qsoListView.count + " QSOs"; font.pixelSize: 14; font.bold: true; color: textPrimary; font.family: decodiumMonoFontFamily }
                 }
             }
         }

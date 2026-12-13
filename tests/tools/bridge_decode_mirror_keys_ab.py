@@ -1,15 +1,32 @@
 #!/usr/bin/env python3
-"""Exercise mirror keys and set differences with real message/time helpers."""
+"""Compare mirror keys, callback inputs and delta insertion against the original code."""
 from pathlib import Path
-import shlex, subprocess, tempfile
-root=Path(__file__).resolve().parents[2]
-fixture=(root/'tests/bridge_refactor_fixtures/decode_mirror_keys_before.inc').read_text()
-module=(root/'src/bridge/DecodiumBridgeDecodeMirrorKeys.cpp').read_text()
-assert module.endswith(fixture)
-flags=shlex.split(subprocess.check_output(['pkg-config','--cflags','--libs','Qt6Core'],text=True))
+import shlex
+import subprocess
+import tempfile
+
+
+root = Path(__file__).resolve().parents[2]
+bridge = root / 'src/bridge'
+fixtures = root / 'tests/bridge_refactor_fixtures'
+fixture = (fixtures / 'decode_mirror_keys_before.inc').read_text()
+module = (bridge / 'DecodiumBridgeDecodeMirrorKeys.cpp').read_text()
+legacy = (bridge / 'DecodiumBridgeLegacySync.cpp').read_text()
+original = (fixtures / 'legacy_sync_before.inc').read_text()
+
+
+def append_code(source):
+    begin = source.index('    auto appendUniqueEntries = ')
+    return source[begin:source.index('    auto updateActiveStationsFromEntries = ', begin)]
+
+
+flags = shlex.split(subprocess.check_output(
+    ['pkg-config', '--cflags', '--libs', 'Qt6Core'], text=True))
 harness=r'''
 #include "DecodeMessageNormalization.h"
 #include <QCoreApplication>
+#include <algorithm>
+#include <utility>
 #include <QSet>
 #include <QTextStream>
 #include <QVariantList>
@@ -17,12 +34,90 @@ harness=r'''
 using decodium::decode_message::canonicalDecodeMessage;
 QString decodiumBridgeNormalizedVisualTxTimeToken(const QString&,const QString&);
 #include "keys.inc"
-int main(int argc,char**argv){QCoreApplication app(argc,argv);QVariantMap a{{"time","100001"},{"mode","FT8"},{"freq","1500"},{"message","CQ K1ABC FN42"},{"isTx",true},{"db","-10"},{"dt","0.1"}};auto b=a;b["time"]="100014";bool same=decodeMirrorEntryKey(a)==decodeMirrorEntryKey(b);b["message"]="CQ K2XYZ FN31";bool changed=decodeMirrorEntryKey(a)!=decodeMirrorEntryKey(b)&&decodeMirrorSemanticKey(a)!=decodeMirrorSemanticKey(b);QVariantList added=decodeEntriesNotInPrevious({a,b},{a});bool diff=added.size()==1&&added[0].toMap().value("message")==b.value("message");auto missing=a;missing["time"]="";missing["timestamp"]=qulonglong(123);bool clear=decodeRxClearEntryKey(missing).endsWith("|ts=123");bool loose=decodeMirrorLooseKey(a).contains("-10|0.1|1500|");bool ok=same&&changed&&diff&&clear&&loose;QTextStream(stdout)<<"same="<<same<<" changed="<<changed<<" diff="<<diff<<" clear="<<clear<<" loose="<<loose<<Qt::endl;return ok?0:1;}
+void decodiumBridgeCoalesceRxPaneTxRows(QVariantList&, const QString&);
+
+static bool checkDelta() {
+#include "append.inc"
+    auto row = [](const QString& text, int freq, bool tx = false) {
+        return QVariantMap{{"time","100001"},{"mode","FT8"},{"freq",freq},
+                           {"message",text},{"isTx",tx}};
+    };
+    auto const a = row("CQ K1ABC FN42", 1500);
+    auto const b = row("CQ K2ABC FN42", 1600);
+    auto const bAp = row("CQ  K2ABC FN42 a3", 1600);
+    auto const c = row("CQ K3ABC FN42", 1700);
+    auto const tx = row("K1ABC K4ABC RR73", 1500, true);
+    auto txLocal = row("K1ABC K4ABC RR73", 1540, true);
+    txLocal["localTxMirror"] = true;
+    auto run = [&](QVariantList target, QVariantList delta, int callback,
+                   QVariantList expectedFeed, QVariantList expectedAppend,
+                   QVariantList expectedTarget) {
+        QVariantList previous = target;
+        auto const feed = decodeEntriesNotInPrevious(delta, previous);
+        if (feed != expectedFeed) return false;
+        QVariantList ui = feed;
+        if (callback == 1) target[0] = b;  // In-place replacement, same size.
+        if (callback == 2) target.append(b);
+        if (callback == 3) target.clear();
+        if (callback == 4) ui.removeFirst();
+        if (callback == 5) ui.clear();
+        decodiumBridgeCoalesceRxPaneTxRows(ui, QStringLiteral("FT8"));
+#ifdef ORIGINAL
+        auto const appended = appendUniqueEntries(target, ui);
+#else
+        auto const appended = appendUniqueEntries(target, ui, std::move(previous));
+#endif
+        return appended == expectedAppend && target == expectedTarget;
+    };
+    return run({a}, {}, 0, {}, {}, {a})
+        && run({a}, {a}, 0, {}, {}, {a})
+        && run({}, {a,b}, 0, {a,b}, {a,b}, {a,b})
+        && run({a}, {b,a,bAp,c}, 0, {b,bAp,c}, {b,c}, {a,b,c})
+        && run({a}, {b,c}, 1, {b,c}, {c}, {b,c})
+        && run({a}, {b,c}, 2, {b,c}, {c}, {a,b,c})
+        && run({a}, {b,c}, 3, {b,c}, {b,c}, {b,c})
+        && run({a}, {b,c}, 4, {b,c}, {c}, {a,c})
+        && run({a}, {b,c}, 5, {b,c}, {}, {a})
+        && run({a}, {b,tx,c,txLocal}, 0, {b,tx,c,txLocal}, {b,txLocal,c}, {a,b,txLocal,c});
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    QVariantMap a{{"time","100001"},{"mode","FT8"},{"freq","1500"},
+                  {"message","CQ K1ABC FN42"},{"isTx",true},{"db","-10"},{"dt","0.1"}};
+    auto b = a;
+    b["time"] = "100014";
+    bool const same = decodeMirrorEntryKey(a) == decodeMirrorEntryKey(b);
+    b["message"] = "CQ K2XYZ FN31";
+    bool const changed = decodeMirrorEntryKey(a) != decodeMirrorEntryKey(b)
+                      && decodeMirrorSemanticKey(a) != decodeMirrorSemanticKey(b);
+    QVariantList const added = decodeEntriesNotInPrevious({a,b}, {a});
+    bool const diff = added.size() == 1 && added[0].toMap().value("message") == b.value("message");
+    auto missing = a;
+    missing["time"] = "";
+    missing["timestamp"] = qulonglong(123);
+    bool const clear = decodeRxClearEntryKey(missing).endsWith("|ts=123");
+    bool const loose = decodeMirrorLooseKey(a).contains("-10|0.1|1500|");
+    bool const delta = checkDelta();
+    QTextStream(stdout) << "same=" << same << " changed=" << changed << " diff=" << diff
+                        << " clear=" << clear << " loose=" << loose << " delta=" << delta << Qt::endl;
+    return same && changed && diff && clear && loose && delta ? 0 : 1;
+}
 '''
 with tempfile.TemporaryDirectory(prefix='decodium-mirror-keys-ab-') as tmp:
- d=Path(tmp);(d/'main.cpp').write_text(harness);outs=[]
- for label,body in [('before',fixture),('after',module[-len(fixture):])]:
-  (d/'keys.inc').write_text(body);exe=d/label
-  subprocess.run(['c++','-std=c++17','-I'+str(d),'-I'+str(root/'src/bridge'),str(d/'main.cpp'),str(root/'src/bridge/DecodeMessageNormalization.cpp'),str(root/'src/bridge/DecodeUtcTime.cpp'),str(root/'src/bridge/DecodiumBridgeVisualTxCoalesce.cpp'),*flags,'-o',str(exe)],check=True,stderr=subprocess.DEVNULL)
-  result=subprocess.run([str(exe)],capture_output=True,text=True,check=True);print(label,result.stdout.strip(),flush=True);outs.append(result.stdout)
- assert outs[0]==outs[1]
+    d = Path(tmp)
+    (d / 'main.cpp').write_text(harness)
+    outputs = []
+    for label, body, sync in [('before', '#define ORIGINAL\n' + fixture, original),
+                              ('after', module, legacy)]:
+        (d / 'append.inc').write_text(append_code(sync))
+        (d / 'keys.inc').write_text(body)
+        exe = d / label
+        subprocess.run(['c++', '-std=c++17', '-Wno-deprecated-declarations', '-I', bridge,
+                        d / 'main.cpp', bridge / 'DecodeMessageNormalization.cpp',
+                        bridge / 'DecodeUtcTime.cpp', bridge / 'DecodiumBridgeVisualTxCoalesce.cpp',
+                        *flags, '-o', exe], check=True)
+        result = subprocess.run([exe], capture_output=True, text=True, check=True)
+        print(label, result.stdout.strip(), flush=True)
+        outputs.append(result.stdout)
+    assert outputs[0] == outputs[1]

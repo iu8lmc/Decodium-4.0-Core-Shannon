@@ -1,15 +1,51 @@
 #!/usr/bin/env python3
-import os,shlex,subprocess,tempfile
+"""Compare the original snapshot builder and today's implementation by their output."""
+import os
 from pathlib import Path
-R=Path(__file__).resolve().parents[2]
-def run(*a,**kw):return subprocess.run(a,check=True,text=True,**kw)
-def sec(s,a):i=s.index(a);j=s.index('\n}',i);return s[i:j+2]+'\n'
-s=run('git','show','v1.0.737:src/bridge/DecodiumBridge.cpp',cwd=R,stdout=subprocess.PIPE).stdout;t=(R/'src/bridge/DecodiumQsoSnapshot.cpp').read_text();names=['static QVariantMap qsoMapFromAdifRecord(', 'static QVariantMap qsoStatsFromRows(', 'static QString exportRecordFingerprint(', 'static QsoLogSnapshot buildQsoLogSnapshot('];a='\n'.join(sec(s,n).replace('static ', '',1) if i else sec(s,n) for i,n in enumerate(names));b='\n'.join(sec(t,n if i==0 else n.replace('static ', '',1)) for i,n in enumerate(names))
-if a.strip()!=b.strip():raise RuntimeError('source differs')
-flags=shlex.split(run('pkg-config','--cflags','--libs','Qt6Core',stdout=subprocess.PIPE).stdout)
+import shlex
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[2]
+bridge = root / 'src/bridge'
+baseline = subprocess.check_output(
+    ['git', 'show', 'v1.0.737:src/bridge/DecodiumBridge.cpp'], cwd=root, text=True)
+
+
+def function(signature):
+    start = baseline.index(signature)
+    return baseline[start:baseline.index('\n}', start) + 2]
+
+
+original = '\n'.join([
+    function('static QVariantMap qsoMapFromAdifRecord('),
+    function('static QVariantMap qsoStatsFromRows(').removeprefix('static '),
+    function('static QString exportRecordFingerprint(').removeprefix('static '),
+    function('static QsoLogSnapshot buildQsoLogSnapshot(').removeprefix('static '),
+])
+current = (bridge / 'DecodiumQsoSnapshot.cpp').read_text()
+flags = shlex.split(subprocess.check_output(
+    ['pkg-config', '--cflags', '--libs', 'Qt6Core'], text=True))
+compiler = shlex.split(os.environ.get('CXX', 'c++'))
 with tempfile.TemporaryDirectory(prefix='decodium-qsosnapshot-ab-') as tmp:
- d=Path(tmp);(d/'test.cpp').write_text((R/'tests/bridge_refactor_qsosnapshot_harness.cpp').read_text());out=[]
- for code in (a,b):
-  (d/'bridge_refactor_under_test.inc').write_text(code);run(*shlex.split(os.environ.get('CXX','c++')),'-std=c++17','-I'+str(R/'src/bridge'),str(d/'test.cpp'),str(R/'src/bridge/AdifDocumentInternal.cpp'),str(R/'src/bridge/AdifExportSanitizer.cpp'),*flags,'-o',str(d/'test'));out.append(run(str(d/'test'),stdout=subprocess.PIPE).stdout)
- if out[0]!=out[1] or out[0].splitlines()!=['rows|2|K2XYZ|K1ABC','stats|2|2|7000|K1ABC','export|1|1','missing|0|0']:raise RuntimeError('unexpected '+repr(out))
- print(out[0],end='')
+    path = Path(tmp)
+    outputs = []
+    legacy = subprocess.check_output(
+        ['git', 'show', 'v1.0.1032:src/bridge/DecodiumBridgeQsoCacheInternal.h'], cwd=root, text=True)
+    for source in (original, current):
+        header = path / 'DecodiumBridgeQsoCacheInternal.h'
+        if source == original:
+            header.write_text(legacy)
+        else:
+            header.unlink()
+        (path / 'bridge_refactor_under_test.inc').write_text(source)
+        subprocess.run([*compiler, '-std=c++17', '-I'+tmp, '-I'+str(bridge),
+                        *(['-DQSO_LEGACY_ROWS'] if source == original else []),
+                        '-I'+str(root / 'src/core'), root / 'tests/bridge_refactor_qsosnapshot_harness.cpp',
+                        bridge / 'AdifDocumentInternal.cpp', bridge / 'AdifExportSanitizer.cpp',
+                        *flags, '-o', path / 'test'], check=True)
+        outputs.append(subprocess.check_output([path / 'test'], text=True))
+    expected = ['rows|2|K2XYZ|K1ABC', 'stats|2|2|7000|K1ABC', 'export|1|1', 'missing|0|0']
+    if outputs[0] != outputs[1] or outputs[0].splitlines()[:4] != expected:
+        raise RuntimeError('snapshot mismatch '+repr(outputs))
+    print(outputs[0], end='')

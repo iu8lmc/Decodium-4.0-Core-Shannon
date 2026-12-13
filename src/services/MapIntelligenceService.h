@@ -10,6 +10,7 @@
 #include <QVariantMap>
 
 #include <atomic>
+#include <memory>
 
 class MapLayerModel;
 class MapBaseMapService;
@@ -671,8 +672,6 @@ private:
                                         const QString& grid);
     static bool importAdifIntoDatabase(const QString& databasePath,
                                        const QString& sourcePath,
-                                       const QByteArray& data,
-                                       const QString& fingerprint,
                                        const QString& defaultOperatorCall,
                                        QString* error);
     static bool appendQsoRecords(const QString& databasePath,
@@ -851,7 +850,9 @@ private:
     int m_rosterNewCount {0};
     int m_rosterUnconfirmedCount {0};
     int m_unreadAlertCount {0};
-    std::atomic<quint64> m_queryGeneration {0};
+    // Queued workers can check for cancellation without dereferencing the GUI object.
+    const std::shared_ptr<std::atomic<quint64>> m_queryGeneration =
+        std::make_shared<std::atomic<quint64>>(0);
     std::atomic<quint64> m_importGeneration {0};
     std::atomic<quint64> m_gridDetailsGeneration {0};
 };

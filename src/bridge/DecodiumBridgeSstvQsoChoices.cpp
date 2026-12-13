@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <algorithm>
+#include <utility>
 #endif
 
 QVariantList DecodiumBridge::sstvExistingQsoChoices(
@@ -18,7 +19,7 @@ QVariantList DecodiumBridge::sstvExistingQsoChoices(
     const QDateTime modified = info.exists()
         ? info.lastModified() : QDateTime {};
     const qint64 size = info.exists() ? info.size() : 0;
-    QVariantList rows;
+    QList<QsoLogRow> rows;
     bool hadReadyCache = false;
     {
         QMutexLocker locker(&m_qsoSearchCacheMutex);
@@ -60,16 +61,10 @@ QVariantList DecodiumBridge::sstvExistingQsoChoices(
     const QString needle = search.trimmed().left(128).toUpper();
     QVariantList choices;
     choices.reserve(std::min(limit, static_cast<int>(rows.size())));
-    for (const QVariant& rowValue : rows) {
-        QVariantMap row = rowValue.toMap();
+    for (auto const& entry : std::as_const(rows)) {
         if (!needle.isEmpty()) {
             const QString searchable = QStringLiteral("%1\n%2\n%3\n%4\n%5\n%6")
-                .arg(row.value(QStringLiteral("call")).toString(),
-                     row.value(QStringLiteral("grid")).toString(),
-                     row.value(QStringLiteral("comment")).toString(),
-                     row.value(QStringLiteral("dateTime")).toString(),
-                     row.value(QStringLiteral("band")).toString(),
-                     row.value(QStringLiteral("mode")).toString())
+                .arg(entry.call, entry.grid, entry.comment, entry.dateTime, entry.band, entry.mode)
                 .toUpper();
             if (!searchable.contains(needle)) {
                 continue;
@@ -77,13 +72,11 @@ QVariantList DecodiumBridge::sstvExistingQsoChoices(
         }
         QString error;
         const QString qsoId = decodium::sstv::SstvQsoLog::associationIdForExistingQso(
-            row.value(QStringLiteral("call")).toString(),
-            row.value(QStringLiteral("dateTime")).toString(),
-            row.value(QStringLiteral("mode")).toString(),
-            row.value(QStringLiteral("band")).toString(), &error);
+            entry.call, entry.dateTime, entry.mode, entry.band, &error);
         if (qsoId.isEmpty()) {
             continue;
         }
+        QVariantMap row = entry.toMap(path);
         row.insert(QStringLiteral("qsoId"), qsoId);
         choices.append(row);
         m_sstvIssuedExistingQsoIds.insert(qsoId);

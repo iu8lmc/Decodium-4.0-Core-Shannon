@@ -284,6 +284,79 @@ private slots:
         settings.endGroup();
     }
 
+    void reloadReusesMapCacheAndPreservesItWhenAdifDisappears()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+        QString const path = dir.filePath(QStringLiteral("log.adi"));
+        QString const dbPath = dir.filePath(QStringLiteral("log.sqlite"));
+        QByteArray const first = record("K1ABC", "FN31", "40m", "7.074", "FT8", {},
+                                        "LOTW_QSL_RCVD", "Y");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(first), first.size());
+        file.close();
+
+        MapIntelligenceService service(nullptr, dbPath);
+        service.setOfflineMode(true);
+        service.reloadFromAdif(path);
+        QTRY_COMPARE_WITH_TIMEOUT(service.qsoCount(), 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(service.confirmedGridCount(), 1, 5000);
+
+        // This incremental QSO exists only in SQLite. An unnecessary rebuild
+        // would drop it. A cache hit must still fill in missing operators.
+        service.appendAdifRecord(field("OPERATOR", "K1XYZ")
+            + record("DL1ABC", "JO31", "20m", "14.074", "FT8", {}));
+        QTRY_COMPARE_WITH_TIMEOUT(service.qsoCount(), 2, 5000);
+        service.setAwardCallsign(QStringLiteral("i0test"));
+        service.reloadFromAdif(path);
+        QTRY_VERIFY_WITH_TIMEOUT(!service.loading(), 5000);
+        QString const connectionName = QUuid::createUuid().toString();
+        {
+            QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName);
+            db.setDatabaseName(dbPath);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec(QStringLiteral("SELECT operator_call FROM map_qso ORDER BY call")));
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toString(), QStringLiteral("K1XYZ"));
+            QVERIFY(query.next());
+            QCOMPARE(query.value(0).toString(), QStringLiteral("I0TEST"));
+            QVERIFY(!query.next());
+        }
+        QSqlDatabase::removeDatabase(connectionName);
+
+        QVERIFY(file.remove());
+        service.reloadFromAdif(path);
+        service.setBandFilter(QStringLiteral("20m"));
+        QTRY_VERIFY_WITH_TIMEOUT(!service.loading(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(service.workedGridCount(), 1, 5000);
+        QCOMPARE(service.qsoCount(), 2);
+        service.setBandFilter(QStringLiteral("All"));
+        QTRY_COMPARE_WITH_TIMEOUT(service.workedGridCount(), 2, 5000);
+        QCOMPARE(service.confirmedGridCount(), 1);
+
+        // The replacement file invalidates the cache. Superseded filter
+        // queries must not prevent the import or publish stale results.
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QByteArray const replacement = record("F1ABC", "JN18", "20m", "14.074", "FT8", {})
+            + record("G1ABC", "IO91", "40m", "7.074", "FT8", {})
+            + record("I1ABC", "JN35", "20m", "14.074", "FT8", {});
+        QCOMPARE(file.write(replacement), replacement.size());
+        file.close();
+        service.reloadFromAdif(path);
+        service.setBandFilter(QStringLiteral("20m"));
+        service.setBandFilter(QStringLiteral("40m"));
+        QTRY_VERIFY_WITH_TIMEOUT(!service.loading(), 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(service.qsoCount(), 3, 5000);
+        QCOMPARE(service.workedGridCount(), 1);
+        QCOMPARE(service.confirmedGridCount(), 0);
+        service.setBandFilter(QStringLiteral("All"));
+        QTRY_COMPARE_WITH_TIMEOUT(service.workedGridCount(), 3, 5000);
+        QCOMPARE(service.qsoCount(), 3);
+    }
+
     void satelliteFieldsSurviveCanonicalQsoStore()
     {
         QTemporaryDir tempDir;

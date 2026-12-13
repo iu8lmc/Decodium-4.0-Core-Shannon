@@ -1,5 +1,6 @@
 #pragma once
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QVariantMap>
 #include <functional>
 #include <QList>
@@ -20,6 +21,12 @@ struct ParsedAdifDocument
 
 
 namespace decodium::adif_document {
+inline constexpr int kMaxAdifRecords = 200000;
+using AdifRecordVisitor = std::function<void(ParsedAdifRecord const&)>;
+// Visits records synchronously. A true result also guarantees a clean record
+// boundary at EOF, so a subsequent append can be parsed independently.
+bool visitAdifRecords(QString const& path, AdifRecordVisitor const& visit);
+bool visitAdifRecordBytes(QByteArrayView body, AdifRecordVisitor const& visit);
 using AdifImportProgressCallback = std::function<void(int, const QString&)>;
 QVariantMap importAdifDocumentInBackground(QString const&, QString const&, AdifImportProgressCallback const&);
 QVariantMap importConfirmedAdifDocumentInBackground(QString const&, QString const&, QString const&);

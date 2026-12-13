@@ -40,6 +40,7 @@ namespace decodium::audio { class RttyRxRecovery; }
 #include "FoxElasticCycle.h"
 #include "FoxPowerBudget.h"
 #include "DecodiumSubManagers.h"
+#include "DecodiumBridgeQsoCacheInternal.h"
 #include "DecodiumCat4OmManager.h"
 #include "DecodiumOmniRigManager.h"
 #include "DecodiumTransceiverManager.h"
@@ -2109,6 +2110,9 @@ public:
                                         const QString& fromDate,
                                         const QString& toDate) const;
     Q_INVOKABLE QVariantMap getQsoStats() const;
+    Q_INVOKABLE QAbstractItemModel* createQsoListModel(QObject* owner);
+    Q_INVOKABLE QVariantMap refreshQsoListModel(QAbstractItemModel* model, const QString& search,
+                                                const QString& band, const QString& mode) const;
     Q_INVOKABLE void warmLogCacheAsync();
     bool adifImportInProgress() const { return m_adifImportInProgress; }
     int adifImportProgress() const { return m_adifImportProgress; }
@@ -4436,8 +4440,9 @@ private:
     mutable QString  m_qsoSearchCachePath;
     mutable QDateTime m_qsoSearchCacheModified;
     mutable qint64   m_qsoSearchCacheSize {-1};
-    mutable QVariantList m_qsoSearchCacheRows;
+    mutable QList<QsoLogRow> m_qsoSearchCacheRows;
     mutable QVariantMap  m_qsoSearchCacheStats;
+    mutable QsoAppendIndex m_qsoSearchCacheIndex;
     mutable bool     m_qsoSearchCacheReady {false};
     bool             m_qsoSearchWarmupInProgress {false};
     std::atomic<quint64> m_qsoSearchCacheGeneration {0};
@@ -4447,6 +4452,9 @@ private:
     int m_adifImportProgress {0};
     QString m_adifImportStatus;
     void invalidateQsoSearchCache();
+    bool currentQsoRows(QString& path, QList<QsoLogRow>& rows, QVariantMap& stats) const;
+    void startLogCacheWarmup(QString const& path, QDateTime const& previousModified,
+                             qint64 previousSize, QByteArray const& append);
     void setAdifImportProgress(int progress, const QString& status);
     bool appendAdifRecord(const QString& dxCall, const QString& dxGrid,
                           double freqHz, const QString& mode,

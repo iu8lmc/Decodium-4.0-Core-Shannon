@@ -1,12 +1,15 @@
 #include "DecodiumBridge.h"
 #include "DecodiumBridgeQsoCacheInternal.h"
+#include <QAbstractListModel>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
+#include <utility>
 
 extern int decodiumBridgeCountAdifRecords(const QString&);
 extern void decodiumBridgeLogbookLog(const QString&);
@@ -28,14 +31,15 @@ int         DecodiumBridge::qsoCount()         const
 
 void DecodiumBridge::invalidateQsoSearchCache()
 {
-    m_qsoSearchCacheGeneration.fetch_add(1, std::memory_order_relaxed);
     QMutexLocker locker(&m_qsoSearchCacheMutex);
+    m_qsoSearchCacheGeneration.fetch_add(1, std::memory_order_relaxed);
     m_qsoSearchCacheReady = false;
     m_qsoSearchCachePath.clear();
     m_qsoSearchCacheModified = QDateTime();
     m_qsoSearchCacheSize = -1;
     m_qsoSearchCacheRows.clear();
     m_qsoSearchCacheStats.clear();
+    m_qsoSearchCacheIndex = {};
 }
 
 QString DecodiumBridge::qsoLogRevision() const
@@ -51,39 +55,95 @@ QString DecodiumBridge::qsoLogRevision() const
 
 void DecodiumBridge::warmLogCacheAsync()
 {
+    startLogCacheWarmup(effectiveAdifLogPath(), {}, -1, {});
+}
+
+void DecodiumBridge::startLogCacheWarmup(QString const& path, QDateTime const& previousModified,
+                                         qint64 previousSize, QByteArray const& append)
+{
+    QFileInfo const info(path);
+    QDateTime const modified = info.exists() ? info.lastModified() : QDateTime();
+    qint64 const size = info.exists() ? info.size() : 0;
+    QString const grid = m_grid;
+    quint64 generation;
+    QsoLogSnapshot base;
     {
         QMutexLocker locker(&m_qsoSearchCacheMutex);
+        if (!append.isEmpty()) {
+            m_qsoSearchCacheGeneration.fetch_add(1, std::memory_order_relaxed);
+            if (m_qsoSearchCacheReady && !m_qsoSearchWarmupInProgress
+                && previousSize >= 0 && previousModified.isValid()
+                && m_qsoSearchCachePath == path && m_qsoSearchCacheSize == previousSize
+                && m_qsoSearchCacheModified == previousModified && m_qsoSearchCacheIndex.cleanBoundary) {
+                base.path = path;
+                base.modified = modified;
+                base.size = size;
+                base.rows.swap(m_qsoSearchCacheRows);
+                base.stats.swap(m_qsoSearchCacheStats);
+                base.index = std::move(m_qsoSearchCacheIndex);
+            }
+            m_qsoSearchCacheReady = false;
+            m_qsoSearchCacheRows.clear();
+            m_qsoSearchCacheStats.clear();
+            m_qsoSearchCacheIndex = {};
+        } else if (m_qsoSearchCacheReady && m_qsoSearchCachePath == path
+            && m_qsoSearchCacheIndex.myGrid == grid.trimmed().toUpper()
+            && m_qsoSearchCacheModified == modified && m_qsoSearchCacheSize == size) {
+            return;
+        }
         if (m_qsoSearchWarmupInProgress) {
             return;
         }
         m_qsoSearchWarmupInProgress = true;
+        generation = m_qsoSearchCacheGeneration.load(std::memory_order_relaxed);
     }
 
-    QString const path = effectiveAdifLogPath();
-    QString const grid = m_grid;
-    quint64 const generation = m_qsoSearchCacheGeneration.load(std::memory_order_relaxed);
     QPointer<DecodiumBridge> guard(this);
 
-    QThread* worker = QThread::create([guard, path, grid, generation]() {
-        QsoLogSnapshot const snapshot = buildQsoLogSnapshot(path, grid);
+    QThread* worker = QThread::create([guard, path, grid, generation, previousSize, append,
+                                       snapshot = std::move(base)]() mutable {
+        bool extended = false;
+        if (snapshot.index.cleanBoundary) {
+            // Verify the exact bytes flushed by the text-mode writer before
+            // reusing export indices. Concurrent writes force a full read.
+            QByteArray expected = append;
+#ifdef Q_OS_WIN
+            expected.replace("\n", "\r\n");
+#endif
+            QFile file(path);
+            if (snapshot.size - previousSize == expected.size()
+                && file.open(QIODevice::ReadOnly) && file.seek(previousSize)
+                && file.read(expected.size()) == expected && file.atEnd()) {
+                extended = extendQsoLogSnapshot(snapshot, expected, grid);
+            }
+        }
+        if (!extended) {
+            snapshot = {};
+            snapshot = buildQsoLogSnapshot(path, grid);
+        }
         if (!guard) {
             return;
         }
 
-        QMetaObject::invokeMethod(guard.data(), [guard, snapshot, generation]() {
+        QMetaObject::invokeMethod(guard.data(), [guard, snapshot = std::move(snapshot), generation]() {
             if (!guard) {
                 return;
             }
 
-            bool restartNeeded = false;
+            QFileInfo const current(snapshot.path);
+            bool restartNeeded = guard->effectiveAdifLogPath() != snapshot.path
+                || snapshot.size != (current.exists() ? current.size() : 0)
+                || snapshot.modified != (current.exists() ? current.lastModified() : QDateTime())
+                || snapshot.index.myGrid != guard->m_grid.trimmed().toUpper();
             {
                 QMutexLocker locker(&guard->m_qsoSearchCacheMutex);
-                if (generation == guard->m_qsoSearchCacheGeneration.load(std::memory_order_relaxed)) {
+                if (!restartNeeded && generation == guard->m_qsoSearchCacheGeneration.load(std::memory_order_relaxed)) {
                     guard->m_qsoSearchCachePath = snapshot.path;
                     guard->m_qsoSearchCacheModified = snapshot.modified;
                     guard->m_qsoSearchCacheSize = snapshot.size;
                     guard->m_qsoSearchCacheRows = snapshot.rows;
                     guard->m_qsoSearchCacheStats = snapshot.stats;
+                    guard->m_qsoSearchCacheIndex = snapshot.index;
                     guard->m_qsoSearchCacheReady = true;
                 } else {
                     restartNeeded = true;
@@ -106,138 +166,177 @@ void DecodiumBridge::warmLogCacheAsync()
     worker->start(QThread::LowestPriority);
 }
 
-QVariantList DecodiumBridge::searchQsos(const QString& search,
-                                        const QString& band,
-                                        const QString& mode,
-                                        const QString& fromDate,
-                                        const QString& toDate) const
+bool DecodiumBridge::currentQsoRows(QString& path, QList<QsoLogRow>& rows, QVariantMap& stats) const
 {
-    QElapsedTimer timer;
-    timer.start();
-    QString const path = effectiveAdifLogPath();
+    path = effectiveAdifLogPath();
     QFileInfo const info(path);
     QDateTime const modified = info.exists() ? info.lastModified() : QDateTime();
     qint64 const size = info.exists() ? info.size() : 0;
-    QVariantList sourceRows;
-    bool cacheHit = false;
-
     {
         QMutexLocker locker(&m_qsoSearchCacheMutex);
-        cacheHit = m_qsoSearchCacheReady
-            && m_qsoSearchCachePath == path
-            && m_qsoSearchCacheModified == modified
-            && m_qsoSearchCacheSize == size;
-        if (cacheHit) {
-            sourceRows = m_qsoSearchCacheRows;
+        if (m_qsoSearchCacheReady && m_qsoSearchCachePath == path
+            && m_qsoSearchCacheIndex.myGrid == m_grid.trimmed().toUpper()
+            && m_qsoSearchCacheModified == modified && m_qsoSearchCacheSize == size) {
+            rows = m_qsoSearchCacheRows;
+            stats = m_qsoSearchCacheStats;
+            return true;
         }
+        if (m_qsoSearchWarmupInProgress) return false;
     }
 
-    if (!cacheHit) {
-        {
-            QMutexLocker locker(&m_qsoSearchCacheMutex);
-            if (m_qsoSearchWarmupInProgress) {
-                return {};
+    // Synchronous callers of searchQsos/getQsoStats retain their cold-load API.
+    auto snapshot = buildQsoLogSnapshot(path, m_grid);
+    QMutexLocker locker(&m_qsoSearchCacheMutex);
+    m_qsoSearchCachePath = snapshot.path;
+    m_qsoSearchCacheModified = snapshot.modified;
+    m_qsoSearchCacheSize = snapshot.size;
+    m_qsoSearchCacheRows = std::move(snapshot.rows);
+    m_qsoSearchCacheStats = std::move(snapshot.stats);
+    m_qsoSearchCacheIndex = std::move(snapshot.index);
+    m_qsoSearchCacheReady = true;
+    rows = m_qsoSearchCacheRows;
+    stats = m_qsoSearchCacheStats;
+    return true;
+}
+
+namespace {
+struct QsoFilter
+{
+    QString needle, band, mode, from, to;
+
+    QsoFilter(QString const& text, QString const& bandName, QString const& modeName,
+              QString fromDate = {}, QString toDate = {})
+        : needle(text.trimmed().toUpper()), band(bandName.trimmed().toUpper()),
+          mode(modeName.trimmed().toUpper())
+    {
+        static const QRegularExpression nonDigits {R"([^0-9])"};
+        from = fromDate.remove(nonDigits);
+        to = toDate.remove(nonDigits);
+    }
+
+    bool empty() const
+    {
+        return needle.isEmpty() && band.isEmpty() && mode.isEmpty() && from.isEmpty() && to.isEmpty();
+    }
+
+    bool matches(QsoLogRow const& row) const
+    {
+        if (!band.isEmpty() && row.band != band) return false;
+        if (!mode.isEmpty() && row.mode != mode) return false;
+        if (!from.isEmpty() || !to.isEmpty()) {
+            auto const date = row.dateTime.left(10).remove(QLatin1Char('-'));
+            if ((!from.isEmpty() && date < from) || (!to.isEmpty() && date > to)) return false;
+        }
+        return needle.isEmpty() || row.call.contains(needle) || row.grid.contains(needle)
+            || row.comment.toUpper().contains(needle) || row.dateTime.contains(needle)
+            || row.band.contains(needle) || row.mode.contains(needle);
+    }
+};
+
+// One model per browser. The immutable Qt list is shared with the bridge.
+// A filter only stores matching offsets. QML receives maps for requested rows.
+class QsoListModel final : public QAbstractListModel
+{
+public:
+    using QAbstractListModel::QAbstractListModel;
+
+    QHash<int, QByteArray> roleNames() const override
+    {
+        return {{Qt::UserRole, "qso"}};
+    }
+
+    int rowCount(QModelIndex const& parent = {}) const override
+    {
+        return parent.isValid() ? 0 : static_cast<int>(filtered ? offsets.size() : source.size());
+    }
+
+    QVariant data(QModelIndex const& idx, int role) const override
+    {
+        if (role != Qt::UserRole || !idx.isValid() || idx.column() != 0
+            || idx.row() < 0 || idx.row() >= rowCount()) return {};
+        int const i = filtered ? offsets.at(idx.row()) : idx.row();
+        return source.at(i).toMap(path);
+    }
+
+    QVariantMap refresh(QString const& file, QList<QsoLogRow> const& rows,
+                        QVariantMap const& allStats, QsoFilter const& filter)
+    {
+        QList<int> matches;
+        QsoStatistics stats;
+        bool const useFilter = !filter.empty();
+        if (useFilter) {
+            for (qsizetype i = 0; i < rows.size(); ++i) {
+                if (!filter.matches(rows.at(i))) continue;
+                matches.append(static_cast<int>(i));
+                stats.add(rows.at(i));
             }
         }
-
-        QsoLogSnapshot const snapshot = buildQsoLogSnapshot(path, m_grid);
-        {
-            QMutexLocker locker(&m_qsoSearchCacheMutex);
-            m_qsoSearchCachePath = snapshot.path;
-            m_qsoSearchCacheModified = snapshot.modified;
-            m_qsoSearchCacheSize = snapshot.size;
-            m_qsoSearchCacheRows = snapshot.rows;
-            m_qsoSearchCacheStats = snapshot.stats;
-            m_qsoSearchCacheReady = true;
-            sourceRows = m_qsoSearchCacheRows;
+        if (path != file || !source.isSharedWith(rows) || filtered != useFilter || offsets != matches) {
+            beginResetModel();
+            path = file;
+            source = rows;
+            filtered = useFilter;
+            offsets = std::move(matches);
+            endResetModel();
         }
+        return filtered ? stats.result(offsets.size()) : allStats;
     }
 
-    QString const needle = search.trimmed().toUpper();
-    QString const bandFilter = band.trimmed().toUpper();
-    QString const modeFilter = mode.trimmed().toUpper();
-    QString const fromFilter = fromDate.trimmed();
-    QString const toFilter = toDate.trimmed();
+private:
+    QString path;
+    QList<QsoLogRow> source;
+    QList<int> offsets;
+    bool filtered {false};
+};
+} // namespace
 
-    if (needle.isEmpty() && bandFilter.isEmpty() && modeFilter.isEmpty()
-        && fromFilter.isEmpty() && toFilter.isEmpty()) {
-        return sourceRows;
-    }
+QAbstractItemModel* DecodiumBridge::createQsoListModel(QObject* owner)
+{
+    return owner ? new QsoListModel(owner) : nullptr;
+}
 
-    static const QRegularExpression nonDigits {R"([^0-9])"};
-    QString const fromCompact = QString(fromFilter).remove(nonDigits);
-    QString const toCompact = QString(toFilter).remove(nonDigits);
-    bool const filterDate = !fromCompact.isEmpty() || !toCompact.isEmpty();
+QVariantMap DecodiumBridge::refreshQsoListModel(QAbstractItemModel* model, const QString& search,
+                                                const QString& band, const QString& mode) const
+{
+    auto* list = dynamic_cast<QsoListModel*>(model);
+    if (!list) return {};
+    QString path;
+    QList<QsoLogRow> rows;
+    QVariantMap stats;
+    currentQsoRows(path, rows, stats);
+    return list->refresh(path, rows, stats, QsoFilter(search, band, mode));
+}
+
+QVariantList DecodiumBridge::searchQsos(const QString& search,
+                                       const QString& band,
+                                       const QString& mode,
+                                       const QString& fromDate,
+                                       const QString& toDate) const
+{
+    QElapsedTimer timer;
+    timer.start();
+    QString path;
+    QList<QsoLogRow> rows;
+    QVariantMap stats;
+    if (!currentQsoRows(path, rows, stats)) return {};
+    QsoFilter const filter(search, band, mode, fromDate, toDate);
     QVariantList results;
-    for (QVariant const& rowValue : sourceRows) {
-        QVariantMap const row = rowValue.toMap();
-        QString const rowBand = !bandFilter.isEmpty() || !needle.isEmpty()
-            ? row.value(QStringLiteral("band")).toString().trimmed().toUpper() : QString {};
-        if (!bandFilter.isEmpty() && rowBand != bandFilter) {
-            continue;
-        }
-        QString const rowMode = !modeFilter.isEmpty() || !needle.isEmpty()
-            ? row.value(QStringLiteral("mode")).toString().trimmed().toUpper() : QString {};
-        if (!modeFilter.isEmpty() && rowMode != modeFilter) {
-            continue;
-        }
-        QString const rowDateTime = filterDate || !needle.isEmpty()
-            ? row.value(QStringLiteral("dateTime")).toString() : QString {};
-        if (filterDate) {
-            QString const compact = QString(rowDateTime.left(10)).remove(QLatin1Char('-'));
-            if ((!fromCompact.isEmpty() && compact < fromCompact)
-                || (!toCompact.isEmpty() && compact > toCompact)) {
-                continue;
-            }
-        }
-        if (!needle.isEmpty()) {
-            QString const rowCall = row.value(QStringLiteral("call")).toString().trimmed().toUpper();
-            QString const rowGrid = row.value(QStringLiteral("grid")).toString().trimmed().toUpper();
-            QString const rowComment = row.value(QStringLiteral("comment")).toString().trimmed().toUpper();
-            if (!rowCall.contains(needle) && !rowGrid.contains(needle)
-                && !rowComment.contains(needle) && !rowDateTime.toUpper().contains(needle)
-                && !rowBand.contains(needle) && !rowMode.contains(needle)) {
-                continue;
-            }
-        }
-
-        results.append(row);
+    if (filter.empty()) results.reserve(rows.size());
+    for (auto const& row : std::as_const(rows)) {
+        if (filter.matches(row)) results.append(row.toMap(path));
     }
     if (timer.elapsed() > 250) {
-        decodiumBridgeLogbookLog(QStringLiteral("searchQsos: cacheHit=%1 rows=%2 results=%3 elapsed=%4ms")
-                      .arg(cacheHit)
-                      .arg(sourceRows.size())
-                      .arg(results.size())
-                      .arg(timer.elapsed()));
+        decodiumBridgeLogbookLog(QStringLiteral("searchQsos: rows=%1 results=%2 elapsed=%3ms")
+                      .arg(rows.size()).arg(results.size()).arg(timer.elapsed()));
     }
     return results;
 }
 
 QVariantMap DecodiumBridge::getQsoStats() const
 {
-    QString const path = effectiveAdifLogPath();
-    QFileInfo const info(path);
-    QDateTime const modified = info.exists() ? info.lastModified() : QDateTime();
-    qint64 const size = info.exists() ? info.size() : 0;
-
-    {
-        QMutexLocker locker(&m_qsoSearchCacheMutex);
-        if (m_qsoSearchCacheReady
-            && m_qsoSearchCachePath == path
-            && m_qsoSearchCacheModified == modified
-            && m_qsoSearchCacheSize == size) {
-            return m_qsoSearchCacheStats;
-        }
-    }
-
-    {
-        QMutexLocker locker(&m_qsoSearchCacheMutex);
-        if (m_qsoSearchWarmupInProgress) {
-            return {};
-        }
-    }
-
-    QVariantList const rows = searchQsos(QString {}, QString {}, QString {}, QString {}, QString {});
-    return qsoStatsFromRows(rows);
+    QString path;
+    QList<QsoLogRow> rows;
+    QVariantMap stats;
+    currentQsoRows(path, rows, stats);
+    return stats;
 }
-

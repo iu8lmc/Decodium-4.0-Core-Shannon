@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QScopedValueRollback>
 #include <QSet>
+#include <algorithm>
 #include <utility>
 using namespace decodium::seq;
 void decodiumBridgeDecodeFlowLog(const QString&);
@@ -435,12 +436,27 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
 
     QVariantList currentBandFallbackSnapshot;
     bool currentBandFallbackSnapshotReady = false;
-    auto appendUniqueEntries = [](QVariantList& target, QVariantList const& entries) {
+    auto appendUniqueEntries = [](QVariantList& target, QVariantList const& entries,
+                                  QVariantList previous) {
+        if (entries.isEmpty()) {
+            return QVariantList {};
+        }
+        // The UI filters only remove rows from the delta already checked by
+        // decodeEntriesNotInPrevious. A shared Qt snapshot detects edits by
+        // callbacks, including replacements that leave the row count unchanged.
+        // TX keys may depend on the clock when the source time is missing.
+        bool const checkHistory = !target.isSharedWith(previous)
+            || std::any_of(entries.cbegin(), entries.cend(), [](QVariant const& value) {
+                return value.toMap().value(QStringLiteral("isTx")).toBool();
+            });
+        previous = QVariantList {}; // Release the snapshot before appending.
         QSet<QString> seen;
-        seen.reserve(target.size() + entries.size());
-        for (QVariant const& value : std::as_const(target)) {
-            QString const key = decodeMirrorEntryKey(value.toMap());
-            if (!key.isEmpty()) seen.insert(key);
+        seen.reserve((checkHistory ? target.size() : 0) + entries.size());
+        if (checkHistory) {
+            for (QVariant const& value : std::as_const(target)) {
+                QString const key = decodeMirrorEntryKey(value.toMap());
+                if (!key.isEmpty()) seen.insert(key);
+            }
         }
         QVariantList appended;
         appended.reserve(entries.size());
@@ -499,8 +515,9 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
             currentBandFallbackSnapshot = mirroredDecodes;
             currentBandFallbackSnapshotReady = true;
 
+            QVariantList previousBand = m_decodeList;
             QVariantList const newBandDecodes =
-                decodeEntriesNotInPrevious(mirroredDecodes, m_decodeList);
+                decodeEntriesNotInPrevious(mirroredDecodes, previousBand);
             feedMamQueueFromEntries(newBandDecodes);
             feedWaitPounceFromEntries(newBandDecodes, m_decodeList,
                                       QStringLiteral("legacy-band-delta"));
@@ -521,7 +538,7 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
             bandUiDecodes = applyLegacyUiFilters(bandUiDecodes, true);
             int const previousBandRows = m_decodeList.size();
             QVariantList const appendedBandEntries =
-                appendUniqueEntries(m_decodeList, bandUiDecodes);
+                appendUniqueEntries(m_decodeList, bandUiDecodes, std::move(previousBand));
             if (!appendedBandEntries.isEmpty()) {
                 trimDecodeListsIfNeeded();
                 bool const appendOnly =
@@ -659,8 +676,9 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
             }
             mergedRxDecodes = dropConflictingDirectedReportEntries(
                 mergedRxDecodes, QStringLiteral("legacy-rx-delta"));
+            QVariantList previousRx = m_rxDecodeList;
             QVariantList const newRxDecodes =
-                decodeEntriesNotInPrevious(mergedRxDecodes, m_rxDecodeList);
+                decodeEntriesNotInPrevious(mergedRxDecodes, previousRx);
             feedMamQueueFromEntries(newRxDecodes);
             feedWaitPounceFromEntries(newRxDecodes, m_rxDecodeList,
                                       QStringLiteral("legacy-rx-delta"));
@@ -673,7 +691,7 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
             coalesceRxPaneTxRows(rxUiDecodes, m_mode);
             int const previousRxRows = m_rxDecodeList.size();
             QVariantList const appendedRxEntries =
-                appendUniqueEntries(m_rxDecodeList, rxUiDecodes);
+                appendUniqueEntries(m_rxDecodeList, rxUiDecodes, std::move(previousRx));
             if (!appendedRxEntries.isEmpty()) {
                 trimDecodeListsIfNeeded();
                 bool const appendOnly =

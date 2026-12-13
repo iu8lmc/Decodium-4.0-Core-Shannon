@@ -2296,7 +2296,6 @@ void PanadapterItem::setPaletteIndex(int v)
     if (!m_waterfallImage.isNull())                 m_waterfallImage.fill(bg);
     if (!m_waterfallDisplayImage.isNull())          m_waterfallDisplayImage.fill(bg);
     if (!m_waterfallIntensityImage.isNull())        m_waterfallIntensityImage.fill(0);
-    if (!m_waterfallIntensityDisplayImage.isNull()) m_waterfallIntensityDisplayImage.fill(0);
     m_loggedWaterfallGpuUploadStats = false;
     m_lastWaterfallGpuStatsRow = -1;
     m_waterfallGpuUploadedWriteRow = 0;
@@ -2342,15 +2341,6 @@ void PanadapterItem::rebuildImages(int w, int h)
     m_renderWaterfallSize = QSize(w, wfH);
     m_renderWaterfallHistoryRows = wfHistoryH;
 
-    // Crea sempre lo spectrum image (richiede solo w > 0)
-    if (m_spectrumImage.isNull() ||
-        m_spectrumImage.width() != w ||
-        m_spectrumImage.height() != specH) {
-        m_spectrumImage = QImage(w, qMax(1, specH), QImage::Format_ARGB32_Premultiplied);
-        m_spectrumImage.fill(m_paletteIndex == 11 ? QColor(255, 255, 255) : QColor(0, 0, 0));
-    }
-
-
     // Crea il waterfall image solo se c'è spazio. La profondità storica è
     // stabilizzata a scaglioni: l'altezza visibile QML può variare di pochi
     // pixel durante layout/resize, ma la texture GPU non deve essere ricreata
@@ -2361,14 +2351,11 @@ void PanadapterItem::rebuildImages(int w, int h)
             m_waterfallImage.height() != wfHistoryH) {
             m_waterfallImage = QImage(w, wfHistoryH, QImage::Format_RGB32);
             m_waterfallImage.fill(m_paletteIndex == 11 ? QColor(255, 255, 255) : QColor(0, 0, 0));
-            m_waterfallDisplayImage = QImage(w, wfH, QImage::Format_RGB32);
-            m_waterfallDisplayImage.fill(m_paletteIndex == 11 ? QColor(255, 255, 255) : QColor(0, 0, 0));
             m_waterfallIntensityImage = QImage(w, wfHistoryH, QImage::Format_Grayscale8);
             m_waterfallIntensityImage.fill(0);
-            m_waterfallIntensityDisplayImage = QImage(w, wfH, QImage::Format_Grayscale8);
-            m_waterfallIntensityDisplayImage.fill(0);
-            m_waterfallIntensityTextureImage = QImage(w, wfH, QImage::Format_ARGB32_Premultiplied);
-            m_waterfallIntensityTextureImage.fill(QColor(0, 0, 0, 255));
+            // Each fallback allocates its linear upload image on first use.
+            m_waterfallDisplayImage = QImage();
+            m_waterfallIntensityTextureImage = QImage();
             m_waterfallDbRows.clear();
             m_waterfallDbRowParams.clear();
             m_waterfallRawBinsWidth = 0;
@@ -2384,10 +2371,9 @@ void PanadapterItem::rebuildImages(int w, int h)
         m_waterfallImage = QImage();
         m_waterfallDisplayImage = QImage();
         m_waterfallIntensityImage = QImage();
-        m_waterfallIntensityDisplayImage = QImage();
         m_waterfallIntensityTextureImage = QImage();
-        m_waterfallDbRows.clear();
-        m_waterfallDbRowParams.clear();
+        m_waterfallDbRows = QVector<float>();
+        m_waterfallDbRowParams = QVector<float>();
         m_waterfallRawBinsWidth = 0;
         m_wfWriteRow = 0;
         m_waterfallRgbValid = true;
@@ -2559,7 +2545,7 @@ void PanadapterItem::addSpectrumData(const QVector<float>& dbValues,
     m_bins = dbValues;
 
     // Auto-range stile SmartSDR: noise floor come riferimento, range fisso 80dB
-    // Il noise floor è stimato dalla media dei bin più bassi (10° percentile)
+    // Il noise floor è stimato dal percentile dei bin visibili.
     // Il ceiling = floor + 80dB → rumore = NERO, segnali = colorati
     if (m_autoRange) {
         // Ignore the hidden high-frequency roll-off when estimating the
@@ -2582,7 +2568,8 @@ void PanadapterItem::addSpectrumData(const QVector<float>& dbValues,
             static_cast<int>(std::ceil((visibleEnd - m_dataFreqMin)
                                        / freqView.dataRange * nBins)),
             nBins);
-        QVector<float> s;
+        auto& s = m_noiseFloorScratch;
+        s.clear();
         s.reserve(endBin - firstBin);
         for (int i = firstBin; i < endBin; ++i) {
             if (std::isfinite(dbValues.at(i)))
@@ -2596,12 +2583,13 @@ void PanadapterItem::addSpectrumData(const QVector<float>& dbValues,
         }
         if (s.isEmpty())
             return;
-        std::sort(s.begin(), s.end());
         int const n = s.size();
         // Decimo percentile e smorzamento lento, come dalla 1.0.495: col
         // venticinquesimo un quarto dello spettro veniva dichiarato rumore
         // e tagliato, e il filtro interveniva in modo drastico.
-        float const fl = s[qBound(0, n * m_noiseFloorPercentile / 100, n - 1)];
+        int const rank = qBound(0, n * m_noiseFloorPercentile / 100, n - 1);
+        std::nth_element(s.begin(), s.begin() + rank, s.end());
+        float const fl = s[rank];
         bool const resetFloor = !std::isfinite(m_measuredFloor)
             || m_measuredFloor < -120.0f
             || std::abs(m_measuredFloor - fl) > 35.0f;
@@ -3164,8 +3152,6 @@ void PanadapterItem::resetWaterfall()
         m_waterfallDisplayImage.fill(m_paletteIndex == 11 ? QColor(255,255,255) : QColor(0,0,0));
     if (!m_waterfallIntensityImage.isNull())
         m_waterfallIntensityImage.fill(0);
-    if (!m_waterfallIntensityDisplayImage.isNull())
-        m_waterfallIntensityDisplayImage.fill(0);
     if (!m_waterfallIntensityTextureImage.isNull())
         m_waterfallIntensityTextureImage.fill(QColor(0, 0, 0, 255));
     std::fill(m_waterfallDbRows.begin(), m_waterfallDbRows.end(), -200.0f);
@@ -4465,6 +4451,8 @@ void PanadapterItem::updateSpectrumOverlayNode(QSGNode* spectrumRoot,
     bool const enabled = (gpuDirectReady || gpuSpectrumGraph) && w > 1 && h > 1;
     if (!enabled) {
         removeOverlayNode();
+        if (!m_spectrumOverlayImage.isNull())
+            m_spectrumOverlayImage = QImage();
         return;
     }
 
@@ -4785,11 +4773,16 @@ void PanadapterItem::addWaterfallRow(const QVector<float>& bins,
         }
     }
 
+    qsizetype const historyCells = qsizetype(nBins) * h;
     if (m_waterfallRawBinsWidth != nBins
-        || m_waterfallDbRows.size() != nBins * h
+        || m_waterfallDbRows.size() != historyCells
         || m_waterfallDbRowParams.size() != h * 2) {
         m_waterfallRawBinsWidth = nBins;
-        m_waterfallDbRows.fill(-200.0f, nBins * h);
+        // Qt retains capacity after clear/fill. Release oversized storage only
+        // during a history reset, keeping room for small layout changes.
+        if (historyCells <= m_waterfallDbRows.capacity() / 2)
+            m_waterfallDbRows = QVector<float>();
+        m_waterfallDbRows.fill(-200.0f, historyCells);
         m_waterfallDbRowParams.fill(0.0f, h * 2);
         for (int paramRow = 0; paramRow < h; ++paramRow) {
             m_waterfallDbRowParams[paramRow * 2] = minDb;
@@ -6255,6 +6248,18 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
 #endif
     paintGpuDirectReady = gpuDirectReady;
     paintPendingRows = m_pendingWaterfallRows.size();
+    // Only the CPU path paints a spectrum raster. Switching back to it can
+    // require a repaint even when there is no new waterfall row to consume.
+    if (gpuDirectReady || gpuSpectrumGraph) {
+        if (!m_spectrumImage.isNull())
+            m_spectrumImage = QImage();
+    } else if (m_spectrumImage.size() != QSize(w, specH)) {
+        m_spectrumImage = QImage(w, specH, QImage::Format_ARGB32_Premultiplied);
+        if (m_bins.isEmpty())
+            m_spectrumImage.fill(m_paletteIndex == 11 ? QColor(255, 255, 255) : QColor(0, 0, 0));
+        else if (!m_spectrumDirty)
+            renderSpectrum();
+    }
     m_useShaderWaterfall = shaderSupported && (m_wfWriteRow > 0 || gpuDirectReady);
     if (!gpuDirectReady && m_spectrumDirty && !m_bins.isEmpty()) {
         qint64 const drainStartUs = monotonicUs();
@@ -6508,6 +6513,9 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
             && (gpuDirectReady
                 || (m_waterfallRawBinsWidth > 0 && !m_waterfallDbRows.isEmpty() && !m_waterfallDbRowParams.isEmpty())
                 || !m_waterfallIntensityImage.isNull())) {
+            // The first frame can use a coloured texture until the shader has data.
+            if (!m_waterfallDisplayImage.isNull())
+                m_waterfallDisplayImage = QImage();
 #ifdef DECODIUM_QT_RHI_TEXTURE_UPLOAD
             if (!m_shaderWaterfallBlocked) {
                 qint64 const waterfallSetupStartUs = monotonicUs();
@@ -6920,6 +6928,10 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
 #endif
             m_useShaderWaterfall = false;
         }
+#ifndef DECODIUM_QT_RHI_TEXTURE_UPLOAD
+        if (!m_waterfallIntensityTextureImage.isNull())
+            m_waterfallIntensityTextureImage = QImage();
+#endif
 #endif
 
         QString waterfallFallbackReason;

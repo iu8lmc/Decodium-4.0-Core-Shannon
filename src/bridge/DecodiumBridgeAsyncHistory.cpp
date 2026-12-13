@@ -138,7 +138,6 @@ void DecodiumBridge::loadWorkedBeforeHistoryAsync()
             self->rebuildWorkedSetsFromAdifRecords(document.records);
             self->m_qsoCountCache = document.records.size();
             self->m_workedHistoryLoaded = true;
-            self->invalidateQsoSearchCache();
             self->refreshDecodeListDxcc();
             emit self->qsoCountChanged();
             emit self->workedCountChanged();

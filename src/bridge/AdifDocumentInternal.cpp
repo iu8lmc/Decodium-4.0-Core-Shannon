@@ -1,67 +1,73 @@
 #include "AdifDocumentInternal.h"
 #include "AdifExportSanitizer.h"
 #include <QByteArray>
+#include <QByteArrayView>
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QSaveFile>
 #include <QTextStream>
 
 namespace decodium::adif_document {
-constexpr int kMaxAdifRecords = 200000;
 constexpr int kMaxAdifFieldBytes = 65536;
 constexpr int kMaxAdifFieldsPerRecord = 128;
 
-QList<ParsedAdifRecord> parseAdifRecordsBytes(QByteArray const& bodyBytes)
+bool visitAdifRecordBytes(QByteArrayView bodyBytes, AdifRecordVisitor const& visit)
 {
-    QList<ParsedAdifRecord> records;
+    // Both the tag views and the dictionary live only as long as this read.
+    // Bound the dictionary for logs containing many user-defined tags.
+    QHash<QByteArrayView, QString> fieldNames;
+    int recordCount = 0;
+    qsizetype lastBoundary = 0;
     ParsedAdifRecord record;
     int fieldsInRecord = 0;
-    int cursor = 0;
+    qsizetype cursor = 0;
     while (cursor < bodyBytes.size()) {
-        if (records.size() >= kMaxAdifRecords) {
+        if (recordCount >= kMaxAdifRecords) {
             qWarning().noquote() << "[ADIF] record cap reached while parsing log:" << kMaxAdifRecords;
             break;
         }
 
-        int const tagStart = bodyBytes.indexOf('<', cursor);
+        auto const tagStart = bodyBytes.indexOf('<', cursor);
         if (tagStart < 0) {
             break;
         }
-        int const tagEnd = bodyBytes.indexOf('>', tagStart + 1);
+        auto const tagEnd = bodyBytes.indexOf('>', tagStart + 1);
         if (tagEnd < 0) {
             break;
         }
 
-        QByteArray const spec = bodyBytes.mid(tagStart + 1, tagEnd - tagStart - 1).trimmed();
-        QByteArray const specLower = spec.toLower();
-        if (specLower == "eor") {
+        auto const spec = bodyBytes.mid(tagStart + 1, tagEnd - tagStart - 1).trimmed();
+        if (spec.compare("eor", Qt::CaseInsensitive) == 0) {
             if (!record.fields.isEmpty()) {
-                records.append(record);
+                visit(record);
+                ++recordCount;
                 record = ParsedAdifRecord {};
                 fieldsInRecord = 0;
             }
             cursor = tagEnd + 1;
+            lastBoundary = cursor;
             continue;
         }
-        if (specLower == "eoh") {
+        if (spec.compare("eoh", Qt::CaseInsensitive) == 0) {
             record = ParsedAdifRecord {};
             fieldsInRecord = 0;
             cursor = tagEnd + 1;
             continue;
         }
 
-        int const lengthSeparator = spec.indexOf(':');
+        auto const lengthSeparator = spec.indexOf(':');
         if (lengthSeparator <= 0) {
             cursor = tagEnd + 1;
             continue;
         }
 
-        QByteArray const fieldNameBytes = spec.left(lengthSeparator).trimmed().toUpper();
-        QByteArray lengthBytes = spec.mid(lengthSeparator + 1);
-        int const typeSeparator = lengthBytes.indexOf(':');
+        auto const fieldNameBytes = spec.left(lengthSeparator).trimmed();
+        auto lengthBytes = spec.mid(lengthSeparator + 1);
+        auto const typeSeparator = lengthBytes.indexOf(':');
         if (typeSeparator >= 0) {
             lengthBytes = lengthBytes.left(typeSeparator);
         }
@@ -74,12 +80,12 @@ QList<ParsedAdifRecord> parseAdifRecordsBytes(QByteArray const& bodyBytes)
             continue;
         }
 
-        int const valueStart = tagEnd + 1;
+        auto const valueStart = tagEnd + 1;
         if (valueStart > bodyBytes.size()) {
             break;
         }
 
-        int const available = bodyBytes.size() - valueStart;
+        auto const available = bodyBytes.size() - valueStart;
         if (valueLength > available) {
             qWarning().noquote() << "[ADIF] truncated field discarded at byte" << valueStart;
             break;
@@ -95,9 +101,17 @@ QList<ParsedAdifRecord> parseAdifRecordsBytes(QByteArray const& bodyBytes)
             continue;
         }
 
-        QByteArray const valueBytes = bodyBytes.mid(valueStart, valueLength);
-        QString const fieldName = QString::fromLatin1(fieldNameBytes).trimmed().toUpper();
-        QString const value = QString::fromUtf8(valueBytes).trimmed();
+        auto const found = fieldNames.constFind(fieldNameBytes);
+        QString fieldName;
+        if (found != fieldNames.cend()) {
+            fieldName = found.value();
+        } else {
+            fieldName = QString::fromLatin1(fieldNameBytes.toByteArray().toUpper()).trimmed().toUpper();
+            if (fieldNames.size() < 256) {
+                fieldNames.insert(fieldNameBytes, fieldName);
+            }
+        }
+        QString const value = QString::fromUtf8(bodyBytes.mid(valueStart, valueLength)).trimmed();
         if (!fieldName.isEmpty()) {
             record.fields.insert(fieldName, value);
             ++fieldsInRecord;
@@ -105,43 +119,65 @@ QList<ParsedAdifRecord> parseAdifRecordsBytes(QByteArray const& bodyBytes)
         cursor = valueStart + valueLength;
     }
 
-    if (!record.fields.isEmpty() && records.size() < kMaxAdifRecords) {
-        records.append(record);
+    if (!record.fields.isEmpty() && recordCount < kMaxAdifRecords) {
+        visit(record);
     }
+    return recordCount < kMaxAdifRecords && bodyBytes.mid(lastBoundary).trimmed().isEmpty();
+}
+
+QList<ParsedAdifRecord> parseAdifRecordsBytes(QByteArray const& bodyBytes)
+{
+    QList<ParsedAdifRecord> records;
+    visitAdifRecordBytes(bodyBytes, [&](ParsedAdifRecord const& record) { records.append(record); });
     return records;
+}
+
+enum class ReadResult { Failed, Incomplete, Complete };
+
+static ReadResult readAdif(QString const& path, QString* header, AdifRecordVisitor const& visit)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return ReadResult::Failed;
+    }
+
+    QByteArray const raw = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return ReadResult::Failed;
+    }
+    file.close();
+    QByteArrayView body(raw);
+    if (body.startsWith("\xEF\xBB\xBF")) {
+        body = body.mid(3);
+    }
+
+    auto const eohStart = QLatin1StringView(body).indexOf(QLatin1StringView("<eoh>"), 0, Qt::CaseInsensitive);
+    if (header) {
+        *header = eohStart >= 0
+            ? QString::fromUtf8(body.left(eohStart + 5)).trimmed() + QLatin1Char('\n')
+            : QStringLiteral("Decodium4 ADIF Log\n<EOH>\n");
+    }
+    if (eohStart >= 0) {
+        body = body.mid(eohStart + 5);
+    }
+    return visitAdifRecordBytes(body, visit) ? ReadResult::Complete : ReadResult::Incomplete;
+}
+
+bool visitAdifRecords(QString const& path, AdifRecordVisitor const& visit)
+{
+    return readAdif(path, nullptr, visit) == ReadResult::Complete;
 }
 
 ParsedAdifDocument loadAdifDocument(QString const& path)
 {
     ParsedAdifDocument doc;
-    QFile file(path);
-    if (!file.exists()) {
+    if (!QFile::exists(path)) {
         doc.header = QStringLiteral("Decodium4 ADIF Log\n<EOH>\n");
         return doc;
     }
-    if (!file.open(QIODevice::ReadOnly)) {
-        return doc;
-    }
-
-    QByteArray raw = file.readAll();
-    file.close();
-    if (raw.startsWith("\xEF\xBB\xBF")) {
-        raw.remove(0, 3);
-    }
-
-    QByteArray const rawLower = raw.toLower();
-    int const eohStart = rawLower.indexOf("<eoh>");
-    QByteArray body = raw;
-    if (eohStart >= 0) {
-        int const eohEnd = eohStart + 5;
-        doc.header = QString::fromUtf8(raw.left(eohEnd)).trimmed() + QLatin1Char('\n');
-        body = raw.mid(eohEnd);
-    } else {
-        doc.header = QStringLiteral("Decodium4 ADIF Log\n<EOH>\n");
-    }
-
-    doc.records = parseAdifRecordsBytes(body);
-    doc.loaded = true;
+    doc.loaded = readAdif(path, &doc.header, [&](ParsedAdifRecord const& record) {
+        doc.records.append(record);
+    }) != ReadResult::Failed;
     return doc;
 }
 
@@ -226,9 +262,13 @@ QString normalizedAdifDateTime(QMap<QString, QString> const& fields)
     if (time.isEmpty()) {
         time = normalizedAdifTimeToken(fields.value(QStringLiteral("TIME_OFF")));
     }
-    QDateTime utc = QDateTime::fromString(date + time, QStringLiteral("yyyyMMddHHmmss"));
-    utc.setTimeSpec(Qt::UTC);
-    return utc.isValid() ? utc.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) : QString {};
+    QDate const parsedDate = QDate::fromString(date, QStringLiteral("yyyyMMdd"));
+    QTime const parsedTime = QTime::fromString(time, QStringLiteral("HHmmss"));
+    if (!parsedDate.isValid() || !parsedTime.isValid()) {
+        return {};
+    }
+    return parsedDate.toString(QStringLiteral("yyyy-MM-dd")) + QLatin1Char(' ')
+        + parsedTime.toString(QStringLiteral("HH:mm:ss"));
 }
 
 quint64 adifFrequencyHzFromFields(QMap<QString, QString> const& fields)

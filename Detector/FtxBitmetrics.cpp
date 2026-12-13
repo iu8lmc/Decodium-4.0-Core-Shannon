@@ -1960,6 +1960,34 @@ extern "C" void ftx_ft2_symbol_mags_c (Complex const* cd, float* mags)
 // quelli di altri slot della stessa stazione. cs_out[k*4+j] = FFT del simbolo
 // k sul tono j (103 x 4); beta_out = 0,5 / varianza di rumore, lo stesso beta
 // che il demodulatore usa per scalare le energie.
+// Reduce successive adjacent pairs, retaining the original order of ties.
+// At each level the even and odd blocks give the maxima for the next bit.
+// The bottom value also ignores NaNs in the same way as the scalar scan.
+static inline void ft8_max_log_pairs (float* scores, int count, int bits, int offset,
+                                      float* output, float* relative = nullptr)
+{
+  constexpr float bottom = -1.0e30f;
+  for (int bit = bits - 1; bit >= 0; --bit, count /= 2)
+    {
+      float high = bottom, low = bottom;
+      for (int i = 0; i < count; i += 2)
+        {
+          float const x = scores[i], y = scores[i + 1];
+          low = std::max (low, x);
+          high = std::max (high, y);
+          scores[i / 2] = std::max (std::max (bottom, x), y);
+        }
+      int const index = offset + bit;
+      if (index >= 174) continue;
+      output[index] = high - low;
+      if (relative)
+        {
+          float const denominator = std::max (high, low);
+          relative[index] = denominator > 0.0f ? output[index] / denominator : 0.0f;
+        }
+    }
+}
+
 // Bit-metrics COERENTI per FT8: la fase del canale stimata dai 21 simboli
 // Costas (tre gruppi da 7 ai simboli k, k+36, k+72, toni {3,1,4,0,6,5,2}).
 //
@@ -1985,7 +2013,6 @@ extern "C" void ftx_ft8_bitmetrics_coherent_c (Complex const* cs, float scale,
   static std::array<int, 8> const graymap {{0, 1, 3, 2, 5, 6, 4, 7}};
   static int const icos7[7] = {3, 1, 4, 0, 6, 5, 2};
   static int const gruppo[3] = {0, 36, 72};
-  auto const& one = one9_table ();
 
   // Ancore di fase sui tre gruppi Costas.
   std::array<Complex, 3> ancora {};
@@ -2043,23 +2070,8 @@ extern "C" void ftx_ft8_bitmetrics_coherent_c (Complex const* cs, float scale,
                 }
 
               int const i32 = 1 + (k - 1) * 3 + (ihalf - 1) * 87;
-              int const ibmax = (nsym == 1 ? 2 : (nsym == 2 ? 5 : 8));
-              for (int ib = 0; ib <= ibmax; ++ib)
-                {
-                  if (i32 + ib > 174) continue;
-                  float max1 = -1.0e30f, max0 = -1.0e30f;
-                  for (int i = 0; i < nt; ++i)
-                    {
-                      float const v = sp[static_cast<size_t> (i)];
-                      if (one[static_cast<size_t> (i)][static_cast<size_t> (ibmax - ib)]) max1 = std::max (max1, v);
-                      else max0 = std::max (max0, v);
-                    }
-                  int const out_index = i32 + ib - 1;
-                  float const bm = max1 - max0;
-                  if (nsym == 1) bmeta[static_cast<size_t> (out_index)] = bm;
-                  else if (nsym == 2) bmetb[static_cast<size_t> (out_index)] = bm;
-                  else bmetc[static_cast<size_t> (out_index)] = bm;
-                }
+              auto& dst = nsym == 1 ? bmeta : (nsym == 2 ? bmetb : bmetc);
+              ft8_max_log_pairs (sp.data (), nt, 3 * nsym, i32 - 1, dst.data ());
             }
         }
     }
@@ -2137,7 +2149,6 @@ extern "C" void ftx_ft8_bitmetrics_bicm_c (Complex const* cs, float scale, float
                                            float* llrd, float* llre)
 {
   static std::array<int, 8> const graymap {{0, 1, 3, 2, 5, 6, 4, 7}};
-  auto const& one = one9_table ();
 
   struct Gruppo
   {
@@ -2182,46 +2193,18 @@ extern "C" void ftx_ft8_bitmetrics_bicm_c (Complex const* cs, float scale, float
         }
     }
 
-  // max-log di un gruppo. Con `peso` non nullo ogni ipotesi porta in piu' il
-  // contributo a priori degli altri bit del gruppo, gia' in unita' di metrica.
-  // `dst_d` riceve la forma divisa per il livello, che esiste solo a un simbolo.
-  auto max_log = [&] (Gruppo const& g, float const* peso, float const* proprio,
-                      std::array<float, 174>& dst, std::array<float, 174>* dst_d) {
-    int const nt = 1 << (3 * g.nsym);
-    for (int ib = 0; ib <= g.ibmax; ++ib)
-      {
-        if (g.i32 + ib > 174) continue;
-        float max1 = -1.0e30f, max0 = -1.0e30f;
-        for (int i = 0; i < nt; ++i)
-          {
-            float v = ipotesi[g.off + static_cast<std::size_t> (i)];
-            bool const uno = one[static_cast<size_t> (i)][static_cast<size_t> (g.ibmax - ib)];
-            if (peso)
-              {
-                // il proprio bit non entra mai nel proprio a priori
-                v += peso[i] - (uno ? proprio[ib] : 0.0f);
-              }
-            if (uno) max1 = std::max (max1, v);
-            else max0 = std::max (max0, v);
-          }
-        std::size_t const out_index = static_cast<size_t> (g.i32 + ib - 1);
-        float const bm = max1 - max0;
-        dst[out_index] = bm;
-        if (dst_d)
-          {
-            float const den = std::max (max1, max0);
-            (*dst_d)[out_index] = den > 0.0f ? (bm / den) : 0.0f;
-          }
-      }
-  };
-
-  // Passata 1: senza a priori. Serve a due cose -- le metriche di partenza e,
-  // dal loro RMS, il fattore che porta un LLR nelle unita' della metrica.
+  // Keep the original scores for the weighted pass. Only the scratch
+  // block is reduced in place.
   std::array<float, 174> bmeta {}, bmetb {}, bmetc {}, bmetd {}, bmete {};
+  std::array<float, 512> scratch;
   for (Gruppo const& g : gruppi)
-    max_log (g, nullptr, nullptr,
-             g.nsym == 1 ? bmeta : (g.nsym == 2 ? bmetb : bmetc),
-             g.nsym == 1 ? &bmetd : nullptr);
+    {
+      int const nt = 1 << (3 * g.nsym);
+      std::copy_n (ipotesi.data () + g.off, nt, scratch.data ());
+      auto& dst = g.nsym == 1 ? bmeta : (g.nsym == 2 ? bmetb : bmetc);
+      ft8_max_log_pairs (scratch.data (), nt, g.ibmax + 1, g.i32 - 1, dst.data (),
+                         g.nsym == 1 ? bmetd.data () : nullptr);
+    }
 
   if (la)
     {
@@ -2245,17 +2228,39 @@ extern "C" void ftx_ft8_bitmetrics_bicm_c (Complex const* cs, float scale, float
               int const c = g.i32 + ib - 1;
               proprio[static_cast<size_t> (ib)] = (c < 174) ? cv * la[c] : 0.0f;
             }
-          for (int i = 0; i < nt; ++i)
+          // Extend the partial sums in exactly the original bit order.
+          // Each weight is the preceding prefix plus its last set bit.
+          peso[0] = 0.0f;
+          for (int ib = 0; ib <= g.ibmax; ++ib)
             {
-              float somma = 0.0f;
-              for (int ib = 0; ib <= g.ibmax; ++ib)
-                if (one[static_cast<size_t> (i)][static_cast<size_t> (g.ibmax - ib)])
-                  somma += proprio[static_cast<size_t> (ib)];
-              peso[static_cast<size_t> (i)] = somma;
+              int const step = 1 << (g.ibmax - ib);
+              for (int i = 0; i < nt; i += 2 * step)
+                peso[i + step] = peso[i] + proprio[ib];
             }
-          max_log (g, peso.data (), proprio.data (),
-                   g.nsym == 1 ? bmeta : (g.nsym == 2 ? bmetb : bmetc),
-                   g.nsym == 1 ? &bmetd : nullptr);
+          auto const* scores = ipotesi.data () + g.off;
+          for (int i = 0; i < nt; ++i)
+            scratch[i] = scores[i] + (peso[i] - 0.0f);
+          auto& dst = g.nsym == 1 ? bmeta : (g.nsym == 2 ? bmetb : bmetc);
+          for (int ib = 0; ib <= g.ibmax && g.i32 + ib <= 174; ++ib)
+            {
+              int const step = 1 << (g.ibmax - ib);
+              float high = -1.0e30f, low = -1.0e30f;
+              for (int start = 0; start < nt; start += 2 * step)
+                for (int i = start; i < start + step; ++i)
+                  {
+                    low = std::max (low, scratch[i]);
+                    int const j = i + step;
+                    // Subtract before adding to preserve rounding.
+                    high = std::max (high, scores[j] + (peso[j] - proprio[ib]));
+                  }
+              int const index = g.i32 + ib - 1;
+              dst[index] = high - low;
+              if (g.nsym == 1)
+                {
+                  float const den = std::max (high, low);
+                  bmetd[index] = den > 0.0f ? dst[index] / den : 0.0f;
+                }
+            }
         }
     }
 

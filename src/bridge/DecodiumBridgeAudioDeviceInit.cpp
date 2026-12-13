@@ -12,6 +12,9 @@ void DecodiumBridge::initialiseAudioDeviceNotifications()
     connect(m_audioDeviceRefreshTimer, &QTimer::timeout, this, [this]() {
         bool const verboseLog = m_pendingAudioDeviceRefreshVerbose;
         m_pendingAudioDeviceRefreshVerbose = false;
+        if (!verboseLog && m_audioDeviceCacheValid && !m_audioDeviceCacheDirty) {
+            return;
+        }
         if (!verboseLog && (m_monitoring || m_transmitting || m_tuning)) {
             m_audioDeviceCacheDirty = true;
             bridgeLog(QStringLiteral("audio device refresh deferred: active radio path monitoring=%1 tx=%2 tune=%3")

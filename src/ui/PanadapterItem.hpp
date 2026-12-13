@@ -359,6 +359,7 @@ private:
     float m_dataFreqMin {200.f};  // Hz del bin[0]
     float m_dataFreqMax {4000.f}; // Hz del bin[nBins-1]
     QVector<float> m_bins;      // valori correnti in dB
+    QVector<float> m_noiseFloorScratch; // finite bins for percentile selection
     QVector<float> m_peakBins;  // peak hold in dB
     QVector<QVector<float>> m_avgStack; // stack per average
     float m_measuredFloor = -130.f;
@@ -393,7 +394,6 @@ private:
     QImage m_waterfallImage; // waterfall (larghezza × waterfallH)
     QImage m_waterfallDisplayImage; // waterfall lineare pronta per upload GPU
     QImage m_waterfallIntensityImage; // fallback CPU: intensità 0..255 per shader palette
-    QImage m_waterfallIntensityDisplayImage; // intensità lineare pronta per upload GPU
     QImage m_waterfallIntensityTextureImage; // atlas RGBA: palette + intensità per shader GPU
     QSize m_renderSpectrumSize; // dimensioni logiche QSG, indipendenti dalle QImage fallback
     QSize m_renderWaterfallSize;

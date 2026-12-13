@@ -6,122 +6,182 @@
 #include <QDataStream>
 #include <QElapsedTimer>
 #include <QFileInfo>
-#include <QSet>
+#include <QHash>
 #include <algorithm>
+#include <utility>
 
 using namespace decodium::adif_document;
 
-static QVariantMap qsoMapFromAdifRecord(QMap<QString, QString> const& fields, QString const& myGrid)
+QVariantMap QsoLogRow::toMap(QString const& path) const
 {
-    QVariantMap map;
-    QString const call = fields.value(QStringLiteral("CALL")).trimmed().toUpper();
-    QString const grid = fields.value(QStringLiteral("GRIDSQUARE")).trimmed().toUpper();
-    QString const band = adifBandFromFields(fields);
-    QString const mode = normalizeAdifModeForDisplay(fields);
-    QString const dateTime = normalizedAdifDateTime(fields);
-    QString const reportSent = fields.value(QStringLiteral("RST_SENT")).trimmed().toUpper();
-    QString const reportReceived = fields.value(QStringLiteral("RST_RCVD")).trimmed().toUpper();
-    QString const comment = fields.value(QStringLiteral("COMMENT")).trimmed();
-
-    map.insert(QStringLiteral("call"), call);
-    map.insert(QStringLiteral("grid"), grid);
-    map.insert(QStringLiteral("band"), band);
-    map.insert(QStringLiteral("mode"), mode);
-    map.insert(QStringLiteral("dateTime"), dateTime);
-    map.insert(QStringLiteral("reportSent"), reportSent);
-    map.insert(QStringLiteral("reportReceived"), reportReceived);
-    map.insert(QStringLiteral("comment"), comment);
-
-    if (!myGrid.trimmed().isEmpty() && !grid.isEmpty()) {
-        GeoDistanceInfo const geo = geo_distance(myGrid.trimmed().toUpper(), grid, 0.0);
-        if (geo.km > 0) {
-            map.insert(QStringLiteral("distanceKm"), geo.km);
-        }
-    }
-
+    QVariantMap map {
+        {QStringLiteral("call"), call}, {QStringLiteral("grid"), grid},
+        {QStringLiteral("band"), band}, {QStringLiteral("mode"), mode},
+        {QStringLiteral("dateTime"), dateTime}, {QStringLiteral("reportSent"), reportSent},
+        {QStringLiteral("reportReceived"), reportReceived}, {QStringLiteral("comment"), comment},
+        {QStringLiteral("exportIndex"), exportIndex}, {QStringLiteral("exportLogPath"), path},
+        {QStringLiteral("exportFingerprint"), QString::fromLatin1(fingerprint.toHex())}
+    };
+    if (distanceKm > 0) map.insert(QStringLiteral("distanceKm"), distanceKm);
     return map;
 }
 
-QVariantMap qsoStatsFromRows(QVariantList const& rows)
+void QsoStatistics::add(QsoLogRow const& row)
 {
-    QSet<QString> uniqueCalls;
-    QSet<QString> uniqueGrids;
-    int maxDistance = 0;
-    QString farthestCall;
-
-    for (QVariant const& rowValue : rows) {
-        QVariantMap const row = rowValue.toMap();
-        QString const call = row.value(QStringLiteral("call")).toString().trimmed().toUpper();
-        QString const grid = row.value(QStringLiteral("grid")).toString().trimmed().toUpper();
-        int const distanceKm = row.value(QStringLiteral("distanceKm")).toInt();
-        if (!call.isEmpty()) {
-            uniqueCalls.insert(call);
-        }
-        if (!grid.isEmpty()) {
-            uniqueGrids.insert(grid);
-        }
-        if (distanceKm > maxDistance) {
-            maxDistance = distanceKm;
-            farthestCall = call;
-        }
+    if (!row.call.isEmpty()) calls.insert(row.call);
+    if (!row.grid.isEmpty()) grids.insert(row.grid);
+    if (row.distanceKm > maxDistance) {
+        maxDistance = row.distanceKm;
+        farthestCall = row.call;
     }
-
-    QVariantMap stats;
-    stats.insert(QStringLiteral("totalQsos"), rows.size());
-    stats.insert(QStringLiteral("uniqueCalls"), uniqueCalls.size());
-    stats.insert(QStringLiteral("uniqueGrids"), uniqueGrids.size());
-    stats.insert(QStringLiteral("maxDistance"), maxDistance);
-    stats.insert(QStringLiteral("farthestCall"), farthestCall);
-    return stats;
 }
 
-QString exportRecordFingerprint(ParsedAdifRecord const& record)
+QVariantMap QsoStatistics::result(qsizetype count) const
+{
+    return {{QStringLiteral("totalQsos"), count},
+            {QStringLiteral("uniqueCalls"), calls.size()},
+            {QStringLiteral("uniqueGrids"), grids.size()},
+            {QStringLiteral("maxDistance"), maxDistance},
+            {QStringLiteral("farthestCall"), farthestCall}};
+}
+
+static QByteArray recordDigest(ParsedAdifRecord const& record)
 {
     QByteArray bytes;
     QDataStream stream(&bytes, QIODevice::WriteOnly);
     stream << record.fields;
-    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+}
+
+QString exportRecordFingerprint(ParsedAdifRecord const& record)
+{
+    return QString::fromLatin1(recordDigest(record).toHex());
+}
+
+static QsoLogRow makeRow(ParsedAdifRecord const& record, qsizetype position,
+                         QString const& myGrid, QHash<QString, int>& distanceCache)
+{
+    auto const& fields = record.fields;
+    QsoLogRow row;
+    row.call = fields.value(QStringLiteral("CALL")).trimmed().toUpper();
+    row.grid = fields.value(QStringLiteral("GRIDSQUARE")).trimmed().toUpper();
+    row.band = adifBandFromFields(fields);
+    row.mode = normalizeAdifModeForDisplay(fields);
+    row.dateTime = normalizedAdifDateTime(fields);
+    row.reportSent = fields.value(QStringLiteral("RST_SENT")).trimmed().toUpper();
+    row.reportReceived = fields.value(QStringLiteral("RST_RCVD")).trimmed().toUpper();
+    row.comment = fields.value(QStringLiteral("COMMENT")).trimmed();
+    row.exportIndex = position;
+    row.fingerprint = recordDigest(record);
+    if (!myGrid.isEmpty() && !row.grid.isEmpty()) {
+        auto const it = distanceCache.constFind(row.grid);
+        if (it != distanceCache.cend()) {
+            row.distanceKm = it.value();
+        } else {
+            row.distanceKm = geo_distance(myGrid, row.grid, 0.0).km;
+            distanceCache.insert(row.grid, row.distanceKm);
+        }
+    }
+    return row;
+}
+
+static void sortRows(QList<QsoLogRow>& rows)
+{
+    std::sort(rows.begin(), rows.end(), [](QsoLogRow const& lhs, QsoLogRow const& rhs) {
+        return lhs.dateTime > rhs.dateTime;
+    });
 }
 
 QsoLogSnapshot buildQsoLogSnapshot(QString const& path, QString const& myGrid)
 {
     QElapsedTimer timer;
     timer.start();
-
     QFileInfo const info(path);
     QsoLogSnapshot snapshot;
     snapshot.path = path;
     snapshot.modified = info.exists() ? info.lastModified() : QDateTime();
     snapshot.size = info.exists() ? info.size() : 0;
-
-    ParsedAdifDocument const doc = loadAdifDocument(path);
-    QList<QVariantMap> sortedRows;
-    sortedRows.reserve(doc.records.size());
-    for (ParsedAdifRecord const& record : doc.records) {
-        auto row = qsoMapFromAdifRecord(record.fields, myGrid);
-        row.insert(QStringLiteral("exportIndex"), sortedRows.size());
-        row.insert(QStringLiteral("exportFingerprint"), exportRecordFingerprint(record));
-        row.insert(QStringLiteral("exportLogPath"), path);
-        sortedRows.append(row);
-    }
-
-    std::sort(sortedRows.begin(), sortedRows.end(), [] (QVariantMap const& lhs, QVariantMap const& rhs) {
-        return lhs.value(QStringLiteral("dateTime")).toString()
-             > rhs.value(QStringLiteral("dateTime")).toString();
+    snapshot.index.myGrid = myGrid.trimmed().toUpper();
+    QHash<QString, int> distanceCache;
+    auto& rows = snapshot.rows;
+    snapshot.index.cleanBoundary = visitAdifRecords(path, [&](ParsedAdifRecord const& record) {
+        rows.append(makeRow(record, rows.size(), snapshot.index.myGrid, distanceCache));
     });
-
-    snapshot.rows.reserve(sortedRows.size());
-    for (QVariantMap const& row : sortedRows) {
-        snapshot.rows.append(row);
+    qint64 const rowsMs = timer.elapsed();
+    sortRows(rows);
+    qint64 const sortMs = timer.elapsed();
+    QsoStatistics stats;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        if (i && rows.at(i).dateTime == rows.at(i - 1).dateTime) snapshot.index.tiedDates = true;
+        stats.add(rows.at(i));
     }
-    snapshot.stats = qsoStatsFromRows(snapshot.rows);
+    snapshot.stats = stats.result(rows.size());
+    snapshot.index.calls = std::move(stats.calls);
+    snapshot.index.grids = std::move(stats.grids);
 
     if (timer.elapsed() > 250) {
-        DIAG_INFO(QStringLiteral("QSO log cache built: records=%1 elapsed=%2ms path=%3")
-                      .arg(snapshot.rows.size())
-                      .arg(timer.elapsed())
-                      .arg(path));
+        DIAG_INFO(QStringLiteral("QSO log cache built: records=%1 elapsed=%2ms readAndRows=%3ms sort=%4ms finalize=%5ms path=%6")
+                      .arg(rows.size()).arg(timer.elapsed()).arg(rowsMs).arg(sortMs - rowsMs)
+                      .arg(timer.elapsed() - sortMs).arg(path));
     }
     return snapshot;
 }
 
+bool extendQsoLogSnapshot(QsoLogSnapshot& snapshot, QByteArray const& append, QString const& myGrid)
+{
+    auto& index = snapshot.index;
+    if (!index.cleanBoundary || snapshot.rows.size() >= kMaxAdifRecords
+        || index.myGrid != myGrid.trimmed().toUpper()
+        || !append.trimmed().endsWith("<EOR>") || append.toLower().contains("<eoh>")) {
+        return false;
+    }
+    ParsedAdifRecord record;
+    int count = 0;
+    bool const complete = visitAdifRecordBytes(append, [&](ParsedAdifRecord const& parsed) {
+        record = parsed;
+        ++count;
+    });
+    if (!complete || count != 1) return false;
+
+    QHash<QString, int> distanceCache;
+    auto& rows = snapshot.rows;
+    auto const entry = makeRow(record, rows.size(), index.myGrid, distanceCache);
+    auto const position = std::lower_bound(rows.cbegin(), rows.cend(), entry.dateTime,
+        [](QsoLogRow const& row, QString const& dateTime) { return row.dateTime > dateTime; });
+    if (index.tiedDates || (position != rows.cend() && position->dateTime == entry.dateTime)) {
+        // Equal dates can change order when the input grows. Replay the same
+        // sort as a full load, in file order, without re-reading the old data.
+        QList<QsoLogRow> ordered;
+        ordered.resize(rows.size() + 1);
+        for (auto const& row : std::as_const(rows)) {
+            if (row.exportIndex < 0 || row.exportIndex >= rows.size()) return false;
+            ordered[row.exportIndex] = row;
+        }
+        ordered.last() = entry;
+        sortRows(ordered);
+        rows.swap(ordered);
+        index.tiedDates = true;
+    } else {
+        rows.insert(position - rows.cbegin(), entry);
+    }
+
+    if (!entry.call.isEmpty()) index.calls.insert(entry.call);
+    if (!entry.grid.isEmpty()) index.grids.insert(entry.grid);
+    auto& stats = snapshot.stats;
+    stats.insert(QStringLiteral("totalQsos"), rows.size());
+    stats.insert(QStringLiteral("uniqueCalls"), index.calls.size());
+    stats.insert(QStringLiteral("uniqueGrids"), index.grids.size());
+    int const previousMax = stats.value(QStringLiteral("maxDistance")).toInt();
+    if (entry.distanceKm > previousMax) {
+        stats.insert(QStringLiteral("maxDistance"), entry.distanceKm);
+        stats.insert(QStringLiteral("farthestCall"), entry.call);
+    } else if (previousMax > 0 && (index.tiedDates || entry.distanceKm == previousMax)) {
+        for (auto const& row : std::as_const(rows)) {
+            if (row.distanceKm == previousMax) {
+                stats.insert(QStringLiteral("farthestCall"), row.call);
+                break;
+            }
+        }
+    }
+    return true;
+}

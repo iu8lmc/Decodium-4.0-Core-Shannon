@@ -1582,9 +1582,8 @@ bool openMapDatabase(const QString& path,
     return true;
 }
 
-QString adifFingerprint(const QString& path)
+QString adifFingerprint(const QFileInfo& info)
 {
-    QFileInfo const info(path);
     return digestKey({
         QStringLiteral("map-adif-import-v%1").arg(kAdifImportFormatVersion),
         info.absoluteFilePath(),
@@ -2275,7 +2274,7 @@ MapIntelligenceService::MapIntelligenceService(QObject* parent,
         // A passive query waited for its turn without bumping the generation:
         // bump now so that an older, slower worker cannot overwrite this result.
         m_lastQueryClock.start();
-        queueSnapshotQuery(m_queryGeneration.fetch_add(1, std::memory_order_relaxed) + 1);
+        queueSnapshotQuery(m_queryGeneration->fetch_add(1, std::memory_order_relaxed) + 1);
     });
 
     m_liveFlushTimer = new QTimer(this);
@@ -2308,7 +2307,7 @@ MapIntelligenceService::MapIntelligenceService(QObject* parent,
 
 MapIntelligenceService::~MapIntelligenceService()
 {
-    m_queryGeneration.fetch_add(1, std::memory_order_relaxed);
+    m_queryGeneration->fetch_add(1, std::memory_order_relaxed);
     m_importGeneration.fetch_add(1, std::memory_order_relaxed);
     m_gridDetailsGeneration.fetch_add(1, std::memory_order_relaxed);
     m_workerPool.clear();
@@ -3663,7 +3662,7 @@ void MapIntelligenceService::reloadFromAdif(const QString& path)
     QString const cleanPath = QFileInfo(path).absoluteFilePath();
     quint64 const importGeneration = m_importGeneration.fetch_add(
         1, std::memory_order_relaxed) + 1;
-    quint64 const queryGeneration = m_queryGeneration.fetch_add(
+    quint64 const queryGeneration = m_queryGeneration->fetch_add(
         1, std::memory_order_relaxed) + 1;
     if (m_sourcePath != cleanPath) {
         m_sourcePath = cleanPath;
@@ -3692,29 +3691,18 @@ void MapIntelligenceService::reloadFromAdif(const QString& path)
     };
     QPointer<MapIntelligenceService> guard(this);
     m_workerPool.start(QRunnable::create(
-        [guard, cleanPath, database, options, importGeneration, queryGeneration] {
-            QByteArray data;
+        [guard, cleanPath, database, options, importGeneration, queryGeneration,
+         latest = m_queryGeneration] {
             QString error;
-            QFile file(cleanPath);
-            bool const sourceReadable = file.open(QIODevice::ReadOnly);
-            if (sourceReadable) {
-                data = file.read(kMaxAdifBytes + 1);
-                if (data.size() > kMaxAdifBytes) {
-                    data.truncate(kMaxAdifBytes);
-                }
-            } else {
-                error = QStringLiteral("Cannot read ADIF log %1: %2")
-                            .arg(cleanPath, file.errorString());
+            bool const imported = importAdifIntoDatabase(
+                database, cleanPath, options.awardCallsign, &error);
+            // Never skip the import or its completion notification. Only skip
+            // the expensive snapshot if applySnapshot would discard it anyway.
+            Snapshot snapshot;
+            if (queryGeneration == latest->load(std::memory_order_relaxed)) {
+                snapshot = queryDatabase(database, options);
             }
-
-            // Do not replace a valid local map cache with an empty import when
-            // a log is temporarily unavailable (network drive, permissions or
-            // a log rotation in progress).
-            bool const imported = sourceReadable && importAdifIntoDatabase(
-                database, cleanPath, data, adifFingerprint(cleanPath),
-                options.awardCallsign, &error);
-            Snapshot snapshot = queryDatabase(database, options);
-            if ((!sourceReadable || !imported) && snapshot.error.isEmpty()) {
+            if (!imported && snapshot.error.isEmpty()) {
                 snapshot.error = error;
             }
 
@@ -4292,7 +4280,7 @@ void MapIntelligenceService::scheduleQuery()
     // The workers use this solely as a cancellation generation. Relaxed
     // ordering is sufficient and avoids GCC 15's false stringop-overflow
     // diagnostic for the overloaded atomic pre-increment in Qt functors.
-    m_queryGeneration.fetch_add(1, std::memory_order_relaxed);
+    m_queryGeneration->fetch_add(1, std::memory_order_relaxed);
     m_queryTimer->start(kQueryDebounceMs);
 }
 
@@ -7285,8 +7273,6 @@ MapIntelligenceService::queryGridDetails(const QString& databasePath,
 
 bool MapIntelligenceService::importAdifIntoDatabase(const QString& databasePath,
                                                     const QString& sourcePath,
-                                                    const QByteArray& data,
-                                                    const QString& fingerprint,
                                                     const QString& defaultOperatorCall,
                                                     QString* error)
 {
@@ -7296,10 +7282,40 @@ bool MapIntelligenceService::importAdifIntoDatabase(const QString& databasePath,
     }
     QSqlDatabase& db = connection->database();
 
+    QString cachedFingerprint;
     {
         QSqlQuery query(db);
-        query.prepare(QStringLiteral("SELECT value FROM map_meta WHERE key = 'adif_fingerprint'"));
-        if (query.exec() && query.next() && query.value(0).toString() == fingerprint) {
+        if (query.exec(QStringLiteral("SELECT value FROM map_meta WHERE key = 'adif_fingerprint'"))
+            && query.next()) {
+            cachedFingerprint = query.value(0).toString();
+        }
+    }
+
+    // Always check readability, even on a cache hit. If the file is replaced
+    // or grows while opening/reading it, retry once with a fresh handle. Never
+    // label old bytes with a newer fingerprint or clear a valid cache on error.
+    QString fingerprint;
+    QList<QsoRecord> records;
+    for (int attempt = 0; ; ++attempt) {
+        QFileInfo const source(sourcePath);
+        fingerprint = adifFingerprint(source);
+        QFile file(sourcePath);
+        if (!file.open(QIODevice::ReadOnly)) {
+            if (error) *error = QStringLiteral("Cannot read ADIF log %1: %2")
+                                    .arg(sourcePath, file.errorString());
+            return false;
+        }
+        bool const cached = fingerprint == cachedFingerprint;
+        QByteArray data;
+        if (!cached) {
+            data = file.read(kMaxAdifBytes);
+        }
+        if (adifFingerprint(QFileInfo(sourcePath)) != fingerprint) {
+            if (attempt == 0) continue;
+            if (error) *error = QStringLiteral("ADIF log changed while reading %1").arg(sourcePath);
+            return false;
+        }
+        if (cached) {
             if (!defaultOperatorCall.isEmpty()) {
                 QSqlQuery update(db);
                 update.prepare(QStringLiteral(
@@ -7314,9 +7330,14 @@ bool MapIntelligenceService::importAdifIntoDatabase(const QString& databasePath,
             }
             return true;
         }
+        if (file.error() != QFileDevice::NoError || data.size() != qMin(source.size(), kMaxAdifBytes)) {
+            if (error) *error = QStringLiteral("Incomplete read of ADIF log %1").arg(sourcePath);
+            return false;
+        }
+        records = parseAdif(data);
+        break;
     }
 
-    QList<QsoRecord> const records = parseAdif(data);
     if (!db.transaction()) {
         if (error) *error = db.lastError().text();
         return false;
@@ -8142,7 +8163,12 @@ void MapIntelligenceService::queueSnapshotQuery(quint64 generation)
         m_awardFromDate, m_awardToDate
     };
     QPointer<MapIntelligenceService> guard(this);
-    m_workerPool.start(QRunnable::create([guard, database, options, generation] {
+    m_workerPool.start(QRunnable::create([guard, database, options, generation,
+                                          latest = m_queryGeneration] {
+        // A newer filter or reload may already be queued behind a long import.
+        if (generation != latest->load(std::memory_order_relaxed)) {
+            return;
+        }
         Snapshot snapshot = queryDatabase(database, options);
         if (!guard) {
             return;
@@ -8158,7 +8184,7 @@ void MapIntelligenceService::queueSnapshotQuery(quint64 generation)
 
 void MapIntelligenceService::applySnapshot(quint64 generation, Snapshot snapshot)
 {
-    if (generation != m_queryGeneration.load()) {
+    if (generation != m_queryGeneration->load()) {
         return;
     }
 

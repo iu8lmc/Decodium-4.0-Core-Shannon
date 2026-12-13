@@ -61,6 +61,10 @@ QString decodiumBridgeDecodeRxClearEntryKey(QVariantMap const& entry)
 static QVariantList decodeEntriesNotInPrevious(QVariantList const& entries,
                                                 QVariantList const& previousEntries)
 {
+    if (entries.isEmpty()) {
+        return {};
+    }
+
     QSet<QString> previousKeys;
     previousKeys.reserve(previousEntries.size());
     for (QVariant const& value : previousEntries) {

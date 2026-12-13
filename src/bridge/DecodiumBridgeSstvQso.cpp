@@ -12,6 +12,7 @@ using decodium::adif_document::freqHzToBandToken;
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <QTextStream>
+#include <utility>
 
 QString bridgeAdifRecordText(const QString&, const QString&, double, const QString&,
  const QDateTime&, const QDateTime&, const QString&, const QString&, const QString&,
@@ -97,7 +98,7 @@ bool DecodiumBridge::commitSstvNewQso(
     const QDateTime logModified = logInfo.exists()
         ? logInfo.lastModified() : QDateTime {};
     const qint64 logSize = logInfo.exists() ? logInfo.size() : 0;
-    QVariantList existingRows;
+    QList<QsoLogRow> existingRows;
     bool hadReadyCache = false;
     bool cacheCurrent = false;
     {
@@ -127,16 +128,9 @@ bool DecodiumBridge::commitSstvNewQso(
         QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     const QString targetBand = freqHzToBandToken(
         static_cast<quint64>(request.frequencyHz)).trimmed().toUpper();
-    for (const QVariant& rowValue : existingRows) {
-        const QVariantMap row = rowValue.toMap();
-        if (row.value(QStringLiteral("call")).toString().trimmed().toUpper()
-                == dxCall
-            && row.value(QStringLiteral("dateTime")).toString().trimmed()
-                == targetDateTime
-            && row.value(QStringLiteral("mode")).toString().trimmed().toUpper()
-                == QString::fromLatin1(kAdifMode)
-            && row.value(QStringLiteral("band")).toString().trimmed().toUpper()
-                == targetBand) {
+    for (auto const& row : std::as_const(existingRows)) {
+        if (row.call == dxCall && row.dateTime == targetDateTime
+            && row.mode == QString::fromLatin1(kAdifMode) && row.band == targetBand) {
             if (error) {
                 *error = QStringLiteral(
                     "This QSO already exists in the active logbook; associate the image with the existing record");
