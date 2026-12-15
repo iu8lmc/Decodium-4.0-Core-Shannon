@@ -368,7 +368,9 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: 60
+            // 32 e non 60: la riga delle opzioni (coda, periodi, CQ) ha preso lo
+            // spazio di una riga di slot; la lista scorre, i comandi sotto restano visibili.
+            Layout.minimumHeight: 32
             radius: 6
             color: Qt.rgba(0, 0, 0, 0.25)
             border.width: 1
