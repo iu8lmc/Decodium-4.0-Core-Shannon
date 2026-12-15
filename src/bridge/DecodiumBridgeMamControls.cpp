@@ -36,6 +36,22 @@ void DecodiumBridge::setMamCqSlots(bool on)
     decodiumBridgeLogbookLog(QStringLiteral("MAM parallel CQ slots toggled: %1").arg(on ? 1 : 0));
 }
 
+// Limite della coda dei chiamanti (1-50). Abbassarlo non butta via chi e' gia'
+// in coda: vale per i prossimi che arrivano.
+void DecodiumBridge::setMamQueueLimit(int limit)
+{
+    int const clamped = qBound(1, limit, 50);
+    if (m_mamQueueLimit == clamped) {
+        return;
+    }
+    m_mamQueueLimit = clamped;
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
+    decodium::beginActiveSettingsProfile(settings);
+    settings.setValue(QStringLiteral("MamQueueLimit"), clamped);
+    emit mamQueueLimitChanged();
+    decodiumBridgeLogbookLog(QStringLiteral("MAM queue limit set: %1").arg(clamped));
+}
+
 void DecodiumBridge::setDigiPileupElastic(bool on)
 {
     if (m_ft2ElasticFox == on) {

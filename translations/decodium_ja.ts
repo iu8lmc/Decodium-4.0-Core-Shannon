@@ -7155,6 +7155,18 @@ Error: %2 - %3</source>
         <source>TX MACROS ▾</source>
         <translation>TXマクロ ▾</translation>
     </message>
+    <message>
+        <source>QUEUE LIMIT</source>
+        <translation>キュー上限</translation>
+    </message>
+    <message>
+        <source>MAX PERIODS</source>
+        <translation>最大ピリオド</translation>
+    </message>
+    <message>
+        <source>CQ TYPE</source>
+        <translation>CQ 種別</translation>
+    </message>
 </context>
 <context>
     <name>DxPeditionWorkspace</name>

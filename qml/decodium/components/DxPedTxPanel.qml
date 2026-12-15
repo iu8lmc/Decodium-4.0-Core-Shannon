@@ -74,6 +74,31 @@ Item {
     onMaxSlotsChanged: rebuildRows()
     Component.onCompleted: rebuildRows()
 
+    // ---- opzioni della coda, dei periodi e del tipo di CQ (come MSHV) --------
+    readonly property int queueLimit: bridge ? bridge.mamQueueLimit : 20
+    readonly property int maxPeriods: bridge ? bridge.maxCallerRetries : 10
+    readonly property var cqTypes: ["", "DX", "EU", "NA", "SA", "AS", "AF", "OC", "JA", "TEST"]
+    // Il prefisso scelto e' quello che sta fra "CQ" e il nostro nominativo.
+    readonly property string cqPrefix: {
+        if (!bridge) return ""
+        var call = String(bridge.callsign || "").trim().toUpperCase()
+        var tok = String(bridge.tx6 || "").trim().toUpperCase().split(/\s+/)
+        if (tok.length >= 3 && tok[0] === "CQ" && tok[1] !== call) return tok[1]
+        return ""
+    }
+    function setCqType(prefix) {
+        if (!bridge) return
+        var call = String(bridge.callsign || "").trim().toUpperCase()
+        if (call.length === 0) return
+        var grid = String(bridge.grid || "").trim().toUpperCase().substring(0, 4)
+        bridge.setTxMessage(6, "CQ " + (prefix.length > 0 ? prefix + " " : "") + call
+                               + (grid.length === 4 ? " " + grid : ""))
+    }
+    function nextCqType() {
+        var i = cqTypes.indexOf(cqPrefix)
+        setCqType(cqTypes[(i + 1) % cqTypes.length])
+    }
+
     function setMaxSlots(v) {
         if (!bridge)
             return
@@ -150,6 +175,36 @@ Item {
             hoverEnabled: true
             cursorShape: tb.live ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: if (tb.live) tb.clicked()
+        }
+    }
+
+    // Contatore con − e + (un click secco, come quello degli slot).
+    component Stepper: Rectangle {
+        id: st
+        property int value: 0
+        property int from: 1
+        property int to: 50
+        signal stepped(int v)
+        Layout.preferredHeight: 22
+        implicitWidth: stRow.implicitWidth + 8
+        radius: 4
+        color: "transparent"
+        border.width: 1
+        border.color: dxTx.cBorder
+        RowLayout {
+            id: stRow
+            anchors.centerIn: parent
+            spacing: 2
+            TacBtn { label: "−"; implicitWidth: 20; live: st.value > st.from; onClicked: st.stepped(st.value - 1) }
+            Text {
+                text: String(st.value)
+                color: dxTx.cAccent
+                font.pixelSize: 12
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                Layout.preferredWidth: 22
+            }
+            TacBtn { label: "+"; implicitWidth: 20; live: st.value < st.to; onClicked: st.stepped(st.value + 1) }
         }
     }
 
@@ -234,6 +289,48 @@ Item {
                 accent: dxTx.cPile
                 active: dxTx.running
                 onClicked: dxTx.armPileup()
+            }
+        }
+
+        // ---- RIGA 2: limite coda, periodi massimi per chiamante, tipo di CQ ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 6
+
+            Stepper {
+                value: dxTx.queueLimit
+                from: 1; to: 50
+                onStepped: function (v) { if (dxTx.bridge) dxTx.bridge.mamQueueLimit = v }
+            }
+            Text {
+                text: qsTr("QUEUE LIMIT")
+                color: dxTx.cTextDim
+                font.pixelSize: 10
+                font.letterSpacing: 1.2
+            }
+            Stepper {
+                value: dxTx.maxPeriods
+                from: 1; to: 20
+                onStepped: function (v) { if (dxTx.bridge) dxTx.bridge.setMaxCallerRetries(v) }
+            }
+            Text {
+                text: qsTr("MAX PERIODS")
+                color: dxTx.cTextDim
+                font.pixelSize: 10
+                font.letterSpacing: 1.2
+            }
+
+            Item { Layout.fillWidth: true }
+
+            TacBtn {
+                label: dxTx.cqPrefix.length > 0 ? "CQ " + dxTx.cqPrefix : "CQ"
+                onClicked: dxTx.nextCqType()
+            }
+            Text {
+                text: qsTr("CQ TYPE")
+                color: dxTx.cTextDim
+                font.pixelSize: 10
+                font.letterSpacing: 1.2
             }
         }
 

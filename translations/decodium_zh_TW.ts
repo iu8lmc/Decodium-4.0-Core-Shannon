@@ -7154,6 +7154,18 @@ Error: %2 - %3</source>
         <source>TX MACROS ▾</source>
         <translation>TX 巨集 ▾</translation>
     </message>
+    <message>
+        <source>QUEUE LIMIT</source>
+        <translation>佇列上限</translation>
+    </message>
+    <message>
+        <source>MAX PERIODS</source>
+        <translation>最大週期</translation>
+    </message>
+    <message>
+        <source>CQ TYPE</source>
+        <translation>CQ 類型</translation>
+    </message>
 </context>
 <context>
     <name>DxPeditionWorkspace</name>

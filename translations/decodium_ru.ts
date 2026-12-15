@@ -7158,6 +7158,18 @@ Error: %2 - %3</source>
         <source>TX MACROS ▾</source>
         <translation>МАКРОСЫ TX ▾</translation>
     </message>
+    <message>
+        <source>QUEUE LIMIT</source>
+        <translation>ЛИМИТ ОЧЕРЕДИ</translation>
+    </message>
+    <message>
+        <source>MAX PERIODS</source>
+        <translation>МАКС. ПЕРИОДОВ</translation>
+    </message>
+    <message>
+        <source>CQ TYPE</source>
+        <translation>ТИП CQ</translation>
+    </message>
 </context>
 <context>
     <name>DxPeditionWorkspace</name>

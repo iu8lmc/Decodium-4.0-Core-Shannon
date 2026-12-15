@@ -93,7 +93,7 @@ bool DecodiumBridge::enqueueCallerInternal(const QString& call,
         }
     }
 
-    if (m_callerQueue.size() >= FOX_QUEUE_MAX) {
+    if (m_callerQueue.size() >= m_mamQueueLimit) {
         decodiumBridgeMamQueueLog(QStringLiteral("AutoCQ queue-skip-full: %1").arg(queuedCall));
         return false;
     }

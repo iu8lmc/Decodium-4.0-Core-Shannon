@@ -7167,6 +7167,18 @@ Fout: %2 - %3</translation>
         <source>TX MACROS ▾</source>
         <translation>TX-MACRO&apos;S ▾</translation>
     </message>
+    <message>
+        <source>QUEUE LIMIT</source>
+        <translation>WACHTRIJLIMIET</translation>
+    </message>
+    <message>
+        <source>MAX PERIODS</source>
+        <translation>MAX. PERIODES</translation>
+    </message>
+    <message>
+        <source>CQ TYPE</source>
+        <translation>CQ-TYPE</translation>
+    </message>
 </context>
 <context>
     <name>DxPeditionWorkspace</name>

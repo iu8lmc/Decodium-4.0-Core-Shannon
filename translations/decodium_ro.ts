@@ -7165,6 +7165,18 @@ Eroare: %2 - %3</translation>
         <source>TX MACROS ▾</source>
         <translation>MACROURI TX ▾</translation>
     </message>
+    <message>
+        <source>QUEUE LIMIT</source>
+        <translation>LIMITĂ COADĂ</translation>
+    </message>
+    <message>
+        <source>MAX PERIODS</source>
+        <translation>PERIOADE MAX</translation>
+    </message>
+    <message>
+        <source>CQ TYPE</source>
+        <translation>TIP CQ</translation>
+    </message>
 </context>
 <context>
     <name>DxPeditionWorkspace</name>

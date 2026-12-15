@@ -725,6 +725,8 @@ class DecodiumBridge : public QObject
     // libero (m_callerQueue) e stato del modo corrente rispetto al multi-stream.
     Q_PROPERTY(int mamQueueCount READ callerQueueSize NOTIFY callerQueueChanged)
     Q_PROPERTY(bool mamCqSlots READ mamCqSlots WRITE setMamCqSlots NOTIFY mamCqSlotsChanged)
+    // Limite della coda dei chiamanti in attesa di uno slot (1-50, come MSHV).
+    Q_PROPERTY(int mamQueueLimit READ mamQueueLimit WRITE setMamQueueLimit NOTIFY mamQueueLimitChanged)
     // DigiPileup: spaziatura per modo (sempre attiva) + ciclo elastico + budget di potenza.
     Q_PROPERTY(bool digiPileupEnabled READ digiPileupEnabled WRITE setDigiPileupEnabled NOTIFY digiPileupChanged)
     Q_PROPERTY(bool digiPileupElastic READ digiPileupElastic WRITE setDigiPileupElastic NOTIFY digiPileupChanged)
@@ -2350,6 +2352,7 @@ signals:
     void mamActiveSlotsChanged();      // 1.0.364+ — lista slot QSO attivi per UI
     void mamTxStreamsChanged();        // payload MAM composto per marker waterfall TX
     void mamCqSlotsChanged();          // 1.0.569+ — CQ paralleli sugli slot liberi
+    void mamQueueLimitChanged();
     void decoPortUseRemoteChanged();   // 1.0.574+ — radio remota come sorgente
     void decoPortMonitorChanged();     // 1.0.574+ — ascolto in altoparlante
     void ft2PartnerMemoryEnabledChanged();  // 1.0.187 — Pack F v2
@@ -3974,6 +3977,7 @@ private:
     // chiamo CQ su piu' frequenze insieme e ogni risposta si prende il suo slot).
     // Ha effetto solo dentro il multi-stream, che e' gia' opt-in (default OFF).
     bool                m_mamCqSlots {true};
+    int                 m_mamQueueLimit {20};   // era la costante FOX_QUEUE_MAX
     bool               m_txAudioPrecomputeScheduled {false};
     bool               m_cachedTxOutputDeviceValid {false};
     QString            m_cachedTxOutputDeviceName;
@@ -4826,6 +4830,8 @@ public:
     // pannello DX-Pedition (DxPedTxPanel.qml). Tutti no-op quando non ci sono
     // slot: non toccano il path single-QSO.
     bool    mamCqSlots() const { return m_mamCqSlots; }
+    int     mamQueueLimit() const { return m_mamQueueLimit; }
+    void    setMamQueueLimit(int limit);
     // DigiPileup. "Enabled" = multi-stream + ciclo elastico + budget tutti accesi;
     // spegnerlo toglie solo elastico e budget (il multi-stream puo' servire ad altro).
     bool    digiPileupElastic() const { return m_ft2ElasticFox; }

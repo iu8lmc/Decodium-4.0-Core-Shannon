@@ -7161,6 +7161,18 @@ Hiba: %2 - %3</translation>
         <source>TX MACROS ▾</source>
         <translation>TX MAKRÓK ▾</translation>
     </message>
+    <message>
+        <source>QUEUE LIMIT</source>
+        <translation>SOR LIMIT</translation>
+    </message>
+    <message>
+        <source>MAX PERIODS</source>
+        <translation>MAX. PERIÓDUS</translation>
+    </message>
+    <message>
+        <source>CQ TYPE</source>
+        <translation>CQ TÍPUS</translation>
+    </message>
 </context>
 <context>
     <name>DxPeditionWorkspace</name>
