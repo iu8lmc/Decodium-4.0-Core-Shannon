@@ -1,0 +1,46 @@
+name: Keep Windows Qt cache available
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1,4'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  refresh-cache:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v5
+
+      - name: Read cache configuration from Windows build
+        id: qt
+        shell: pwsh
+        run: |
+          $workflow = Get-Content .github/workflows/build-windows-x64.yml -Raw
+          if ($workflow -notmatch 'QT_VERSION:\s*"([^"]+)"') { throw 'Qt version not found' }
+          $version = $Matches[1]
+          if ($workflow -notmatch 'QT_CACHE_ROOT:\s*"([^"]+)"') { throw 'Qt cache path not found' }
+          $path = $Matches[1]
+          if ($workflow -notmatch 'key:\s*(windows-mingw64-qt-\$\{\{\s*env\.QT_VERSION\s*\}\}-[^\s]+)') { throw 'Qt cache key not found' }
+          $key = $Matches[1] -replace '\$\{\{\s*env\.QT_VERSION\s*\}\}', $version
+          "path=$path" >> $env:GITHUB_OUTPUT
+          "key=$key" >> $env:GITHUB_OUTPUT
+
+      - name: Refresh default-branch Qt cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.qt.outputs.path }}
+          key: ${{ steps.qt.outputs.key }}
+
+      - name: Rebuild cache on the default branch if missing
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh workflow run build-windows-x64.yml --repo '${{ github.repository }}' --ref '${{ github.event.repository.default_branch }}'
