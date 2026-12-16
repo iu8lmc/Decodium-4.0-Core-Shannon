@@ -23,7 +23,7 @@ fi
 # with 0xc0000135 even though compilation succeeded.  Add only directories
 # which actually exist; this is harmless on macOS/Linux and keeps the release
 # gate tied to the same runtime used by the package.
-for cat_runtime_dir in "${QT_PREFIX:-}/bin" "${HAMLIB_PREFIX:-}/bin" /mingw64/bin; do
+for cat_runtime_dir in "${QT_PREFIX:-}/bin" "${HAMLIB_PREFIX:-}/bin" /ucrt64/bin /clang64/bin /mingw64/bin; do
   if [[ -n "${cat_runtime_dir}" && -d "${cat_runtime_dir}" ]]; then
     PATH="${cat_runtime_dir}:${PATH}"
   fi

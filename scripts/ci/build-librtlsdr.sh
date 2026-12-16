@@ -76,7 +76,7 @@ cmake -S "${source_dir}" -B "${tmpdir}/build" "${cmake_args[@]}"
 # tools contain an old getopt implementation that is not C23-compatible, but
 # Decodium needs only the shared library and import library.  Build and stage
 # exactly those two runtime development artefacts instead of unrelated tools.
-if [[ "${MSYSTEM:-}" == MINGW* ]]; then
+if [[ "${MSYSTEM:-}" == MINGW* || "${MSYSTEM:-}" == UCRT64 || "${MSYSTEM:-}" == CLANG64 ]]; then
   cmake --build "${tmpdir}/build" --target rtlsdr --parallel "${JOBS}"
 
   rtl_dll="$(find "${tmpdir}/build" -type f -name 'librtlsdr.dll' | head -n1)"

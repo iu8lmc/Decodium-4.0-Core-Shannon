@@ -14,7 +14,7 @@
   #define AppExeName "decodium.exe"
 #endif
 #ifndef BuildDir
-  #define BuildDir "..\..\build_mingw64"
+  #define BuildDir "..\..\build_ucrt64"
 #endif
 #ifndef SourceRoot
   #define SourceRoot "..\.."
@@ -302,7 +302,7 @@ Type: dirifempty; Name: "{app}"
 ; 1.0.428 — Esclusioni rinforzate: "wsjtx*" rimuove OGNI artefatto wsjtx residuo
 ; (l'exe build wsjtx_app_version.exe, wsjtx_config.h, libwsjtx_udp.a e le cartelle
 ; vuote wsjtx_*_autogen). Aggiunte anche Testing/, NVIDIA Corporation/, .claude/ e
-; build_mingw64/ annidata = spazzatura di build. Niente DLL wsjtx → sicuro.
+; build_mingw64/ e build_ucrt64/ annidate = spazzatura di build. Niente DLL wsjtx → sicuro.
 ; Rimosso 'createallsubdirs': senza, Inno NON crea le cartelle che restano vuote
 ; dopo l'esclusione dei contenuti (es. *_autogen) — risolve le "cartelle vuote".
 ; 1.0.497 — TAGLIO PESO MORTO (~53MB): 6 codec immagine/video trascinati dal
@@ -325,7 +325,7 @@ Type: dirifempty; Name: "{app}"
 ; Dopo aver toccato quell'elenco: python scripts/ci/check-bundle-dlls.py <BuildDir>
 ; --exclude <nomi> deve rispondere "All imports resolve".
 Source: "{#BuildDir}\*"; DestDir: "{app}"; \
-  Excludes: "cty.dat,wsjtx*,CMakeFiles\*,deploy\*,deploy_staging\*,map65\*,qmap\*,Testing\*,NVIDIA Corporation\*,.claude\*,build_mingw64\*,CMakeCache.txt,cmake_install.cmake,CTestTestfile.cmake,Makefile,build.ninja,.ninja_*,compile_commands.json,*.obj,*.d,*.a,*.rc,*_autogen\*,.qt\*,tests\*,tools\*,bundle_fixup\*,qrc_*.cpp,qrc_*.cpp.depends,*.qrc.depends,*.cmake,VersionInfo_*.h,VersionResource_*.rc,DartConfiguration.tcl,CPack*.cmake,sounds\*,decodium_ca.qm,decodium_da.qm,decodium_de.qm,decodium_es.qm,decodium_fr.qm,decodium_hu.qm,decodium_ja.qm,decodium_lv.qm,decodium_nl.qm,decodium_ro.qm,decodium_ru.qm,decodium_zh.qm,decodium_zh_TW.qm,translations\qt_*.qm,libaom.dll,libbluray-3.dll,libboost_atomic-mt.dll,libboost_chrono-mt.dll,libboost_date_time-mt.dll,libbrotlienc.dll,libcairo-2.dll,libcairo-gobject-2.dll,libdatrie-1.dll,libexpat-1.dll,libfftw3f_threads-3.dll,libfontconfig-1.dll,libfribidi-0.dll,libgdk_pixbuf-2.0-0.dll,libgme.dll,libgmp-10.dll,libgnutls-30.dll,libgsm.dll,libhamlib-4_old.dll,libhogweed-6.dll,libhwy.dll,libidn2-0.dll,libjxl.dll,libjxl_cms.dll,libjxl_threads.dll,liblc3-1.dll,liblcms2-2.dll,libmodplug-1.dll,libmp3lame-0.dll,libnettle-8.dll,libogg-0.dll,libopencore-amrnb-0.dll,libopencore-amrwb-0.dll,libopus-0.dll,libp11-kit-0.dll,libpango-1.0-0.dll,libpangocairo-1.0-0.dll,libpangoft2-1.0-0.dll,libpangowin32-1.0-0.dll,libpixman-1-0.dll,librsvg-2-2.dll,librtmp-1.dll,libshaderc_shared.dll,libsoxr.dll,libspeex-1.dll,libsrt.dll,libssh.dll,libtasn1-6.dll,libthai-0.dll,libtheoradec-2.dll,libtheoraenc-2.dll,libunistring-5.dll,libva.dll,libva_win32.dll,libvorbis-0.dll,libvorbisenc-2.dll,libvpl-2.dll,libvpx-1.dll,libx264-165.dll,libx265-215.dll,libxml2-16.dll,libzvbi-0.dll,xvidcore.dll,qsqlibase.dll,qsqlmysql.dll,qsqlpsql.dll,sfrx.exe,sfoxsim.exe,ft8sim.exe"; \
+  Excludes: "cty.dat,wsjtx*,CMakeFiles\*,deploy\*,deploy_staging\*,map65\*,qmap\*,Testing\*,NVIDIA Corporation\*,.claude\*,build_mingw64\*,build_ucrt64\*,CMakeCache.txt,cmake_install.cmake,CTestTestfile.cmake,Makefile,build.ninja,.ninja_*,compile_commands.json,*.obj,*.d,*.a,*.rc,*_autogen\*,.qt\*,tests\*,tools\*,bundle_fixup\*,qrc_*.cpp,qrc_*.cpp.depends,*.qrc.depends,*.cmake,VersionInfo_*.h,VersionResource_*.rc,DartConfiguration.tcl,CPack*.cmake,sounds\*,decodium_ca.qm,decodium_da.qm,decodium_de.qm,decodium_es.qm,decodium_fr.qm,decodium_hu.qm,decodium_ja.qm,decodium_lv.qm,decodium_nl.qm,decodium_ro.qm,decodium_ru.qm,decodium_zh.qm,decodium_zh_TW.qm,translations\qt_*.qm,libaom.dll,libbluray-3.dll,libboost_atomic-mt.dll,libboost_chrono-mt.dll,libboost_date_time-mt.dll,libbrotlienc.dll,libcairo-2.dll,libcairo-gobject-2.dll,libdatrie-1.dll,libexpat-1.dll,libfftw3f_threads-3.dll,libfontconfig-1.dll,libfribidi-0.dll,libgdk_pixbuf-2.0-0.dll,libgme.dll,libgmp-10.dll,libgnutls-30.dll,libgsm.dll,libhamlib-4_old.dll,libhogweed-6.dll,libhwy.dll,libidn2-0.dll,libjxl.dll,libjxl_cms.dll,libjxl_threads.dll,liblc3-1.dll,liblcms2-2.dll,libmodplug-1.dll,libmp3lame-0.dll,libnettle-8.dll,libogg-0.dll,libopencore-amrnb-0.dll,libopencore-amrwb-0.dll,libopus-0.dll,libp11-kit-0.dll,libpango-1.0-0.dll,libpangocairo-1.0-0.dll,libpangoft2-1.0-0.dll,libpangowin32-1.0-0.dll,libpixman-1-0.dll,librsvg-2-2.dll,librtmp-1.dll,libshaderc_shared.dll,libsoxr.dll,libspeex-1.dll,libsrt.dll,libssh.dll,libtasn1-6.dll,libthai-0.dll,libtheoradec-2.dll,libtheoraenc-2.dll,libunistring-5.dll,libva.dll,libva_win32.dll,libvorbis-0.dll,libvorbisenc-2.dll,libvpl-2.dll,libvpx-1.dll,libx264-165.dll,libx265-215.dll,libxml2-16.dll,libzvbi-0.dll,xvidcore.dll,qsqlibase.dll,qsqlmysql.dll,qsqlpsql.dll,sfrx.exe,sfoxsim.exe,ft8sim.exe"; \
   Flags: ignoreversion recursesubdirs
 
 ; Asset DXCC obbligatorio. Senza skipifsourcedoesntexist, Inno Setup interrompe

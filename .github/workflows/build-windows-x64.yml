@@ -17,13 +17,13 @@ permissions:
 
 env:
   QT_VERSION: "6.11.0"
-  QT_CACHE_ROOT: ".ci/qt-windows-6.11.0"
+  QT_CACHE_ROOT: ".ci/qt-windows-6.11.0-ucrt64"
   QT_SOURCE_URL: "https://download.qt.io/official_releases/qt/6.11/6.11.0/single/qt-everywhere-src-6.11.0.tar.xz"
   HAMLIB_TAG: "4.7.0"
   HAMLIB_VERSION: "4.7.0"
   RTLSDR_VERSION: "2.0.2"
-  OPENSSL3_PACKAGE: "mingw-w64-x86_64-openssl-3.6.5-1-any.pkg.tar.zst"
-  OPENSSL3_ROOT: ".ci/openssl3-mingw64"
+  OPENSSL3_PACKAGE: "mingw-w64-ucrt-x86_64-openssl-3.6.5-1-any.pkg.tar.zst"
+  OPENSSL3_ROOT: ".ci/openssl3-ucrt64"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -47,7 +47,7 @@ jobs:
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           cache: true
           install: >-
@@ -59,23 +59,23 @@ jobs:
             tar
             patch
             gperf
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-boost
-            mingw-w64-x86_64-fftw
-            mingw-w64-x86_64-portaudio
-            mingw-w64-x86_64-openjpeg2
-            mingw-w64-x86_64-openssl
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-portaudio
+            mingw-w64-ucrt-x86_64-openjpeg2
+            mingw-w64-ucrt-x86_64-openssl
 
       - name: Install libusb from the official MSYS2 package archive
         shell: msys2 {0}
         run: |
           set -euo pipefail
-          package="/tmp/mingw-w64-x86_64-libusb-1.0.30-1-any.pkg.tar.zst"
+          package="/tmp/mingw-w64-ucrt-x86_64-libusb-1.0.30-1-any.pkg.tar.zst"
           curl -fsSL --retry 3 \
-            "https://mirror.msys2.org/mingw/mingw64/mingw-w64-x86_64-libusb-1.0.30-1-any.pkg.tar.zst" \
+            "https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libusb-1.0.30-1-any.pkg.tar.zst" \
             -o "${package}"
           pacman -U --noconfirm "${package}"
 
@@ -89,12 +89,12 @@ jobs:
           # that need OpenSSL 4 (curl, cmake) keep working.
           package="/tmp/${OPENSSL3_PACKAGE}"
           curl -fsSL --retry 3 \
-            "https://mirror.msys2.org/mingw/mingw64/${OPENSSL3_PACKAGE}" \
+            "https://mirror.msys2.org/mingw/ucrt64/${OPENSSL3_PACKAGE}" \
             -o "${package}"
           prefix="$(cygpath -u "${GITHUB_WORKSPACE}")/${OPENSSL3_ROOT}"
           rm -rf "${prefix}"
           mkdir -p "${prefix}"
-          tar -xf "${package}" -C "${prefix}" --strip-components=1 mingw64
+          tar -xf "${package}" -C "${prefix}" --strip-components=1 ucrt64
           test -f "${prefix}/include/openssl/opensslv.h"
           test -f "${prefix}/lib/libcrypto.dll.a"
           test -f "${prefix}/lib/libssl.dll.a"
@@ -126,9 +126,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.QT_CACHE_ROOT }}
-          key: windows-mingw64-qt-${{ env.QT_VERSION }}-openssl3-v2
+          key: windows-ucrt64-qt-${{ env.QT_VERSION }}-openssl3-v1
 
-      - name: Build Qt 6.11.0 MinGW from source
+      - name: Build Qt 6.11.0 UCRT64 from source
         if: steps.qt-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: |
@@ -164,7 +164,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ env.QT_CACHE_ROOT }}
-          key: windows-mingw64-qt-${{ env.QT_VERSION }}-openssl3-v2
+          key: windows-ucrt64-qt-${{ env.QT_VERSION }}-openssl3-v1
 
       - name: Verify and export Qt 6.11.0
         shell: msys2 {0}
@@ -198,16 +198,16 @@ jobs:
         id: hamlib-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ github.workspace }}\.ci\hamlib-mingw64
-          key: windows-mingw64-hamlib-${{ env.HAMLIB_VERSION }}
+          path: ${{ github.workspace }}\.ci\hamlib-ucrt64
+          key: windows-ucrt64-hamlib-${{ env.HAMLIB_VERSION }}
           restore-keys: |
-            windows-mingw64-hamlib-
+            windows-ucrt64-hamlib-
 
       - name: Check cached Hamlib tools
         id: hamlib-tools
         shell: msys2 {0}
         run: |
-          HAMLIB_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/hamlib-mingw64"
+          HAMLIB_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/hamlib-ucrt64"
           if [[ -x "${HAMLIB_PREFIX}/bin/rigctl.exe" \
              && -x "${HAMLIB_PREFIX}/bin/rigctld.exe" \
              && -x "${HAMLIB_PREFIX}/bin/rigctlcom.exe" ]]; then
@@ -220,7 +220,7 @@ jobs:
         if: steps.hamlib-cache.outputs.cache-hit != 'true' || steps.hamlib-tools.outputs.available != 'true'
         run: |
           set -euo pipefail
-          HAMLIB_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/hamlib-mingw64"
+          HAMLIB_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/hamlib-ucrt64"
           mkdir -p "${HAMLIB_PREFIX}"
           curl -fsSL -o "hamlib-${HAMLIB_VERSION}.tar.gz" \
             "https://github.com/Hamlib/Hamlib/releases/download/${HAMLIB_TAG}/hamlib-${HAMLIB_VERSION}.tar.gz"
@@ -237,13 +237,13 @@ jobs:
         if: steps.hamlib-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ github.workspace }}\.ci\hamlib-mingw64
-          key: windows-mingw64-hamlib-${{ env.HAMLIB_VERSION }}
+          path: ${{ github.workspace }}\.ci\hamlib-ucrt64
+          key: windows-ucrt64-hamlib-${{ env.HAMLIB_VERSION }}
 
       - name: Export Hamlib environment
         run: |
           set -euo pipefail
-          HAMLIB_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/hamlib-mingw64"
+          HAMLIB_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/hamlib-ucrt64"
           HAMLIB_INCLUDE_DIR="${HAMLIB_PREFIX}/include"
           HAMLIB_LIBRARY="$(find "${HAMLIB_PREFIX}/lib" -maxdepth 1 \( -name 'libhamlib*.dll.a' -o -name 'libhamlib*.a' -o -name 'libhamlib*.dll' \) | sort | head -n1)"
           # MSYS2 installs native Windows Hamlib tools with the .exe suffix.
@@ -264,12 +264,12 @@ jobs:
           echo "RIGCTL_EXE=${RIGCTL_EXE}" >> "${GITHUB_ENV}"
           echo "RIGCTLD_EXE=${RIGCTLD_EXE}" >> "${GITHUB_ENV}"
           echo "RIGCTLCOM_EXE=${RIGCTLCOM_EXE}" >> "${GITHUB_ENV}"
-          echo "PKG_CONFIG_PATH=${HAMLIB_PREFIX}/lib/pkgconfig:/mingw64/lib/pkgconfig:/mingw64/share/pkgconfig" >> "${GITHUB_ENV}"
+          echo "PKG_CONFIG_PATH=${HAMLIB_PREFIX}/lib/pkgconfig:/ucrt64/lib/pkgconfig:/ucrt64/share/pkgconfig" >> "${GITHUB_ENV}"
 
       - name: Build pinned RTL-SDR Blog driver
         run: |
           set -euo pipefail
-          RTLSDR_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/librtlsdr-mingw64-${RTLSDR_VERSION}"
+          RTLSDR_PREFIX="$(cygpath -u "$GITHUB_WORKSPACE")/.ci/librtlsdr-ucrt64-${RTLSDR_VERSION}"
           RTLSDR_VERSION="${RTLSDR_VERSION}" RTLSDR_PREFIX="${RTLSDR_PREFIX}" \
             scripts/ci/build-librtlsdr.sh
 
@@ -336,7 +336,7 @@ jobs:
         if: env.APP_VERSION != '1.0.1029'
         run: |
           set -euo pipefail
-          export PATH="${QT_PREFIX}/bin:${OPENSSL3_PREFIX}/bin:/mingw64/bin:${HAMLIB_PREFIX}/bin:${RTLSDR_PREFIX}/bin:${PATH}"
+          export PATH="${QT_PREFIX}/bin:${OPENSSL3_PREFIX}/bin:/ucrt64/bin:${HAMLIB_PREFIX}/bin:${RTLSDR_PREFIX}/bin:${PATH}"
           cmake --build build-windows --target test_settings_profile_restart test_decode_list_model test_world_map_frame_cadence test_ft4_decode_cancellation test_wspr_worker_queue test_lab_storage_isolation test_q65_decoder_continuity test_fst4_decode_cancellation test_wspr_resource_cleanup --parallel "$(nproc)"
           ctest --test-dir build-windows -j1 --output-on-failure -R '^(test_settings_profile_restart|test_decode_list_model|test_world_map_frame_cadence|test_ft4_decode_cancellation|test_wspr_worker_queue|test_lab_storage_isolation|test_q65_decoder_continuity|test_fst4_decode_cancellation|test_wspr_resource_valid|test_wspr_resource_missing)$'
 
@@ -356,7 +356,7 @@ jobs:
         if: env.APP_VERSION != '1.0.1029'
         run: |
           set -euo pipefail
-          export PATH="${QT_PREFIX}/bin:${OPENSSL3_PREFIX}/bin:/mingw64/bin:${HAMLIB_PREFIX}/bin:${RTLSDR_PREFIX}/bin:${PATH}"
+          export PATH="${QT_PREFIX}/bin:${OPENSSL3_PREFIX}/bin:/ucrt64/bin:${HAMLIB_PREFIX}/bin:${RTLSDR_PREFIX}/bin:${PATH}"
           cmake --build build-windows --target test_sstv_share_aead --parallel "$(nproc)"
           ctest --test-dir build-windows -R '^test_sstv_share_aead$' --output-on-failure
 
@@ -441,7 +441,7 @@ jobs:
           SEARCH_DIRS=(
             "${QT_PREFIX}/bin"
             "${OPENSSL3_PREFIX}/bin"
-            "/mingw64/bin"
+            "/ucrt64/bin"
             "${HAMLIB_PREFIX}/bin"
             "${RTLSDR_PREFIX}/bin"
           )
@@ -451,7 +451,7 @@ jobs:
             local upper_name=""
             upper_name="$(printf '%s' "${dll_name}" | tr '[:lower:]' '[:upper:]')"
             case "${upper_name}" in
-              API-MS-WIN-*.DLL|EXT-MS-*.DLL|KERNEL32.DLL|KERNELBASE.DLL|USER32.DLL|GDI32.DLL|ADVAPI32.DLL|COMDLG32.DLL|COMCTL32.DLL|SHELL32.DLL|OLE32.DLL|OLEAUT32.DLL|WS2_32.DLL|WSOCK32.DLL|WINMM.DLL|IMM32.DLL|VERSION.DLL|SETUPAPI.DLL|SHLWAPI.DLL|SHCORE.DLL|RPCRT4.DLL|CRYPT32.DLL|CRYPTSP.DLL|IPHLPAPI.DLL|DNSAPI.DLL|NETAPI32.DLL|WTSAPI32.DLL|UXTHEME.DLL|DWMAPI.DLL|MPR.DLL|BCRYPT.DLL|BCRYPTPRIMITIVES.DLL|MSVCRT.DLL|SECHOST.DLL|NTDLL.DLL|WINSPOOL.DRV|AUTHZ.DLL|AVRT.DLL|EVR.DLL|D3D9.DLL|D3D11.DLL|D3D12.DLL|DWRITE.DLL|DXGI.DLL|DXVA2.DLL|GDIPLUS.DLL|MF.DLL|MFPLAT.DLL|MFREADWRITE.DLL|MSIMG32.DLL|NCRYPT.DLL|ODBC32.DLL|PDH.DLL|PROPSYS.DLL|SECUR32.DLL|USERENV.DLL|USP10.DLL|WINHTTP.DLL)
+              API-MS-WIN-*.DLL|EXT-MS-*.DLL|KERNEL32.DLL|KERNELBASE.DLL|USER32.DLL|GDI32.DLL|ADVAPI32.DLL|COMDLG32.DLL|COMCTL32.DLL|SHELL32.DLL|OLE32.DLL|OLEAUT32.DLL|WS2_32.DLL|WSOCK32.DLL|WINMM.DLL|IMM32.DLL|VERSION.DLL|SETUPAPI.DLL|SHLWAPI.DLL|SHCORE.DLL|RPCRT4.DLL|CRYPT32.DLL|CRYPTSP.DLL|IPHLPAPI.DLL|DNSAPI.DLL|NETAPI32.DLL|WTSAPI32.DLL|UXTHEME.DLL|DWMAPI.DLL|MPR.DLL|BCRYPT.DLL|BCRYPTPRIMITIVES.DLL|MSVCRT.DLL|UCRTBASE.DLL|SECHOST.DLL|NTDLL.DLL|WINSPOOL.DRV|AUTHZ.DLL|AVRT.DLL|EVR.DLL|D3D9.DLL|D3D11.DLL|D3D12.DLL|DWRITE.DLL|DXGI.DLL|DXVA2.DLL|GDIPLUS.DLL|MF.DLL|MFPLAT.DLL|MFREADWRITE.DLL|MSIMG32.DLL|NCRYPT.DLL|ODBC32.DLL|PDH.DLL|PROPSYS.DLL|SECUR32.DLL|USERENV.DLL|USP10.DLL|WINHTTP.DLL)
                 return 0
                 ;;
             esac

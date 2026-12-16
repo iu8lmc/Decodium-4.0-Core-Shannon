@@ -26,7 +26,7 @@ jobs:
           $version = $Matches[1]
           if ($workflow -notmatch 'QT_CACHE_ROOT:\s*"([^"]+)"') { throw 'Qt cache path not found' }
           $path = $Matches[1]
-          if ($workflow -notmatch 'key:\s*(windows-mingw64-qt-\$\{\{\s*env\.QT_VERSION\s*\}\}-[^\s]+)') { throw 'Qt cache key not found' }
+          if ($workflow -notmatch 'key:\s*(windows-ucrt64-qt-\$\{\{\s*env\.QT_VERSION\s*\}\}-[^\s]+)') { throw 'Qt cache key not found' }
           $key = $Matches[1] -replace '\$\{\{\s*env\.QT_VERSION\s*\}\}', $version
           "path=$path" >> $env:GITHUB_OUTPUT
           "key=$key" >> $env:GITHUB_OUTPUT

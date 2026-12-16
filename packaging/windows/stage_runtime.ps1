@@ -1,9 +1,9 @@
 # Prepara la cartella di runtime che packaging/windows/decodium_setup.iss impacchetta
-# (BuildDir = build_mingw64). Va eseguito dopo la build di decodium_qml.
+# (BuildDir = build_ucrt64). Va eseguito dopo la build di decodium_qml.
 #
 # Uso:
 #   pwsh -File packaging\windows\stage_runtime.ps1 -BuildDir build1007 `
-#       -MsysBin C:\msys64\mingw64\bin -QtQmlSrc C:\msys64\mingw64\share\qt6\qml\QtQuick
+#       -MsysBin C:\msys64\ucrt64\bin -QtQmlSrc C:\msys64\ucrt64\share\qt6\qml\QtQuick
 #
 # Copia: decodium.exe, DLL Qt (windeployqt6 senza FFmpeg), le DLL MinGW e delle
 # librerie esterne con le loro dipendenze, il sorgente QML di Decodium (decodium,
@@ -12,9 +12,9 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$BuildDir,
-    [string]$MsysBin = 'C:\msys64\mingw64\bin',
-    [string]$QtQmlSrc = 'C:\msys64\mingw64\share\qt6\qml\QtQuick',
-    [string]$OutDir = 'build_mingw64',
+    [string]$MsysBin = 'C:\msys64\ucrt64\bin',
+    [string]$QtQmlSrc = 'C:\msys64\ucrt64\share\qt6\qml\QtQuick',
+    [string]$OutDir = 'build_ucrt64',
     # Solo per prove: impacchetta anche una build che non e' Release.
     [switch]$AllowNonRelease
 )
