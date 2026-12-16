@@ -1922,6 +1922,10 @@ GlassApplicationWindow {
             mainWindow.show()
             updater.check(false)
         }
+        function onNewsRequested() {
+            mainWindow.show()
+            mainWindow.openNewsDialog()
+        }
         function onQuitRequested() {
             mainWindow.trayQuitting = true
             mainWindow.close()
@@ -3441,6 +3445,20 @@ GlassApplicationWindow {
             if (item)
                 item.open()
         }
+    }
+
+    // IU8LMC — Notizie DX (hamhub.cloud), aperte dal menu del tray.
+    Loader {
+        id: newsDialogLoader
+        source: "components/NewsDialog.qml"
+        active: false
+        asynchronous: true
+        onLoaded: if (item) item.open()
+    }
+    function openNewsDialog() {
+        newsDialogLoader.active = true
+        if (newsDialogLoader.item)
+            newsDialogLoader.item.open()
     }
 
     function openUpdateDialog() {

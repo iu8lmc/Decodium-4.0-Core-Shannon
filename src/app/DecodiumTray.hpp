@@ -32,6 +32,7 @@ signals:
     void closeToTrayChanged();
     void showRequested();
     void checkUpdatesRequested();
+    void newsRequested();
     void quitRequested();
 
 private:

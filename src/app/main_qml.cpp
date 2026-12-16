@@ -181,6 +181,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "DecodiumSettingsPool.h"
 #include "DecodiumUpdater.hpp"
 #include "DecodiumTray.hpp"
+#include "DecodiumNews.hpp"
 #include "GraphicsPipelineCache.hpp"
 #include "LinuxGraphicsSafety.hpp"
 #include "DecodiumCommunityReport.hpp"
@@ -6298,6 +6299,15 @@ int main(int argc, char* argv[])
     updater.startPeriodicCheck();
     static DecodiumTray tray;
     engine.rootContext()->setContextProperty("tray", &tray);
+    // Notizie DX da hamhub.cloud (sola lettura, cache locale).
+    static DecodiumNews news;
+    engine.rootContext()->setContextProperty("news", &news);
+    if (auto* map = qobject_cast<MapIntelligenceService*>(bridge.mapIntelligenceService())) {
+        QObject::connect(map, &MapIntelligenceService::offlineModeChanged, &news, [map]() {
+            news.setOfflineMode(map->offlineMode());
+        });
+        news.setOfflineMode(map->offlineMode());
+    }
     QObject::connect(&updater, &DecodiumUpdater::updateFound, &tray,
                      [](const QString& version) {
         tray.notify(QObject::tr("Decodium: nuova versione %1").arg(version),

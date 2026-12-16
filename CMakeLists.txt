@@ -2612,6 +2612,8 @@ add_executable (decodium_qml
   src/app/DecodiumUpdater.cpp
   src/app/DecodiumTray.cpp
   src/app/DecodiumTray.hpp
+  src/app/DecodiumNews.cpp
+  src/app/DecodiumNews.hpp
   src/app/DecodiumUpdater.hpp
   src/app/DecodiumUpdateSupport.hpp
   src/services/DecodiumCommunityReport.cpp

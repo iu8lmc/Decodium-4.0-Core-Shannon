@@ -30,10 +30,12 @@ DecodiumTray::DecodiumTray(QObject* parent)
     m_menu = new QMenu();
     QAction* show = m_menu->addAction(tr("Apri Decodium"));
     QAction* upd = m_menu->addAction(tr("Controlla aggiornamenti"));
+    QAction* news = m_menu->addAction(tr("Notizie DX"));
     m_menu->addSeparator();
     QAction* quit = m_menu->addAction(tr("Esci"));
     connect(show, &QAction::triggered, this, &DecodiumTray::showRequested);
     connect(upd, &QAction::triggered, this, &DecodiumTray::checkUpdatesRequested);
+    connect(news, &QAction::triggered, this, &DecodiumTray::newsRequested);
     connect(quit, &QAction::triggered, this, &DecodiumTray::quitRequested);
     m_icon->setContextMenu(m_menu);
 
