@@ -37539,4 +37539,23 @@ Clic derecho para insertar y eliminar opciones.</translation>
         <translation>El acoplador rechazó %1 (código %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Abrir Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Buscar actualizaciones</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>Noticias DX</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Salir</translation>
+    </message>
+</context>
 </TS>

@@ -41890,4 +41890,23 @@ Fare clic con il tasto destro per inserire ed eliminare le opzioni.</translation
         <translation>L&apos;accordatore ha rifiutato %1 (codice %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Apri Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Controlla aggiornamenti</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>Notizie DX</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Esci</translation>
+    </message>
+</context>
 </TS>

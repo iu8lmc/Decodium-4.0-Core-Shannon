@@ -37016,4 +37016,23 @@ Right click for insert and delete options.</source>
         <translation>調諧器拒絕了 %1（代碼 %2）</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>開啟 Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>檢查更新</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX 新聞</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>結束</translation>
+    </message>
+</context>
 </TS>

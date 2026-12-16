@@ -36887,4 +36887,23 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
         <translation>A hangoló elutasította: %1 (kód: %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Decodium megnyitása</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Frissítések keresése</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX-hírek</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Kilépés</translation>
+    </message>
+</context>
 </TS>

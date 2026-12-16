@@ -37032,4 +37032,23 @@ Fes clic amb el botó dret per a les opcions d&apos;inserció i eliminació.</tr
         <translation>L&apos;acoblador ha rebutjat %1 (codi %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Obre Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Comprova si hi ha actualitzacions</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>Notícies DX</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Surt</translation>
+    </message>
+</context>
 </TS>

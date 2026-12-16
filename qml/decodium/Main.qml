@@ -1926,6 +1926,8 @@ GlassApplicationWindow {
         }
         function onNewsRequested() {
             mainWindow.show()
+            mainWindow.raise()
+            mainWindow.requestActivate()
             mainWindow.openNewsDialog()
         }
         function onQuitRequested() {

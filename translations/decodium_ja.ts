@@ -37019,4 +37019,23 @@ Right click for insert and delete options.</source>
         <translation>チューナーが %1 を拒否しました (コード %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Decodiumを開く</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>更新を確認</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DXニュース</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>終了</translation>
+    </message>
+</context>
 </TS>

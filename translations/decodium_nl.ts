@@ -37041,4 +37041,23 @@ Rechtermuisklik voor invoeg- en verwijderopties.</translation>
         <translation>De tuner weigerde %1 (code %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Decodium openen</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Controleren op updates</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX-nieuws</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Afsluiten</translation>
+    </message>
+</context>
 </TS>

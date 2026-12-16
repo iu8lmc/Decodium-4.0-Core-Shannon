@@ -37017,4 +37017,23 @@ Right click for insert and delete options.</translation>
         <translation>The tuner refused %1 (code %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Open Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Check for updates</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX news</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Quit</translation>
+    </message>
+</context>
 </TS>

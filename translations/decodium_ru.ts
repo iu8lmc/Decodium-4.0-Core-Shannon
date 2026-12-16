@@ -37071,4 +37071,23 @@ Right click for insert and delete options.</source>
         <translation>Тюнер отклонил %1 (код %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Открыть Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Проверить обновления</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>Новости DX</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Выход</translation>
+    </message>
+</context>
 </TS>

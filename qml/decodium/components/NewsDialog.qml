@@ -11,8 +11,11 @@ Dialog {
     id: newsDialog
     modal: false
     title: qsTr("Notizie DX")
-    width: Math.min(640, parent ? parent.width - 40 : 640)
-    height: Math.min(560, parent ? parent.height - 60 : 560)
+    // The Loader has no size; use the application window's overlay instead.
+    parent: Overlay.overlay
+    anchors.centerIn: Overlay.overlay
+    width: Overlay.overlay ? Math.max(0, Math.min(640, Overlay.overlay.width - 40)) : 640
+    height: Overlay.overlay ? Math.max(0, Math.min(560, Overlay.overlay.height - 60)) : 560
     standardButtons: Dialog.Close
 
     property string filter: "all"

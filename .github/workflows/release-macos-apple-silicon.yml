@@ -76,6 +76,12 @@ jobs:
           echo "QT_PREFIX=${QT_PREFIX}" >> "$GITHUB_ENV"
           echo "OPENJPEG_PREFIX=${OPENJPEG_PREFIX}" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=${QT_PREFIX};${OPENJPEG_PREFIX}" >> "$GITHUB_ENV"
+          QT_VERSION="$(qmake6 -query QT_VERSION)"
+          IFS=. read -r QT_MAJOR QT_MINOR QT_PATCH <<< "${QT_VERSION}"
+          if (( QT_MAJOR < 6 || (QT_MAJOR == 6 && QT_MINOR < 11) || (QT_MAJOR == 6 && QT_MINOR == 11 && QT_PATCH < 3) )); then
+            echo "Qt ${QT_VERSION} lacks the macOS 27 system-tray crash fix; use Qt 6.11.3 or later."
+            exit 1
+          fi
           qmake6 -v
 
       - name: Build and install Hamlib

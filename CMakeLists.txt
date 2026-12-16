@@ -1720,6 +1720,10 @@ endif ()
 # Widgets finds its own dependencies.
 find_package (Qt6 COMPONENTS Widgets SerialPort Multimedia PrintSupport Sql LinguistTools WebSockets Test Core5Compat Concurrent REQUIRED)
 find_package (Qt6 COMPONENTS Qml Quick QuickControls2 REQUIRED)
+if (APPLE AND (QT_VERSION_MINOR LESS 11 OR (QT_VERSION_MINOR EQUAL 11 AND QT_VERSION_PATCH LESS 3)))
+  message (FATAL_ERROR
+    "Decodium on macOS requires Qt 6.11.3 or later. Earlier Qt Cocoa tray code can crash when the system tray menu is opened on macOS 27 (detected Qt ${QT_VERSION_MAJOR}.${QT_VERSION_MINOR}.${QT_VERSION_PATCH}).")
+endif ()
 find_package (Qt6 COMPONENTS ShaderTools QUIET)
 find_package (Qt6 COMPONENTS GuiPrivate QUIET)
 if (APPLE)

@@ -37030,4 +37030,23 @@ Højre klik for at indsætte eller slette elementer.</translation>
         <translation>Tuneren afviste %1 (kode %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Åbn Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Søg efter opdateringer</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX-nyheder</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Afslut</translation>
+    </message>
+</context>
 </TS>

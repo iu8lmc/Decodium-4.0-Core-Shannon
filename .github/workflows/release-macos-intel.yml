@@ -17,9 +17,9 @@ permissions:
   contents: write
 
 env:
-  QT_VERSION: "6.11.0"
+  QT_VERSION: "6.11.3"
   QT_ARCH: "clang_64"
-  QT_CACHE_ROOT: ".ci/cache/qt-macos-6.11.0-clang_64"
+  QT_CACHE_ROOT: ".ci/cache/qt-macos-6.11.3-clang_64"
   HAMLIB_TAG: "4.7.0"
   HAMLIB_VERSION: "4.7.0"
   RTLSDR_VERSION: "2.0.2"

@@ -37030,4 +37030,23 @@ Klicken Sie mit der rechten Maustaste, um Optionen zum Einfügen und Löschen an
         <translation>Der Tuner hat %1 abgelehnt (Code %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Decodium öffnen</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Nach Updates suchen</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX-Nachrichten</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Beenden</translation>
+    </message>
+</context>
 </TS>

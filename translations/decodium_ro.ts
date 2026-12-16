@@ -37018,4 +37018,23 @@ Clic dreapta pentru opțiunile de inserare și ștergere.</translation>
         <translation>Acordorul a refuzat %1 (cod %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Deschide Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Verifică actualizările</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>Știri DX</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Ieșire</translation>
+    </message>
+</context>
 </TS>

@@ -37030,4 +37030,23 @@ Cliquez avec le bouton droit pour les options d&apos;insertion et de suppression
         <translation>Le coupleur a refusé %1 (code %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Ouvrir Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Rechercher des mises à jour</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>Actualités DX</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Quitter</translation>
+    </message>
+</context>
 </TS>

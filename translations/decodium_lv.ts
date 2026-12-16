@@ -37052,4 +37052,23 @@ Right click for insert and delete options.</translation>
         <translation>Saskaņotājs noraidīja %1 (kods %2)</translation>
     </message>
 </context>
+<context>
+    <name>DecodiumTray</name>
+    <message>
+        <source>Apri Decodium</source>
+        <translation>Atvērt Decodium</translation>
+    </message>
+    <message>
+        <source>Controlla aggiornamenti</source>
+        <translation>Pārbaudīt atjauninājumus</translation>
+    </message>
+    <message>
+        <source>Notizie DX</source>
+        <translation>DX ziņas</translation>
+    </message>
+    <message>
+        <source>Esci</source>
+        <translation>Iziet</translation>
+    </message>
+</context>
 </TS>

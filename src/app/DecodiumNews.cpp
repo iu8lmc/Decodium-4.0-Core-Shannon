@@ -15,7 +15,7 @@
 #include <QUrl>
 
 namespace {
-constexpr auto kNewsUrl = "https://hamhub.cloud/hh-api/news";
+constexpr auto kNewsUrl = "https://hamhub.cloud/hh-api/articles";
 // Ogni 30 minuti mentre Decodium e' aperto: le notizie DX cambiano spesso.
 constexpr int kRefreshMs = 30 * 60 * 1000;
 // Un elenco piu' lungo di cosi' non viene da questo servizio: lo scarto.
