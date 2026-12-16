@@ -1254,7 +1254,7 @@ GlassApplicationWindow {
     // Salva impostazioni bridge al close
     onClosing: function(close) {
         // Chiudi nel tray: la finestra si nasconde, Decodium continua a girare.
-        if (!mainWindow.trayQuitting && tray.available && tray.closeToTray) {
+        if (mainWindow.closesToTray) {
             close.accepted = false
             mainWindow.hide()
             return
@@ -1911,6 +1911,8 @@ GlassApplicationWindow {
     property bool applicationClosing: false
     // Uscita vera dal menu del tray: non si nasconde piu'.
     property bool trayQuitting: false
+    // Vero se la X nasconde l'app nel tray invece di chiuderla (letto anche da BootLoader).
+    readonly property bool closesToTray: !trayQuitting && tray.available && tray.closeToTray
     Connections {
         target: tray
         function onShowRequested() {

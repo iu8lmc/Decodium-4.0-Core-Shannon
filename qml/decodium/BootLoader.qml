@@ -113,7 +113,11 @@ GlassApplicationWindow {
                                 + graphicsConfigured)
                 }
                 if (mainWindowObject.closing) {
-                    mainWindowObject.closing.connect(function() { Qt.quit() })
+                    // Con il tray la X nasconde la finestra: l'app resta viva.
+                    mainWindowObject.closing.connect(function() {
+                        if (!mainWindowObject.closesToTray)
+                            Qt.quit()
+                    })
                 }
                 if (mainWindowObject.showRestoredWindowState)
                     mainWindowObject.showRestoredWindowState()

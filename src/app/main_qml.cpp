@@ -6299,6 +6299,11 @@ int main(int argc, char* argv[])
     updater.startPeriodicCheck();
     static DecodiumTray tray;
     engine.rootContext()->setContextProperty("tray", &tray);
+    // Con l'icona nel tray la finestra puo' essere nascosta senza chiudere l'app:
+    // senza questo Qt uscirebbe appena non c'e' piu' nessuna finestra visibile.
+    // L'uscita vera passa dal menu del tray (chiude e spegne in ordine).
+    if (tray.available())
+        app.setQuitOnLastWindowClosed(false);
     // Notizie DX da hamhub.cloud (sola lettura, cache locale).
     static DecodiumNews news;
     engine.rootContext()->setContextProperty("news", &news);
