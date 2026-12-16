@@ -1,6 +1,7 @@
 #include "DecodiumBridge.h"
 #include "DecodiumBridgeTraceScope.h"
 #include "DecodiumLegacyBackend.h"
+#include "LegacyAudioWindow.h"
 #include "Audio/soundout.h"
 #include "Modulator/Modulator.hpp"
 #include <QAudioDevice>
@@ -37,7 +38,24 @@ bool DecodiumBridge::preflightLegacyBridgeTxBeforePtt(const QString& reason)
     if (m_monitoring && !forceImmediateLabTx) {
         int elapsedMs = -1;
         int latestStartMs = 0;
-        if (isSyncTxStartTooLate(&elapsedMs, &latestStartMs)) {
+        bool late = false;
+        if (m_mode == QStringLiteral("FT8")) {
+            int const period = effectivePeriodMsForMode(m_mode);
+            qint64 const now = correctedUtcEpochMs();
+            auto const window = decodium::tx::legacyAudioWindow(
+                m_mode, now, period, m_monitoring && !m_ft2LinkTxActive,
+                shouldAlignTxAudioToCurrentSyncSlot(), m_asyncTxEnabled,
+                m_ft2ConservativeTiming, m_foxElasticTxNow, m_ftxImmediateClickTx,
+                isOperatorFt8LateCurrentRequest());
+            if (window.periodMs) {
+                elapsedMs = int(now - window.slotStartMs);
+                latestStartMs = window.deadlineMs;
+                late = !window.allows(now);
+            }
+        } else {
+            late = isSyncTxStartTooLate(&elapsedMs, &latestStartMs);
+        }
+        if (late) {
             bridgeLog(QStringLiteral("legacyBridgeTxAudio preflight deferred late %1 TX%2 elapsed=%3ms latest=%4ms (%5)")
                           .arg(m_mode)
                           .arg(m_currentTx)
@@ -112,9 +130,15 @@ void DecodiumBridge::abortLegacyBridgeTxRequest(const QString& reason)
     // Release the physical PTT before asking the legacy backend to stop.  The
     // latter emits rigPttRequested(false), so the per-transition guard below
     // makes both paths converge on one and only one CAT PTT-OFF command.
+    // The legacy sequencer emits PTT synchronously before setting its TX
+    // flag. Signal a rejection while that emission is still on the stack.
+    bool const rejectedEdge = m_legacyBackend && m_legacyBackend->rejectPendingPttRequest();
     requestLegacyPttOffOnce(QStringLiteral("abort:%1").arg(reason));
-    if (m_legacyBackend && m_legacyBackend->transmitting()) {
-        m_legacyBackend->stopTransmission();
+    if (!rejectedEdge && m_legacyBackend && m_legacyBackend->transmitting()) {
+        if (reason.startsWith(QStringLiteral("halt:")))
+            m_legacyBackend->stopTransmission();
+        else
+            m_legacyBackend->cancelCurrentTxCycle(reason);
     }
 
     if (m_bridgeAudioLegacyTxActive) {

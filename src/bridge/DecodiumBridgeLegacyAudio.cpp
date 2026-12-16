@@ -171,5 +171,6 @@ void DecodiumBridge::onLegacyAudioSamples(QByteArray const& pcmSamples)
     }
     if (feedSpectrum) {
         m_lastLegacyPcmSampleMs = nowMs;
+        ++m_legacyWaterfallPcmSerial;
     }
 }

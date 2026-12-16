@@ -1002,6 +1002,7 @@ set (wsjtx_CXXSRCS
   src/bridge/DecodiumBridgePskReporter.cpp
   src/bridge/DecodiumBridgeStation.cpp
   src/bridge/DecodiumBridgeDecodePersistence.cpp
+  src/bridge/CompactDecodeKeySet.cpp
   src/bridge/DecodiumBridgeDecodeFlow.cpp
   src/bridge/DecodiumBridgeDecodeModelFilter.cpp
   src/bridge/DecodiumBridgeDecodeUiSchedule.cpp
@@ -2991,6 +2992,7 @@ add_executable (decodium_qml
   src/bridge/DecodiumBridgePskReporter.cpp
   src/bridge/DecodiumBridgeStation.cpp
   src/bridge/DecodiumBridgeDecodePersistence.cpp
+  src/bridge/CompactDecodeKeySet.cpp
   src/bridge/DecodiumBridgeDecodeFlow.cpp
   src/bridge/DecodiumBridgeDecodeModelFilter.cpp
   src/bridge/DecodiumBridgeDecodeUiSchedule.cpp

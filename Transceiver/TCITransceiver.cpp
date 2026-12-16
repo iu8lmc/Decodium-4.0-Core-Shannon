@@ -1,4 +1,5 @@
 #include "Transceiver/TCITransceiver.hpp"
+#include "Detector/LegacyAudioTail.hpp"
 
 #include <QRegularExpression>
 #include <QLocale>
@@ -1664,12 +1665,15 @@ quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
                   int const boundedKin = qBound (0, dec_data.params.kin, kMaxKin);
                   if (boundedKin <= (kMaxKin - framesAfterDownSample))
                     {
+                      auto write = decodium::legacy::mainAudioTail.writingThrough (
+                          boundedKin + framesAfterDownSample);
                       fil4_ (&m_buffer[0], &framesToProcess, &dec_data.d2[boundedKin],
                              &framesAfterDownSample, &dec_data.d2[boundedKin]);
                       QVector<short> pcm (framesAfterDownSample);
                       std::memcpy (pcm.data (), &dec_data.d2[boundedKin],
                                    static_cast<size_t> (framesAfterDownSample) * sizeof (short));
                       dec_data.params.kin = boundedKin + framesAfterDownSample;
+                      write.unlock ();
                       Q_EMIT tciPcmSamplesReady (pcm);
                     }
                   else
@@ -1691,8 +1695,12 @@ quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
                   qWarning () << "TCI: no writable frames left in dec_data.d2";
                   break;
                 }
-              store (&rx_scaled_buffer_[static_cast<int> ((framesAccepted - remaining) * bytesPerFrame)],
-                     writableFrames, &dec_data.d2[boundedKin]);
+              {
+                auto const write = decodium::legacy::mainAudioTail.writingThrough (
+                    boundedKin + static_cast<int> (writableFrames));
+                store (&rx_scaled_buffer_[static_cast<int> ((framesAccepted - remaining) * bytesPerFrame)],
+                       writableFrames, &dec_data.d2[boundedKin]);
+              }
               m_bufferPos += writableFrames;
               dec_data.params.kin = boundedKin + static_cast<int> (writableFrames);
               if (writableFrames < numFramesProcessed)

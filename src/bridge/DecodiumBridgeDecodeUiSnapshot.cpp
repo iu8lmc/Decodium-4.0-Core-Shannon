@@ -29,7 +29,7 @@ struct DecodeUiSnapshotJob
 {
     DecodeUiClassifiedSource bandSource;
     DecodeUiClassifiedSource rxSource;
-    QSet<QString> clearedRxKeys;
+    CompactDecodeKeySet clearedRxKeys;
     QString mode;
     quint64 generation {0};
     int flags {0};
@@ -56,23 +56,28 @@ static QString decodeUiPredicateCacheKey(QVariantMap const& entry)
 {
     QString key = decodiumBridgeMirrorEntryKey(entry);
     key.reserve(key.size() + 160);
-    key += QLatin1Char('|') + entry.value(QStringLiteral("mode")).toString();
-    key += QLatin1Char('|') + entry.value(QStringLiteral("db")).toString();
-    key += QLatin1Char('|') + entry.value(QStringLiteral("aptype")).toString();
-    key += QLatin1Char('|') + entry.value(QStringLiteral("quality")).toString();
-    key += QLatin1Char('|') + entry.value(QStringLiteral("fromCall")).toString();
-    key += QLatin1Char('|') + entry.value(QStringLiteral("dxCallsign")).toString();
-    key += QLatin1Char('|') + entry.value(QStringLiteral("dxDistance")).toString();
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("isMyCall")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("isB4")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("dxIsWorked")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("dxIsWorkedBand")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("dxIsWorkedToday")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("dxIsWorkedYesterday")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("dxIsWorkedEver")).toBool() ? QLatin1String("1") : QLatin1String("0"));
-    key += QLatin1Char('|') + (entry.value(QStringLiteral("forceRxPane")).toBool() ? QLatin1String("1") : QLatin1String("0"));
+    auto const append = [&key](auto const& value) {
+        key += QLatin1Char('|');
+        key += value;
+    };
+    append(entry.value(QStringLiteral("mode")).toString());
+    append(entry.value(QStringLiteral("db")).toString());
+    append(entry.value(QStringLiteral("aptype")).toString());
+    append(entry.value(QStringLiteral("quality")).toString());
+    append(entry.value(QStringLiteral("fromCall")).toString());
+    append(entry.value(QStringLiteral("dxCallsign")).toString());
+    append(entry.value(QStringLiteral("dxDistance")).toString());
+    append((entry.value(QStringLiteral("isMyCall")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("isB4")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("dxIsWorked")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("dxIsWorkedBand")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("dxIsWorkedToday")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("dxIsWorkedYesterday")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("dxIsWorkedEver")).toBool() ? QLatin1String("1") : QLatin1String("0")));
+    append((entry.value(QStringLiteral("forceRxPane")).toBool() ? QLatin1String("1") : QLatin1String("0")));
     return key;
 }
+
 
 static bool decodeUiEntryPassesBandFilters(QVariantMap const& entry,
                                            bool ghostRejected,
@@ -227,15 +232,21 @@ void DecodiumBridge::startDecodeUiSnapshotRefresh()
         getSetting(QStringLiteral("TXMessagesToRX"), true).toBool();
     job.newestFirst = m_decodeNewestFirst;
     job.showPeriodSeparators = m_decodeShowPeriodSeparator;
-    job.clearedRxKeys = m_clearedRxDecodeKeys;
+    // Only the RX snapshot consults these keys. Sharing the set for a
+    // band-only refresh can force an unnecessary copy on the next RX change.
+    if (flags & kDecodeUiRefreshRx)
+        job.clearedRxKeys = m_clearedRxDecodeKeys;
     job.includeBandSourceInRx =
         (flags & kDecodeUiRefreshRx) && !usingLegacyBackendForTx();
 
     bool const needsRxMembership = (flags & kDecodeUiRefreshRx) != 0;
-    QString const rxStateKey = m_callsign.trimmed().toUpper()
-        + QLatin1Char('|') + m_dxCall.trimmed().toUpper()
-        + QLatin1Char('|') + m_autoCqLockedCall.trimmed().toUpper()
-        + QLatin1Char('|') + inferredPartnerForAutolog().trimmed().toUpper();
+    QString rxStateKey;
+    if (needsRxMembership) {
+        rxStateKey = m_callsign.trimmed().toUpper()
+            + QLatin1Char('|') + m_dxCall.trimmed().toUpper()
+            + QLatin1Char('|') + m_autoCqLockedCall.trimmed().toUpper()
+            + QLatin1Char('|') + inferredPartnerForAutolog().trimmed().toUpper();
+    }
 
     if (m_decodeUiGhostCache.size() > 4096
         || m_decodeUiRxMembershipCache.size() > 4096) {
@@ -250,7 +261,9 @@ void DecodiumBridge::startDecodeUiSnapshotRefresh()
         classified.rxMembership.reserve(entries.size());
         for (QVariant const& value : entries) {
             QVariantMap const entry = value.toMap();
-            QString const predicateKey = decodeUiPredicateCacheKey(entry);
+            QString predicateKey;
+            if (m_hideGhostDecodes || needsRxMembership)
+                predicateKey = decodeUiPredicateCacheKey(entry);
 
             bool ghostRejected = false;
             if (m_hideGhostDecodes) {

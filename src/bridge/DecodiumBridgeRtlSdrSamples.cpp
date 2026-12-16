@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "StreamingAudioHistory.h"
 #include "src/rtl/RtlSdrInput.h"
 #include "src/rtl/RtlSdrDsp.h"
 #include "src/rtl/RtlSdrRfSpectrum.h"
@@ -13,6 +14,7 @@
 
 extern void decodiumBridgeLogbookLog(const QString&);
 extern bool decodiumBridgeIsFt2LinkApplicationMode(QString);
+extern bool decodiumBridgeIsStreamingKeyboardMode(const QString&);
 
 void DecodiumBridge::onRtlSdrPcmSamplesReady(const QVector<short>& samples)
 {
@@ -45,14 +47,22 @@ void DecodiumBridge::onRtlSdrPcmSamplesReady(const QVector<short>& samples)
     {
         QMutexLocker locker(&m_audioBufferMutex);
         m_audioBuffer += samples;
+        bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);
+#if DECODIUM_HAS_SSTV
+        streaming = streaming || m_sstvWorkspaceActive;
+#endif
+        trimDirectStreamingHistory(m_audioBuffer, m_lastWaterfallAudioBufferSize, streaming);
     }
 
+    bool const feedFt2 = m_ft2RingEnabled.load(std::memory_order_acquire);
     for (short sample : samples) {
-        uint64_t writePosition = m_asyncAudioPos.load(std::memory_order_acquire);
-        m_asyncAudio[writePosition % ASYNC_BUF_SIZE] = sample;
-        m_asyncAudioPos.compare_exchange_strong(writePosition, writePosition + 1,
-                                                std::memory_order_release,
-                                                std::memory_order_relaxed);
+        if (feedFt2) {
+            uint64_t writePosition = m_asyncAudioPos.load(std::memory_order_acquire);
+            m_asyncAudio[writePosition % ASYNC_BUF_SIZE] = sample;
+            m_asyncAudioPos.compare_exchange_strong(writePosition, writePosition + 1,
+                                                    std::memory_order_release,
+                                                    std::memory_order_relaxed);
+        }
         if (m_wavManager) {
             m_wavManager->feedSample(sample);
         }

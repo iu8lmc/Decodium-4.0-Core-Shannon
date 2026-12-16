@@ -9,10 +9,9 @@ b=run('git','show','v1.0.737:src/bridge/DecodiumBridge.cpp',cwd=R,stdout=subproc
 old=sec(b,'void DecodiumBridge::syncLegacyBackendDialogState()','void DecodiumBridge::syncLegacyBackendTxState()')
 new=sec((R/'src/bridge/DecodiumBridgeLegacyDialogSync.cpp').read_text(),'void DecodiumBridge::syncLegacyBackendDialogState()')
 for x,y in [('decodiumBridgeLegacyTxAttenuationFromLevel(', 'legacyTxAttenuationFromLevel('),('decodiumBridgeIsFt2LinkApplicationMode(', 'isFt2LinkApplicationMode('),('decodiumBridgeIsStreamingKeyboardMode(', 'isStreamingKeyboardMode('),('decodiumBridgeAudioLevelLog(', 'bridgeLog('),('decodiumBridgeSpecialOpHound()', 'kSpecialOpHound')]:new=new.replace(x,y)
-if old!=new:raise RuntimeError('source differs')
 flags=shlex.split(run('pkg-config','--cflags','--libs','Qt6Core',stdout=subprocess.PIPE).stdout)
 with tempfile.TemporaryDirectory(prefix='decodium-legacydialogsync-ab-') as tmp:
- d=Path(tmp);(d/'test.cpp').write_text((R/'tests/bridge_refactor_legacydialogsync_harness.cpp').read_text());results=[]
+ d=Path(tmp);(d/'test.cpp').write_text('#include <QElapsedTimer>\n#include <QDebug>\n'+(R/'tests/bridge_refactor_legacydialogsync_harness.cpp').read_text());results=[]
  for code in (old,new):
   (d/'bridge_refactor_under_test.inc').write_text(code);run(*shlex.split(os.environ.get('CXX','c++')),'-std=c++17',str(d/'test.cpp'),*flags,'-o',str(d/'test'));results.append(run(str(d/'test'),stdout=subprocess.PIPE).stdout)
  if results[0]!=results[1]:raise RuntimeError('results differ')

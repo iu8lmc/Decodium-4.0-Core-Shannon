@@ -123,6 +123,15 @@ QVariantList DecodiumBridge::augmentLegacyMirrorWithAllTxt(QVariantList const& m
         entry[QStringLiteral("mode")] = normalizedMode;
         entry[QStringLiteral("isTx")] = false;
         entry[QStringLiteral("isCQ")] = isCQ;
+        // The mirror key depends only on time, frequency, canonical message
+        // and TX state. All are available before the expensive enrichment.
+        QString const exactKey = decodiumBridgeMirrorEntryKey(entry);
+        if (!m_hideGhostDecodes && exactIndexByKey.contains(exactKey)) {
+            // With ghost filtering disabled, only the diagnostic receive
+            // counter is needed before discarding an exact duplicate.
+            noteDecodeReceived();
+            continue;
+        }
         entry[QStringLiteral("isMyCall")] = messageMentionsLocalCall(message);
         entry[QStringLiteral("fromCall")] = extractDecodedCallsign(message, isCQ);
         entry[QStringLiteral("forceRxPane")] = rxPane;
@@ -139,7 +148,8 @@ QVariantList DecodiumBridge::augmentLegacyMirrorWithAllTxt(QVariantList const& m
             continue;
         }
 
-        QString const exactKey = decodiumBridgeMirrorEntryKey(entry);
+        // The ghost filter keeps state across rows, so it must run before
+        // duplicate suppression whenever enabled.
         if (exactIndexByKey.contains(exactKey)) {
             continue;
         }

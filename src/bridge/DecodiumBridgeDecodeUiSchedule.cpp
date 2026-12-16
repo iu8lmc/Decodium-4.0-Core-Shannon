@@ -48,6 +48,10 @@ void DecodiumBridge::invalidateDecodeUiPredicateCaches()
 
 void DecodiumBridge::scheduleDecodeUiRefresh(int flags, int delayMs)
 {
+    if (m_fullSpectrumModel == m_bandActivityModel && (flags & kDecodeUiRefreshFullSpectrum)) {
+        flags |= kDecodeUiRefreshBand;
+        flags &= ~kDecodeUiRefreshFullSpectrum;
+    }
     if (flags == 0) return;
     m_decodeUiPendingFlags |= flags;
     ++m_decodeUiSnapshotGeneration;

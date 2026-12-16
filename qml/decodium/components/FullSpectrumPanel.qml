@@ -400,7 +400,7 @@ Item {
                     if (!root.bridge || mouse.button !== Qt.LeftButton) return
                     if (!del.entry.message) return
                     // Same native path the classic panel uses via decodePanel.handleDecodeDoubleClick.
-                    root.bridge.processDecodeDoubleClick(
+                    root.bridge.processOperatorDecodeDoubleClick(
                         del.entry.message || "",
                         del.entry.time || "",
                         del.entry.db || "",

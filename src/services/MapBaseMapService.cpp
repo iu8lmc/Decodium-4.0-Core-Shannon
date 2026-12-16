@@ -80,8 +80,6 @@ QString cacheToken(const QString& value)
 MapBaseMapService::MapBaseMapService(QObject* parent, const QString& cachePath)
     : QObject(parent)
     , m_network(new QNetworkAccessManager(this))
-    , m_localAtlas(loadLocalAtlas())
-    , m_currentImage(m_localAtlas)
     , m_cachePath(cachePath.trimmed().isEmpty()
           ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
                 .absoluteFilePath(QStringLiteral("map-base"))
@@ -538,10 +536,31 @@ void MapBaseMapService::setStatus(const QString& status)
     emit statusChanged();
 }
 
+QImage MapBaseMapService::baseMapImage()
+{
+    if (!m_imageRequested) {
+        m_imageRequested = true;
+        if (m_currentImage.isNull()) {
+            m_localAtlas = loadLocalAtlas();
+            m_currentImage = m_localAtlas;
+            if (m_activeProvider == QStringLiteral("Decodium Atlas"))
+                applyLocalAtlas(m_status, m_generation);
+        }
+    }
+    return m_currentImage;
+}
+
 void MapBaseMapService::applyLocalAtlas(const QString& status, int generation)
 {
     if (generation != m_generation) return;
     setActiveProvider(QStringLiteral("Decodium Atlas"));
+    if (!m_imageRequested) {
+        setLoading(false);
+        setStatus(status);
+        return;
+    }
+    if (m_localAtlas.isNull())
+        m_localAtlas = loadLocalAtlas();
     applyImageAsync(m_localAtlas, QStringLiteral("Decodium Atlas"),
                     status, generation, false);
 }

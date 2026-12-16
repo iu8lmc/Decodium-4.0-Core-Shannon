@@ -39,9 +39,8 @@ static QString decodeMirrorSemanticKey(QVariantMap const& entry)
 QString decodiumBridgeMirrorSemanticKey(QVariantMap const& entry) { return decodeMirrorSemanticKey(entry); }
 
 
-static QString decodeRxClearEntryKey(QVariantMap const& entry)
+static QString decodeRxClearEntryKeyFromMirror(QVariantMap const& entry, QString key)
 {
-    QString key = decodeMirrorEntryKey(entry);
     QString const time = entry.value(QStringLiteral("time")).toString().trimmed();
     if (time.isEmpty()) {
         qulonglong const timestamp =
@@ -53,9 +52,20 @@ static QString decodeRxClearEntryKey(QVariantMap const& entry)
     return key;
 }
 
+static QString decodeRxClearEntryKey(QVariantMap const& entry)
+{
+    return decodeRxClearEntryKeyFromMirror(entry, decodeMirrorEntryKey(entry));
+}
+
 QString decodiumBridgeDecodeRxClearEntryKey(QVariantMap const& entry)
 {
     return decodeRxClearEntryKey(entry);
+}
+
+QString decodiumBridgeDecodeRxClearEntryKeyFromMirror(QVariantMap const& entry,
+                                                      QString const& mirrorKey)
+{
+    return decodeRxClearEntryKeyFromMirror(entry, mirrorKey);
 }
 
 static QVariantList decodeEntriesNotInPrevious(QVariantList const& entries,

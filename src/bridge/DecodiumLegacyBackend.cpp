@@ -815,6 +815,11 @@ bool DecodiumLegacyBackend::monitoring() const
     return m_mainWindow && m_mainWindow->legacyMonitoring();
 }
 
+bool DecodiumLegacyBackend::decoderBusy() const
+{
+    return m_mainWindow && m_mainWindow->decoderBusy();
+}
+
 bool DecodiumLegacyBackend::txEnabled() const
 {
     return m_mainWindow && m_mainWindow->legacyTxEnabled();
@@ -1189,6 +1194,26 @@ void DecodiumLegacyBackend::stopTransmission()
     if (m_mainWindow) {
         m_mainWindow->legacyStopTransmission();
     }
+}
+
+bool DecodiumLegacyBackend::rejectPendingPttRequest(bool retryBoundary)
+{
+    return m_mainWindow && m_mainWindow->legacyRejectPendingPttRequest(retryBoundary);
+}
+
+bool DecodiumLegacyBackend::isBoundaryRetryCurrentSlot() const
+{
+    return m_mainWindow && m_mainWindow->legacyBoundaryRetryCurrentSlot();
+}
+
+void DecodiumLegacyBackend::cancelCurrentTxCycle(const QString& reason)
+{
+    if (m_mainWindow) m_mainWindow->legacyCancelCurrentTxCycle(reason);
+}
+
+void DecodiumLegacyBackend::recordConfirmedTx(const QString& message)
+{
+    if (m_mainWindow) m_mainWindow->legacyRecordConfirmedTx(message);
 }
 
 void DecodiumLegacyBackend::armCurrentTx()

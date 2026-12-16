@@ -4,6 +4,7 @@
 #include <QBuffer>
 #include <QDateTime>
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #if defined(Q_OS_MACOS)
@@ -36,6 +37,7 @@ void warmUpCoreAudioRegistry()
 #endif
 
 void decodiumBridgeDecodeFlowLog(const QString&);
+QAudioFormat decodiumBridgeTxPrepareChooseFormat(const QAudioDevice&);
 #define bridgeLog decodiumBridgeDecodeFlowLog
 
 void DecodiumBridge::initialiseTxAudioOutput()
@@ -46,6 +48,40 @@ void DecodiumBridge::initialiseTxAudioOutput()
     // TX audio: Modulator (QIODevice pull) + SoundOutput (QAudioSink Qt6)
     m_modulator  = new Modulator(48000, 15.0, this);
     m_soundOutput = new SoundOutput();
+
+#if defined(Q_OS_MACOS)
+    // The embedded sequencer can arm or edit a reply without calling
+    // setTxEnabled(). Coalesce its signals with the normal preparation timer.
+    auto const prepareReply = [this] {
+        if (m_txEnabled && !m_txRequested && !m_transmitting && !m_tuning
+            && (m_mode == QStringLiteral("FT8") || m_mode == QStringLiteral("FT4")
+                || m_mode == QStringLiteral("FT2"))) {
+            scheduleTxAudioPrecompute(25);
+        }
+    };
+    auto const resetOutput = [this, prepareReply] {
+        if (m_soundOutput && !m_txRequested && !m_transmitting && !m_tuning)
+            m_soundOutput->releaseSilentOutput();
+        prepareReply();
+    };
+    connect(this, &DecodiumBridge::txEnabledChanged, this, [this, prepareReply] {
+        if (!m_txEnabled) {
+            if (m_txAudioPrecomputeTimer) m_txAudioPrecomputeTimer->stop();
+            if (m_soundOutput) m_soundOutput->releaseSilentOutput();
+        } else {
+            prepareReply();
+        }
+    });
+    connect(this, &DecodiumBridge::currentTxMessageChanged, this, [this, prepareReply] {
+        if (m_operatorFt8LateSlot >= 0 && !isOperatorFt8LateCurrentRequest())
+            consumeOperatorFt8LateRequest();
+        prepareReply();
+    });
+    connect(this, &DecodiumBridge::audioOutputChannelChanged, this, prepareReply);
+    connect(this, &DecodiumBridge::audioOutputDeviceChanged, this, resetOutput);
+    connect(this, &DecodiumBridge::modeChanged, this, resetOutput);
+    connect(this, &DecodiumBridge::monitoringChanged, this, resetOutput);
+#endif
 
     // PTT giu' automatico quando il Modulator si ferma (fine TX/Tune).
     // Il device audio puo' consumare il QIODevice prima che il buffer hardware
@@ -106,3 +142,37 @@ void DecodiumBridge::initialiseTxAudioOutput()
     });
 
 }
+
+#if defined(Q_OS_MACOS)
+void DecodiumBridge::prewarmTxAudioOutputForStartup()
+{
+    if (!m_soundOutput || m_txRequested || m_transmitting || m_tuning || m_shuttingDown) {
+        return;
+    }
+
+    bool requestedDeviceFound = false;
+    QAudioDevice const device = resolveTxOutputDevice(&requestedDeviceFound);
+    bool const implicitDefault = m_audioOutputDevice.trimmed().isEmpty()
+        && m_audioOutputDeviceId.isEmpty();
+    if (device.isNull() || (!requestedDeviceFound && !implicitDefault)) {
+        qInfo().noquote() << "[TX-TL] startup_output_prewarm skipped: requested TX output is unavailable";
+        return;
+    }
+
+    QAudioFormat const format = decodiumBridgeTxPrepareChooseFormat(device);
+    if (!format.isValid()) {
+        qInfo().noquote() << "[TX-TL] startup_output_prewarm skipped: invalid TX format"
+                          << "device=" << device.description();
+        return;
+    }
+
+    QElapsedTimer timer;
+    timer.start();
+    bool const ready = m_soundOutput->prepareSilentOutput(
+        device, static_cast<unsigned>(qMax(1, format.channelCount())), 16384);
+    qInfo().noquote() << "[TX-TL] startup_output_prewarm"
+                      << "ready=" << int(ready)
+                      << "elapsed_ms=" << timer.elapsed()
+                      << "device=" << device.description();
+}
+#endif

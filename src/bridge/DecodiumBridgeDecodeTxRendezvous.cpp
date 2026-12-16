@@ -78,7 +78,9 @@ void DecodiumBridge::scheduleDeferredAutoTxAfterTimeSyncDecode(const QString& mo
     QString const normalizedMode = modeSnapshot.trimmed().toUpper();
     int const periodMs = periodMsForMode(normalizedMode);
     // 1.0.326 B4: use effectiveRelaxLatestCap() (includes ft8FastSequence) — was using only m_ftxImmediateClickTx
-    int const latestStartMs = decodiumBridgeLatestD3SyncStartMs(normalizedMode, periodMs, effectiveRelaxLatestCap());
+    int const latestStartMs = (isOperatorFt8LateCurrentRequest() && shouldUseBridgeAudioForLegacyDigitalTx() && !multiStreamActive())
+        ? syncTxCommitDeadlineMs(effectiveRelaxLatestCap())
+        : decodiumBridgeLatestD3SyncStartMs(normalizedMode, periodMs, effectiveRelaxLatestCap());
     if (periodMs <= 0 || latestStartMs <= 0) {
         return;
     }

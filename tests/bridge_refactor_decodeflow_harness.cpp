@@ -8,10 +8,13 @@
 #include <utility>
 #include <iostream>
 static void bridgeLog(const QString&){}static QString decodeMirrorEntryKey(const QVariantMap&e){return e.value("message").toString();}static QString decodeRxClearEntryKey(const QVariantMap&e){return e.value("message").toString();}static void normalizeDecodeEntriesForDisplay(QVariantList&,int,const QString&){}static void coalesceRxPaneTxRows(QVariantList&,const QString&){}
+static QString decodeRxClearEntryKeyFromMirror(const QVariantMap&,const QString& key){return key;}
 struct MainThreadTraceScope{MainThreadTraceScope(const QString&,const QString&,qint64){}};
+struct CompactDecodeKeySet:QSet<QString>{static void insertPair(CompactDecodeKeySet& a,const QString& ak,CompactDecodeKeySet& b,const QString& bk){if(!ak.isEmpty())a.insert(ak);if(!bk.isEmpty())b.insert(bk);}};
 class DecodiumBridge:public QObject{public:
+ int m_rxTrimCount{-1}, m_rxTrimCountedSize{0};
  static constexpr int kDecodeListCap=192,kDecodeListRetainRows=128,kRxDecodeListCap=192,kRxDecodeListRetainRxRows=128,kRxDecodeListRetainTxRows=32;
- bool m_smoothDecodeFlow=true,m_decodeShowPeriodSeparator=false;int m_pendingDecodeReleaseChunkSize=2,m_decodeReleaseChunkSize=2,committed=0,persisted=0,notifications=0,modelRebuilds=0;QString m_mode="FT8";QVariantList m_decodeList,m_rxDecodeList;QVector<QVariantMap>m_pendingDecodeReleaseQueue;QSet<QString>m_legacyPrunedBandMirrorKeys,m_clearedRxDecodeKeys,m_legacyClearedRxMirrorKeys;QTimer*m_decodeReleaseTimer=nullptr;QObject*m_rxDecodeModel=nullptr;
+ bool m_smoothDecodeFlow=true,m_decodeShowPeriodSeparator=false;int m_pendingDecodeReleaseChunkSize=2,m_decodeReleaseChunkSize=2,committed=0,persisted=0,notifications=0,modelRebuilds=0;QString m_mode="FT8";QVariantList m_decodeList,m_rxDecodeList;QVector<QVariantMap>m_pendingDecodeReleaseQueue;QSet<QString>m_legacyPrunedBandMirrorKeys;CompactDecodeKeySet m_clearedRxDecodeKeys,m_legacyClearedRxMirrorKeys;QTimer*m_decodeReleaseTimer=nullptr;QObject*m_rxDecodeModel=nullptr;
  void smoothDecodeFlowChanged(){++notifications;}void rememberDecodeDedupEntry(const QVariantMap&){}void noteDecodeCommitted(){++committed;}bool persistDecodeHistoryEntry(const QVariantMap&){++persisted;return true;}void emitDecodeListChangedThrottled(){++notifications;}void emitRxDecodeListChangedThrottled(bool){++notifications;}void rebuildRxDecodeMirrorIndex(){}void rebuildRxDecodeModel(){++modelRebuilds;}void rebuildBandActivityModel(){++modelRebuilds;}void saveSettingsAsync(){}void invalidateLegacyDecodeModelDeltaFastPath(){}
  void setSmoothDecodeFlow(bool);void trimDecodeListsIfNeeded();void drainDecodeReleaseQueue();void setDecodeShowPeriodSeparator(bool);
 };

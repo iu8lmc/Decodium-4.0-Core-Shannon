@@ -38,7 +38,8 @@ void DecodiumBridge::setPttConfirmedState(bool confirmed)
 void DecodiumBridge::beginLegacyPttTransition(
     const QString& reason,
     decodium::tx::PttConfirmationMode confirmationMode,
-    std::function<bool()> confirmedAction)
+    std::function<bool()> confirmedAction,
+    int timeoutMs)
 {
     quint64 const serial = ++m_pttTransitionSerial;
     m_pttTransitionReason = reason;
@@ -75,10 +76,11 @@ void DecodiumBridge::beginLegacyPttTransition(
             confirmLegacyPttTransition(QStringLiteral("already-active"));
         });
     }
-    QTimer::singleShot(decodium::tx::pttFeedbackTimeoutMs(), this, [this, serial]() {
+    int const feedbackTimeoutMs = timeoutMs >= 0 ? timeoutMs : decodium::tx::pttFeedbackTimeoutMs();
+    QTimer::singleShot(feedbackTimeoutMs, Qt::PreciseTimer, this, [this, serial, feedbackTimeoutMs]() {
         if (serial != m_pttTransitionSerial || !m_pttPending) return;
         failLegacyPttTransition(QStringLiteral("PTT non confermato entro %1 ms")
-                                    .arg(decodium::tx::pttFeedbackTimeoutMs()),
+                                    .arg(feedbackTimeoutMs),
                                 // A failed PTT must not start a TX retry loop
                                 // on macOS.  The retry re-enters the CAT/TX
                                 // path while the panadapter is running and

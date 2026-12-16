@@ -79,6 +79,8 @@ void DecodiumBridge::clearRxDecodes()
         }
     }
     m_rxDecodeList.clear();
+    m_rxTrimCount = -1;
+    m_rxTrimCountedSize = 0;
     m_rxDecodeMirrorKeys.clear();
     if (m_rxDecodeModel) {
         m_rxDecodeModel->setEntries(QVariantList {});
@@ -164,6 +166,8 @@ void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode
     m_clearedRxDecodeKeys.clear();
     m_decodeList.clear();
     m_rxDecodeList.clear();
+    m_rxTrimCount = -1;
+    m_rxTrimCountedSize = 0;
     resetNativeDecodeDedupIndex();
     m_rxDecodeMirrorKeys.clear();
     m_nativeDecodeSecondaryQueue.clear();
@@ -173,7 +177,8 @@ void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode
     // A model reset also removes delegates retained by ListView transitions.
     if (m_bandActivityModel) m_bandActivityModel->resetForContextChange();
     if (m_rxDecodeModel) m_rxDecodeModel->resetForContextChange();
-    if (m_fullSpectrumModel) m_fullSpectrumModel->resetForContextChange();
+    if (m_fullSpectrumModel && m_fullSpectrumModel != m_bandActivityModel)
+        m_fullSpectrumModel->resetForContextChange();
     if (m_activeStations) {
         m_activeStations->clear();
     }
@@ -243,6 +248,8 @@ void DecodiumBridge::clearDecodeWindowsForBandChange(double previousFrequency,
     m_clearedRxDecodeKeys.clear();
     m_decodeList.clear();
     m_rxDecodeList.clear();
+    m_rxTrimCount = -1;
+    m_rxTrimCountedSize = 0;
     resetNativeDecodeDedupIndex();
     m_rxDecodeMirrorKeys.clear();
     if (m_decodeReleaseTimer) {

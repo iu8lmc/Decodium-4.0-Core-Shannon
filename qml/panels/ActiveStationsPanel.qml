@@ -286,7 +286,7 @@ Rectangle {
                             var call = bridge.activeStations.callsignAt(index)
                             var freq = bridge.activeStations.frequencyAt(index)
                             var msg = "CQ " + call + " " + (model.grid || "")
-                            bridge.processDecodeDoubleClick(msg, model.lastUtc, String(model.snr), freq)
+                            bridge.processOperatorDecodeDoubleClick(msg, model.lastUtc, String(model.snr), freq)
                         }
                     }
                 }

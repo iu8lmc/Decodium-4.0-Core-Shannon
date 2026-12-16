@@ -54,6 +54,10 @@ public:
 
   qreal attenuation() const;
 #if defined(Q_OS_MACOS)
+  // Prepare the selected sink without a PCM source or any writes. Returns
+  // false on conflict or backend failure so playback can still open on demand.
+  bool prepareSilentOutput(QAudioDevice const& device, unsigned channels, int framesBuffered = 0);
+  void releaseSilentOutput();
   // Run the clock check after a potentially blocking CoreAudio open,
   // before making any PCM available to the first write.
   bool restartGuarded(QIODevice* source, std::function<bool()> beforeFirstWrite);
@@ -88,6 +92,9 @@ Q_SIGNALS:
   void playbackUnderrun(quint64 sessionId, QString message) const;
 
 private:
+  bool canReuseStream(QAudioDevice const& device, QAudioFormat const& format, int framesBuffered) const;
+  void observeStream();
+  qint64 pumpAudioToSink(const std::function<bool()>& beforeFirstWrite = {});
   bool restartImpl(QIODevice* source, const std::function<bool()>& beforeFirstWrite = {});
   bool checkStream();
   void emitErrorMessage(QString const& message);
@@ -114,6 +121,8 @@ private:
   QTimer m_pumpTimer;
   int m_framesBuffered;
   qreal m_volume;
+  int m_openFramesBuffered {0};
+  bool m_silentPrepared {false};
   bool m_coreAudioKeepAlive {false};
   bool error_;
   quint64 m_streamGeneration {0};

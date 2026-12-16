@@ -237,6 +237,10 @@ public:
   void legacyGenerateStandardMessages();
   void legacyStartTune(bool enabled);
   void legacyStopTransmission();
+  bool legacyRejectPendingPttRequest(bool retryBoundary = false);
+  bool legacyBoundaryRetryCurrentSlot() const;
+  void legacyCancelCurrentTxCycle(QString const& reason);
+  void legacyRecordConfirmedTx(QString const& message);
   void legacyArmCurrentTx();
   void legacyLogQso();
   void legacySetAutoSpotEnabled(bool enabled);
@@ -925,6 +929,9 @@ private:
   SoundInput * m_soundInput;
   QMediaDevices * m_mediaDevices;
   int m_legacyRxInputLevel {50};
+  float m_legacyRxAppliedInputGain {-1.0f};
+  QPointer<Detector> m_legacyRxGainDetectorTarget;
+  QPointer<SoundInput> m_legacyRxGainInputTarget;
   Modulator * m_modulator;
   SoundOutput * m_soundOutput;
   int m_rx_audio_buffer_frames;
@@ -1649,6 +1656,18 @@ private:
   // Invalidates delayed embedded-TX fallback callbacks when AutoCQ changes
   // partner or abandons a QSO.
   quint64 m_embeddedTxGeneration {0};
+  bool m_embeddedPttRequestInProgress {false};
+  bool m_embeddedPttRejected {false};
+  bool m_embeddedPttRetryBoundary {false};
+  qint64 m_boundaryRetrySlotStartMs {-1};
+  qint64 m_boundaryRetryPeriodMs {0};
+  QString m_boundaryRetryMode;
+  qint64 m_embeddedPttSlotStartMs {-1};
+  qint64 m_embeddedPttPeriodMs {0};
+  QString m_embeddedPttMode;
+  qint64 m_rejectedPttSlotStartMs {-1};
+  qint64 m_rejectedPttPeriodMs {0};
+  QString m_rejectedPttMode;
   bool m_transmitting;
   bool m_tune;
   bool m_tx_watchdog;           // true when watchdog triggered

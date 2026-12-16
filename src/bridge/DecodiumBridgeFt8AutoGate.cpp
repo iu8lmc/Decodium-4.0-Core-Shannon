@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "LegacyAudioWindow.h"
 #include <QTimer>
 
 bool decodiumBridgeTruthyEnvironmentFlag(const char*);
@@ -34,6 +35,15 @@ decodium::Ft8AutoTxDecodeGate::Context DecodiumBridge::ft8AutoTxDecodeContext() 
 
 int DecodiumBridge::syncTxCommitDeadlineMs(bool relaxed) const
 {
+#if defined(Q_OS_MAC)
+    if (isOperatorFt8LateCurrentRequest() && shouldUseBridgeAudioForLegacyDigitalTx()
+        && !multiStreamActive()) {
+        const int period = effectivePeriodMsForMode(m_mode);
+        return decodium::tx::LegacyFrameWindow::forAlignedFrame(
+            correctedUtcEpochMs(), period, decodiumBridgeTxSyncLeadInMsForMode(m_mode),
+            estimatedSyncPayloadMs(m_mode)).deadlineMs;
+    }
+#endif
     if (usesFt8AutoTxDecodeGate()) return m_ft8AutoTxDecodeGate.commitDeadline();
     return decodiumBridgeLatestD3SyncStartMs(m_mode, effectivePeriodMsForMode(m_mode), relaxed);
 }

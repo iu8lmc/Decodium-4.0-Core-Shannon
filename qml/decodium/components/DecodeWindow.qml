@@ -1403,7 +1403,7 @@ Component.onCompleted: {
                                         appEngine.rxFrequency = parseInt(modelData.freq)
                                         console.log("Double-click: calling " + extractCall(modelData.message) + " at " + modelData.freq + " Hz")
                                         // Process decode via HvTxW::DecListTextAll (Decodium path)
-                                        appEngine.processDecodeDoubleClick(
+                                        appEngine.processOperatorDecodeDoubleClick(
                                             modelData.message,
                                             modelData.time,
                                             modelData.db,
@@ -1950,7 +1950,7 @@ Component.onCompleted: {
                                         appEngine.rxFrequency = parseInt(modelData.freq)
                                         console.log("Double-click RX: calling " + extractCall(modelData.message) + " at " + modelData.freq + " Hz")
                                         // Process decode via HvTxW::DecListTextAll (Decodium path)
-                                        appEngine.processDecodeDoubleClick(
+                                        appEngine.processOperatorDecodeDoubleClick(
                                             modelData.message,
                                             modelData.time,
                                             modelData.db,

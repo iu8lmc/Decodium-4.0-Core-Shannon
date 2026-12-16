@@ -1,4 +1,5 @@
 #include "Detector.hpp"
+#include "LegacyAudioTail.hpp"
 #include "Fil4Filter.hpp"
 #include <algorithm>
 #include <QDateTime>
@@ -125,7 +126,10 @@ void Detector::applyInputGainLinear (float gain)
 
   if (bounded_gain <= 0.0001f)
     {
-      std::fill (dec_data.d2, dec_data.d2 + kin, 0);
+      {
+        auto const write = decodium::legacy::mainAudioTail.writingThrough (kin);
+        std::fill (dec_data.d2, dec_data.d2 + kin, 0);
+      }
       if (m_buffer && m_bufferPos)
         {
           std::fill (m_buffer.data (), m_buffer.data () + m_bufferPos, 0);
@@ -134,10 +138,13 @@ void Detector::applyInputGainLinear (float gain)
   else if (previous_gain > 0.0001f)
     {
       float const ratio = bounded_gain / previous_gain;
-      for (int i = 0; i < kin; ++i)
-        {
-          dec_data.d2[i] = scale_and_clamp_sample (dec_data.d2[i], ratio);
-        }
+      {
+        auto const write = decodium::legacy::mainAudioTail.writingThrough (kin);
+        for (int i = 0; i < kin; ++i)
+          {
+            dec_data.d2[i] = scale_and_clamp_sample (dec_data.d2[i], ratio);
+          }
+      }
       if (m_buffer && m_bufferPos)
         {
           for (unsigned i = 0; i < m_bufferPos; ++i)
@@ -253,6 +260,8 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
           int const boundedKin = qBound (0, dec_data.params.kin, kMaxKin);
           if(m_downSampleFactor > 1 &&
              boundedKin <= (kMaxKin - framesAfterDownSample)) {
+            auto const write = decodium::legacy::mainAudioTail.writingThrough (
+                boundedKin + framesToProcess / 4);
             fil4_cpp(m_buffer.get(), framesToProcess, &dec_data.d2[boundedKin],
                 framesAfterDownSample);
             dec_data.params.kin = boundedKin + framesAfterDownSample;
@@ -267,9 +276,14 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
         }
 
       } else {
-        qint16 * const storedSamples = &dec_data.d2[dec_data.params.kin];
-        store (&data[(framesAccepted - remaining) * bytesPerFrame ()],
-               numFramesProcessed, storedSamples);
+        int const start = dec_data.params.kin;
+        qint16 * const storedSamples = &dec_data.d2[start];
+        {
+          auto const write = decodium::legacy::mainAudioTail.writingThrough (
+              start + static_cast<int> (numFramesProcessed));
+          store (&data[(framesAccepted - remaining) * bytesPerFrame ()],
+                 numFramesProcessed, storedSamples);
+        }
         emitVisualSamples (storedSamples, static_cast<unsigned> (numFramesProcessed));
         m_bufferPos += numFramesProcessed;
         dec_data.params.kin += numFramesProcessed;

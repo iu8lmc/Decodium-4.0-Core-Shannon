@@ -224,7 +224,8 @@ public:
     bool prepareSatelliteHalfDuplex(double rxHz, double txHz);
     bool restoreSatelliteHalfDuplexRx(double rxHz);
     Q_INVOKABLE void setRigTxFrequencyAndPtt(double hz, bool on);
-    void setRigTxFrequencyAndPttAsync(double hz, bool on);
+    void setRigTxFrequencyAndPttAsync(double hz, bool on, int onValidMs = -1, int offAfterMs = -1);
+    void setRigPttWithDeadline(bool on, int onValidMs, int offAfterMs);
     Q_INVOKABLE void setRigPtt(bool on);
     Q_INVOKABLE void setRigMode(const QString& mode);
     bool rigMorseAvailable() const;

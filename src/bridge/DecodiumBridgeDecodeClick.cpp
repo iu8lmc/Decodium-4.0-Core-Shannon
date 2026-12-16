@@ -9,10 +9,47 @@
 #include "Sequencer/MessageTokenRules.hpp"
 #include "Radio.hpp"
 #include <QDateTime>
+#include <QCoreApplication>
+#include <QScopedValueRollback>
 
 using namespace decodium::seq;
 using namespace decodium::decode_validation;
 void decodiumBridgeDecodeFlowLog(const QString&);
+bool decodiumBridgeTxPeriodIsEven(int);
+bool decodiumBridgeSharedCatSupportsPttDeadline(DecodiumTransceiverManager*, const QString&, DecodiumLegacyBackend*);
+bool decodiumBridgeSharedCatUsesVox(QObject const*, DecodiumTransceiverManager*, const QString&, DecodiumOmniRigManager*);
+bool decodiumBridgeCatSuppressedForTx();
+
+void DecodiumBridge::consumeOperatorFt8LateRequest()
+{
+    m_operatorFt8LateSlot = -1;
+    m_operatorFt8LateMessage.clear();
+    m_operatorFt8LateCall.clear();
+    m_operatorFt8LateTx = 0;
+    if (QCoreApplication::instance())
+        QCoreApplication::instance()->setProperty("decodiumOperatorFt8LateSlot", QVariant());
+}
+
+bool DecodiumBridge::isOperatorFt8LateCurrentRequest() const
+{
+    return m_mode == QStringLiteral("FT8") && m_operatorFt8LateSlot >= 0
+        && decodiumBridgeSharedCatSupportsPttDeadline(m_hamlibCat, m_catBackend, m_legacyBackend)
+        && !decodiumBridgeSharedCatUsesVox(this, m_hamlibCat, m_catBackend, m_omniRigCat)
+        && !decodiumBridgeCatSuppressedForTx()
+        && !m_manualTxHold && m_currentTx == m_operatorFt8LateTx
+        && m_dxCall == m_operatorFt8LateCall
+        && buildCurrentTxMessage().trimmed() == m_operatorFt8LateMessage
+        && ((m_operatorFt8LateSlot % 2) == 0) == decodiumBridgeTxPeriodIsEven(m_txPeriod)
+        && correctedUtcEpochMs() / 15000 == m_operatorFt8LateSlot;
+}
+
+void DecodiumBridge::processOperatorDecodeDoubleClick(const QString& message, const QString& timeStr,
+                                                       const QString& db, int audioFreq)
+{
+    consumeOperatorFt8LateRequest();
+    QScopedValueRollback<bool> const scope(m_operatorDecodeDoubleClickInProgress, true);
+    processDecodeDoubleClick(message, timeStr, db, audioFreq);
+}
 QString decodiumBridgeDiagnosticOneLine(QString);
 int decodiumBridgeReplyTxPeriodForClickedDecode(const QString&, const QString&, int, int);
 
@@ -72,6 +109,7 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
                                               const QString& db,
                                               int audioFreq)
 {
+    if (!m_operatorDecodeDoubleClickInProgress) consumeOperatorFt8LateRequest();
 #if DECODIUM_HAS_SSTV
     // External UDP Reply packets use this same path. They must not turn a
     // decode from the suspended dashboard mode into a QSO/TX action while the
@@ -351,6 +389,29 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
                       .arg(m_txPeriod)
                       .arg(normalizeUtcDisplayToken(timeStr).isEmpty() ? QStringLiteral("<none>") : normalizeUtcDisplayToken(timeStr))
                       .arg(m_mode));
+    }
+
+    // A genuine UI double-click may resume only this selected message in the
+    // station's current FT8 TX period. A later period starts normally.
+    if (m_operatorDecodeDoubleClickInProgress && m_mode == QStringLiteral("FT8")
+        && shouldUseBridgeAudioForLegacyDigitalTx() && !multiStreamActive()
+        && decodiumBridgeSharedCatSupportsPttDeadline(m_hamlibCat, m_catBackend, m_legacyBackend)
+        && !decodiumBridgeSharedCatUsesVox(this, m_hamlibCat, m_catBackend, m_omniRigCat)
+        && !decodiumBridgeCatSuppressedForTx()
+        && effectivePeriodMsForMode(m_mode) == 15000) {
+        qint64 const slot = correctedUtcEpochMs() / 15000;
+        bool const even = (slot % 2) == 0;
+        if (even == decodiumBridgeTxPeriodIsEven(m_txPeriod)) {
+            QString const selected = buildCurrentTxMessage().trimmed();
+            if (!selected.isEmpty() && !m_dxCall.trimmed().isEmpty()) {
+                m_operatorFt8LateSlot = slot;
+                m_operatorFt8LateMessage = selected;
+                m_operatorFt8LateCall = m_dxCall;
+                m_operatorFt8LateTx = m_currentTx;
+                if (QCoreApplication::instance())
+                    QCoreApplication::instance()->setProperty("decodiumOperatorFt8LateSlot", QVariant::fromValue(slot));
+            }
+        }
     }
 
     // Abilita TX: doppio click su decode abilita TX automaticamente (quick call behavior)

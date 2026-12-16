@@ -275,6 +275,13 @@ DecodiumBridge::DecodiumBridge(QObject* parent)
 
     loadSettings();
     startupCheckpoint("load-settings");
+#if defined(Q_OS_MACOS)
+    // Open the zero-volume TX sink while the bridge is still being built,
+    // before the operator can trigger AutoCQ. Reusing the prepared sink keeps
+    // CoreAudio's first device open out of the button/decode event loop.
+    prewarmTxAudioOutputForStartup();
+    startupCheckpoint("tx-output-prewarm");
+#endif
     QTimer::singleShot(5000, this, [this]() {
         if (!m_shuttingDown) {
             m_startupTxGuard = false;

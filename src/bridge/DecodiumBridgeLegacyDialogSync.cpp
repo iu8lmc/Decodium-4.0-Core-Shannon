@@ -1,6 +1,8 @@
 #include "DecodiumBridge.h"
 #include "DecodiumLegacyBackend.h"
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QDebug>
 
 int decodiumBridgeLegacyTxAttenuationFromLevel(double);
 bool decodiumBridgeIsFt2LinkApplicationMode(QString);
@@ -13,6 +15,8 @@ void DecodiumBridge::syncLegacyBackendDialogState()
     if (!legacyBackendAvailable()) {
         return;
     }
+    QElapsedTimer syncTimer;
+    syncTimer.start();
 
     // The QML profile is authoritative.  This must precede setMode(): legacy
     // mode handlers regenerate the CQ message immediately.
@@ -25,6 +29,7 @@ void DecodiumBridge::syncLegacyBackendDialogState()
     }
     m_legacyBackend->setAudioInputChannel(qBound(0, m_audioInputChannel, 3));
     m_legacyBackend->setAudioOutputChannel(qBound(0, m_audioOutputChannel, 3));
+    qint64 const audioMs = syncTimer.elapsed();
     m_legacyBackend->setDecodeDepthBits(legacyCompatibleDecodeDepthBits());
     m_legacyBackend->setCqOnly(false);
     m_legacyBackend->setRxInputLevel(qRound(qBound(0.0, m_rxInputLevel, 100.0)));
@@ -55,6 +60,7 @@ void DecodiumBridge::syncLegacyBackendDialogState()
         m_legacyStartupModeGuardUntilMs = QDateTime::currentMSecsSinceEpoch() + 6000;
     }
     m_legacyBackend->setDialFrequency(m_frequency);
+    qint64 const setupMs = syncTimer.elapsed() - audioMs;
     bool const houndTxSlotLock = m_specialOperationActivity == decodiumBridgeSpecialOpHound();
     m_legacyBackend->setAutoSeq(m_autoSeq);
     m_legacyBackend->setAlt12Enabled(houndTxSlotLock ? false : m_alt12Enabled);
@@ -76,6 +82,12 @@ void DecodiumBridge::syncLegacyBackendDialogState()
         : 0;
     m_legacyBackend->setTxWatchdogMinutes(legacyTxWatchdogMinutes);
     syncSpecialOperationToLegacyBackend();
+    qint64 const txMs = syncTimer.elapsed() - audioMs - setupMs;
+    if (syncTimer.elapsed() >= 30) {
+        qInfo().noquote() << "[LEGACY-SYNC-TL] dialog total_ms=" << syncTimer.elapsed()
+                          << "audio_ms=" << audioMs << "setup_ms=" << setupMs
+                          << "tx_ms=" << txMs << "mode=" << m_mode;
+    }
     decodiumBridgeAudioLevelLog(QStringLiteral("legacyTxSync: call=%1 grid=%2 mode=%3 outDev=%4 outChan=%5 inDev=%6 inChan=%7 tx=%8 rx=%9 currentTx=%10 txPeriod=%11 alt12=%12 txLevel=%13 legacyTxAttn=%14 txWatchdogMin=%15")
                   .arg(m_callsign,
                        m_grid,

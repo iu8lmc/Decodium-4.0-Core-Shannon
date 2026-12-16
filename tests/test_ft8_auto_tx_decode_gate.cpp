@@ -288,8 +288,21 @@ private slots:
         QFile timingFile(QStringLiteral(DECODIUM_SOURCE_DIR "/src/bridge/DecodiumBridgeTxTiming.cpp"));
         QVERIFY(timingFile.open(QIODevice::ReadOnly | QIODevice::Text));
         QString const timingCpp = QString::fromUtf8(timingFile.readAll());
-        QCOMPARE(cpp.count(QStringLiteral("syncTxCommitDeadlineMs("))
-                     + timingCpp.count(QStringLiteral("syncTxCommitDeadlineMs(")), 3); // helper and both guards
+        // Check the existing automatic scheduling paths individually. Other
+        // entry points may also use this helper without weakening the gate.
+        QString const commit = body("int DecodiumBridge::syncTxCommitDeadlineMs(",
+                                    "bool DecodiumBridge::validateFt8AutoTxAudioStart(");
+        QVERIFY(commit.contains(QStringLiteral("usesFt8AutoTxDecodeGate()")));
+        QVERIFY(commit.contains(QStringLiteral("m_ft8AutoTxDecodeGate.commitDeadline()")));
+        QString const periodic = body("void DecodiumBridge::checkAndStartPeriodicTx()",
+                                      "void DecodiumBridge::autoSequenceStep(");
+        QVERIFY(periodic.contains(QStringLiteral("syncTxCommitDeadlineMs(effectiveRelaxLatestCap())")));
+        int const timingStart = timingCpp.indexOf(QStringLiteral("bool DecodiumBridge::isSyncTxStartTooLate("));
+        int const timingEnd = timingCpp.indexOf(QStringLiteral("bool DecodiumBridge::isFt2AsyncTxStartTooLate("), timingStart + 1);
+        QVERIFY(timingStart >= 0 && timingEnd > timingStart);
+        QString const timingGuard = timingCpp.mid(timingStart, timingEnd - timingStart);
+        QVERIFY(timingGuard.contains(QStringLiteral("syncTxCommitDeadlineMs(m_ftxImmediateClickTx)")));
+        QVERIFY(timingGuard.contains(QStringLiteral("elapsedMs >= latestStartMs")));
         QCOMPARE(cpp.count(QStringLiteral("validateFt8AutoTxAudioStart(txPlaybackMs)")), 3); // macOS, Windows, Linux
         QVERIFY(timingCpp.contains(QStringLiteral("m_activeFt8AutoTxFullFrame) return 0")));
         // the gate stays on by default; DECODIUM_FT8_TX_GATE_OFF switches it off

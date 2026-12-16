@@ -450,12 +450,13 @@ QSGGeometryNode* ensureFlatColorNode(QSGNode* parent,
 QSGGeometryNode* ensureVertexColorNode(QSGNode* parent,
                                        int index,
                                        int vertexCount,
-                                       QSGGeometry::DrawingMode drawingMode)
+                                       QSGGeometry::DrawingMode drawingMode,
+                                       QSGNode** sequentialChild = nullptr)
 {
     if (!parent || vertexCount <= 0)
         return nullptr;
 
-    QSGNode* child = sceneGraphChildAt(parent, index);
+    QSGNode* child = sequentialChild ? *sequentialChild : sceneGraphChildAt(parent, index);
     auto* node = dynamic_cast<QSGGeometryNode*>(child);
     auto* material = node ? dynamic_cast<QSGVertexColorMaterial*>(node->material()) : nullptr;
     if (child && (!node || !material)) {
@@ -483,6 +484,8 @@ QSGGeometryNode* ensureVertexColorNode(QSGNode* parent,
     }
 
     node->markDirty(QSGNode::DirtyGeometry | QSGNode::DirtyMaterial);
+    if (sequentialChild)
+        *sequentialChild = node->nextSibling();
     return node;
 }
 
@@ -2337,6 +2340,9 @@ void PanadapterItem::rebuildImages(int w, int h)
     int specH = qMin(m_spectrumH, qMax(1, h - 1));
     int wfH   = qMax(0, h - specH);
     int const wfHistoryH = waterfallHistoryRowsForVisibleHeight(wfH);
+    // A missing CPU image alone is not a geometry change on the GPU path.
+    bool const waterfallStorageChanged = m_renderWaterfallSize.width() != w
+        || m_renderWaterfallHistoryRows != wfHistoryH;
     m_renderSpectrumSize = QSize(w, qMax(1, specH));
     m_renderWaterfallSize = QSize(w, wfH);
     m_renderWaterfallHistoryRows = wfHistoryH;
@@ -2346,13 +2352,10 @@ void PanadapterItem::rebuildImages(int w, int h)
     // pixel durante layout/resize, ma la texture GPU non deve essere ricreata
     // a ogni oscillazione.
     if (wfH > 0) {
-        if (m_waterfallImage.isNull() ||
-            m_waterfallImage.width() != w ||
-            m_waterfallImage.height() != wfHistoryH) {
+        if (waterfallStorageChanged) {
             m_waterfallImage = QImage(w, wfHistoryH, QImage::Format_RGB32);
             m_waterfallImage.fill(m_paletteIndex == 11 ? QColor(255, 255, 255) : QColor(0, 0, 0));
-            m_waterfallIntensityImage = QImage(w, wfHistoryH, QImage::Format_Grayscale8);
-            m_waterfallIntensityImage.fill(0);
+            m_waterfallIntensityImage = QImage();
             // Each fallback allocates its linear upload image on first use.
             m_waterfallDisplayImage = QImage();
             m_waterfallIntensityTextureImage = QImage();
@@ -3762,6 +3765,7 @@ void PanadapterItem::updateSpectrum3dNodes(QSGNode* spectrumRoot, int w, int h)
         }
     }
 
+    QSGNode* traceChild = sceneGraphChildAt(spectrumRoot, childIndex);
     for (int t = traces - 1; t >= 0; --t) {
         float const depth = traces > 1 ? static_cast<float>(t) / static_cast<float>(traces - 1) : 0.f;
         int row = (m_wfWriteRow - 1 - t) % histRows;
@@ -3784,14 +3788,14 @@ void PanadapterItem::updateSpectrum3dNodes(QSGNode* spectrumRoot, int w, int h)
         // resta visibile solo cio' che sporge sopra il profilo davanti. E' la
         // rimozione delle superfici nascoste, ottenuta con l'ordine di disegno.
         auto* fillNode = ensureVertexColorNode(spectrumRoot, childIndex, points * 2,
-                                               QSGGeometry::DrawTriangleStrip);
+                                               QSGGeometry::DrawTriangleStrip, &traceChild);
         if (!fillNode)
             break;
         ++childIndex;
         auto* fillVertices = fillNode->geometry()->vertexDataAsColoredPoint2D();
 
         auto* node = ensureVertexColorNode(spectrumRoot, childIndex, points,
-                                           QSGGeometry::DrawLineStrip);
+                                           QSGGeometry::DrawLineStrip, &traceChild);
         if (!node)
             break;
         ++childIndex;
@@ -3860,7 +3864,7 @@ void PanadapterItem::updateSpectrum3dNodes(QSGNode* spectrumRoot, int w, int h)
     // dell'overlay: quello porta griglia, etichette e contrassegni RX/TX, e viene
     // rimesso in coda a ogni fotogramma per restare sopra la superficie.
     // Cancellandolo qui insieme al resto spariva dallo schermo.
-    QSGNode* extra = sceneGraphChildAt(spectrumRoot, childIndex);
+    QSGNode* extra = traceChild;
     while (extra) {
         QSGNode* const next = extra->nextSibling();
         if (!dynamic_cast<PanadapterSpectrumOverlayNode*>(extra)) {
@@ -4725,9 +4729,9 @@ void PanadapterItem::addWaterfallRow(const QVector<float>& bins,
                                      float dataFreqMin,
                                      float dataFreqMax)
 {
-    if (m_waterfallImage.isNull() || bins.isEmpty()) return;
-    int w  = m_waterfallImage.width();
-    int h  = m_waterfallImage.height();
+    if (m_renderWaterfallSize.isEmpty() || bins.isEmpty()) return;
+    int w  = m_renderWaterfallSize.width();
+    int h  = m_renderWaterfallHistoryRows;
     if (w <= 0 || h <= 0) return;
 
     int nBins  = bins.size();
@@ -4763,6 +4767,10 @@ void PanadapterItem::addWaterfallRow(const QVector<float>& bins,
         false;
 #endif
 
+    if (gpuRawRowPath && !m_waterfallImage.isNull()) {
+        m_waterfallImage = QImage();
+        m_waterfallRgbValid = false;
+    }
     if (gpuRawRowPath) {
         static std::atomic_bool loggedRawOnlyWaterfall {false};
         if (!loggedRawOnlyWaterfall.exchange(true, std::memory_order_relaxed)) {
@@ -4795,19 +4803,30 @@ void PanadapterItem::addWaterfallRow(const QVector<float>& bins,
         m_lastWaterfallGpuStatsRow = -1;
     }
 
+    if (!gpuRawRowPath && m_waterfallImage.isNull()) {
+        m_waterfallImage = QImage(w, h, QImage::Format_RGB32);
+        m_waterfallImage.fill(QColor::fromRgb(wfBg));
+        rebuildRgbWaterfallFromIntensity();
+    }
     if (!gpuRawRowPath
         && (m_waterfallIntensityImage.isNull()
             || m_waterfallIntensityImage.width() != nBins
             || m_waterfallIntensityImage.height() != h)) {
+        // The eager image had width w; matching bins did not reset the ring.
+        bool const matchesInitialAllocation = m_waterfallIntensityImage.isNull() && nBins == w;
         m_waterfallIntensityImage = QImage(nBins, h, QImage::Format_Grayscale8);
         m_waterfallIntensityImage.fill(0);
-        m_waterfallImage.fill(QColor::fromRgb(wfBg));
-        m_wfWriteRow = 0;
-        m_waterfallGpuUploadedWriteRow = 0;
-        m_waterfallGpuUploadedSize = QSize();
-        m_loggedWaterfallGpuUploadStats = false;
-        m_lastWaterfallGpuStatsRow = -1;
-        m_waterfallRgbValid = false;
+        if (matchesInitialAllocation) {
+            rebuildRgbWaterfallFromIntensity();
+        } else {
+            m_waterfallImage.fill(QColor::fromRgb(wfBg));
+            m_wfWriteRow = 0;
+            m_waterfallGpuUploadedWriteRow = 0;
+            m_waterfallGpuUploadedSize = QSize();
+            m_loggedWaterfallGpuUploadStats = false;
+            m_lastWaterfallGpuStatsRow = -1;
+            m_waterfallRgbValid = false;
+        }
     }
 
     int row = m_wfWriteRow % h;
@@ -6950,6 +6969,11 @@ QSGNode* PanadapterItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
             qint64 const logStartUs = monotonicUs();
             logWaterfallRenderPath(false, waterfallFallbackReason);
             paintWaterfallLogUs += monotonicUs() - logStartUs;
+        }
+        if (m_waterfallImage.isNull() && m_renderWaterfallHistoryRows > 0) {
+            m_waterfallImage = QImage(w, m_renderWaterfallHistoryRows, QImage::Format_RGB32);
+            m_waterfallImage.fill(m_paletteIndex == 11 ? QColor(255, 255, 255) : QColor(0, 0, 0));
+            rebuildRgbWaterfallFromIntensity();
         }
         if (m_waterfallImage.isNull()) {
 	            if (waterfallChild) {

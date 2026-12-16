@@ -41,6 +41,11 @@ public:
     bool alt12Enabled() const;
     bool txFirst() const;
     bool monitoring() const;
+    bool decoderBusy() const;
+    bool rejectPendingPttRequest(bool retryBoundary = false);
+    bool isBoundaryRetryCurrentSlot() const;
+    void cancelCurrentTxCycle(const QString& reason);
+    void recordConfirmedTx(const QString& message);
     bool monitoringStartPending() const { return m_startupMonitorEnablePending; }
     bool txEnabled() const;
     bool transmitting() const;

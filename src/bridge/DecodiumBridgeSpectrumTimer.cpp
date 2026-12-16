@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodiumAudioSink.h"
 #include "PanadapterItem.hpp"
 #include "WaterfallRingPosition.hpp"
 #include "FtRuntimeAdaptivePolicy.hpp"
@@ -185,6 +186,13 @@ void DecodiumBridge::onSpectrumTimer()
     // Lock perché il callback del sink può appendere a m_audioBuffer in parallelo.
     if (!m_legacyPcmSpectrumFeed) {
         QMutexLocker locker(&m_audioBufferMutex);
+        if (m_audioSink) {
+            qint64 const trimmed = m_audioSink->trimmedStreamingSamples();
+            qint64 const removed = qMax<qint64>(0, trimmed - m_lastWaterfallTrimmedSamples);
+            m_lastWaterfallAudioBufferSize = static_cast<int>(
+                qMax<qint64>(0, m_lastWaterfallAudioBufferSize - removed));
+            m_lastWaterfallTrimmedSamples = trimmed;
+        }
         int avail = m_audioBuffer.size();
         if (avail < m_lastWaterfallAudioBufferSize) {
             m_lastWaterfallAudioBufferSize = 0;
@@ -222,6 +230,28 @@ void DecodiumBridge::onSpectrumTimer()
             } else {
                 restartAudioCaptureFromWatchdog(QStringLiteral("waterfall stalled: no spectrum samples"));
             }
+        }
+        return;
+    }
+
+    // The full ring can survive an RX interruption. Publishing it repeatedly
+    // fabricates stationary vertical lines instead of representing new audio.
+    // The serial advances for every PCM batch, including silence, and is
+    // independent of ring wrapping and wall-clock adjustments.
+    quint64 const legacyPcmSerialSnapshot = m_legacyWaterfallPcmSerial;
+    if (m_legacyPcmSpectrumFeed
+        && !decodium::hasNewLegacyWaterfallPcm(legacyPcmSerialSnapshot,
+                                                m_lastPublishedLegacyWaterfallPcmSerial)) {
+        // A full ring is not proof of a healthy input. Use the same bounded
+        // recovery cadence as the empty-ring path, but only after a real PCM
+        // stream has previously been observed and while RX is requested.
+        if (m_monitorRequested && usingLegacyBackendForRx()
+            && m_lastLegacyPcmSampleMs > 0
+            && nowMs >= m_audioWatchdogIgnoreUntilMs
+            && nowMs - m_lastLegacyPcmSampleMs > 6000
+            && nowMs - m_lastSpectrumRecoveryMs > 12000) {
+            m_lastSpectrumRecoveryMs = nowMs;
+            rearmLegacyPcmSpectrumFeed(QStringLiteral("waterfall stalled: legacy PCM stopped"));
         }
         return;
     }
@@ -448,6 +478,8 @@ void DecodiumBridge::onSpectrumTimer()
                         anyAccepted = true;
                 }
                 if (anyAlive) {
+                    if (anyAccepted && m_legacyPcmSpectrumFeed)
+                        m_lastPublishedLegacyWaterfallPcmSerial = legacyPcmSerialSnapshot;
                     metricDelivered = anyAccepted;
                     metricHighRes = true;
                     metricGpu = true;
@@ -476,6 +508,8 @@ void DecodiumBridge::onSpectrumTimer()
                                              freqMinHz,
                                              freqMaxHz,
                                              static_cast<qulonglong>(serial));
+                if (m_legacyPcmSpectrumFeed)
+                    m_lastPublishedLegacyWaterfallPcmSerial = legacyPcmSerialSnapshot;
                 metricDelivered = true;
                 metricHighRes = true;
                 metricGpu = true;
@@ -554,6 +588,8 @@ void DecodiumBridge::onSpectrumTimer()
             uint64_t const serial = ++m_panadapterComputeSerial;
             quint64 const monitorSessionSnapshot = m_periodTimerSessionId;
             m_lastPanadapterFrameMs = nowMs;
+            if (m_legacyPcmSpectrumFeed)
+                m_lastPublishedLegacyWaterfallPcmSerial = legacyPcmSerialSnapshot;
             metricDelivered = true;
             metricHighRes = true;
             metricGpu = false;
@@ -639,6 +675,8 @@ void DecodiumBridge::onSpectrumTimer()
         QVector<float> spectrum = computeSpectrum();
         if (!spectrum.isEmpty()) {
             m_lastPanadapterFrameMs = nowMs;
+            if (m_legacyPcmSpectrumFeed)
+                m_lastPublishedLegacyWaterfallPcmSerial = legacyPcmSerialSnapshot;
             emit spectrumDataReady(spectrum);
             metricDelivered = true;
             metricHighRes = false;

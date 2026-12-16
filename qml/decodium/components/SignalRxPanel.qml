@@ -410,7 +410,7 @@ Item {
                     if (!modelData || del.isSep || del.entry.isTx) return
                     if (!root.bridge || mouse.button !== Qt.LeftButton) return
                     if (!del.entry.message) return
-                    root.bridge.processDecodeDoubleClick(
+                    root.bridge.processOperatorDecodeDoubleClick(
                         del.entry.message || "",
                         del.entry.time || "",
                         del.entry.db || "",

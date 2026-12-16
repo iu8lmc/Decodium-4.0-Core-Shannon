@@ -7,9 +7,26 @@ bool decodiumBridgeTruthyEnvironmentFlag(const char*);
 
 namespace decodium::tx {
 
+enum class LegacyClockBoundary { SameSlot, Retry, Skip };
+
+// The embedded scheduler uses system UTC while the bridge applies the NTP
+// offset. Never dispatch into different slots. Wait for corrected UTC to
+// enter the scheduler's slot when it is still in the preceding one.
+inline LegacyClockBoundary legacyClockBoundary(qint64 rawMs, qint64 correctedMs, int period)
+{
+    if (period <= 0 || rawMs < 0 || correctedMs < 0) return LegacyClockBoundary::Skip;
+    qint64 const rawSlot = rawMs - rawMs % period;
+    qint64 const correctedSlot = correctedMs - correctedMs % period;
+    if (rawSlot == correctedSlot) return LegacyClockBoundary::SameSlot;
+    if (correctedSlot + period == rawSlot && correctedMs < rawSlot)
+        return LegacyClockBoundary::Retry;
+    return LegacyClockBoundary::Skip;
+}
+
 inline LegacyFrameWindow legacyAudioWindow(const QString& mode, qint64 nowMs, int period,
                                            bool monitoring, bool sync, bool asyncEnabled,
-                                           bool conservative, bool elastic, bool immediate)
+                                           bool conservative, bool elastic, bool immediate,
+                                           bool operatorLateFt8 = false)
 {
     if (!monitoring || elastic || decodiumBridgeTruthyEnvironmentFlag("DECODIUM_LAB_FORCE_TX_IMMEDIATE"))
         return {};
@@ -17,6 +34,9 @@ inline LegacyFrameWindow legacyAudioWindow(const QString& mode, qint64 nowMs, in
     bool const asyncFt2 = ft2 && asyncEnabled && conservative;
     if (!asyncFt2 && (!sync || (!ft2 && mode != QStringLiteral("FT8") && mode != QStringLiteral("FT4"))))
         return {};
+    if (mode == QStringLiteral("FT8") && operatorLateFt8)
+        return LegacyFrameWindow::forAlignedFrame(nowMs, period,
+            decodiumBridgeTxSyncLeadInMsForMode(mode), estimatedSyncPayloadMs(mode));
     // A relaxed manual click can arrive late. It must not extend the
     // deadline of a normally timed request if CAT subsequently stalls.
     int const normal = latestD3CompatibleSyncTxStartMs(mode, period, false);

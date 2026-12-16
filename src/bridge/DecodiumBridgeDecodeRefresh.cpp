@@ -25,6 +25,8 @@ void DecodiumBridge::refreshDecodeListDxcc()
         enrichDecodeEntry(entry);
         if (entry != original) {
             m_rxDecodeList[i] = entry;
+            m_rxTrimCount = -1;
+            m_rxTrimCountedSize = 0;
             rxChanged = true;
         }
     }

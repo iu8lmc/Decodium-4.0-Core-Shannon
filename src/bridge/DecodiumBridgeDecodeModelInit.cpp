@@ -7,8 +7,9 @@ void DecodiumBridge::initialiseDecodeModels()
 {
     m_bandActivityModel = new DecodeListModel(this);
     m_bandActivityModel->setObjectName(QStringLiteral("bandActivity"));
-    m_fullSpectrumModel = new DecodeListModel(this);
-    m_fullSpectrumModel->setObjectName(QStringLiteral("fullSpectrum"));
+    // Both views expose the same filtered and ordered rows. Sharing one model
+    // avoids a second asynchronous copy and keeps newly opened views current.
+    m_fullSpectrumModel = m_bandActivityModel;
     m_rxDecodeModel = new DecodeListModel(this);
     m_rxDecodeModel->setObjectName(QStringLiteral("signalRx"));
     // Sync dei model dopo ogni decodeListChanged. Auto-throttled dalla

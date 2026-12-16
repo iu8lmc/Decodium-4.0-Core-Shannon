@@ -7,7 +7,7 @@
 #include <QThread>
 #include <QTimer>
 constexpr int kDecodeUiRefreshBand=1,kDecodeUiRefreshRx=2,kDecodeUiRefreshFullSpectrum=4;
-class DecodiumBridge:public QObject {public:int m_decodeUiPendingFlags=0;quint64 m_decodeUiSnapshotGeneration=0;qint64 m_decodeUiBurstUntilMs=0;QTimer*m_decodeUiRefreshTimer=nullptr;bool m_decodeUiSnapshotInFlight=false,stalled=false;QHash<QString,bool>m_decodeUiGhostCache,m_decodeUiRxMembershipCache;QString quality="High";int fired=0;QString uiQuality()const{return quality;}bool isUiStallActive(int,int)const{return stalled;}void startDecodeUiSnapshotRefresh(){++fired;}
+class DecodiumBridge:public QObject {public:int bandModel=1,fullModel=2;int *m_bandActivityModel=&bandModel,*m_fullSpectrumModel=&fullModel;int m_decodeUiPendingFlags=0;quint64 m_decodeUiSnapshotGeneration=0;qint64 m_decodeUiBurstUntilMs=0;QTimer*m_decodeUiRefreshTimer=nullptr;bool m_decodeUiSnapshotInFlight=false,stalled=false;QHash<QString,bool>m_decodeUiGhostCache,m_decodeUiRxMembershipCache;QString quality="High";int fired=0;QString uiQuality()const{return quality;}bool isUiStallActive(int,int)const{return stalled;}void startDecodeUiSnapshotRefresh(){++fired;}
  void rebuildBandActivityModel();void rebuildRxDecodeModel();bool decodeUiBurstActive()const;int decodeUiRowsPerCycle()const;void invalidateDecodeUiPredicateCaches();void scheduleDecodeUiRefresh(int,int=60);};
 #include "bridge_refactor_under_test.inc"
 static void wait(int ms){QEventLoop e;QTimer::singleShot(ms,&e,&QEventLoop::quit);e.exec();}

@@ -179,6 +179,29 @@ bool decodiumBridgeSharedCatSetTxPttAsync(QObject const* owner, DecodiumTranscei
     return activeCatSetTxPttAsync(owner, manager, backend, on, hz, omni, legacy);
 }
 
+bool decodiumBridgeSharedCatSupportsPttDeadline(DecodiumTransceiverManager* manager,
+                                                QString const& backend,
+                                                DecodiumLegacyBackend* legacy)
+{
+    return decodiumBridgeIsHamlibFamilyBackend(backend) && manager
+        && !decodiumBridgeLegacyRigControlFallback(legacy, backend);
+}
+
+bool decodiumBridgeSharedCatSetTxPttAsyncWithDeadline(QObject const* owner, DecodiumTransceiverManager* manager,
+                                         QString const& backend, bool on, double hz,
+                                         DecodiumOmniRigManager* omni, DecodiumLegacyBackend* legacy,
+                                         int onValidMs, int offAfterMs)
+{
+    if (on && decodiumBridgeSharedCatSupportsPttDeadline(manager, backend, legacy)) {
+        if (hz > 0.0) manager->setRigTxFrequencyAndPttAsync(hz, true, onValidMs, offAfterMs);
+        else manager->setRigPttWithDeadline(true, onValidMs, offAfterMs);
+        return true;
+    }
+    Q_UNUSED(owner)
+    Q_UNUSED(omni)
+    return false;
+}
+
 static inline void activeCatSetFreq(QObject const* owner, DecodiumTransceiverManager* h, const QString& b, double hz,
                                     DecodiumOmniRigManager* o = nullptr, DecodiumLegacyBackend* legacy = nullptr,
                                     DecodiumCat4OmManager* c = nullptr)

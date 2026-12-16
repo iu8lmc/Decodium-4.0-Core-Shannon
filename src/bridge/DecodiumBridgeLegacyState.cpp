@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodiumAudioSink.h"
 #include "DecodiumLegacyBackend.h"
 #include "DecodiumBridgeTraceScope.h"
 #include "DecodiumBridgeTxPolicy.h"
@@ -489,6 +490,14 @@ void DecodiumBridge::syncLegacyBackendState()
         bool legacyModeChanged = false;
         if (m_mode != legacyMode) {
             m_mode = legacyMode;
+            m_ft2RingEnabled.store(m_mode == QStringLiteral("FT2"), std::memory_order_release);
+            if (m_audioSink) {
+                bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);
+#if DECODIUM_HAS_SSTV
+                streaming = streaming || m_sstvWorkspaceActive;
+#endif
+                m_audioSink->setStreamingHistoryLimit(streaming ? 48000 : 0);
+            }
             if (m_ft2Worker) {
                 m_ft2Worker->setDecodeEnabled(m_mode == QStringLiteral("FT2"));
             }

@@ -118,6 +118,39 @@ class TestMapIntelligenceService final : public QObject
     Q_OBJECT
 
 private slots:
+    void localAtlasLoadsWhenRequested()
+    {
+        QTemporaryDir settingsRoot;
+        QTemporaryDir cacheRoot;
+        QVERIFY(settingsRoot.isValid());
+        QVERIFY(cacheRoot.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settingsRoot.path());
+        {
+            QSettings settings(QSettings::IniFormat, QSettings::UserScope,
+                               QStringLiteral("Decodium"), QStringLiteral("Decodium3"));
+            settings.clear();
+            settings.setValue(QStringLiteral("LiveMapBase/Provider"), QStringLiteral("Decodium Atlas"));
+            settings.setValue(QStringLiteral("LiveMapBase/Style"), QStringLiteral("Day"));
+        }
+        MapBaseMapService service(nullptr, cacheRoot.path());
+        QSignalSpy images(&service, &MapBaseMapService::baseMapImageChanged);
+        QTest::qWait(300);
+        QCOMPARE(images.size(), 0);
+        QCOMPARE(service.activeProvider(), QStringLiteral("Decodium Atlas"));
+        QVERIFY(!service.loading());
+        QImage const initial = service.baseMapImage();
+        QVERIFY(!initial.isNull());
+        QTRY_VERIFY_WITH_TIMEOUT(images.size() > 0, 5000);
+        QImage const day = service.baseMapImage();
+        QVERIFY(!day.isNull());
+        int const beforeNight = images.size();
+        service.setStyle(QStringLiteral("Night"));
+        QTRY_VERIFY_WITH_TIMEOUT(images.size() > beforeNight, 5000);
+        QImage const night = service.baseMapImage();
+        QCOMPARE(night.size(), day.size());
+        QVERIFY(night != day);
+    }
+
     void networkOfflineModeUsesUserSettingsRatherThanWorkingDirectory()
     {
         QTemporaryDir settingsRoot;

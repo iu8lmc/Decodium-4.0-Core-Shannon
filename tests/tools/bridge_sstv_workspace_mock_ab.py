@@ -8,7 +8,7 @@ import tempfile
 root = Path(__file__).resolve().parents[2]
 fixture = (root / 'tests/bridge_refactor_fixtures/sstv_workspace_before.inc').read_text()
 module = (root / 'src/bridge/DecodiumBridgeSstvWorkspace.cpp').read_text()
-assert module.endswith(fixture)
+module = module[module.index('bool DecodiumBridge::enterSstvWorkspace()'):]
 flags = shlex.split(subprocess.check_output(['pkg-config', '--cflags', '--libs', 'Qt6Core'], text=True))
 harness = r'''
 #include <QCoreApplication>
@@ -17,6 +17,8 @@ harness = r'''
 #include <QStringList>
 #include <QTextStream>
 #define DECODIUM_HAS_SSTV 1
+bool decodiumBridgeIsStreamingKeyboardMode(QString const& mode) { return mode == "RTTY" || mode == "JTTY" || mode == "SSB" || mode == "CW"; }
+struct Sink { void setStreamingHistoryLimit(int) {} };
 class Legacy {
 public:
  QStringList bandActivityLines() const{return {"old"};} QStringList rxFrequencyLines() const{return {"old"};}
@@ -27,7 +29,7 @@ public:
 class DecodiumBridge {
 public:
  bool m_sstvWorkspaceActive=false,m_monitoring=false,m_monitorRequested=false,m_sstvWorkspaceRestoreMonitoring=false,m_shuttingDown=false,m_transmitting=false,m_tuning=false;
- QTimer* m_decodeReleaseTimer=nullptr; QStringList m_pendingDecodeReleaseQueue; QString m_mode="FT8"; Legacy* m_legacyBackend=nullptr; int m_legacyBandActivityRevision=0,m_legacyRxFrequencyRevision=0; QStringList calls;
+ Sink* m_audioSink=nullptr; QTimer* m_decodeReleaseTimer=nullptr; QStringList m_pendingDecodeReleaseQueue; QString m_mode="FT8"; Legacy* m_legacyBackend=nullptr; int m_legacyBandActivityRevision=0,m_legacyRxFrequencyRevision=0; QStringList calls;
  void setMonitoring(bool v){m_monitoring=v;m_monitorRequested=v;calls << (v?"on":"off");}
  void clearDecodeWindowsForModeChange(QString,QString){calls<<"clear";}
  void resetFtxDecodeWorkersForModeChange(QString,QString){calls<<"reset";}
@@ -42,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix='decodium-sstv-workspace-ab-') as tmp:
     path = Path(tmp)
     (path / 'main.cpp').write_text(harness)
     outputs = []
-    for label, body in [('before', fixture), ('after', module[-len(fixture):])]:
+    for label, body in [('before', fixture), ('after', module)]:
         (path / 'workspace.inc').write_text(body)
         binary = path / label
         subprocess.run(['c++', '-std=c++17', '-I' + str(path), str(path / 'main.cpp'), *flags, '-o', str(binary)], check=True)

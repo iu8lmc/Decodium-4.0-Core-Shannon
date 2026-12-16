@@ -1,4 +1,5 @@
 #include "LegacyDspIoHelpers.hpp"
+#include "LegacyAudioTail.hpp"
 #include "Detector/FftCompat.hpp"
 #include "Modulator/LegacyJtEncoder.hpp"
 #include "widgets/PlotLegacyHelpers.hpp"
@@ -4618,13 +4619,17 @@ Jt65Decode65aResult decode65a_compute (float const* dd, int npts, int newdat, in
 
 void symspec_update (dec_data_t* shared_data, int k, int nsps, int ingain,
                      bool low_sidelobes, int minw, float* pxdb, float* s, float* df3,
-                     int* ihsym, int* npts8, float* pxdbmax)
+                     int* ihsym, int* npts8, float* pxdbmax, LegacyAudioTail* tail)
 {
   if (!shared_data || !pxdb || !s || !df3 || !ihsym || !npts8 || !pxdbmax)
     {
       return;
     }
 
+  if (tail && shared_data->params.ndiskdat)
+    {
+      tail->noteSpectrumWrite ();
+    }
   auto& state = symspec_state ();
   auto& plot_state = spectrum_plot_state_storage ();
   if (state.window.empty ())
@@ -4659,7 +4664,10 @@ void symspec_update (dec_data_t* shared_data, int k, int nsps, int ingain,
       *ihsym = 0;
       if (!shared_data->params.ndiskdat)
         {
-          std::fill (shared_data->d2 + k, shared_data->d2 + max_samples, 0);
+          if (tail)
+            tail->clearFrom (*shared_data, k);
+          else
+            std::fill (shared_data->d2 + k, shared_data->d2 + max_samples, 0);
         }
     }
 
@@ -4693,7 +4701,7 @@ void symspec_update (dec_data_t* shared_data, int k, int nsps, int ingain,
 
   std::vector<std::complex<float>> spectrum (static_cast<std::size_t> (kSymspecNfft3 / 2 + 1));
   float* real = reinterpret_cast<float*> (spectrum.data ());
-  std::fill_n (real, kSymspecNfft3 + 2, 0.0f);
+  // Value-initialised complex samples already contain zero in both parts.
   constexpr float fac0 = 0.1f;
   for (int i = 0; i < kSymspecNfft3; ++i)
     {

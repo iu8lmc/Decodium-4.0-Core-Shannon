@@ -3,7 +3,8 @@
 #include "DecodiumProfileSettings.h"
 #include "FtxMessageHelpers.h"
 #include "MamTxPayloadPolicy.h"
-#include <QSettings>
+
+void decodiumBridgeWriteProfileSettingsAsync(QString profileName, QVariantMap values);
 
 void decodiumBridgeMamQueueLog(const QString&);
 
@@ -28,9 +29,18 @@ bool DecodiumBridge::isMamMultiStreamMode() const
 
 void DecodiumBridge::setMamMultiStream(bool on)
 {
+    setMamMultiStreamState(on, true, true);
+}
+
+bool DecodiumBridge::setMamMultiStreamState(bool on,
+                                            bool persistSettings,
+                                            bool notifyDigiPileup)
+{
     if (m_mamMultiStream == on) {
-        return;
+        return false;
     }
+    QString const profileName = persistSettings
+        ? decodium::activeSettingsProfileName() : QString();
     m_mamMultiStream = on;
     if (!on) {
         // OFF: smonta tutto lo stato multi-stream. m_mamMessages/m_mamF0sHz
@@ -39,25 +49,33 @@ void DecodiumBridge::setMamMultiStream(bool on)
         m_mamLateReportRecoveries.clear();
         clearMamPendingTxPayload(QStringLiteral("multi-stream-disabled"));
     }
-    // FASE 3: persisti nello store canonico Decodium3 (come i toggle FT2).
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
-    decodium::beginActiveSettingsProfile(settings);
-    settings.setValue(QStringLiteral("MamMultiStream"), on);
+    if (persistSettings) {
+        decodiumBridgeWriteProfileSettingsAsync(
+            profileName, {{QStringLiteral("MamMultiStream"), on}});
+    }
     // A running AutoCQ session may have armed legacy AutoCQ before this toggle
     // changed. Reapply it so macOS releases the legacy mono sequencer.
     if (usingLegacyBackendForTx() && legacyBackendAvailable()) {
         m_legacyBackend->setAutoCq(on ? false : m_autoCqRepeat);
         m_legacyBackend->setTxEnabled(on ? false : m_txEnabled);
-        scheduleLegacyStateRefreshBurst();
+        // The regular legacy state timer will observe these two direct
+        // commands. Starting a refresh burst here adds an immediate full
+        // bridge/UI reconciliation to the PILEUP click.
+        if (!m_legacyStateTimer || !m_legacyStateTimer->isActive()) {
+            scheduleLegacyStateRefreshBurst();
+        }
     }
     if (on && m_monitoring && (m_autoCqRepeat || m_multiAnswerMode)) {
         quint64 const sessionId = ++m_periodTimerSessionId;
         armPeriodTimerForCurrentMode(sessionId, QStringLiteral("MAM multi-stream enabled"));
     }
     emit mamMultiStreamChanged();
-    emit digiPileupChanged();
+    if (notifyDigiPileup) {
+        emit digiPileupChanged();
+    }
     emit mamActiveSlotsChanged();
     decodiumBridgeMamQueueLog(QStringLiteral("MAM multi-stream sequencer toggled: %1").arg(on ? 1 : 0));
+    return true;
 }
 
 QString DecodiumBridge::mamBuildSlotMessage(MamQsoSlot& s)

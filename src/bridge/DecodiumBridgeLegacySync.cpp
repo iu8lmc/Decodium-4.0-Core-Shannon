@@ -793,6 +793,8 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
                           .arg(m_rxDecodeList.size()));
         } else if (m_rxDecodeList != mergedRxDecodes) {
             m_rxDecodeList = mergedRxDecodes;
+            m_rxTrimCount = -1;
+            m_rxTrimCountedSize = 0;
             rebuildRxDecodeMirrorIndex();
             trimDecodeListsIfNeeded();
             emitRxDecodeListChangedThrottled(false);

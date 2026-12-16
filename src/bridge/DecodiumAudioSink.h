@@ -40,6 +40,18 @@ public:
 
     void setSampleCallback(std::function<void(short)> cb) { m_sampleCallback = std::move(cb); }
 
+    // Streaming modems consume every block through the producer signals. Keep
+    // only a bounded recent history for visual consumers in these modes.
+    void setStreamingHistoryLimit(int samples)
+    {
+        QMutexLocker locker(m_bufferMutex);
+        m_streamingHistoryLimit = qMax(0, samples);
+        trimStreamingHistory();
+    }
+
+    // Caller holds the audio-buffer mutex.
+    qint64 trimmedStreamingSamples() const { return m_trimmedStreamingSamples; }
+
     // Keep QAudioSource alive while deliberately ignoring its PCM stream.
     // This is used by the Windows TX path because suspend()/resume() can leave
     // some WASAPI USB inputs in StoppedState/IOError after PTT is released.
@@ -164,6 +176,7 @@ private:
                     emittedSamples.append(s[i]);
                 }
             }
+            trimStreamingHistory();
         }
 
         if (newSamples > 0) {
@@ -269,6 +282,7 @@ public:
             peak = static_cast<double>(peakAbs) / 32768.0;
             dynamicRange = maxSample - minSample;
             m_lastRms = rms;
+            trimStreamingHistory();
         }
         emit audioLevelChanged(m_lastRms);
         emit audioHealthChanged(rms, peak, dynamicRange, clippedSamples, samples.size());
@@ -278,6 +292,18 @@ public:
     }
 
 private:
+
+    void trimStreamingHistory()
+    {
+        if (m_streamingHistoryLimit > 0 && m_buffer.size() > m_streamingHistoryLimit * 2) {
+            int const removed = m_buffer.size() - m_streamingHistoryLimit;
+            m_buffer.remove(0, removed);
+            m_trimmedStreamingSamples += removed;
+        }
+    }
+
+    int m_streamingHistoryLimit {0};
+    qint64 m_trimmedStreamingSamples {0};
 
     void appendFilteredFil4(short const* input, int frames)
     {

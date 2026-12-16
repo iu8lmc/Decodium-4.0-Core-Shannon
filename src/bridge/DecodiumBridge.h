@@ -22,6 +22,7 @@ namespace decodium::audio { class RttyRxRecovery; }
 #include <QPointer>
 #include <QQueue>
 #include <QSet>
+#include "CompactDecodeKeySet.h"
 #include <QDateTime>
 #include <QImage>
 #include <QMutex>
@@ -55,6 +56,7 @@ namespace decodium::audio { class RttyRxRecovery; }
 #include "src/radio/ProfiledBoolCache.h"
 
 class ActiveStationsModel;
+class QSettings;
 class DecodiumAlertManager;
 class DecodiumDecoPortGateway;
 class DecodiumNativeCatShare;
@@ -1818,6 +1820,10 @@ public:
     Q_INVOKABLE void setWorldMapConsumerReady(QObject* consumer, bool ready);
     Q_INVOKABLE void processDecodeDoubleClick(const QString& message, const QString& timeStr,
                                               const QString& db, int audioFreq);
+    Q_INVOKABLE void processOperatorDecodeDoubleClick(const QString& message, const QString& timeStr,
+                                                       const QString& db, int audioFreq);
+    bool isOperatorFt8LateCurrentRequest() const;
+    void consumeOperatorFt8LateRequest();
 
     // WAV
     Q_INVOKABLE QString openFileDialog(const QString& title,
@@ -3124,6 +3130,8 @@ private:
     int m_audioOutputChannel {0};
     QVariantList m_decodeList;
     QVariantList m_rxDecodeList;
+    int m_rxTrimCount {-1};
+    int m_rxTrimCountedSize {0};
     // 1.0.257 — Auto-clear separato per le due finestre decode. Full Spectrum
     // conta tutte le righe, Signal RX conta solo i decode RX reali: le righe
     // TX locali sono timeline e non devono cancellare ricezioni precedenti.
@@ -3216,6 +3224,11 @@ private:
     bool m_activeFt8AutoTxFullFrame {false};
     decodium::Ft8AutoTxDecodeGate::Context m_activeFt8AutoTxContext;
     int m_explicitManualTxRequest {0};
+    bool m_operatorDecodeDoubleClickInProgress {false};
+    qint64 m_operatorFt8LateSlot {-1};
+    QString m_operatorFt8LateMessage;
+    QString m_operatorFt8LateCall;
+    int m_operatorFt8LateTx {0};
     // A roster CALL prepares the QSO immediately but synchronized waveforms
     // must not be dispatched in the middle of an already-running slot.
     bool m_suppressImmediateTxEnableDispatch {false};
@@ -3978,7 +3991,7 @@ private:
     // Ha effetto solo dentro il multi-stream, che e' gia' opt-in (default OFF).
     bool                m_mamCqSlots {true};
     int                 m_mamQueueLimit {20};   // era la costante FOX_QUEUE_MAX
-    bool               m_txAudioPrecomputeScheduled {false};
+    QTimer*            m_txAudioPrecomputeTimer {nullptr};
     bool               m_cachedTxOutputDeviceValid {false};
     QString            m_cachedTxOutputDeviceName;
     QString            m_cachedTxOutputDeviceId;
@@ -4024,9 +4037,9 @@ private:
     bool m_syncingLegacyBackendDecodeList {false};
     bool m_legacyStateRefreshBurstQueued {false};
     QSet<QString> m_legacyModeChangeClearedDecodeKeys;
-    QSet<QString> m_legacyPrunedBandMirrorKeys;
-    QSet<QString> m_legacyClearedRxMirrorKeys;
-    QSet<QString> m_clearedRxDecodeKeys;
+    CompactDecodeKeySet m_legacyPrunedBandMirrorKeys;
+    CompactDecodeKeySet m_legacyClearedRxMirrorKeys;
+    CompactDecodeKeySet m_clearedRxDecodeKeys;
     // Native decoder duplicate lookup. The old path rebuilt this set by
     // scanning the last 300 decode rows for every FT8/FT4 callback.
     QSet<QString> m_nativeDecodeDedupKeys;
@@ -4504,6 +4517,7 @@ private:
 
     // FT2 async ring buffer: ultimi 7.5s di audio (90000 campioni a 12kHz)
     static constexpr int ASYNC_BUF_SIZE = 90000;
+    std::atomic<bool> m_ft2RingEnabled {true};
     short m_asyncAudio[ASYNC_BUF_SIZE] {};
     // Modificato dal callback audio (DecodiumAudioSink::setSampleCallback) e
     // letto dal timer FT2 (onAsyncDecodeTimer). Atomico per garantire una read
@@ -4519,7 +4533,10 @@ private:
     static constexpr int WF_RING_SIZE = 16384;  // ~1.37s a 12kHz, enough for the visual FFT
     short m_wfRing[WF_RING_SIZE] {};
     int   m_wfRingPos {0};
+    quint64 m_legacyWaterfallPcmSerial {0};
+    quint64 m_lastPublishedLegacyWaterfallPcmSerial {0};
     int   m_lastWaterfallAudioBufferSize {0};
+    qint64 m_lastWaterfallTrimmedSamples {0};
     qint64 m_lastFt2AsyncDecodeDispatchMs {0};
     // FT2 asincrono F2 (acceso; DECODIUM_FT2_ASYNC_REGISTRO=0 lo spegne): i doppioni del
     // decode asincrono si riconoscono dall'inizio assoluto della trasmissione e
@@ -4857,6 +4874,9 @@ public:
     Q_INVOKABLE void mamClearQueue();
 
 private:
+    bool setMamMultiStreamState(bool on, bool persistSettings, bool notifyDigiPileup);
+    bool setDigiPileupElasticState(bool on, bool persistSettings, bool notifyDigiPileup);
+    bool setDigiPileupBudgetState(bool on, bool persistSettings, bool notifyDigiPileup);
 
 public:
     DecodeListModel* bandActivityModel() const { return m_bandActivityModel; }
@@ -4914,6 +4934,9 @@ private:
     void initialiseMapIntelligence();
     void initialiseWavManager();
     void initialiseTxAudioOutput();
+#if defined(Q_OS_MACOS)
+    void prewarmTxAudioOutputForStartup();
+#endif
     void initialiseLegacyCqFilterConnections();
     void initialiseLegacyMyCallFilterConnection();
     void initialiseReadyProfileConnections();
@@ -5192,7 +5215,8 @@ private:
     void setPttConfirmedState(bool confirmed);
     void beginLegacyPttTransition(const QString& reason,
                                   decodium::tx::PttConfirmationMode confirmationMode,
-                                  std::function<bool()> confirmedAction);
+                                  std::function<bool()> confirmedAction,
+                                  int timeoutMs = -1);
     void confirmLegacyPttTransition(const QString& source);
     void failLegacyPttTransition(const QString& reason, bool reschedule);
     void clearLegacyPttTransition(const QString& reason);

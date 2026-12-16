@@ -554,6 +554,37 @@ add_executable (test_jt65_native_decode test_jt65_native_decode.cpp
 target_link_libraries (test_jt65_native_decode wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
 add_test (NAME test_jt65_native_decode COMMAND $<TARGET_FILE:test_jt65_native_decode>)
 
+add_executable (test_legacyjt_audio_window_ab test_legacyjt_audio_window_ab.cpp
+  ${PROJECT_SOURCE_DIR}/Detector/LegacyJtDecodeWorker.cpp
+  ${PROJECT_SOURCE_DIR}/Detector/LegacyJtDecodeWorker.hpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxWave.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxTimingMath.cpp)
+target_link_libraries (test_legacyjt_audio_window_ab wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_test (NAME test_legacyjt_audio_window_ab COMMAND $<TARGET_FILE:test_legacyjt_audio_window_ab>)
+
+add_executable (test_jt65_cabi_audio test_jt65_cabi_audio.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxWave.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxTimingMath.cpp)
+target_link_libraries (test_jt65_cabi_audio wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_test (NAME test_jt65_cabi_audio COMMAND $<TARGET_FILE:test_jt65_cabi_audio>)
+
+add_executable (test_jt9_narrow_audio_window test_jt9_narrow_audio_window.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxWave.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxTimingMath.cpp)
+target_link_libraries (test_jt9_narrow_audio_window wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_test (NAME test_jt9_narrow_audio_window COMMAND $<TARGET_FILE:test_jt9_narrow_audio_window>)
+
+add_executable (test_legacy_shared_audio_reset test_legacy_shared_audio_reset.cpp)
+target_include_directories (test_legacy_shared_audio_reset PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_legacy_shared_audio_reset wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_test (NAME test_legacy_shared_audio_reset COMMAND $<TARGET_FILE:test_legacy_shared_audio_reset>)
+
+add_executable (test_jt9_wide_audio_ab test_jt9_wide_audio_ab.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxWave.cpp
+  ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxTimingMath.cpp)
+target_link_libraries (test_jt9_wide_audio_ab wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_test (NAME test_jt9_wide_audio_ab COMMAND $<TARGET_FILE:test_jt9_wide_audio_ab>)
+
 add_executable (test_bridge_txpolicy_ab test_bridge_txpolicy_ab.cpp
   ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxPolicy.cpp
   ${PROJECT_SOURCE_DIR}/src/bridge/DecodiumBridgeTxTimingMath.cpp)
@@ -608,6 +639,17 @@ add_executable (test_audio_sink_tx_gate
   ../src/bridge/DecodiumAudioSink.h)
 target_link_libraries (test_audio_sink_tx_gate Qt6::Test Qt6::Core)
 add_test (NAME test_audio_sink_tx_gate COMMAND $<TARGET_FILE:test_audio_sink_tx_gate>)
+
+add_executable (test_direct_streaming_waterfall_ab test_direct_streaming_waterfall_ab.cpp)
+target_include_directories (test_direct_streaming_waterfall_ab PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_direct_streaming_waterfall_ab Qt6::Core)
+add_test (NAME test_direct_streaming_waterfall_ab COMMAND $<TARGET_FILE:test_direct_streaming_waterfall_ab>)
+
+add_executable (test_compact_decode_key_set test_compact_decode_key_set.cpp
+  ${CMAKE_SOURCE_DIR}/src/bridge/CompactDecodeKeySet.cpp)
+target_include_directories (test_compact_decode_key_set PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_compact_decode_key_set Qt6::Test Qt6::Core)
+add_test (NAME test_compact_decode_key_set COMMAND $<TARGET_FILE:test_compact_decode_key_set>)
 
 add_executable (test_alc_calibration test_alc_calibration.cpp
   ../src/bridge/AlcCalibrationMath.h)

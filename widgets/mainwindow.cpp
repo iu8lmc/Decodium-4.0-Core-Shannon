@@ -10,6 +10,7 @@
 #include "Detector/FT8DecodeWorker.hpp"
 #include "Detector/JT9FastDecodeWorker.hpp"
 #include "Detector/LegacyJtDecodeWorker.hpp"
+#include "Detector/LegacyJtAudioWindow.hpp"
 #include "Detector/MSK144DecodeWorker.hpp"
 #include "Detector/Q65DecodeWorker.hpp"
 #include "Detector/WSPRDecodeWorker.hpp"
@@ -17,6 +18,7 @@
 #include "Detector/FftCompat.hpp"
 #include "Detector/RTTYDetector.hpp"
 #include "Detector/LegacyDspIoHelpers.hpp"
+#include "Detector/LegacyAudioTail.hpp"
 #include "Modulator/RTTYModulator.hpp"
 #include "Decoder/BaudotDecoder.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -25,6 +27,8 @@
 #include <QSoundEffect>
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QElapsedTimer>
+#include <QScopeGuard>
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
@@ -818,6 +822,7 @@ int itone[MAX_NUM_SYMBOLS];   //Audio tones for all Tx symbols
 int itone0[MAX_NUM_SYMBOLS];  //Dummy array, data not actually used
 int icw[NUM_CW_SYMBOLS];      //Dits for CW ID
 dec_data_t dec_data;                   //For sharing with Fortran
+decodium::legacy::LegacyAudioTail decodium::legacy::mainAudioTail {dec_data};
 int outBufSize;
 int rc;
 qint32  g_iptt {0};
@@ -5451,11 +5456,8 @@ void MainWindow::legacySetAutoSeq(bool enabled)
   if (!ui || !ui->cbAutoSeq) {
     return;
   }
-  bool const changed = (ui->cbAutoSeq->isChecked() != enabled);
-  if (changed) {
+  if (ui->cbAutoSeq->isChecked() != enabled) {
     ui->cbAutoSeq->setChecked(enabled);
-  } else {
-    on_cbAutoSeq_toggled(enabled);
   }
 }
 
@@ -5486,7 +5488,11 @@ bool MainWindow::legacyHoldTxFreq() const
 
 void MainWindow::legacySetTxWatchdogMinutes(int minutes)
 {
-  m_config.set_watchdog(qBound(0, minutes, 999));
+  int const bounded = qBound(0, minutes, 999);
+  if (m_config.watchdog() == bounded) {
+    return;
+  }
+  m_config.set_watchdog(bounded);
   tx_watchdog(false);
   update_watchdog_label();
 }
@@ -5508,7 +5514,11 @@ void MainWindow::legacySetAutoCqBurstCadence(int callsPerBurst, int listeningCyc
 
 void MainWindow::legacySetDecodeDepthBits(int bits)
 {
-  m_ndepth = qMax(1, bits);
+  int const bounded = qMax(1, bits);
+  if (m_ndepth == bounded) {
+    return;
+  }
+  m_ndepth = bounded;
   if (m_settings) {
     m_settings->setValue("NDepth", m_ndepth);
   }
@@ -5549,11 +5559,8 @@ void MainWindow::legacySetCqOnly(bool enabled)
   if (!ui || !ui->cbCQonly) {
     return;
   }
-  bool const changed = (ui->cbCQonly->isChecked() != enabled);
-  if (changed) {
+  if (ui->cbCQonly->isChecked() != enabled) {
     ui->cbCQonly->setChecked(enabled);
-  } else {
-    on_cbCQonly_toggled(enabled);
   }
 }
 
@@ -5760,6 +5767,11 @@ void MainWindow::legacySetRxInputLevel(int value)
       ? static_cast<float> (bounded / 50.0)
       : static_cast<float> (1.0 + ((bounded - 50.0) / 50.0) * 3.0);
   float const inputGain = m_embeddedShellMode ? qMin (requestedInputGain, 1.0f) : requestedInputGain;
+  if (m_legacyRxAppliedInputGain == inputGain
+      && m_legacyRxGainDetectorTarget == m_detector
+      && m_legacyRxGainInputTarget == m_soundInput) {
+    return;
+  }
   int const sampleDb = inputGain <= 0.0001f
       ? -60
       : qBound(-60, qRound(20.0 * std::log10(static_cast<double>(inputGain))), 12);
@@ -5777,32 +5789,40 @@ void MainWindow::legacySetRxInputLevel(int value)
                 .arg(m_inGain));
   auto applyGain = [this] (QObject * target, auto updater) {
     if (!target) {
-      return;
+      return true;
     }
 
     if (target->thread () == QThread::currentThread () || !m_audioThread.isRunning ()) {
       updater ();
-      return;
+      return true;
     }
 
-    QMetaObject::invokeMethod (target, updater, Qt::BlockingQueuedConnection);
+    // Applying receive gain is eventual control state. Do not block the UI
+    // while the audio worker is decoding or opening a device.
+    return QMetaObject::invokeMethod (target, updater, Qt::QueuedConnection);
   };
 
+  bool applied = true;
   if (m_detector) {
     QPointer<Detector> detector {m_detector};
-    applyGain (m_detector, [detector, inputGain] {
+    applied = applyGain (m_detector, [detector, inputGain] {
       if (detector) {
         detector->applyInputGainLinear (inputGain);
       }
-    });
+    }) && applied;
   }
   if (m_soundInput) {
     QPointer<SoundInput> soundInput {m_soundInput};
-    applyGain (m_soundInput, [soundInput, inputGain] {
+    applied = applyGain (m_soundInput, [soundInput, inputGain] {
       if (soundInput) {
         soundInput->setInputGain (inputGain);
       }
-    });
+    }) && applied;
+  }
+  if (applied) {
+    m_legacyRxAppliedInputGain = inputGain;
+    m_legacyRxGainDetectorTarget = m_detector;
+    m_legacyRxGainInputTarget = m_soundInput;
   }
 }
 
@@ -5815,8 +5835,6 @@ void MainWindow::legacySetTxOutputAttenuation(int value)
   int const bounded = qBound(0, value, ui->outAttenuation->maximum());
   if (ui->outAttenuation->value() != bounded) {
     ui->outAttenuation->setValue(bounded);
-  } else {
-    on_outAttenuation_valueChanged(bounded);
   }
 }
 
@@ -5826,9 +5844,10 @@ void MainWindow::legacySetDxCall(QString const& call)
     return;
   }
   QString const normalized = call.trimmed().toUpper();
-  if (ui->dxCallEntry->text() != normalized) {
-    ui->dxCallEntry->setText(normalized);
+  if (ui->dxCallEntry->text() == normalized) {
+    return;
   }
+  ui->dxCallEntry->setText(normalized);
   on_dxCallEntry_editingFinished();
 }
 
@@ -5838,9 +5857,10 @@ void MainWindow::legacySetDxGrid(QString const& grid)
     return;
   }
   QString const normalized = grid.trimmed().toUpper();
-  if (ui->dxGridEntry->text() != normalized) {
-    ui->dxGridEntry->setText(normalized);
+  if (ui->dxGridEntry->text() == normalized) {
+    return;
   }
+  ui->dxGridEntry->setText(normalized);
   on_dxGridEntry_textChanged(normalized);
 }
 
@@ -5853,37 +5873,37 @@ void MainWindow::legacySetTxMessage(int index, QString const& message)
   QString const normalized = message.trimmed().toUpper();
   switch (index) {
   case 1:
-    if (ui->tx1) {
+    if (ui->tx1 && ui->tx1->text() != normalized) {
       ui->tx1->setText(normalized);
       on_tx1_editingFinished();
     }
     break;
   case 2:
-    if (ui->tx2) {
+    if (ui->tx2 && ui->tx2->text() != normalized) {
       ui->tx2->setText(normalized);
       on_tx2_editingFinished();
     }
     break;
   case 3:
-    if (ui->tx3) {
+    if (ui->tx3 && ui->tx3->text() != normalized) {
       ui->tx3->setText(normalized);
       on_tx3_editingFinished();
     }
     break;
   case 4:
-    if (ui->tx4) {
+    if (ui->tx4 && ui->tx4->text() != normalized) {
       ui->tx4->setText(normalized);
       on_tx4_editingFinished();
     }
     break;
   case 5:
-    if (ui->tx5) {
+    if (ui->tx5 && ui->tx5->currentText() != normalized) {
       ui->tx5->setCurrentText(normalized);
       on_tx5_currentTextChanged(normalized);
     }
     break;
   case 6:
-    if (ui->tx6) {
+    if (ui->tx6 && ui->tx6->text() != normalized) {
       ui->tx6->setText(normalized);
       on_tx6_editingFinished();
     }
@@ -5895,13 +5915,16 @@ void MainWindow::legacySetTxMessage(int index, QString const& message)
 
 void MainWindow::legacySelectTxMessage(int index)
 {
+  if (!ui) {
+    return;
+  }
   switch (index) {
-  case 1: on_txb1_clicked(); break;
-  case 2: on_txb2_clicked(); break;
-  case 3: on_txb3_clicked(); break;
-  case 4: on_txb4_clicked(); break;
-  case 5: on_txb5_clicked(); break;
-  case 6: on_txb6_clicked(); break;
+  case 1: if (!ui->txrb1->isChecked()) on_txb1_clicked(); break;
+  case 2: if (!ui->txrb2->isChecked()) on_txb2_clicked(); break;
+  case 3: if (!ui->txrb3->isChecked()) on_txb3_clicked(); break;
+  case 4: if (!ui->txrb4->isChecked()) on_txb4_clicked(); break;
+  case 5: if (!ui->txrb5->isChecked()) on_txb5_clicked(); break;
+  case 6: if (!ui->txrb6->isChecked()) on_txb6_clicked(); break;
   default: break;
   }
 }
@@ -5931,6 +5954,47 @@ void MainWindow::legacyStartTune(bool enabled)
 void MainWindow::legacyStopTransmission()
 {
   on_stopTxButton_clicked();
+}
+
+bool MainWindow::legacyRejectPendingPttRequest(bool retryBoundary)
+{
+  if (!m_embeddedPttRequestInProgress) return false;
+  m_embeddedPttRejected = true;
+  m_embeddedPttRetryBoundary = retryBoundary;
+  if (retryBoundary) {
+    m_boundaryRetrySlotStartMs = m_embeddedPttSlotStartMs;
+    m_boundaryRetryPeriodMs = m_embeddedPttPeriodMs;
+    m_boundaryRetryMode = m_embeddedPttMode;
+  } else {
+    m_boundaryRetryPeriodMs = 0;
+  }
+  return true;
+}
+
+bool MainWindow::legacyBoundaryRetryCurrentSlot() const
+{
+  qint64 const now = preciseCurrentMSecsSinceEpoch();
+  return m_boundaryRetryPeriodMs > 0 && m_boundaryRetryMode == m_mode
+      && qRound64(m_TRperiod * 1000.0) == m_boundaryRetryPeriodMs
+      && now >= m_boundaryRetrySlotStartMs
+      && now - m_boundaryRetrySlotStartMs < m_boundaryRetryPeriodMs;
+}
+
+void MainWindow::legacyCancelCurrentTxCycle(QString const& reason)
+{
+  if (m_embeddedPttPeriodMs > 0) {
+    m_rejectedPttPeriodMs = m_embeddedPttPeriodMs;
+    m_rejectedPttSlotStartMs = m_embeddedPttSlotStartMs;
+    m_rejectedPttMode = m_embeddedPttMode;
+  }
+  m_autoCqBurstPttLatched = false;
+  ++m_embeddedTxGeneration;
+  pauseCurrentTxCycleForWaitFeatures(reason);
+}
+
+void MainWindow::legacyRecordConfirmedTx(QString const& message)
+{
+  if (!message.trimmed().isEmpty()) write_all("Tx", message);
 }
 
 void MainWindow::legacyArmCurrentTx()
@@ -6086,6 +6150,18 @@ void MainWindow::legacySetTxFirst(bool enabled)
 void MainWindow::legacySetSpecialOperationActivity(int activity)
 {
   int const activityId = qBound(0, activity, static_cast<int> (SpecOp::Q65_PILEUP));
+  SpecOp const currentActivity = m_config.special_op_id();
+  bool const foxModeCorrectionNeeded =
+      (currentActivity == SpecOp::FOX || currentActivity == SpecOp::HOUND)
+      && m_mode != "FT8" && m_mode != "FT2";
+  // syncLegacyBackendDialogState() has already mirrored the requested mode.
+  // Re-running mode setup for an unchanged activity rebuilds decoder/UI state
+  // on every TX or AutoCQ click.
+  if (activityId == static_cast<int> (currentActivity)
+      && m_specOp == currentActivity
+      && !foxModeCorrectionNeeded) {
+    return;
+  }
   m_config.setSpecial_Activity(activityId);
   m_specOp = m_config.special_op_id();
 
@@ -7301,6 +7377,8 @@ void MainWindow::dataSink(qint64 frames)
     int const refStart = qBound (0, k - m_nsps / 2, maxRefStart);
     decodium::legacy::refspectrum_update (&dec_data.d2[refStart], m_bClearRefSpec, m_bRefSpec,
                                           m_bUseRef, QString::fromLocal8Bit (m_refspecNativePath));
+    if (m_bUseRef)
+      decodium::legacy::mainAudioTail.noteSpectrumWrite (refStart + refSpectrumInputSamples);
   }
   m_bClearRefSpec=false;
 
@@ -7324,7 +7402,8 @@ void MainWindow::dataSink(qint64 frames)
   if(m_mode.startsWith("FST4")) npct=ui->sbNB->value();
   (void) npct;
   decodium::legacy::symspec_update (&dec_data, k, nsps, m_inGain, bLowSidelobes, nsmo, &m_px,
-                                    s, &m_df3, &m_ihsym, &m_npts8, &m_pxmax);
+                                    s, &m_df3, &m_ihsym, &m_npts8, &m_pxmax,
+                                    &decodium::legacy::mainAudioTail);
   if(m_mode=="WSPR" or m_mode=="FST4W") decodium::legacy::wspr_downsample_update (dec_data.d2, k);
   if(m_ihsym <=0) return;
   if(ui) ui->signal_meter_widget->setValue(m_px,m_pxmax); // Update thermometer
@@ -7519,6 +7598,7 @@ void MainWindow::dataSink(qint64 frames)
       int ndf=0;
       if(!ui->rbFixedTone->isChecked() and !m_diskData) {
         ndf=ui->sbToneSpacing->value();
+        auto const write = decodium::legacy::mainAudioTail.writingThrough (15);
         decodium::legacy::save_echo_params_inplace (nDopTotal, nDop, nfrit, f1, width, ndf,
                                                     itone, dec_data.d2);
       }
@@ -7582,6 +7662,7 @@ void MainWindow::dataSink(qint64 frames)
       if(m_echoGraph->isVisible()) m_echoGraph->plotSpec();
       if(m_saveAll and !m_diskData) {
         if(ui->rbEchoMessage->isChecked()) ndf=ui->sbToneSpacing->value();
+        auto const write = decodium::legacy::mainAudioTail.writingThrough (15);
         decodium::legacy::save_echo_params_inplace (m_fDop, nDop, nfrit, f1, width, ndf, itone,
                                                     dec_data.d2);
         m_fSpread=width;
@@ -7761,7 +7842,10 @@ void MainWindow::fastSink(qint64 frames)
     memcpy(fast_green2,fast_green,4*703);        //Copy fast_green[] to fast_green2[]
     memcpy(fast_s2,fast_s,4*703*64);             //Copy fast_s[] into fast_s2[]
     fast_jh2=fast_jh;
-    if(!m_diskData) memset(dec_data.d2,0,2*30*12000);   //Zero the d2[] array
+    if (!m_diskData) {
+      auto const write = decodium::legacy::mainAudioTail.writingThrough (30 * RX_SAMPLE_RATE);
+      std::fill_n (dec_data.d2, 30 * RX_SAMPLE_RATE, 0);
+    }
     m_bFastDecodeCalled=false;
     m_bDecoded=false;
   }
@@ -12086,6 +12170,9 @@ void MainWindow::read_wav_file (QString const& fname)
       int nsamples=m_TRperiod * RX_SAMPLE_RATE;
       qint64 max_bytes = std::min (std::size_t (nsamples),
           sizeof (dec_data.d2) / sizeof (dec_data.d2[0]))* bytes_per_frame;
+      // Monitoring is stopped while the background WAV reader owns d2.
+      // Conversion may write beyond the input frames. Invalidate the whole tail.
+      auto const write = decodium::legacy::mainAudioTail.writingThrough ();
       auto n = file.read (reinterpret_cast<char *> (dec_data.d2),
                         std::min (static_cast<int>(max_bytes), static_cast<int>(file.size ())));
       int frames_read = n / bytes_per_frame;
@@ -12151,7 +12238,10 @@ void MainWindow::diskDat()                                   //diskDat()
     m_diskData=true;
     float db=m_config.degrade();
     float bw=m_config.RxBandwidth();
-    if(db > 0.0) decodium::legacy::degrade_snr_inplace (dec_data.d2, dec_data.params.kin, db, bw);
+    if (db > 0.0) {
+      auto const write = decodium::legacy::mainAudioTail.writingThrough ();
+      decodium::legacy::degrade_snr_inplace (dec_data.d2, dec_data.params.kin, db, bw);
+    }
     for(int n=1; n<=m_hsymStop; n++) {                      // Do the waterfall spectra
 //      k=(n+1)*kstep;           //### Why was this (n+1) ??? ###
       k=n*kstep;
@@ -14423,7 +14513,9 @@ void MainWindow::requestInProcessLegacyJtDecode ()
   decodium::legacyjt::DecodeRequest request;
   request.serial = ++m_legacyJtDecodeSerial;
   request.mode = m_mode;
-  request.audio.resize (int (sizeof dec_data.d2 / sizeof dec_data.d2[0]));
+  int const maxAudioSamples = int (sizeof dec_data.d2 / sizeof dec_data.d2[0]);
+  request.audio.resize (decodium::legacyjt::snapshotSamplesForMode (
+      m_mode, maxAudioSamples, int (dec_data.params.nsubmode)));
   std::copy_n (dec_data.d2, request.audio.size (), request.audio.begin ());
   if (m_mode == "JT9") {
     request.ss.resize (184 * NSMAX);
@@ -16764,6 +16856,27 @@ void MainWindow::decodeBusy(bool b)                             //decodeBusy()
 //------------------------------------------------------------- //guiUpdate()
 void MainWindow::guiUpdate()
 {
+  // Only report slow iterations. In particular, keep the PTT callback and
+  // tone preparation separate so the next stall can be located.
+  QElapsedTimer guiTrace;
+  guiTrace.start();
+  qint64 pttBegin = -1, pttEnd = -1, tonesBegin = -1, tonesEnd = -1;
+  auto const reportSlowGuiUpdate = qScopeGuard([&] {
+    qint64 const totalMs = guiTrace.elapsed();
+    if (totalMs < 100) return;
+    auto const duration = [totalMs](qint64 begin, qint64 end) -> qint64 {
+      return begin < 0 ? -1 : (end < 0 ? totalMs : end) - begin;
+    };
+    qInfo().noquote() << "[LEGACY-GUI-TL]"
+                      << "total_ms=" << totalMs
+                      << "ptt_begin_ms=" << pttBegin
+                      << "ptt_ms=" << duration(pttBegin, pttEnd)
+                      << "tones_begin_ms=" << tonesBegin
+                      << "tones_ms=" << duration(tonesBegin, tonesEnd)
+                      << "mode=" << m_mode
+                      << "monitor=" << m_monitoring
+                      << "tx=" << m_transmitting;
+  });
   static char message[38];
   static char msgsent[38];
   double txDuration;
@@ -17035,12 +17148,29 @@ void MainWindow::guiUpdate()
       ui->txrb5->setChecked(true);
     }
 
+    qint64 const embeddedPeriodMs = qRound64(m_TRperiod * 1000.0);
+    qint64 const embeddedNowMs = preciseCurrentMSecsSinceEpoch();
+    bool const rejectedThisSlot = m_embeddedShellMode && embeddedPeriodMs > 0
+        && m_rejectedPttPeriodMs == embeddedPeriodMs && m_rejectedPttMode == m_mode
+        && embeddedNowMs >= m_rejectedPttSlotStartMs
+        && embeddedNowMs - m_rejectedPttSlotStartMs < embeddedPeriodMs;
+    bool lateBridgeFt8 = false;
+#if defined(Q_OS_MAC)
+    QVariant const lateSlot = QCoreApplication::instance()
+        ? QCoreApplication::instance()->property("decodiumOperatorFt8LateSlot") : QVariant();
+    lateBridgeFt8 = lateSlot.isValid()
+        && lateSlot.toLongLong() == ntpCorrectedCurrentMSecsSinceEpoch() / 15000
+        && m_mode == QStringLiteral("FT8") && m_embeddedShellMode
+        && !m_embeddedRigControlEnabled && !m_tci_audio && !m_tune
+        && SpecOp::FOX != m_specOp && SpecOp::HOUND != m_specOp;
+#endif
+    bool const withinStartWindow = fTR < 0.75 || lateBridgeFt8;
     bool const autoCqBurstBlocksStart = g_iptt == 0
         && m_bTxTime
-        && fTR < 0.75
+        && withinStartWindow
         && txReady
         && blockAutoCqBurstPureCqStart ();
-    if(g_iptt==0 and ((m_bTxTime and (fTR < 0.75) and txReady and !autoCqBurstBlocksStart) or m_tune)) {
+    if(g_iptt==0 and (!rejectedThisSlot || m_tune) and ((m_bTxTime and withinStartWindow and txReady and !autoCqBurstBlocksStart) or m_tune)) {
       //### Allow late starts
       icw[0]=m_ncw;
       g_iptt = 1;
@@ -17097,7 +17227,35 @@ void MainWindow::guiUpdate()
       }
 
       setXIT (ui->TxFreqSpinBox->value ());
+      m_embeddedPttPeriodMs = embeddedPeriodMs;
+      m_embeddedPttSlotStartMs = embeddedPeriodMs > 0
+          ? embeddedNowMs - embeddedNowMs % embeddedPeriodMs : -1;
+      m_embeddedPttMode = m_mode;
+      m_embeddedPttRejected = false;
+      m_embeddedPttRetryBoundary = false;
+      m_embeddedPttRequestInProgress = m_embeddedShellMode && !m_embeddedRigControlEnabled;
+      pttBegin = guiTrace.elapsed();
       requestRigPtt (true); // Assert the PTT
+      pttEnd = guiTrace.elapsed();
+      m_embeddedPttRequestInProgress = false;
+      if (m_embeddedPttRejected) {
+        m_embeddedPttRejected = false;
+        if (embeddedPeriodMs > 0 && !m_embeddedPttRetryBoundary) {
+          m_rejectedPttPeriodMs = embeddedPeriodMs;
+          m_rejectedPttSlotStartMs = embeddedNowMs - embeddedNowMs % embeddedPeriodMs;
+          m_rejectedPttMode = m_mode;
+        }
+        ++m_embeddedTxGeneration;
+        g_iptt = 0;
+        m_iptt0 = 0;
+        m_btxok = false;
+        m_bTxTime = false;
+        m_restart = false;
+        m_tx_when_ready = false;
+        if (ptt1Timer.isActive()) ptt1Timer.stop();
+        return;
+      }
+      m_boundaryRetryPeriodMs = 0;
       m_tx_when_ready = true;
 
       bool const embeddedDigitalTxNeedsFallback =
@@ -17188,6 +17346,7 @@ void MainWindow::guiUpdate()
 
   // Calculate Tx tones when needed
   if((g_iptt==1 && m_iptt0==0) || m_restart) {
+    tonesBegin = guiTrace.elapsed();
 //----------------------------------------------------------------------
     // Re-compute dxpedCQmode (originally declared in outer block, not visible here)
     if (m_bDXpedMode && ui->tx5->currentText().trimmed().isEmpty()) {
@@ -17726,6 +17885,7 @@ void MainWindow::guiUpdate()
       }
     }
     m_restart=false;
+    tonesEnd = guiTrace.elapsed();
 //----------------------------------------------------------------------
   } else {
     if (!m_auto && m_sentFirst73) {
@@ -17831,7 +17991,13 @@ void MainWindow::guiUpdate()
       m_msgSent0 = current_message;
     }
 
-    if (m_mode != "FST4W" && m_mode != "WSPR" && m_mode!="Echo")
+    bool bridgeRecordsTx = false;
+#if defined(Q_OS_MAC)
+    bridgeRecordsTx = m_embeddedShellMode && !m_embeddedRigControlEnabled && !m_tci_audio
+        && !m_tune && SpecOp::FOX != m_specOp && SpecOp::HOUND != m_specOp
+        && (m_mode == "FT8" || m_mode == "FT4" || m_mode == "FT2");
+#endif
+    if (!bridgeRecordsTx && m_mode != "FST4W" && m_mode != "WSPR" && m_mode!="Echo")
       {
         if(!m_tune) write_all("Tx",m_currentMessage);
         if (m_config.TX_messages () && !m_tune && SpecOp::FOX!=m_specOp)
@@ -31280,6 +31446,11 @@ void MainWindow::on_ft2Button_clicked()
 
 void MainWindow::on_autoCQButton_clicked(bool checked)
 {
+  QElapsedTimer uiTimer;
+  uiTimer.start ();
+  qint64 messageMs = 0;
+  qint64 autoMs = 0;
+  qint64 queueMs = 0;
     m_autoCQ = checked;
   resetAutoCqBurstCadenceState ();
   clearPendingAutoLogSnapshot ();
@@ -31299,16 +31470,22 @@ void MainWindow::on_autoCQButton_clicked(bool checked)
       m_bCallingCQ = true;
       m_bAutoReply = false;
       ui->cbAutoSeq->setChecked(true);
+      auto stageStart = uiTimer.elapsed ();
       genStdMsgs(QString{});    // regenerate CQ message
+      messageMs = uiTimer.elapsed () - stageStart;
+      stageStart = uiTimer.elapsed ();
       if (!m_auto) {
         ui->autoButton->setChecked(true);
         on_autoButton_clicked(true);
       }
+      autoMs = uiTimer.elapsed () - stageStart;
+      stageStart = uiTimer.elapsed ();
       if (kEnableAutoCqCallerQueue && SpecOp::FOX != m_specOp) {
         // Mostra caller queue nel tab dedicato
         ui->tabWidget->setCurrentIndex(1);
         refreshCallerQueueDisplay();
       }
+      queueMs = uiTimer.elapsed () - stageStart;
     } else {
       m_txRetryCount = 0;
       m_lastNtx = -1;
@@ -31322,6 +31499,12 @@ void MainWindow::on_autoCQButton_clicked(bool checked)
       }
     }
     check_button_color();
+    if (uiTimer.elapsed () >= 40)
+      qInfo ().noquote () << "[AUTO-CQ-TL] legacy_button checked=" << checked
+                          << "total_ms=" << uiTimer.elapsed ()
+                          << "messages_ms=" << messageMs
+                          << "auto_tx_ms=" << autoMs
+                          << "queue_ms=" << queueMs;
 }
 
 void MainWindow::on_msk144Button_clicked()

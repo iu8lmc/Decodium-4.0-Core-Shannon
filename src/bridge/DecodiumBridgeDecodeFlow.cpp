@@ -4,10 +4,11 @@
 
 #include <QSettings>
 #include <QTimer>
+#include <algorithm>
 #include <utility>
 
 QString decodiumBridgeMirrorEntryKey(const QVariantMap&);
-QString decodiumBridgeDecodeRxClearEntryKey(const QVariantMap&);
+QString decodiumBridgeDecodeRxClearEntryKeyFromMirror(const QVariantMap&, const QString&);
 void decodiumBridgeNormalizeDecodeEntries(QVariantList&, int, QString const&);
 void decodiumBridgeCoalesceRxPaneTxRows(QVariantList&, QString const&);
 void decodiumBridgeDecodeFlowLog(const QString&);
@@ -44,18 +45,15 @@ void DecodiumBridge::trimDecodeListsIfNeeded()
         QVariantList preservedRows;
         preservedRows.reserve(totalBefore - preserveFrom);
 
-        for (int i = 0; i < totalBefore; ++i) {
-            QVariant const value = m_decodeList.at(i);
-            QVariantMap const entry = value.toMap();
-            if (i < preserveFrom) {
-                QString const key = decodiumBridgeMirrorEntryKey(entry);
-                if (!key.isEmpty()) {
-                    m_legacyPrunedBandMirrorKeys.insert(key);
-                }
-                continue;
+        for (int i = 0; i < preserveFrom; ++i) {
+            QVariantMap const entry = m_decodeList.at(i).toMap();
+            QString const key = decodiumBridgeMirrorEntryKey(entry);
+            if (!key.isEmpty()) {
+                m_legacyPrunedBandMirrorKeys.insert(key);
             }
-            preservedRows.append(value);
         }
+        for (int i = preserveFrom; i < totalBefore; ++i)
+            preservedRows.append(m_decodeList.at(i));
 
         int const pruned = preserveFrom;
         decodiumBridgeNormalizeDecodeEntries(preservedRows, 1500, m_mode);
@@ -78,15 +76,20 @@ void DecodiumBridge::trimDecodeListsIfNeeded()
         return;
     }
 
-    int rxDecodeRows = 0;
-    for (QVariant const& value : std::as_const(m_rxDecodeList)) {
-        if (!value.toMap().value(QStringLiteral("isTx")).toBool()) {
-            ++rxDecodeRows;
-        }
+    if (m_rxTrimCount < 0 || m_rxTrimCountedSize > m_rxDecodeList.size()) {
+        m_rxTrimCount = 0;
+        m_rxTrimCountedSize = 0;
     }
+    for (int i = m_rxTrimCountedSize; i < m_rxDecodeList.size(); ++i)
+        if (!m_rxDecodeList.at(i).toMap().value(QStringLiteral("isTx")).toBool())
+            ++m_rxTrimCount;
+    m_rxTrimCountedSize = m_rxDecodeList.size();
+    int const rxDecodeRows = m_rxTrimCount;
 
     if (rxDecodeRows >= kRxDecodeListCap) {
         QVariantList preservedRows;
+        preservedRows.reserve(qMin<qsizetype>(m_rxDecodeList.size(),
+                                              kRxDecodeListRetainRxRows + kRxDecodeListRetainTxRows));
         int preservedRxRows = 0;
         int preservedTxRows = 0;
         int prunedRxRows = 0;
@@ -95,28 +98,25 @@ void DecodiumBridge::trimDecodeListsIfNeeded()
             bool const isTx = entry.value(QStringLiteral("isTx")).toBool();
             if (isTx) {
                 if (preservedTxRows < kRxDecodeListRetainTxRows) {
-                    preservedRows.prepend(entry);
+                    preservedRows.append(entry);
                     ++preservedTxRows;
                 }
                 continue;
             }
 
             if (preservedRxRows < kRxDecodeListRetainRxRows) {
-                preservedRows.prepend(entry);
+                preservedRows.append(entry);
                 ++preservedRxRows;
                 continue;
             }
 
-            QString const clearKey = decodiumBridgeDecodeRxClearEntryKey(entry);
-            if (!clearKey.isEmpty()) {
-                m_clearedRxDecodeKeys.insert(clearKey);
-            }
             QString const mirrorKey = decodiumBridgeMirrorEntryKey(entry);
-            if (!mirrorKey.isEmpty()) {
-                m_legacyClearedRxMirrorKeys.insert(mirrorKey);
-            }
+            QString const clearKey = decodiumBridgeDecodeRxClearEntryKeyFromMirror(entry, mirrorKey);
+            CompactDecodeKeySet::insertPair(m_clearedRxDecodeKeys, clearKey,
+                                            m_legacyClearedRxMirrorKeys, mirrorKey);
             ++prunedRxRows;
         }
+        std::reverse(preservedRows.begin(), preservedRows.end());
 
         int const totalBefore = m_rxDecodeList.size();
         MainThreadTraceScope trace(QStringLiteral("trim_decode_list_cap_signal_rx"),
@@ -129,6 +129,8 @@ void DecodiumBridge::trimDecodeListsIfNeeded()
                                        .arg(preservedTxRows),
                                    20);
         m_rxDecodeList = preservedRows;
+        m_rxTrimCount = -1;
+        m_rxTrimCountedSize = 0;
         decodiumBridgeCoalesceRxPaneTxRows(m_rxDecodeList, m_mode);
         decodiumBridgeNormalizeDecodeEntries(m_rxDecodeList, 1500, m_mode);
         rebuildRxDecodeMirrorIndex();

@@ -610,7 +610,8 @@ constexpr float kDf3     = 1500.0f / 2048.0f;           // Hz per spectrum bin
 constexpr int   kLag1    = -9;                           // -int(2.5/kTstep + 0.9999)
 constexpr int   kLag2    = 18;                           // int(5.0/kTstep + 0.9999)
 constexpr int   kNsps8   = kNsps / 8;                   // 864
-constexpr int   kAudioSz = NTMAX * 12000;               // max audio buffer (60 s)
+// downsam9_cpp reads at most its FFT input length from this buffer.
+constexpr int   kAudioSz = decodium::jt9narrow::Downsam9State::kNfft1;
 constexpr int   kSsSz    = 184 * NSMAX;                 // ss spectrum array size
 constexpr int   kJt9SpectrumNfft = 16384;               // symspec.f90 nfft3
 constexpr int   kJt9HalfSymbols = 184;                  // 60-second JT9 window
@@ -874,23 +875,44 @@ QStringList decode_async_jt9_narrow (legacyjt::DecodeRequest const& request, Cor
       state->red2.assign (kNsmax, 0.0f);
     }
 
-  // Build ss spectrum buffer (184 × NSMAX, Fortran column-major)
-  std::vector<float> ss (kSsSz, 0.0f);
-  if (!request.ss.isEmpty ())
-    std::copy_n (request.ss.constBegin (), std::min ((int)request.ss.size (), kSsSz), ss.begin ());
-  else if (request.newdat != 0)
+  // Only new data needs a spectrum. A complete matrix is immutable for this
+  // request, so read it directly; incomplete matrices still need padding.
+  std::vector<float> ss;
+  float const* spectrum = nullptr;
+  if (request.newdat != 0)
     {
-      // The live bridge supplies PCM, unlike the original shared-memory
-      // backend. Generate the missing symspec matrix locally before sync9.
-      build_jt9_sync_spectrum (request.audio, state->downsam9, ss);
+      if (request.ss.size () >= kSsSz)
+        {
+          spectrum = request.ss.constData ();
+        }
+      else
+        {
+          ss.assign (kSsSz, 0.0f);
+          if (!request.ss.isEmpty ())
+            std::copy_n (request.ss.constBegin (), request.ss.size (), ss.begin ());
+          else
+            build_jt9_sync_spectrum (request.audio, state->downsam9, ss);
+          spectrum = ss.data ();
+        }
     }
 
-  // Build audio buffer
-  std::vector<short> id2 (kAudioSz, 0);
-  if (request.newdat != 0 && !request.audio.isEmpty ())
+  // A complete PCM window is immutable for this request. Short inputs keep
+  // the existing zero padding; repeated requests do not read PCM at all.
+  std::vector<short> id2;
+  short const* audioSamples = nullptr;
+  if (request.newdat != 0)
     {
-      int const n = std::min ((int)request.audio.size (), kAudioSz);
-      std::copy_n (request.audio.constBegin (), n, id2.begin ());
+      if (request.audio.size () >= kAudioSz)
+        {
+          audioSamples = request.audio.constData ();
+        }
+      else
+        {
+          id2.assign (kAudioSz, 0);
+          if (!request.audio.isEmpty ())
+            std::copy_n (request.audio.constBegin (), request.audio.size (), id2.begin ());
+          audioSamples = id2.data ();
+        }
     }
 
   // Frequency range bounds
@@ -912,7 +934,7 @@ QStringList decode_async_jt9_narrow (legacyjt::DecodeRequest const& request, Cor
   if (request.newdat != 0)
     {
       int ipk = 0;
-      sync9_cpp (ss.data (), nzhsym,
+      sync9_cpp (spectrum, nzhsym,
                  kLag1, kLag2, ia_global, ib_global,
                  state->ccfred.data (), state->red2.data (), &ipk);
 
@@ -1050,7 +1072,7 @@ QStringList decode_async_jt9_narrow (legacyjt::DecodeRequest const& request, Cor
           std::array<std::int8_t, 207> soft {};
           bool newdat_bool = (newdat_softsym != 0);
 
-          softsym_cpp (id2.data (), npts8, nsps8, newdat_bool,
+          softsym_cpp (audioSamples, npts8, nsps8, newdat_bool,
                        fpk, syncpk, snrdb, xdt,
                        freq, drift, a3, schk,
                        soft, state->downsam9);

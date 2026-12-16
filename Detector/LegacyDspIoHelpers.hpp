@@ -185,9 +185,10 @@ Jt65Decode65aResult decode65a_compute (float const* dd, int npts, int newdat, in
                                        float dt_hint = 0.0f);
 void jt65_store_last_s1 (float const* src);
 void jt65_load_last_s1 (float* dst);
+class LegacyAudioTail;
 void symspec_update (dec_data_t* shared_data, int k, int nsps, int ingain,
                      bool low_sidelobes, int minw, float* pxdb, float* s, float* df3,
-                     int* ihsym, int* npts8, float* pxdbmax);
+                     int* ihsym, int* npts8, float* pxdbmax, LegacyAudioTail* tail = nullptr);
 void hspec_update (short const* id2, int k, int ntrpdepth, int ingain,
                    float* green, float* s, int* jh, float* pxmax, float* db_no_gain);
 void save_echo_params_inplace (int ndop_total, int ndop_audio, int nfrit, float f1, float fspread,

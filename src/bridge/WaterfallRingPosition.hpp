@@ -4,6 +4,14 @@
 
 namespace decodium {
 
+// A ring position alone can repeat after wrapping. Serialise input batches so
+// a full but unchanged ring cannot be published repeatedly during an RX gap.
+inline bool hasNewLegacyWaterfallPcm(unsigned long long received,
+                                     unsigned long long published)
+{
+    return received != published;
+}
+
 // Retain both the write index modulo capacity and whether the ring has filled.
 // Call after each bounded batch, before an ever-growing sample count can overflow.
 inline void normalizeWaterfallRingPosition(int& position, int capacity)

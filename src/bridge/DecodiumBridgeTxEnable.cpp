@@ -15,6 +15,7 @@ void DecodiumBridge::setTxEnabled(bool v)
     bool const rearmingFromOff = v && !m_txEnabled;
 
     if (!v) {
+        consumeOperatorFt8LateRequest();
         m_mapRosterCallPending = false;
         ++m_mapRosterCallSerial;
     }
@@ -90,9 +91,19 @@ void DecodiumBridge::setTxEnabled(bool v)
         && (m_autoCqRepeat || m_multiAnswerMode)
         && shouldUseBridgeAudioForLegacyDigitalTx();
     if (usingLegacyBackendForTx() && !m_suppressImmediateTxEnableDispatch) {
-        syncLegacyBackendTxState();
+        bool const legacyStatePollingActive = m_legacyStateTimer
+            && m_legacyStateTimer->isActive();
+        if (!legacyStatePollingActive) {
+            // A just-available backend still needs a one-time state handoff.
+            // While the normal poll is active, bridge setters keep the
+            // backend current; repeating the full dialog sync here can run
+            // decoder and widget setup synchronously on the TX click.
+            syncLegacyBackendTxState();
+        }
         m_legacyBackend->setTxEnabled(bridgeOwnsMamTx ? false : v);
-        scheduleLegacyStateRefreshBurst();
+        if (!legacyStatePollingActive && m_legacyStateTimer) {
+            m_legacyStateTimer->start();
+        }
     }
 
     if (v) {

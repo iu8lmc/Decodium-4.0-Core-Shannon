@@ -12,6 +12,7 @@ void DecodiumBridge::halt()
 
 void DecodiumBridge::haltWithReason(const QString& reason)
 {
+    consumeOperatorFt8LateRequest();
     QString const haltReason = reason.trimmed().isEmpty()
         ? QStringLiteral("halt")
         : reason.trimmed();

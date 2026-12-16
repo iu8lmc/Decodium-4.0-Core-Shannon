@@ -59,7 +59,7 @@ public:
     bool offlinePackAvailable() const { return m_offlinePackAvailable; }
     QString offlinePackPath() const { return m_offlinePackPath; }
     QString offlinePackStatus() const { return m_offlinePackStatus; }
-    QImage baseMapImage() const { return m_currentImage; }
+    QImage baseMapImage();
 
     void setProvider(const QString& provider);
     void setFallbackProviders(const QStringList& providers);
@@ -139,6 +139,7 @@ private:
     QThreadPool m_workerPool;
     QImage m_localAtlas;
     QImage m_currentImage;
+    bool m_imageRequested {false};
     QString m_provider {QStringLiteral("Decodium Atlas")};
     QString m_activeProvider {QStringLiteral("Decodium Atlas")};
     QStringList m_fallbackProviders;

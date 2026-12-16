@@ -38,6 +38,7 @@ struct LegacyFrameWindow
     qint64 slotStartMs = 0;
     int periodMs = 0;
     int deadlineMs = 0;
+    bool alignedFt8 = false;
 
     static LegacyFrameWindow forRequest(qint64 nowMs, int period, int maxStart, qint64 payloadMs)
     {
@@ -48,10 +49,26 @@ struct LegacyFrameWindow
         return {nowMs - nowMs % period, period, int(qMin<qint64>(maxStart, room))};
     }
 
+    // The sample stream stays anchored to the nominal slot. A late start
+    // skips samples that have already elapsed instead of shifting the frame.
+    static LegacyFrameWindow forAlignedFrame(qint64 nowMs, int period, int leadMs, qint64 payloadMs)
+    {
+        if (period <= 0 || payloadMs <= 0) return {};
+        return {nowMs - nowMs % period, period,
+                int(qMin<qint64>(period, qMax<qint64>(0, leadMs + payloadMs))), true};
+    }
+
     int elapsedSilence(qint64 nowMs, int leadMs, int preparedMs) const
     {
         int const remaining = qMax(0, leadMs - int(nowMs - slotStartMs));
         return qMax(0, preparedMs - remaining);
+    }
+
+    int alignedSkipMs(qint64 nowMs, int leadMs, int preparedMs) const
+    {
+        const qint64 elapsed = qMax<qint64>(0, nowMs - slotStartMs);
+        return elapsedSilence(nowMs, leadMs, preparedMs)
+            + int(qMax<qint64>(0, elapsed - leadMs));
     }
 
     bool allows(qint64 nowMs) const

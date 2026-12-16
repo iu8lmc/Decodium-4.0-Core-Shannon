@@ -10,6 +10,7 @@
 
 void decodiumBridgeAudioLevelLog(const QString&);
 bool decodiumBridgeIsFt2LinkApplicationMode(QString);
+bool decodiumBridgeIsStreamingKeyboardMode(const QString&);
 #define bridgeLog decodiumBridgeAudioLevelLog
 #define isFt2LinkApplicationMode decodiumBridgeIsFt2LinkApplicationMode
 
@@ -19,6 +20,14 @@ void DecodiumBridge::ensureAudioSink()
     // downSampleFactor=4: QAudioSource a 48000 Hz → buffer a 12000 Hz
     if (!m_audioSink) {
         m_audioSink = new DecodiumAudioSink(m_audioBuffer, 4, this, &m_audioBufferMutex);
+        // A newly created sink starts its removed-sample counter from zero.
+        // Do not compare it with the previous capture session's counter.
+        m_lastWaterfallTrimmedSamples = 0;
+        bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);
+#if DECODIUM_HAS_SSTV
+        streaming = streaming || m_sstvWorkspaceActive;
+#endif
+        m_audioSink->setStreamingHistoryLimit(streaming ? 48000 : 0);
         // Ring buffer per il path async FT2: ogni campione decimato va anche nel buffer circolare
         // + feed campioni al WavManager per registrazione audio
         m_audioSink->setSampleCallback([this](short s) {
@@ -33,12 +42,14 @@ void DecodiumBridge::ensureAudioSink()
             // e il writer committare X+1 — annullando il reset.  Con CAS, se il
             // reset avviene fra load e commit il CAS fallisce e il campione
             // viene scartato (perdita accettabile durante il boundary di modo).
-            uint64_t w = m_asyncAudioPos.load(std::memory_order_acquire);
-            m_asyncAudio[w % ASYNC_BUF_SIZE] = s;
-            m_asyncAudioPos.compare_exchange_strong(
-                w, w + 1,
-                std::memory_order_release,
-                std::memory_order_relaxed);
+            if (m_ft2RingEnabled.load(std::memory_order_acquire)) {
+                uint64_t w = m_asyncAudioPos.load(std::memory_order_acquire);
+                m_asyncAudio[w % ASYNC_BUF_SIZE] = s;
+                m_asyncAudioPos.compare_exchange_strong(
+                    w, w + 1,
+                    std::memory_order_release,
+                    std::memory_order_relaxed);
+            }
             ++m_driftExpectedFrames;  // A2: count frames for drift detection
             if (m_wavManager) m_wavManager->feedSample(s);
         });

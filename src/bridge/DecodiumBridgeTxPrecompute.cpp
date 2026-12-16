@@ -1,5 +1,12 @@
 #include "DecodiumBridge.h"
 #include "DecodiumBridgeTxFormat.h"
+#if defined(Q_OS_MACOS)
+#include "Audio/soundout.h"
+#include "DecodiumLegacyBackend.h"
+#include "LegacyAudioWindow.h"
+#include <QElapsedTimer>
+void decodiumBridgeTxPrepareTimelineLog(const QString&);
+#endif
 #include <QCoreApplication>
 #include <QTimer>
 
@@ -57,38 +64,51 @@ QAudioDevice DecodiumBridge::resolveTxOutputDevice(bool* requestedDeviceFound)
 
 void DecodiumBridge::scheduleTxAudioPrecompute(int delayMs)
 {
-    if (m_txAudioPrecomputeScheduled || m_shuttingDown || QCoreApplication::closingDown()) {
-        return;
-    }
+    if (m_shuttingDown || QCoreApplication::closingDown()) return;
 
-    m_txAudioPrecomputeScheduled = true;
-    QTimer::singleShot(qMax(0, delayMs), this, [this]() {
-        m_txAudioPrecomputeScheduled = false;
-        precomputeTxAudioForCurrentMessage(QStringLiteral("scheduled"));
-    });
+    // A long wait for a quiet RX interval must not mask a new TX selection.
+    // Always read the current message at expiry, never a captured selection.
+    if (!m_txAudioPrecomputeTimer) {
+        m_txAudioPrecomputeTimer = new QTimer(this);
+        m_txAudioPrecomputeTimer->setSingleShot(true);
+        connect(m_txAudioPrecomputeTimer, &QTimer::timeout, this, [this]() {
+            precomputeTxAudioForCurrentMessage(QStringLiteral("scheduled"));
+        });
+    }
+    int const delay = qMax(0, delayMs);
+    if (!m_txAudioPrecomputeTimer->isActive() || m_txAudioPrecomputeTimer->remainingTime() > delay) {
+        m_txAudioPrecomputeTimer->start(delay);
+    }
 }
 
 void DecodiumBridge::precomputeTxAudioForCurrentMessage(const QString& reason)
 {
-    if (m_shuttingDown || QCoreApplication::closingDown() || m_transmitting || m_tuning) {
+    if (m_shuttingDown || QCoreApplication::closingDown() || m_transmitting || m_tuning
+        || m_txRequested || m_pttPending || m_pttConfirmed || m_txAudioRestartPending
+        || (!m_txEnabled && !m_autoCqRepeat && !m_deferredManualSyncTx)) {
         return;
     }
-    if (m_decoding) {
-        // Do not compete with the current decode pass; the startTx() path still
-        // has a synchronous fallback if an immediate FT2 reply is required.
-        scheduleTxAudioPrecompute(250);
-        return;
+    bool busy = m_decoding;
+#if defined(Q_OS_MACOS)
+    bool const localFtx = m_legacyBackend && !m_decoPortUseRemote
+        && (m_mode == QStringLiteral("FT8") || m_mode == QStringLiteral("FT4")
+            || m_mode == QStringLiteral("FT2"))
+        && shouldUseBridgeAudioForLegacyDigitalTx();
+    if (localFtx) {
+        if (m_cwTxActive || m_telemetryTxActive || m_ft2LinkTxActive || multiStreamActive()
+            || legacyBridgeAudioTxInFlight() || m_foxElasticTxNow) return;
+        // The dashboard DEC indicator stays on throughout legacy monitoring.
+        // Only a real decode pass should defer preparation.
+        busy = m_legacyBackend->decoderBusy();
     }
-    if (!m_decodeStartMsBySerial.isEmpty() || m_asyncDecodePending) {
+#endif
+    if (busy || !m_decodeStartMsBySerial.isEmpty() || m_asyncDecodePending) {
         scheduleTxAudioPrecompute(250);
         return;
     }
     int const slotDelayMs = txAudioPrecomputeRetryDelayMs(m_mode, m_monitoring);
     if (slotDelayMs > 0) {
         scheduleTxAudioPrecompute(slotDelayMs);
-        return;
-    }
-    if (!m_txEnabled && !m_autoCqRepeat && !m_deferredManualSyncTx) {
         return;
     }
 
@@ -113,6 +133,29 @@ void DecodiumBridge::precomputeTxAudioForCurrentMessage(const QString& reason)
     QString error;
     if (ensureTxAudioPrepared(msg, effectiveTxAudioFrequencyHz(), needPcm,
                               &wave, &pcm, &format, &device, &error)) {
+#if defined(Q_OS_MACOS)
+        if (localFtx && needPcm && m_txEnabled && m_monitoring && m_soundOutput
+            && !m_txRequested && !m_transmitting && !m_tuning && !device.isNull()
+            && (m_cachedTxOutputDeviceFound || (m_audioOutputDevice.trimmed().isEmpty()
+                                               && m_audioOutputDeviceId.isEmpty()))
+            && format.isValid() && !pcm.isEmpty()) {
+            // Exercise the same timing policy before the first PTT edge. The
+            // actual request always computes a fresh window with its own UTC.
+            auto const window = decodium::tx::legacyAudioWindow(
+                m_mode, correctedUtcEpochMs(), effectivePeriodMsForMode(m_mode),
+                m_monitoring, shouldAlignTxAudioToCurrentSyncSlot(), m_asyncTxEnabled,
+                m_ft2ConservativeTiming, m_foxElasticTxNow, m_ftxImmediateClickTx);
+            if (window.periodMs && !txAudioPrecomputeRetryDelayMs(m_mode, true)) {
+                QElapsedTimer timer;
+                timer.start();
+                bool const ready = m_soundOutput->prepareSilentOutput(
+                    device, static_cast<unsigned>(qMax(1, format.channelCount())), 16384);
+                decodiumBridgeTxPrepareTimelineLog(
+                    QStringLiteral("[TX-TL] legacy_tx_prewarm mode=%1 ready=%2 open_ms=%3 pcm_bytes=%4")
+                        .arg(m_mode).arg(int(ready)).arg(timer.elapsed()).arg(pcm.size()));
+            }
+        }
+#endif
         QString const pcmInfo = needPcm
             ? QString::number(pcm.size())
             : QStringLiteral("not-required");

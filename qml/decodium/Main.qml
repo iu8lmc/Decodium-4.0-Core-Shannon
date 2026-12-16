@@ -4135,8 +4135,8 @@ GlassApplicationWindow {
         return hex
     }
 
-    function decodeRowHighlightHex(modelData) {
-        var hex = decodeHighlightHex(modelData)
+    function decodeRowHighlightHex(modelData, knownHex) {
+        var hex = knownHex === undefined ? decodeHighlightHex(modelData) : knownHex
         if (hex.length === 0 || !modelData)
             return ""
 
@@ -4148,8 +4148,8 @@ GlassApplicationWindow {
         return ""
     }
 
-    function decodePassiveHighlightTextColor(modelData) {
-        var hex = decodeHighlightHex(modelData)
+    function decodePassiveHighlightTextColor(modelData, knownHex) {
+        var hex = knownHex === undefined ? decodeHighlightHex(modelData) : knownHex
         if (hex.length === 0 || !modelData)
             return ""
         if (modelData.isTx === true || modelData.isMyCall === true)
@@ -4163,26 +4163,26 @@ GlassApplicationWindow {
         return luminance > 0.55 ? "#000000" : "#FFFFFF"
     }
 
-    function decodeHighlightFill(modelData) {
-        var hex = decodeRowHighlightHex(modelData)
+    function decodeHighlightFill(modelData, knownHex) {
+        var hex = knownHex === undefined ? decodeRowHighlightHex(modelData) : knownHex
         if (hex.length === 0)
             return null
         var c = Qt.color(hex)
         return boostedDecodeBackgroundColor(Qt.rgba(c.r, c.g, c.b, 0.35))
     }
 
-    function decodeHighlightBorder(modelData) {
-        var hex = decodeRowHighlightHex(modelData)
+    function decodeHighlightBorder(modelData, knownHex) {
+        var hex = knownHex === undefined ? decodeRowHighlightHex(modelData) : knownHex
         if (hex.length === 0)
             return null
         var c = Qt.color(hex)
         return boostedDecodeTextColor(Qt.rgba(c.r, c.g, c.b, 0.85))
     }
 
-    function fullSpectrumTextColor(modelData) {
+    function fullSpectrumTextColor(modelData, knownHex, knownBaseHex) {
         if (!modelData)
             return textPrimary
-        var rowHex = decodeRowHighlightHex(modelData)
+        var rowHex = knownHex === undefined ? decodeRowHighlightHex(modelData) : knownHex
         if (rowHex.length > 0)
             return readableTextOnHighlight(rowHex)
 
@@ -4198,7 +4198,7 @@ GlassApplicationWindow {
         if (modelData.isB4 === true || modelData.dxIsWorked === true)
             return boostedDecodeTextColor(effectiveDecodeColor("colorB4"))
 
-        var textHex = decodePassiveHighlightTextColor(modelData)
+        var textHex = decodePassiveHighlightTextColor(modelData, knownBaseHex)
         if (textHex.length > 0)
             return boostedDecodeTextColor(textHex)
 
@@ -4693,10 +4693,10 @@ GlassApplicationWindow {
         }
         return ""
     }
-    function fsCellColor(entry, id) {
+    function fsCellColor(entry, id, knownHex, knownBaseHex) {
         if (!entry) return boostedDecodeTextColor(textSecondary)
         switch (id) {
-        case "msg":  return fullSpectrumTextColor(entry)
+        case "msg":  return fullSpectrumTextColor(entry, knownHex, knownBaseHex)
         case "freq": return boostedDecodeTextColor(entry.isTx ? accentOrange : secondaryCyan)
         case "drift": return boostedDecodeTextColor(textSecondary)
         case "db":   return boostedDecodeTextColor(entry.snrColor || (entry.isTx ? accentOrange : textSecondary))
@@ -9619,7 +9619,7 @@ GlassApplicationWindow {
                         if (!modelData || !modelData.message) return
                         // Delegate entirely to Decodium native handler (HvTxW::DecListTextAll)
                         // It handles: DX setup, message generation, TX button selection, auto-TX
-                        bridge.processDecodeDoubleClick(
+                        bridge.processOperatorDecodeDoubleClick(
                             modelData.message || "",
                             modelData.time || "",
                             modelData.db || "",
@@ -9702,7 +9702,10 @@ GlassApplicationWindow {
                                 height: parent.height
                                 radius: 4
                                 color: timingBar.isTxPhase ? bridge.themeManager.ledRed : accentGreen
-                                Behavior on width { NumberAnimation { duration: 50 } }
+                                Behavior on width {
+                                    enabled: !bridge || !bridge.lowCpuModeEnabled
+                                    NumberAnimation { duration: 50 }
+                                }
                                 Behavior on color { ColorAnimation { duration: 200 } }
                             }
 
@@ -10655,8 +10658,10 @@ NumberAnimation {
                                             // 1.0.229 — height adattiva via mainWindow.fullSpectrumRowHeight
                                             // (compact 14px / normal 26px). Toggle via toolbar o Ctrl+Shift+C.
                                             height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.fullSpectrumRowHeight * fs)
-	                                            property var highlightFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightFill(modelData)
-	                                            property var highlightBorder: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightBorder(modelData)
+	                                            property string baseHighlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeHighlightHex(modelData)
+	                                            property string highlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeRowHighlightHex(modelData, baseHighlightHex)
+	                                            property var highlightFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightFill(modelData, highlightHex)
+	                                            property var highlightBorder: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightBorder(modelData, highlightHex)
                                             property var userBgFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeUserBgFill(modelData)
 	                                            // 1.0.205 — guard !modelData per evitare TypeError flood (~46/s) durante
 	                                            // model swap transients che saturava il main thread via logger sincrono.
@@ -10754,7 +10759,7 @@ NumberAnimation {
                                                             visible: fsCellE.col.id !== "dxcc"
                                                             anchors.fill: parent
                                                             text: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
-                                                            color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id)
+                                                            color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id, fsRowEmbedded.highlightHex, fsRowEmbedded.baseHighlightHex)
                                                             font.bold: mainWindow.fsCellBold(fsRowEmbedded.entry, fsCellE.col.id)
                                                             font.strikeout: fsCellE.col.id === "msg" ? decodePanel.decodeEntryStrikeout(fsRowEmbedded.entry) : false
                                                             font.family: mainWindow.decodedTextFontFamily
@@ -10774,7 +10779,7 @@ NumberAnimation {
                                                                 anchors.fill: parent
                                                                 anchors.rightMargin: fsRowEmbedded.entry.isLotw === true ? fsRowEmbeddedLotwBadge.width + Math.max(2, Math.round(3 * fs)) : 0
                                                                 text: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
-                                                                color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id)
+                                                                color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id, fsRowEmbedded.highlightHex, fsRowEmbedded.baseHighlightHex)
                                                                 font.family: mainWindow.decodedTextFontFamily
                                                                 font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs)
                                                                 horizontalAlignment: Text.AlignRight
@@ -16671,8 +16676,10 @@ NumberAnimation {
 		                            // 1.0.229 — height adattiva compact mode (vedi mainWindow.fullSpectrumRowHeight)
 	                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.fullSpectrumRowHeight * fs)
 		                            radius: 3
-		                            property var highlightFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightFill(modelData)
-		                            property var highlightBorder: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightBorder(modelData)
+		                            property string baseHighlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeHighlightHex(modelData)
+		                            property string highlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeRowHighlightHex(modelData, baseHighlightHex)
+		                            property var highlightFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightFill(modelData, highlightHex)
+		                            property var highlightBorder: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightBorder(modelData, highlightHex)
                                             property var userBgFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeUserBgFill(modelData)
 		                            // 1.0.205 — guard !modelData per evitare TypeError flood (~46/s) durante
 		                            // model swap transients che saturava il main thread via logger sincrono.
@@ -16719,7 +16726,7 @@ NumberAnimation {
                                             visible: fsCellF.col.id !== "dxcc"
                                             anchors.fill: parent
                                             text: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
-                                            color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id)
+                                            color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id, fsRowFloating.highlightHex, fsRowFloating.baseHighlightHex)
                                             font.bold: mainWindow.fsCellBold(fsRowFloating.entry, fsCellF.col.id)
                                             font.strikeout: fsCellF.col.id === "msg" ? decodePanel.decodeEntryStrikeout(fsRowFloating.entry) : false
                                             font.family: mainWindow.decodedTextFontFamily
@@ -16739,7 +16746,7 @@ NumberAnimation {
                                                 anchors.fill: parent
                                                 anchors.rightMargin: fsRowFloating.entry.isLotw === true ? fsRowFloatingLotwBadge.width + Math.max(2, Math.round(3 * fs)) : 0
                                                 text: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
-                                                color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id)
+                                                color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id, fsRowFloating.highlightHex, fsRowFloating.baseHighlightHex)
                                                 font.family: mainWindow.decodedTextFontFamily
                                                 font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs)
                                                 horizontalAlignment: Text.AlignRight

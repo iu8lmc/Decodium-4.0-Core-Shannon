@@ -40,3 +40,13 @@ python tests/tools/panadapter_render_lab.py --binary app/decodium.exe `
 The lab checks the actual Qt graphics API and records the selected Direct3D adapter name, vendor, device and software status. An explicit `d3d11` or `d3d12` run requires a hardware adapter. `warp` requires Microsoft's render-only software adapter. Windows safe graphics disables the application's GPU FFT in both `warp` and `software`. The standalone shader probe can exercise compute on WARP independently. The artifact includes `shaders/panadapter_fft_direct.baseline.comp` for the probe's `DECODIUM_BASELINE_SHADER` CMake option.
 
 For full receive on macOS, `profile_rx_runtime.py --rx-backend legacy --graphics native` injects the FT8 WAV via BlackHole, checks the expected decode and records the actual graphics path. Run both binaries with their production QML directories in place. Add `--graphics software --visual-fft cpu` for a separate pair on the fallback. The render lab provides no audio to the radio and the receive lab routes audio only through the BlackHole devices.
+
+## macOS: simulated waterfall shader failure
+
+After building `decodium_qml` with CMake Makefiles, run:
+
+```sh
+python3 tests/tools/panadapter_fallback_mac_ab.py
+```
+
+The script compares the original 1.0.1035 source with the current source, linking both against the current build's other objects. It injects a shader-failure trigger only into temporary source files and disables keychain access only in the temporary executables. It checks that the trigger actually fires and compares five screenshots with the input stopped after eight frames and with 34 frames. The 1,024-pixel viewport matches the 1,024 spectrum bins. The test needs Metal and a graphical macOS session; it does not transmit or test other graphics drivers. Use `--baseline <git-ref>` or `--build <directory>` when appropriate.

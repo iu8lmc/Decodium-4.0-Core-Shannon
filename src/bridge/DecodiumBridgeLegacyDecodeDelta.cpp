@@ -113,7 +113,8 @@ bool DecodiumBridge::applyLegacyBandModelDelta(QVariantList const& entries)
         m_bandActivityModel->appendEntriesBudgeted(
             filtered, m_decodeNewestFirst, qMax(8, decodeUiRowsPerCycle() / 2));
     }
-    queueLegacyFullSpectrumModelDelta(fullSpectrumDelta);
+    if (m_fullSpectrumModel != m_bandActivityModel)
+        queueLegacyFullSpectrumModelDelta(fullSpectrumDelta);
     m_skipNextLegacyBandModelSnapshot = true;
     return true;
 }

@@ -3,8 +3,10 @@
 #include "MamTxPayloadPolicy.h"
 #include <QDateTime>
 #include <QSettings>
+#include <utility>
 
 extern void decodiumBridgeLogbookLog(const QString&);
+void decodiumBridgeWriteProfileSettingsAsync(QString profileName, QVariantMap values);
 
 void DecodiumBridge::setMamMaxStreams(int v)
 {
@@ -54,39 +56,86 @@ void DecodiumBridge::setMamQueueLimit(int limit)
 
 void DecodiumBridge::setDigiPileupElastic(bool on)
 {
+    setDigiPileupElasticState(on, true, true);
+}
+
+bool DecodiumBridge::setDigiPileupElasticState(bool on,
+                                               bool persistSettings,
+                                               bool notifyDigiPileup)
+{
     if (m_ft2ElasticFox == on) {
-        return;
+        return false;
     }
+    QString const profileName = persistSettings
+        ? decodium::activeSettingsProfileName() : QString();
     m_ft2ElasticFox = on;
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
-    decodium::beginActiveSettingsProfile(settings);
-    settings.setValue(QStringLiteral("Ft2ElasticFox"), on);
+    if (persistSettings) {
+        decodiumBridgeWriteProfileSettingsAsync(
+            profileName, {{QStringLiteral("Ft2ElasticFox"), on}});
+    }
     decodiumBridgeLogbookLog(QStringLiteral("DigiPileup elastic cycle toggled: %1").arg(on ? 1 : 0));
-    emit digiPileupChanged();
+    if (notifyDigiPileup) {
+        emit digiPileupChanged();
+    }
+    return true;
 }
 
 void DecodiumBridge::setDigiPileupBudget(bool on)
 {
+    setDigiPileupBudgetState(on, true, true);
+}
+
+bool DecodiumBridge::setDigiPileupBudgetState(bool on,
+                                              bool persistSettings,
+                                              bool notifyDigiPileup)
+{
     if (m_mamPowerBudget == on) {
-        return;
+        return false;
     }
+    QString const profileName = persistSettings
+        ? decodium::activeSettingsProfileName() : QString();
     m_mamPowerBudget = on;
-    QSettings settings(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
-    decodium::beginActiveSettingsProfile(settings);
-    settings.setValue(QStringLiteral("MamPowerBudget"), on);
+    if (persistSettings) {
+        decodiumBridgeWriteProfileSettingsAsync(
+            profileName, {{QStringLiteral("MamPowerBudget"), on}});
+    }
     decodiumBridgeLogbookLog(QStringLiteral("DigiPileup power budget toggled: %1").arg(on ? 1 : 0));
-    emit digiPileupChanged();
+    if (notifyDigiPileup) {
+        emit digiPileupChanged();
+    }
+    return true;
 }
 
 // Interruttore generale: configura tutto, ma NON abilita il TX ne' l'AutoCQ
 // (restano decisioni dell'operatore, come il pulsante ARM della DX-Pedition).
 void DecodiumBridge::setDigiPileupEnabled(bool on)
 {
-    if (on) {
-        setMamMultiStream(true);
+    bool const changeMultiStream = on && !m_mamMultiStream;
+    bool const changeElastic = m_ft2ElasticFox != on;
+    bool const changeBudget = m_mamPowerBudget != on;
+    if (!changeMultiStream && !changeElastic && !changeBudget) {
+        return;
     }
-    setDigiPileupElastic(on);
-    setDigiPileupBudget(on);
+
+    QString const profileName = decodium::activeSettingsProfileName();
+    QVariantMap changedSettings;
+    if (on) {
+        if (setMamMultiStreamState(true, false, false)) {
+            changedSettings.insert(QStringLiteral("MamMultiStream"), true);
+        }
+    }
+    if (setDigiPileupElasticState(on, false, false)) {
+        changedSettings.insert(QStringLiteral("Ft2ElasticFox"), on);
+    }
+    if (setDigiPileupBudgetState(on, false, false)) {
+        changedSettings.insert(QStringLiteral("MamPowerBudget"), on);
+    }
+    if (!changedSettings.isEmpty()) {
+        decodiumBridgeWriteProfileSettingsAsync(profileName, std::move(changedSettings));
+    }
+    // The toolbar's aggregate property depends on all three values. Update
+    // its bindings once after the complete state transition, not once per
+    // sub-toggle (plus the old unconditional final notification).
     emit digiPileupChanged();
 }
 

@@ -1,7 +1,10 @@
 #include <QtTest>
+#include <QSemaphore>
+#include <QThread>
 
 #include "Transceiver/EmulateSplitTransceiver.hpp"
 #include "Transceiver/TransceiverBase.hpp"
+#include "src/radio/CatPttWatchdog.hpp"
 
 // Drives the real TransceiverBase::set() with a recording rig.  The recorded
 // commands are what a CAT back end (Hamlib, HRD, ...) would be asked to run,
@@ -27,6 +30,7 @@ namespace
     bool reject_rx {false};   // a rig that refuses the RX frequency change
     bool state_commands_available {true};
     bool lose_off {false};
+    std::function<void()> after_rx_frequency;
     void report_rx () {update_PTT (false);}
 
   protected:
@@ -42,6 +46,7 @@ namespace
           update_rx_frequency (f);
           if (m != UNK) update_mode (m);
         }
+      if (after_rx_frequency) after_rx_frequency ();
     }
 
     void do_tx_frequency (Frequency f, MODE, bool) override
@@ -230,6 +235,113 @@ private slots:
     fake.set (request (kRx, 0, false), 3);
     QCOMPARE (wrapped->commands.last (), QStringLiteral ("rx:%1").arg (kRx));
     QVERIFY (!wrapped->commands.contains ("ptt:on"));
+  }
+
+  void delayedQueuedPttRespectsSelectedDeadline ()
+  {
+    qint64 nowMs = 2363;
+    qint64 const deadlineMs = 3000;
+    int generation = 1;
+    int const ticket = generation;
+    auto state = request (kRx, kTx1, true);
+    state.guard_ptt_on ([&] { return generation == ticket && nowMs < deadlineMs; });
+    send (state);
+    QVERIFY (rig_->commands.contains (QStringLiteral ("ptt:on")));
+    // HALT must still be able to lower PTT once ON was accepted.
+    ++generation;
+    send (request (kRx, 0, false));
+    QVERIFY (rig_->commands.contains (QStringLiteral ("ptt:off")));
+
+    rig_->commands.clear ();
+    nowMs = deadlineMs;
+    send (state);
+    QVERIFY (!rig_->commands.contains (QStringLiteral ("ptt:on")));
+  }
+
+  void deadlineDuringFakeItRetunePreventsKeying ()
+  {
+    auto * wrapped = new RecordingRig {&logger_};
+    EmulateSplitTransceiver fake {&logger_, std::unique_ptr<Transceiver> {wrapped}};
+    fake.set (request (kRx, 0, false), 1);
+    wrapped->commands.clear ();
+    qint64 nowMs = 2363;
+    qint64 const deadlineMs = 3000;
+    wrapped->after_rx_frequency = [&] { nowMs = deadlineMs; };
+    auto state = request (kRx, kTx1, true);
+    state.split (true);
+    state.guard_ptt_on ([&] { return nowMs < deadlineMs; });
+    fake.set (state, 2);
+    QCOMPARE (wrapped->commands, QStringList {QStringLiteral ("rx:%1").arg (kTx1)});
+    QVERIFY (!wrapped->commands.contains (QStringLiteral ("ptt:on")));
+  }
+
+  void watchdogKeepsLatestFrequencyAndMode ()
+  {
+    CatPttWatchdogState state;
+    std::atomic<quint64> generation {7};
+    auto latest = request (kRx + 1000, kTx2, true);
+    latest.mode (Transceiver::USB);
+    state.update (latest);
+    State off;
+    QVERIFY (state.takeOff (generation, 7, off));
+    QCOMPARE (generation.load (), quint64 (8));
+    QVERIFY (!off.ptt ());
+    QCOMPARE (off.frequency (), kRx + 1000);
+    QCOMPARE (off.tx_frequency (), kTx2);
+    QCOMPARE (off.mode (), Transceiver::USB);
+    QVERIFY (!state.takeOff (generation, 7, off));
+    QVERIFY (state.forcedOff ());
+    // A frequency-only refresh can still contain the old ON desired state.
+    // It must not key the rig while the GUI has yet to process the OFF.
+    state.update (latest);
+    QVERIFY (state.forcedOff ());
+    state.beginPtt (generation);
+    QVERIFY (!state.forcedOff ());
+    QCOMPARE (generation.load (), quint64 (9));
+    QVERIFY (!state.takeOff (generation, 8, off));
+  }
+
+  void watchdogDoesNotStopHaltOrNewTransmission ()
+  {
+    CatPttWatchdogState state;
+    state.update (request (kRx, kTx1, true));
+    std::atomic<quint64> generation {2};
+    State off;
+    ++generation; // HALT or a newer ON invalidates the old ticket.
+    QVERIFY (!state.takeOff (generation, 2, off));
+    state.update (request (kRx, kTx2, true));
+    ++generation;
+    QVERIFY (!state.takeOff (generation, 3, off));
+    QVERIFY (state.takeOff (generation, 4, off));
+    QCOMPARE (off.tx_frequency (), kTx2);
+  }
+
+  void watchdogWaitsForBlockedWorkerThenReleases ()
+  {
+    auto state = std::make_shared<CatPttWatchdogState>();
+    auto generation = std::make_shared<std::atomic<quint64>>(5);
+    state->update (request (kRx, kTx1, true));
+    std::atomic<int> releases {0};
+    QThread worker;
+    QObject context;
+    context.moveToThread (&worker);
+    worker.start ();
+    QSemaphore blocked;
+    QMetaObject::invokeMethod (&context, [&] {
+      blocked.release ();
+      QThread::msleep (120);
+    }, Qt::QueuedConnection);
+    blocked.acquire ();
+    scheduleCatPttWatchdog (&context, 10, state, generation, 5,
+                            [&] (State off) { if (!off.ptt ()) ++releases; });
+    QTest::qWait (35);
+    QCOMPARE (releases.load (), 0); // A blocked worker cannot physically release PTT.
+    QTRY_COMPARE_WITH_TIMEOUT (releases.load (), 1, 2000);
+    QMetaObject::invokeMethod (&context, [&] {
+      context.moveToThread (QCoreApplication::instance ()->thread ());
+    }, Qt::BlockingQueuedConnection);
+    worker.quit ();
+    QVERIFY (worker.wait (2000));
   }
 
   void lateRxFeedbackAllowsFreshOnAfterFailedOff ()

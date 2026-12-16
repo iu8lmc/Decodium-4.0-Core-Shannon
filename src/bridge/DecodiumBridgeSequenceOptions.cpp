@@ -3,6 +3,8 @@
 #include "DecodiumLegacyBackend.h"
 #include <QSettings>
 
+void decodiumBridgeWriteProfileSettingsAsync(QString profileName, QVariantMap values);
+
 void decodiumBridgeDecodeFlowLog(const QString&);
 
 void DecodiumBridge::setAutoSeq(bool v)
@@ -49,16 +51,16 @@ void DecodiumBridge::setWaitPounceActive(bool v)
 void DecodiumBridge::setHoldTxFreq(bool v)
 {
     if (m_holdTxFreq != v) {
+        QString const profileName = decodium::activeSettingsProfileName();
         m_holdTxFreq = v;
         emit holdTxFreqChanged();
         if (m_legacyBackend) {
             m_legacyBackend->setHoldTxFreq(v);
         }
-        QSettings s(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("Decodium"), QStringLiteral("Decodium3"));
-        decodium::beginActiveSettingsProfile(s);
-        s.setValue(QStringLiteral("HoldTxFreq"), m_holdTxFreq);
-        s.setValue(QStringLiteral("holdTxFreq"), m_holdTxFreq);
-        s.sync();
+        decodiumBridgeWriteProfileSettingsAsync(
+            profileName,
+            {{QStringLiteral("HoldTxFreq"), m_holdTxFreq},
+             {QStringLiteral("holdTxFreq"), m_holdTxFreq}});
     }
 }
 

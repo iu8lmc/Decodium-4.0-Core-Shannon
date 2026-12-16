@@ -66,7 +66,9 @@ bool DecodiumBridge::shouldDeferManualSyncTxStart() const
     }
 
     int const elapsedMs = static_cast<int>(msNow % static_cast<qint64>(periodMs));
-    int const latestStartMs = decodiumBridgeLatestD3SyncStartMs(m_mode, periodMs, m_ftxImmediateClickTx);
+    int const latestStartMs = (isOperatorFt8LateCurrentRequest() && shouldUseBridgeAudioForLegacyDigitalTx() && !multiStreamActive())
+        ? syncTxCommitDeadlineMs(m_ftxImmediateClickTx)
+        : decodiumBridgeLatestD3SyncStartMs(m_mode, periodMs, m_ftxImmediateClickTx);
     return latestStartMs > 0 && elapsedMs >= latestStartMs;
 }
 
@@ -109,7 +111,9 @@ bool DecodiumBridge::tryStartDeferredManualSyncTx()
     }
 
     int const elapsedMs = static_cast<int>(msNow % static_cast<qint64>(periodMs));
-    int const latestStartMs = decodiumBridgeLatestD3SyncStartMs(m_mode, periodMs, m_ftxImmediateClickTx);
+    int const latestStartMs = (isOperatorFt8LateCurrentRequest() && shouldUseBridgeAudioForLegacyDigitalTx() && !multiStreamActive())
+        ? syncTxCommitDeadlineMs(m_ftxImmediateClickTx)
+        : decodiumBridgeLatestD3SyncStartMs(m_mode, periodMs, m_ftxImmediateClickTx);
     if (latestStartMs > 0 && elapsedMs >= latestStartMs) {
         decodiumBridgeSyncScheduleLog(QStringLiteral("manualSyncTx: slot too late for queued TX%1 elapsed=%2ms latest=%3ms")
                       .arg(m_currentTx)
@@ -161,7 +165,9 @@ void DecodiumBridge::scheduleSyncTxAtNextValidSlot(const QString& reason,
         elapsedMs = currentElapsedMs;
     }
     if (latestStartMs <= 0) {
-        latestStartMs = decodiumBridgeLatestD3SyncStartMs(m_mode, periodMs, m_ftxImmediateClickTx);
+        latestStartMs = (isOperatorFt8LateCurrentRequest() && shouldUseBridgeAudioForLegacyDigitalTx() && !multiStreamActive())
+        ? syncTxCommitDeadlineMs(m_ftxImmediateClickTx)
+        : decodiumBridgeLatestD3SyncStartMs(m_mode, periodMs, m_ftxImmediateClickTx);
     }
 
     auto slotIsOurPeriod = [this](qint64 index) {

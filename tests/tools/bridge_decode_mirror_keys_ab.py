@@ -83,6 +83,29 @@ static bool checkDelta() {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+#ifndef ORIGINAL
+    for (QString const& time : {QString(), QStringLiteral("  "), QStringLiteral("120001"),
+                                QStringLiteral(" 120001 ")}) {
+        for (qulonglong timestamp : {qulonglong(0), qulonglong(123), qulonglong(4294967296ULL)}) {
+            for (bool tx : {false, true}) {
+                for (QString const& message : {QString(), QStringLiteral(" CQ  K1ABC FN42 a3 "),
+                                               QString::fromUtf8("CQ Å1ABC FN42")}) {
+                    QVariantMap entry{{"time",time},{"timestamp",timestamp},{"mode","FT8"},
+                                      {"freq"," 1500 "},{"message",message},{"isTx",tx}};
+                    QString const mirror = decodeMirrorEntryKey(entry);
+                    QString expected = mirror;
+                    if (time.trimmed().isEmpty() && timestamp > 0)
+                        expected += QStringLiteral("|ts=") + QString::number(timestamp);
+                    if (expected != decodiumBridgeDecodeRxClearEntryKeyFromMirror(entry, mirror)) return 3;
+                    // An empty TX time is derived from the current clock; two
+                    // separate calls can cross a slot boundary.
+                    if ((!tx || !time.trimmed().isEmpty()) &&
+                        expected != decodeRxClearEntryKey(entry)) return 4;
+                }
+            }
+        }
+    }
+#endif
     QVariantMap a{{"time","100001"},{"mode","FT8"},{"freq","1500"},
                   {"message","CQ K1ABC FN42"},{"isTx",true},{"db","-10"},{"dt","0.1"}};
     auto b = a;
@@ -99,6 +122,15 @@ int main(int argc, char **argv) {
     bool const clear = decodeRxClearEntryKey(missing).endsWith("|ts=123");
     bool const loose = decodeMirrorLooseKey(a).contains("-10|0.1|1500|");
     bool const delta = checkDelta();
+    // Existing keys intentionally omit the date when a time is present.
+    // Expiring a key by age would change suppression for a later identical row.
+    QVariantMap day1{{"time","120001"},{"timestamp",qulonglong(1796126401000ULL)},
+                     {"mode","FT8"},{"freq","1500"},{"message","CQ K1ABC FN42"},{"isTx",false}};
+    QVariantMap day2 = day1;
+    day2["timestamp"] = day1.value("timestamp").toULongLong() + 86400000ULL;
+    bool const sameAcrossDays = decodeMirrorEntryKey(day1) == decodeMirrorEntryKey(day2)
+        && decodeRxClearEntryKey(day1) == decodeRxClearEntryKey(day2);
+    if (!sameAcrossDays) return 5;
     QTextStream(stdout) << "same=" << same << " changed=" << changed << " diff=" << diff
                         << " clear=" << clear << " loose=" << loose << " delta=" << delta << Qt::endl;
     return same && changed && diff && clear && loose && delta ? 0 : 1;

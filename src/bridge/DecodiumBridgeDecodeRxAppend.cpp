@@ -174,6 +174,8 @@ void DecodiumBridge::rebuildRxDecodeList()
 
     if (m_rxDecodeList != rebuilt) {
         m_rxDecodeList = rebuilt;
+        m_rxTrimCount = -1;
+        m_rxTrimCountedSize = 0;
         rebuildRxDecodeMirrorIndex();
         trimDecodeListsIfNeeded();
         emitRxDecodeListChangedThrottled(false);

@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodiumAudioSink.h"
 #include "Audio/soundin.h"
 #include "Audio/soundout.h"
 #include <QAudioSink>
@@ -31,6 +32,7 @@ qreal decodiumBridgeTxAttenuationFromSlider(double);
 qreal decodiumBridgeTxGainFromSlider(double);
 bool decodiumBridgeTruthyEnvironmentFlag(const char*);
 QString decodiumBridgeCanonicalApplicationDecodeMode(QString);
+bool decodiumBridgeIsStreamingKeyboardMode(const QString&);
 int decodiumBridgeLegacyDepthBitsToModernDepth(int);
 int decodiumBridgeNormalizeWsprPowerDbm(int);
 int decodiumBridgeFtAutoUiReserveForCores(int);
@@ -103,6 +105,14 @@ void DecodiumBridge::loadSettings()
                 decodiumBridgeDecodeFlowLog(QStringLiteral("loadSettings: ignored invalid saved mode %1, fallback FT8")
                               .arg(savedMode));
             }
+        }
+        m_ft2RingEnabled.store(m_mode == QStringLiteral("FT2"), std::memory_order_release);
+        if (m_audioSink) {
+            bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);
+#if DECODIUM_HAS_SSTV
+            streaming = streaming || m_sstvWorkspaceActive;
+#endif
+            m_audioSink->setStreamingHistoryLimit(streaming ? 48000 : 0);
         }
     }
     m_audioInputDevice  = s.value("audioInputDevice", s.value("SoundInName", "")).toString();

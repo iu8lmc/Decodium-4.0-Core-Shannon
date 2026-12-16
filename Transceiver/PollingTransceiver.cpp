@@ -6,6 +6,10 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QDateTime>
+#include <QScopeGuard>
+#include <QDebug>
 #include <QThread>
 #include <QDir>
 #include <QStandardPaths>
@@ -239,7 +243,19 @@ void PollingTransceiver::handle_timeout ()
   // inform our parent of the failure via the offline() message
   try
     {
-      do_poll ();              // tell sub-classes to update our state
+      {
+        QElapsedTimer pollTimer;
+        pollTimer.start ();
+        qint64 const pollStartedUtcMs = QDateTime::currentMSecsSinceEpoch ();
+        auto const logSlowPoll = qScopeGuard ([&] {
+          qint64 const elapsedMs = pollTimer.elapsed ();
+          if (elapsedMs >= 250)
+            qInfo ().noquote () << "[CAT-WORKER] slow_poll"
+                               << "start_utc_ms=" << pollStartedUtcMs
+                               << "elapsed_ms=" << elapsedMs;
+        });
+        do_poll ();          // tell sub-classes to update our state
+      }
       poll_failures_ = 0;      // poll path recovered/healthy
 
       // Signal new state if it what we expected or, hasn't become

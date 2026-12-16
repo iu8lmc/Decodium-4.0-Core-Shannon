@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 
 #include "Audio/AudioDevice.hpp"
 
@@ -53,6 +54,27 @@ QString audioErrorName(QAudio::Error error)
   case QAudio::FatalError: return QStringLiteral("FatalError");
   }
   return QStringLiteral("UnknownError(%1)").arg(static_cast<int>(error));
+}
+
+int txBufferFrames(int requested)
+{
+  // Preserve the smaller macOS buffer and the larger WASAPI buffer.
+#if defined(Q_OS_MAC)
+  constexpr int defaultFrames = 16384;
+#else
+  constexpr int defaultFrames = 49152;
+#endif
+  return requested > 0 ? requested : defaultFrames;
+}
+
+bool preparedSinkReady(QAudioSink& sink, QIODevice const* output)
+{
+  if (!output || !output->isWritable() || sink.error() != QAudio::NoError) return false;
+  // A disarm suspends a silent sink. Reuse it even on a direct restart
+  // without another prepare call, before checking the first-write deadline.
+  if (sink.state() == QAudio::SuspendedState) sink.resume();
+  return (sink.state() == QAudio::IdleState || sink.state() == QAudio::ActiveState)
+      && sink.error() == QAudio::NoError;
 }
 
 QAudioFormat txPcmFormat(unsigned channels)
@@ -452,7 +474,84 @@ void SoundOutput::restart(QIODevice* source)
   static_cast<void>(restartImpl(source));
 }
 
+void SoundOutput::observeStream()
+{
+  const quint64 generation = ++m_streamGeneration;
+  QPointer<QAudioSink> const stream(m_stream.data());
+  connect(m_stream.data(), &QAudioSink::stateChanged,
+          this, [this, stream, generation](QAudio::State state) {
+    if (!stream || stream.data() != m_stream.data()
+        || generation != m_streamGeneration) {
+      return;
+    }
+    handleStateChanged(state);
+  });
+}
+
+bool SoundOutput::canReuseStream(QAudioDevice const& device, QAudioFormat const& format,
+                                 int framesBuffered) const
+{
+  if (!m_stream || !m_streamDevice || m_openDeviceId != device.id()
+      || m_stream->format().sampleRate() != format.sampleRate()
+      || m_stream->format().channelCount() != format.channelCount()
+      || m_stream->format().sampleFormat() != format.sampleFormat()) {
+    return false;
+  }
+  if (!m_silentPrepared) return m_stream->state() != QAudio::StoppedState;
+  return m_openFramesBuffered == txBufferFrames(framesBuffered)
+      && preparedSinkReady(*m_stream, m_streamDevice.data());
+}
+
 #if defined(Q_OS_MACOS)
+bool SoundOutput::prepareSilentOutput(QAudioDevice const& device, unsigned channels,
+                                      int framesBuffered)
+{
+  if (device.isNull() || device.id().isEmpty() || device.mode() != QAudioDevice::Output
+      || channels < 1u || channels > 2u || m_trackedSessionId || m_sourceDevice
+      || !m_pendingWrite.isEmpty() || (m_pumpTimer.isActive() && !m_coreAudioKeepAlive)) {
+    return false;
+  }
+  auto const format = txPcmFormat(channels);
+  if (m_stream && !m_silentPrepared) {
+    // An existing keep-alive already serves this purpose. Never disturb
+    // queued audio, including a tail still being drained after finishPlayback.
+    return m_coreAudioKeepAlive && canReuseStream(device, format, framesBuffered);
+  }
+  if (canReuseStream(device, format, framesBuffered)) return true;
+
+  // Prepare in push mode. No source, pump timer, writes, or stateChanged
+  // listener until restartImpl has passed its final beforeFirstWrite check.
+  auto candidate = std::make_unique<QAudioSink>(device, format);
+  if (candidate->error() != QAudio::NoError) return false;
+  candidate->setVolume(0.0f);
+  int const frames = txBufferFrames(framesBuffered);
+  candidate->setBufferSize(format.bytesForFrames(frames));
+  QIODevice* const output = candidate->start();
+  if (!preparedSinkReady(*candidate, output)) {
+    if (deferCoreAudioSinkDelete() && candidate->state() != QAudio::StoppedState)
+      deleteRetiredStreamAfterCoreAudioCallbacks(candidate.release(), QStringLiteral("prepare-failed"));
+    return false;
+  }
+
+  retireStream(QStringLiteral("prepare-device-change"));
+  m_stream.reset(candidate.release());
+  m_openDeviceId = device.id();
+  m_openFramesBuffered = frames;
+  m_streamDevice = output;
+  m_silentPrepared = true;
+  return true;
+}
+
+void SoundOutput::releaseSilentOutput()
+{
+  // Suspend this silent stream for reuse across rapid arm/disarm cycles.
+  // Destroying a live CoreAudio sink is unsafe on some macOS versions.
+  if (m_silentPrepared && m_stream && !m_trackedSessionId
+      && (m_stream->state() == QAudio::IdleState || m_stream->state() == QAudio::ActiveState)) {
+    m_stream->suspend();
+  }
+}
+
 bool SoundOutput::restartGuarded(QIODevice* source, std::function<bool()> beforeFirstWrite)
 {
   return m_trackedSessionId == 0U && restartImpl(source, beforeFirstWrite);
@@ -481,25 +580,26 @@ bool SoundOutput::restartImpl(QIODevice* source, const std::function<bool()>& be
   m_pendingWrite.clear();
 
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
-  if (m_stream
-      && !m_streamDevice.isNull()
-      && m_openDeviceId == m_device.id()
-      && m_stream->format().sampleRate() == format.sampleRate()
-      && m_stream->format().channelCount() == format.channelCount()
-      && m_stream->format().sampleFormat() == format.sampleFormat()
-      && m_stream->state() != QAudio::StoppedState) {
+  if (canReuseStream(m_device, format, m_framesBuffered)) {
     QElapsedTimer phaseTimer;
     phaseTimer.start();
-    if (beforeFirstWrite && !beforeFirstWrite()) {
+    m_coreAudioKeepAlive = false;
+    armTrackedPlaybackClock(true);
+    m_stream->setVolume(static_cast<float>(m_volume));
+    error_ = false;
+    m_sourceDevice = source;
+    qint64 const written = pumpAudioToSink(beforeFirstWrite);
+    if (beforeFirstWrite && !written) {
+      // A full sink or zero-byte write must not start on a later timer tick.
+      m_sourceDevice.clear();
+      m_pendingWrite.clear();
       stop();
       return false;
     }
-    m_coreAudioKeepAlive = false;
-    armTrackedPlaybackClock(true);
-    m_sourceDevice = source;
-    m_stream->setVolume(static_cast<float>(m_volume));
-    error_ = false;
-    pumpAudio();
+    if (m_silentPrepared) {
+      m_silentPrepared = false;
+      observeStream();
+    }
     pumpMs = phaseTimer.elapsed();
     if (m_sourceDevice || !m_pendingWrite.isEmpty()) {
       m_pumpTimer.start();
@@ -575,16 +675,7 @@ bool SoundOutput::restartImpl(QIODevice* source, const std::function<bool()>& be
                       << "fmt=" << formatSummary(m_stream->format())
                       << "dev=" << m_device.description();
 
-    const quint64 generation = ++m_streamGeneration;
-    QPointer<QAudioSink> const stream(m_stream.data());
-    connect(m_stream.data(), &QAudioSink::stateChanged,
-            this, [this, stream, generation](QAudio::State state) {
-      if (!stream || stream.data() != m_stream.data()
-          || generation != m_streamGeneration) {
-        return;
-      }
-      handleStateChanged(state);
-    });
+    observeStream();
   }
 
   if (!m_stream) {
@@ -597,23 +688,9 @@ bool SoundOutput::restartImpl(QIODevice* source, const std::function<bool()>& be
     error_ = false;
   }
 
-#if defined(Q_OS_MAC)
-  constexpr int kDefaultTxBufferFrames = 16384;
-#else
-  constexpr int kDefaultTxBufferFrames = 49152;
-#endif
-
-  // Buffer sizing: Windows + USB Audio CODEC needs a generous buffer to
-  // prevent underruns mid-TX. macOS keeps the Decodium3-sized default
-  // buffer so FT2 TX attack latency stays close to the legacy behavior.
   phaseTimer.restart();
-  if (m_framesBuffered > 0) {
-    m_stream->setBufferSize(
-        static_cast<qsizetype>(m_stream->format().bytesForFrames(m_framesBuffered)));
-  } else {
-    m_stream->setBufferSize(
-        static_cast<qsizetype>(m_stream->format().bytesForFrames(kDefaultTxBufferFrames)));
-  }
+  m_openFramesBuffered = txBufferFrames(m_framesBuffered);
+  m_stream->setBufferSize(m_stream->format().bytesForFrames(m_openFramesBuffered));
   configMs = phaseTimer.elapsed();
 
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
@@ -628,11 +705,6 @@ bool SoundOutput::restartImpl(QIODevice* source, const std::function<bool()>& be
                             audioErrorName(m_stream->error())));
     return false;
   }
-  if (beforeFirstWrite && !beforeFirstWrite()) {
-    stop();
-    return false;
-  }
-  m_sourceDevice = source;
   armTrackedPlaybackClock(false);
   qInfo().noquote() << "TX SoundOutput start"
                     << "state=" << audioStateName(m_stream->state())
@@ -640,7 +712,12 @@ bool SoundOutput::restartImpl(QIODevice* source, const std::function<bool()>& be
                     << "bytesFree=" << m_stream->bytesFree()
                     << "buffer=" << m_stream->bufferSize();
   phaseTimer.restart();
-  pumpAudio();
+  m_sourceDevice = source;
+  qint64 const written = pumpAudioToSink(beforeFirstWrite);
+  if (beforeFirstWrite && !written) {
+    stop();
+    return false;
+  }
   pumpMs = phaseTimer.elapsed();
   if (m_sourceDevice || !m_pendingWrite.isEmpty()) {
     m_pumpTimer.start();
@@ -691,6 +768,12 @@ void SoundOutput::resume()
 
 void SoundOutput::finishPlayback()
 {
+#if defined(Q_OS_MACOS)
+  if (m_silentPrepared) {
+    releaseSilentOutput();
+    return;
+  }
+#endif
   m_pumpTimer.stop();
   m_pendingWrite.clear();
   m_sourceDevice.clear();
@@ -743,6 +826,12 @@ void SoundOutput::reset()
 
 void SoundOutput::stop()
 {
+#if defined(Q_OS_MACOS)
+  if (m_silentPrepared) {
+    releaseSilentOutput();
+    return;
+  }
+#endif
   m_pumpTimer.stop();
   m_pendingWrite.clear();
   m_sourceDevice.clear();
@@ -771,6 +860,7 @@ void SoundOutput::retireStream(QString const& reason)
     return;
   }
 
+  m_silentPrepared = false;
   ++m_streamGeneration;
   QElapsedTimer timer;
   timer.start();
@@ -821,23 +911,28 @@ void SoundOutput::setAttenuation(qreal a)
 {
   Q_ASSERT(0. <= a && a <= 999.);
   m_volume = kSoundOutputHeadroomGain * qPow(10.0, -a / 20.0);
-  if (m_stream)
+  if (m_stream && !m_silentPrepared)
     m_stream->setVolume(static_cast<float>(m_volume));
 }
 
 void SoundOutput::resetAttenuation()
 {
   m_volume = kSoundOutputHeadroomGain;
-  if (m_stream)
+  if (m_stream && !m_silentPrepared)
     m_stream->setVolume(static_cast<float>(m_volume));
 }
 
 void SoundOutput::pumpAudio()
 {
+  pumpAudioToSink();
+}
+
+qint64 SoundOutput::pumpAudioToSink(const std::function<bool()>& beforeFirstWrite)
+{
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
   if (!m_stream || !m_streamDevice) {
     m_pumpTimer.stop();
-    return;
+    return 0;
   }
 
   constexpr qsizetype maxChunkBytes = 16384;
@@ -862,7 +957,7 @@ void SoundOutput::pumpAudio()
                                 formatSummary(m_stream->format()),
                                 audioStateName(m_stream->state()),
                                 audioErrorName(m_stream->error())));
-        return;
+        return 0;
       }
 
       if (written > 0) {
@@ -911,16 +1006,20 @@ void SoundOutput::pumpAudio()
       m_pumpTimer.stop();
       emitErrorMessage(tr("Audio TX source read error: generated TX audio source was closed before playback completed. device=\"%1\", format=%2")
                          .arg(m_device.description(), formatSummary(m_stream->format())));
-      return;
+      return 0;
     }
 
     QByteArray chunk(static_cast<int>(request), Qt::Uninitialized);
+    // A guarded start has no pending bytes. Check after the sink is
+    // writable and the first buffer allocated, while we can still seek
+    // past elapsed leading silence without consuming any payload.
+    if (!totalWritten && beforeFirstWrite && !beforeFirstWrite()) return 0;
     const qint64 read = m_sourceDevice->read(chunk.data(), request);
     if (read < 0) {
       m_pumpTimer.stop();
       emitErrorMessage(tr("Audio TX source read error: Decodium could not read generated TX audio before writing it. device=\"%1\", format=%2")
                          .arg(m_device.description(), formatSummary(m_stream->format())));
-      return;
+      return 0;
     }
 
     if (read == 0) {
@@ -943,7 +1042,7 @@ void SoundOutput::pumpAudio()
                               formatSummary(m_stream->format()),
                               audioStateName(m_stream->state()),
                               audioErrorName(m_stream->error())));
-      return;
+      return 0;
     }
 
     if (written < chunk.size()) {
@@ -969,6 +1068,10 @@ void SoundOutput::pumpAudio()
                       << "state=" << audioStateName(m_stream->state())
                       << "bytesFree=" << m_stream->bytesFree();
   }
+  return totalWritten;
+#else
+  Q_UNUSED(beforeFirstWrite)
+  return 0;
 #endif
 }
 

@@ -3,6 +3,8 @@
 #include "Sequencer/MessageTokenRules.hpp"
 #include <QCoreApplication>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QDebug>
 
 using decodium::seq::messageCarries73Payload;
 void decodiumBridgeAudioLevelLog(const QString&);
@@ -36,6 +38,9 @@ void DecodiumBridge::setAutoCqRepeat(bool v)
             // AutoCQ must always behave like legacy auto-reply mode.
             m_autoSeq = true;
             emit autoSeqChanged();
+            if (usingLegacyBackendForTx() && m_legacyBackend) {
+                m_legacyBackend->setAutoSeq(true);
+            }
             bridgeLog("setAutoCqRepeat: forcing autoSeq=true");
         }
         if (!m_autoCqRepeat) {
@@ -94,9 +99,30 @@ void DecodiumBridge::setAutoCqRepeat(bool v)
             && isMamMultiStreamMode()
             && shouldUseBridgeAudioForLegacyDigitalTx();
         if (usingLegacyBackendForTx()) {
-            syncLegacyBackendTxState();
+            QElapsedTimer timer;
+            timer.start();
+            // Bridge setters already mirror state, and the active 250 ms
+            // refresh keeps the embedded backend reconciled. Only do the
+            // full dialog sync if the refresh timer is not running; on a
+            // live AutoCQ click it used to rebuild decoder/UI state and took
+            // 640 ms in a recorded session.
+            bool const legacyStatePollingActive = m_legacyStateTimer
+                && m_legacyStateTimer->isActive();
+            if (!legacyStatePollingActive) {
+                syncLegacyBackendTxState();
+            }
             m_legacyBackend->setAutoCq(bridgeOwnsMamTx ? false : v);
+            qint64 const autoMs = timer.elapsed();
             applyAutoCqBurstCadenceToLegacyBackend();
+            if (!legacyStatePollingActive && m_legacyStateTimer) {
+                m_legacyStateTimer->start();
+            }
+            if (timer.elapsed() >= 30) {
+                qInfo().noquote() << "[AUTO-CQ-TL] bridge total_ms=" << timer.elapsed()
+                                  << "legacy_button_ms=" << autoMs
+                                  << "cadence_ms=" << (timer.elapsed() - autoMs)
+                                  << "enabled=" << v;
+            }
         }
         if (m_autoCqRepeat) {
             if (!m_txEnabled) {

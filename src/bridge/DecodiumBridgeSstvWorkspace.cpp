@@ -1,10 +1,12 @@
 #include "DecodiumBridge.h"
 
 #if DECODIUM_HAS_SSTV
+#include "DecodiumAudioSink.h"
 #include "DecodiumLegacyBackend.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QTimer>
+bool decodiumBridgeIsStreamingKeyboardMode(QString const&);
 #endif
 
 bool DecodiumBridge::enterSstvWorkspace()
@@ -19,6 +21,7 @@ bool DecodiumBridge::enterSstvWorkspace()
     // untouched: SSTV owns the workspace/audio session, not the radio profile.
     m_sstvWorkspaceRestoreMonitoring = m_monitoring || m_monitorRequested;
     m_sstvWorkspaceActive = true;
+    if (m_audioSink) m_audioSink->setStreamingHistoryLimit(48000);
 
     // Replace the previous monitor generation with the SSTV workspace's
     // visual-only capture. This invalidates delayed FT boundary callbacks and
@@ -83,6 +86,10 @@ void DecodiumBridge::leaveSstvWorkspace()
     primeLegacyAllTxtCursor();
 
     m_sstvWorkspaceActive = false;
+    if (m_audioSink) {
+        bool const streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);
+        m_audioSink->setStreamingHistoryLimit(streaming ? 48000 : 0);
+    }
     m_sstvWorkspaceRestoreMonitoring = false;
 
     if (restoreMonitoring && !m_shuttingDown && !QCoreApplication::closingDown()

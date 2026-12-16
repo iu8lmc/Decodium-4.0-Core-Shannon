@@ -45,6 +45,7 @@ bool DecodiumBridge::selectCurrentTxIfAllowed(int txNum, const QString& reason)
         if (txNum != 1) {
             m_ft2ManualClickTx1BypassPeriodOnce = false;
         }
+        consumeOperatorFt8LateRequest();
         m_currentTx = txNum;
         emit currentTxChanged();
         emit currentTxMessageChanged();
@@ -79,6 +80,7 @@ void DecodiumBridge::setTxPeriod(int v)
 {
     v = (v != 0) ? 1 : 0;
     if (m_txPeriod != v) {
+        consumeOperatorFt8LateRequest();
         m_txPeriod = v;
         emit txPeriodChanged();
         if (usingLegacyBackendForTx()) {

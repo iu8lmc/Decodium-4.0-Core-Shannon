@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "StreamingAudioHistory.h"
 #include "widgets/itoneAndicw.h"
 #include <QDateTime>
 #include <QMutexLocker>
@@ -7,6 +8,7 @@
 extern void decodiumBridgeLogbookLog(const QString&);
 extern void decodiumBridgeStorePrecomputedTxWave(QString const&, QVector<float> const&);
 extern bool decodiumBridgeIsFt2LinkApplicationMode(QString);
+extern bool decodiumBridgeIsStreamingKeyboardMode(const QString&);
 
 bool DecodiumBridge::usingTciAudioInput() const
 {
@@ -157,15 +159,23 @@ void DecodiumBridge::onTciPcmSamplesReady(const QVector<short>& samples)
     {
         QMutexLocker locker(&m_audioBufferMutex);
         m_audioBuffer += samples;
+        bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);
+#if DECODIUM_HAS_SSTV
+        streaming = streaming || m_sstvWorkspaceActive;
+#endif
+        trimDirectStreamingHistory(m_audioBuffer, m_lastWaterfallAudioBufferSize, streaming);
     }
 
+    bool const feedFt2 = m_ft2RingEnabled.load(std::memory_order_acquire);
     for (short sample : samples) {
-        uint64_t w = m_asyncAudioPos.load(std::memory_order_acquire);
-        m_asyncAudio[w % ASYNC_BUF_SIZE] = sample;
-        m_asyncAudioPos.compare_exchange_strong(
-            w, w + 1,
-            std::memory_order_release,
-            std::memory_order_relaxed);
+        if (feedFt2) {
+            uint64_t w = m_asyncAudioPos.load(std::memory_order_acquire);
+            m_asyncAudio[w % ASYNC_BUF_SIZE] = sample;
+            m_asyncAudioPos.compare_exchange_strong(
+                w, w + 1,
+                std::memory_order_release,
+                std::memory_order_relaxed);
+        }
         if (m_wavManager) {
             m_wavManager->feedSample(sample);
         }

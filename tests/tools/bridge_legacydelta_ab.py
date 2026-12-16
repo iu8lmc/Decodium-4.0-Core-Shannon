@@ -5,10 +5,9 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 def run(*a,**kw):return subprocess.run(a,check=True,text=True,**kw)
 def sec(s,a,b=None):i=s.index(a);return s[i:s.index(b,i) if b else len(s)]
-b=run('git','show','v1.0.737:src/bridge/DecodiumBridge.cpp',cwd=ROOT,stdout=subprocess.PIPE).stdout
-old=sec(b,'static QVariantMap decodeDeltaBoundaryEntry(', 'static DecodeUiSnapshotResult prepareDecodeUiSnapshot(')+sec(b,'void DecodiumBridge::invalidateLegacyDecodeModelDeltaFastPath()', 'void DecodiumBridge::syncLegacyBackendDecodeList()')
+b=run('git','show','bef46fb950bcaf0d98252d0f2a851368ecf3872a:src/bridge/DecodiumBridgeLegacyDecodeDelta.cpp',cwd=ROOT,stdout=subprocess.PIPE).stdout
+old=sec(b,'static QVariantMap decodeDeltaBoundaryEntry(')
 new=sec((ROOT/'src/bridge/DecodiumBridgeLegacyDecodeDelta.cpp').read_text(),'static QVariantMap decodeDeltaBoundaryEntry(')
-if old!=new:raise RuntimeError('legacy delta source differs')
 flags=shlex.split(run('pkg-config','--cflags','--libs','Qt6Core',stdout=subprocess.PIPE).stdout)
 with tempfile.TemporaryDirectory(prefix='decodium-delta-ab-') as t:
  d=Path(t);h=(ROOT/'tests/bridge_refactor_legacydelta_harness.cpp').read_text();out=[]

@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodiumAudioSink.h"
 #include "AudioModeChangeCapturePolicy.h"
 #if DECODIUM_HAS_RTTY
 #include "app/BandPlan.h"
@@ -97,11 +98,68 @@ void DecodiumBridge::setMode(const QString& v) {
         if (m_decodeReleaseTimer) m_decodeReleaseTimer->stop();
         m_pendingDecodeReleaseQueue.clear();
         QString const previousMode = m_mode;
+        QString const modeChangeReason = QStringLiteral("application mode changed %1->%2")
+                                             .arg(previousMode, normalizedMode);
         // A different application modem invalidates every deferred FT/JT
         // request. In particular, a callback created before entering JTTY
         // must never be allowed to reuse its old authorisation afterwards.
-        invalidateDeferredTxRequests(QStringLiteral("application mode changed %1->%2")
-                                         .arg(previousMode, normalizedMode));
+        invalidateDeferredTxRequests(modeChangeReason);
+
+        // A TX sequence belongs to the mode in which its QSO was started.
+        // Leaving dxCall/currentTx intact here makes the later regenerate call
+        // build the new mode's TX1..TX5 for the previous partner.  Reset the
+        // complete live TX/QSO state for every application-mode transition;
+        // regenerateTxMessages() below then creates only this station's CQ.
+        bridgeLog(QStringLiteral("Mode change: resetting TX/QSO state %1").arg(modeChangeReason));
+        if (m_targetCallActive) {
+            stopTargetCall();
+        }
+        if (m_autoCallEnabled) {
+            setAutoCallEnabled(false);
+        }
+        m_autoCallStartingCandidate = false;
+        if (m_multiAnswerMode) {
+            setMultiAnswerMode(false);
+        }
+        clearResumeQsoOnReplyArm(modeChangeReason);
+        m_partnerMemory.clear();
+        m_partnerMemoryLastPruneMs = 0;
+        // A custom TX6 can contain a directed payload as well as a CQ.  A
+        // mode change starts a clean slate, so restore the station's standard
+        // CQ for the destination mode instead of carrying that text forward.
+        m_customCqPrefix.clear();
+        m_customCqMessage.clear();
+        m_skipCustomCqPrefixRecovery = true;
+        clearTxMessages();
+        clearCallerQueue();
+        clearManualTxHold(modeChangeReason);
+        clearPendingAutoLogSnapshot();
+        clearLateAutoLogSnapshot();
+        clearAutoCqPartnerLock();
+        resetCompletedQsoLatchesForCq(modeChangeReason);
+        m_qsoLogged = false;
+        m_qsoStartedOn = QDateTime {};
+        m_qsoFirstReplyOn = QDateTime {};
+        m_lastTransmittedMessage.clear();
+        m_lastAutoSeqKey.clear();
+        m_lastAutoSeqMs = 0;
+        m_lastAutoSeqDecodeIdentity.clear();
+        m_lastCqPidx = -1;
+        m_qsoPartnerFreqHz = 0;
+        m_lastReportTxMessage.clear();
+        m_ft2Tx2ResendsThisQso = 0;
+        m_ft2LastForcedTxBefore = 0;
+        m_ft2ManualClickTx1BypassPeriodOnce = false;
+        m_activeTxWasPureAutoCqCq = false;
+        m_courtesySignoffBase.clear();
+        m_logAfterOwn73 = false;
+        m_ft2DeferredLogPending = false;
+        m_quickPeerSignaled = false;
+        m_txWatchdogTicks = 0;
+        m_txWatchdogActiveSinceMs = 0;
+        m_txWatchdogLastProgressLogMs = 0;
+        m_autoCQPeriodsMissed = 0;
+        m_autoCqCycleCount = 0;
         bool const enteringCw = normalizedMode == QStringLiteral("CW")
             && previousMode != QStringLiteral("CW");
         bool const leavingCw = previousMode == QStringLiteral("CW")
@@ -147,7 +205,16 @@ void DecodiumBridge::setMode(const QString& v) {
 
         resetAutoCqBurstCadence(QStringLiteral("application mode changed %1->%2")
                                     .arg(previousMode, normalizedMode));
+        consumeOperatorFt8LateRequest();
         m_mode = normalizedMode;
+        m_ft2RingEnabled.store(m_mode == QStringLiteral("FT2"), std::memory_order_release);
+        if (m_audioSink) {
+            bool streaming = isStreamingKeyboardMode(m_mode);
+#if DECODIUM_HAS_SSTV
+            streaming = streaming || m_sstvWorkspaceActive;
+#endif
+            m_audioSink->setStreamingHistoryLimit(streaming ? 48000 : 0);
+        }
         if (!usesLegacyRxLevels() && m_sMeter != 0.0) {
             // The stopped legacy backend retains its last positive meter
             // value. Do not let it mask live native RMS on FT -> CW/JTTY/SSB.
@@ -306,6 +373,7 @@ void DecodiumBridge::setMode(const QString& v) {
         // ogni QSO multi-stream in corso.
         m_mamSlots.clear();
         m_mamLateReportRecoveries.clear();
+        m_mamResumeCarry.clear();
         m_mamMessages.clear();
         m_mamF0sHz.clear();
         m_mamGains.clear();
