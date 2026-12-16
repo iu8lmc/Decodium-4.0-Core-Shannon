@@ -4,8 +4,11 @@
 #include <QApplication>
 #include <QIcon>
 #include <QMenu>
+#include <QPoint>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QSystemTrayIcon>
+#include <QTimer>
 
 namespace {
 constexpr auto kKeyCloseToTray = "Tray/CloseToTray";
@@ -44,6 +47,18 @@ DecodiumTray::DecodiumTray(QObject* parent)
             Q_EMIT showRequested();
     });
     m_icon->show();
+
+    // Gancio per le prove automatiche: solo con --test-mode e con la variabile
+    // DECODIUM_TRAY_TEST_MENU=<millisecondi>. Apre il menu del tray senza mouse.
+    // Nell'uso normale non fa nulla.
+    if (QStandardPaths::isTestModeEnabled()) {
+        const QString delay = qEnvironmentVariable("DECODIUM_TRAY_TEST_MENU");
+        if (!delay.isEmpty()) {
+            QTimer::singleShot(delay.toInt() > 0 ? delay.toInt() : 15000, this, [this]() {
+                m_menu->popup(QPoint(300, 300));
+            });
+        }
+    }
 }
 
 bool DecodiumTray::available() const
