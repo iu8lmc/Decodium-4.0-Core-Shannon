@@ -1,4 +1,6 @@
 #include "DecodiumUpdater.hpp"
+
+#include <QTimer>
 #include "DecodiumUpdateSupport.hpp"
 
 #include <QCoreApplication>
@@ -165,6 +167,18 @@ void DecodiumUpdater::setCheckOnStartup(bool on)
     s.setValue(kKeyCheckOnStartup, on);
     s.sync();
     emit checkOnStartupChanged();
+}
+
+void DecodiumUpdater::startPeriodicCheck()
+{
+    static constexpr int kPeriodicMs = 6 * 3600 * 1000;
+    auto* timer = new QTimer(this);
+    timer->setInterval(kPeriodicMs);
+    connect(timer, &QTimer::timeout, this, [this]() {
+        if (!m_offlineMode && m_checkOnStartup)
+            check(/*silent=*/true);
+    });
+    timer->start();
 }
 
 void DecodiumUpdater::checkOnStartupIfDue()

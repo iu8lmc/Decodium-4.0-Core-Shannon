@@ -69,6 +69,9 @@ public:
     // Da chiamare all'avvio: rispetta checkOnStartup e non ricontrolla piu' di
     // una volta al giorno.
     Q_INVOKABLE void checkOnStartupIfDue();
+    // Controllo silenzioso ogni 6 ore mentre Decodium e' aperto: un avviso (e una
+    // notifica di sistema) quando esce una versione nuova, senza aspettare il riavvio.
+    void startPeriodicCheck();
 
     // Scarica il pacchetto della versione trovata. Su Windows lancia
     // l'installer; su Linux aggiorna l'AppImage o la salva in Downloads se il

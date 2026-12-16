@@ -180,6 +180,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "DecodiumLabStorage.hpp"
 #include "DecodiumSettingsPool.h"
 #include "DecodiumUpdater.hpp"
+#include "DecodiumTray.hpp"
 #include "GraphicsPipelineCache.hpp"
 #include "LinuxGraphicsSafety.hpp"
 #include "DecodiumCommunityReport.hpp"
@@ -6292,6 +6293,16 @@ int main(int argc, char* argv[])
     // vecchissime e segnalano bug gia' corretti.
     static DecodiumUpdater updater;
     engine.rootContext()->setContextProperty("updater", &updater);
+    // Icona nel tray: chiudere la finestra non ferma Decodium, e una nuova
+    // versione arriva anche come notifica di sistema.
+    updater.startPeriodicCheck();
+    static DecodiumTray tray;
+    engine.rootContext()->setContextProperty("tray", &tray);
+    QObject::connect(&updater, &DecodiumUpdater::updateFound, &tray,
+                     [](const QString& version) {
+        tray.notify(QObject::tr("Decodium: nuova versione %1").arg(version),
+                    QObject::tr("Apri Decodium per aggiornare. Le note sono nella finestra di aggiornamento."));
+    });
     if (auto* map = qobject_cast<MapIntelligenceService*>(bridge.mapIntelligenceService())) {
         DecodiumUpdater* updaterPtr = &updater;
         QObject::connect(map, &MapIntelligenceService::offlineModeChanged,

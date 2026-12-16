@@ -1253,6 +1253,12 @@ GlassApplicationWindow {
 
     // Salva impostazioni bridge al close
     onClosing: function(close) {
+        // Chiudi nel tray: la finestra si nasconde, Decodium continua a girare.
+        if (!mainWindow.trayQuitting && tray.available && tray.closeToTray) {
+            close.accepted = false
+            mainWindow.hide()
+            return
+        }
         if (applicationClosing) {
             // The first close already owns shutdown. Keep the main surface
             // alive just long enough for applicationQuitTimer to leave the
@@ -1903,6 +1909,24 @@ GlassApplicationWindow {
     property bool dxClusterDetached: true   // default detached (era sempre floating)
     property bool dxClusterMinimized: false
     property bool applicationClosing: false
+    // Uscita vera dal menu del tray: non si nasconde piu'.
+    property bool trayQuitting: false
+    Connections {
+        target: tray
+        function onShowRequested() {
+            mainWindow.show()
+            mainWindow.raise()
+            mainWindow.requestActivate()
+        }
+        function onCheckUpdatesRequested() {
+            mainWindow.show()
+            updater.check(false)
+        }
+        function onQuitRequested() {
+            mainWindow.trayQuitting = true
+            mainWindow.close()
+        }
+    }
     property int shutdownDrainPasses: 0
     // Let Loader destroy every secondary QQuickWindow and let Qt process the
     // resulting scene-graph teardown before the event loop exits.  A fixed
