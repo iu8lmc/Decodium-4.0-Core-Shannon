@@ -589,6 +589,9 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                                                                   &source);
         rowHashResolveMs += resolveTimer.elapsed();
         if (resolved.compare(message, Qt::CaseInsensitive) != 0) {
+            if (isInferredLocalSignoff(message, resolved, m_callsign)) {
+                return message;
+            }
             ++rowHashResolveResolved;
             if (sourceOut) {
                 *sourceOut = source;

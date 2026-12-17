@@ -477,7 +477,7 @@ extern "C"
   void legacy_pack77_set_context_c (char const mycall[13], char const hiscall[13]);
   void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int* n22);
   void legacy_pack77_pack_c (char const msg0[37], int* i3, int* n3,
-                             signed char c77[77], char msgsent[37],
+                             char c77[77], char msgsent[37],
                              bool* success, int received);
   void legacy_pack77_unpack28_c (int n28, char c13[13], bool* success);
   void legacy_pack77_unpacktext77_c (char const c71[71], char c13[13], bool* success);
@@ -3611,6 +3611,22 @@ double current_sequence_seconds ()
   return tseq;
 }
 
+void set_pack77_calls (FixedChars<12> const& mycall, FixedChars<12> const& hiscall)
+{
+  auto mycall13 = blank_fixed<13> ();
+  auto hiscall13 = blank_fixed<13> ();
+  std::copy (mycall.begin (), mycall.end (), mycall13.begin ());
+  std::copy (hiscall.begin (), hiscall.end (), hiscall13.begin ());
+  legacy_pack77_set_context_c (mycall13.data (), hiscall13.data ());
+}
+
+bool type4_hashed_recipient_signoff (signed char const* bits)
+{
+  // i3=4, iflip=0, nrpt!=0, icq=0
+  return bits && bits[74] == 1 && !bits[75] && !bits[76]
+      && !bits[70] && (bits[71] || bits[72]) && !bits[73];
+}
+
 struct AsyncCollector
 {
   float* syncs {};
@@ -3654,11 +3670,25 @@ struct AsyncCollector
       }
     if (decodeds)
       {
+        bool const hashed_signoff = type4_hashed_recipient_signoff (message77);
         for (int i = 0; i < count; ++i)
           {
             if (std::equal (normalized_decoded.begin (), normalized_decoded.end (),
                             decodeds + i * kFt8DecodedChars))
               {
+                return;
+              }
+            // Same on-air payload resolved differently by two workers or A7.
+            // Keep the original measurement and only fill a missing recipient.
+            if (hashed_signoff && std::fabs (freqs[i] - freq) <= 5.0f
+                && std::equal (message77, message77 + kFt8Bits, bits77 + i * kFt8Bits))
+              {
+                char* existing = decodeds + i * kFt8DecodedChars;
+                if (std::strncmp (existing, "<...> ", 6) == 0
+                    && !has_unresolved_hash_placeholder (normalized_decoded))
+                  {
+                    std::copy (normalized_decoded.begin (), normalized_decoded.end (), existing);
+                  }
                 return;
               }
           }
@@ -3732,13 +3762,16 @@ struct AsyncCollector
     }
   }
 
-  void resolve_hash_placeholders ()
+  void resolve_hash_placeholders (FixedChars<12> const& mycall, FixedChars<12> const& hiscall)
   {
     if (!decodeds || !bits77 || count <= 0)
       {
         return;
       }
 
+    // The collector can run on a different thread from the candidate that
+    // decoded these bits. Use this request's calls for the second unpack.
+    set_pack77_calls (mycall, hiscall);
     for (int i = 0; i < count; ++i)
       {
         FixedChars<kFt8DecodedChars> decoded =
@@ -4241,13 +4274,6 @@ bool messages_equal (FixedChars<kFt8DecodedChars> const& lhs,
                      FixedChars<kFt8DecodedChars> const& rhs)
 {
   return std::equal (lhs.begin (), lhs.end (), rhs.begin ());
-}
-
-FixedChars<13> widen_call_for_pack77 (FixedChars<12> const& value)
-{
-  FixedChars<13> out = blank_fixed<13> ();
-  std::copy_n (value.begin (), 12, out.begin ());
-  return out;
 }
 
 bool ft8sd_hint_is_cq (FixedChars<kFt8DecodedChars> const& message)
@@ -4986,6 +5012,37 @@ bool ft8sd1_replay_accepts (float const* s8, std::array<int, kFt8Nn> const& expe
   return second_match_count > 41 && second_crc_match_count > 19;
 }
 
+// A7 predicts a *transmit* string from a previous exchange. For a type-4
+// signoff the predicted recipient is only a 12-bit hash on air. Re-check
+// a local recipient against the current RX context before stripping brackets.
+bool unpack_hint (Ft8Request const& request, FixedChars<kFt8DecodedChars>& message,
+                  std::array<signed char, kFt8Bits>& bits)
+{
+  int i3 = -1;
+  int n3 = -1;
+  bool ok = false;
+  FixedChars<kFt8DecodedChars> received {};
+  FixedChars<kFt8Bits> ascii {};
+  set_pack77_calls (request.mycall, request.hiscall);
+  legacy_pack77_pack_c (message.data (), &i3, &n3, ascii.data (), received.data (), &ok, 1);
+  if (!ok)
+    {
+      return false;
+    }
+  std::transform (ascii.begin (), ascii.end (), bits.begin (), [] (char bit) { return bit - '0'; });
+  if (type4_hashed_recipient_signoff (bits.data ()))
+    {
+      // Apply the same rule as the ordinary decode in both directions:
+      // a previously selected DX can have been cleared or newly selected.
+      auto const local = "<" + normalize_expected_target_text (trim_fixed (request.mycall)) + "> ";
+      if (starts_with (message, local.c_str ()) || starts_with (received, local.c_str ()))
+        {
+          message = received;
+        }
+    }
+  return true;
+}
+
 bool try_ft8sd_known_message (FixedChars<kFt8DecodedChars> const& hint_message,
                               Ft8Request const& request, float const* s8,
                               int nsync, float xbase,
@@ -5092,14 +5149,8 @@ bool try_ft8sd_known_message (FixedChars<kFt8DecodedChars> const& hint_message,
       return false;
     }
 
-  int i3 = -1;
-  int n3 = -1;
-  bool pack_ok = false;
-  FixedChars<kFt8DecodedChars> packed_msgsent = blank_fixed<kFt8DecodedChars> ();
   std::array<signed char, kFt8Bits> packed_bits {};
-  legacy_pack77_pack_c (sd_message.data (), &i3, &n3, packed_bits.data (),
-                        packed_msgsent.data (), &pack_ok, 0);
-  if (!pack_ok)
+  if (!unpack_hint (request, sd_message, packed_bits))
     {
       return false;
     }
@@ -7338,16 +7389,13 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
       return false;
     }
 
-  auto const mycall13 = widen_call_for_pack77 (request.mycall);
-  auto const hiscall13 = widen_call_for_pack77 (request.hiscall);
   // NON resettare il context per ogni candidato: il reset azzerava la hash table
   // (call->hash dei call non-standard) prima di ogni candidato, impedendo qualsiasi
   // accumulo e lasciando ~15% di decode come "<...>". Il context e' thread_local
   // (un worker seriale) e l'unpack vi auto-salva i call completi decodificati, quindi
   // senza reset accumula attraverso candidati e slot come JTDX, risolvendo i call
   // hashati (compound/special). set_context aggiorna solo my/dx call senza azzerare.
-  // Gli hash sono mappe immutabili (cap 4096), nessun rischio di stato stantio.
-  legacy_pack77_set_context_c (mycall13.data (), hiscall13.data ());
+  set_pack77_calls (request.mycall, request.hiscall);
 
   ftx_ft8_prepare_candidate_c (candidate_values[2], candidate_values[0], candidate_values[1],
                                sbase, sbase_size, &sync, &f1, &xdt, &xbase);
@@ -9808,6 +9856,11 @@ void run_ap_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq,
 
           if (nharderrors >= 0)
             {
+              std::array<signed char, kFt8Bits> hint_bits {};
+              if (msg37[0] == '<' && !unpack_hint (request, msg37, hint_bits))
+                {
+                  continue;
+                }
               msg37 = normalize_resolved_hash_call_tokens (msg37);
               if (is_directed_pair_only_message (previous.message)
                   && is_directed_pair_only_message (msg37)
@@ -9824,7 +9877,7 @@ void run_ap_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq,
                   la8 = false;
                 }
               collector.append (kSyncAp, nsnr, xdt, f1, msg37, iaptype, qual,
-                                zero_bits.data ());
+                                hint_bits.data ());
               save_a7_entry (state.a7, jseq, xdt, f1, msg37);
               save_call_grid_history (call_grid_history (), request, jseq, xdt, f1, msg37);
               seed_pack77_hashes_from_message (msg37);
@@ -10888,7 +10941,7 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
 	      std::array<float, kFt8Nh1> blank_sbase {};
 	      auto const& ap_sbase = state.early_sbase_valid ? state.early_sbase : blank_sbase;
 	      run_ap_passes (state, request, jseq, ap_sbase, collector);
-	      collector.resolve_hash_placeholders ();
+	      collector.resolve_hash_placeholders (request.mycall, request.hiscall);
 	      return;
 	    }
 
@@ -10907,7 +10960,7 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
 	      std::array<float, kFt8Nh1> blank_sbase {};
 	      auto const& ap_sbase = state.early_sbase_valid ? state.early_sbase : blank_sbase;
 	      run_ap_passes (state, request, jseq, ap_sbase, collector);
-	      collector.resolve_hash_placeholders ();
+	      collector.resolve_hash_placeholders (request.mycall, request.hiscall);
 	      return;
 	    }
 
@@ -11219,7 +11272,7 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
     }
 
 	  run_ap_passes (state, primary_request, jseq, sbase, collector);
-	  collector.resolve_hash_placeholders ();
+	  collector.resolve_hash_placeholders (request.mycall, request.hiscall);
 	}
 
 extern "C" void ftx_ft8_emit_results_c (int* nutc, int* ncontest, int* nagain,

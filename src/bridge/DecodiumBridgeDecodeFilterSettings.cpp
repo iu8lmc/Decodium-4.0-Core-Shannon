@@ -112,7 +112,7 @@ DecodeUserFilterConfig DecodiumBridge::readDecodeUserFilterConfig() const
 
     decodium::PooledSettings pooledProfile;
     QSettings& profileSettings = *pooledProfile;
-    decodium::beginActiveSettingsProfile(profileSettings);
+    bool const profileActive = decodium::beginActiveSettingsProfile(profileSettings);
 
     auto readLegacySetting = [&legacySettings, &legacyGroups](QString const& key) {
         QVariant value = legacySettings.value(key);
@@ -130,10 +130,10 @@ DecodeUserFilterConfig DecodiumBridge::readDecodeUserFilterConfig() const
         return QVariant {};
     };
 
-    auto readSetting = [&readLegacySetting, &profileSettings](QString const& key,
-                                                              QVariant const& fallback) {
+    auto readSetting = [&readLegacySetting, &profileSettings, profileActive](
+                           QString const& key, QVariant const& fallback) {
         QString const alias = decodiumBridgeAliasedSettingKey(key);
-        if (!decodium::activeSettingsProfileName().isEmpty()) {
+        if (profileActive) {
             if (profileSettings.contains(key)) return profileSettings.value(key);
             if (alias != key && profileSettings.contains(alias)) return profileSettings.value(alias);
         }

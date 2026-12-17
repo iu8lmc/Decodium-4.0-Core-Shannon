@@ -7,6 +7,7 @@ import QtQuick.Templates as DecoTemplates
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Window
 // import Qt.labs.settings 1.1  // non disponibile in questa build Qt
@@ -1912,7 +1913,7 @@ GlassApplicationWindow {
     // Uscita vera dal menu del tray: non si nasconde piu'.
     property bool trayQuitting: false
     // Vero se la X nasconde l'app nel tray invece di chiuderla (letto anche da BootLoader).
-    readonly property bool closesToTray: !trayQuitting && tray.available && tray.closeToTray
+    readonly property bool closesToTray: Qt.platform.os !== "osx" && !trayQuitting && tray.available && tray.closeToTray
     Connections {
         target: tray
         function onShowRequested() {
@@ -3659,22 +3660,42 @@ GlassApplicationWindow {
         decometerFloatingWindow.showHostedWindow()
     }
 
+    FileDialog {
+        id: wavDecodeFileDialog
+        title: qsTr("Open WAV file for decoding")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("File WAV (*.wav)"), qsTr("All files (*)")]
+        onAccepted: {
+            if (!bridge)
+                return
+            if (selectedFile.toString().length === 0)
+                return
+            console.log("Opening WAV for decode: " + selectedFile)
+            bridge.openWavForDecodeUrl(selectedFile)
+        }
+    }
+
+    FolderDialog {
+        id: wavDecodeFolderDialog
+        title: qsTr("Select folder with WAV files")
+        onAccepted: {
+            if (!bridge)
+                return
+            if (selectedFolder.toString().length === 0)
+                return
+            console.log("Batch decode folder: " + selectedFolder)
+            bridge.openWavFolderDecodeUrl(selectedFolder)
+        }
+    }
+
     function chooseWavFileForDecode() {
-        var path = bridge.openFileDialog(qsTr("Open WAV file for decoding"),
-                                         "",
-                                         [qsTr("File WAV (*.wav)"), qsTr("All files (*)")])
-        if (path.length === 0)
-            return
-        console.log("Opening WAV for decode: " + path)
-        bridge.openWavForDecode(path)
+        if (!wavDecodeFileDialog.visible)
+            wavDecodeFileDialog.open()
     }
 
     function chooseWavFolderForDecode() {
-        var path = bridge.openDirectoryDialog(qsTr("Select folder with WAV files"), "")
-        if (path.length === 0)
-            return
-        console.log("Batch decode folder: " + path)
-        bridge.openWavFolderDecode(path)
+        if (!wavDecodeFolderDialog.visible)
+            wavDecodeFolderDialog.open()
     }
 
     property string rigErrorDialogTitle: ""
@@ -4487,7 +4508,9 @@ GlassApplicationWindow {
         return base
     }
 
-    function fsColumnsForWidth(panelWidth) {
+    // Keep the Repeater model stable while a resize only changes cell widths.
+    // Each panel computes this key once for its header and all visible rows.
+    function fsColumnKeyForWidth(panelWidth) {
         var out = (fsVisibleColumns || []).slice()
         var available = Math.max(0, Number(panelWidth) || 0)
         var minMessageWidth = fsColMeta("msg").minW
@@ -4512,7 +4535,19 @@ GlassApplicationWindow {
                 }
             }
         }
-        return out
+        return out.map(function(column) { return column.id }).join(",")
+    }
+
+    function fsColumnsFromKey(key) {
+        return key ? key.split(",").map(function(id) { return { id: id } }) : []
+    }
+
+    Component {
+        id: fsLotwBadgeComponent
+        LotwBadge {
+            sizeScale: mainWindow.fs
+            accent: mainWindow.lotwMarkerColor()
+        }
     }
 
     function fsColWidth(id) {
@@ -5448,16 +5483,16 @@ GlassApplicationWindow {
                                     id: catConnectionPulse
                                     running: bridge.catConnected && !bridge.lowCpuModeEnabled && !mainWindow.ft2LinkModeActive && bridge.uiQuality !== "Low"
                                     onRunningChanged: {
-                                        if (!running && bridge.lowCpuModeEnabled) {
+                                        if (!running) {
                                             Qt.callLater(function() {
-                                                if (bridge.lowCpuModeEnabled && !catConnectionPulse.running)
+                                                if (!catConnectionPulse.running)
                                                     catConnectionIndicator.opacity = 1.0
                                             })
                                         }
                                     }
                                     loops: Animation.Infinite
-                                    NumberAnimation { to: 0.4; duration: 800 }
-                                    OpacityAnimator { to: 1.0; duration: 800 }
+                                    OpacityAnimator { from: 1.0; to: 0.4; duration: 800 }
+                                    OpacityAnimator { from: 0.4; to: 1.0; duration: 800 }
                                 }
                             }
 
@@ -6308,6 +6343,7 @@ GlassApplicationWindow {
                                     // I separatori non sono interattivi.
                                     MouseArea {
                                         id: dragMA
+                                        objectName: "toolbar-" + slot.buttonId
                                         anchors.fill: parent
                                         enabled: !slot.isSep
                                         visible: !slot.isSep
@@ -9965,6 +10001,8 @@ GlassApplicationWindow {
                         Rectangle {
                             id: period1Panel
                             anchors.fill: parent
+                            readonly property string columnKey: mainWindow.fsColumnKeyForWidth(width)
+                            readonly property var displayColumns: mainWindow.fsColumnsFromKey(columnKey)
                             readonly property bool compactColumns: width < 620
                             readonly property int utcColumnWidth: compactColumns ? 66 : 86
                             readonly property int dbColumnWidth: compactColumns ? 34 : 38
@@ -10312,7 +10350,7 @@ GlassApplicationWindow {
                                         spacing: 6
 
                                         Repeater {
-                                            model: mainWindow.fsColumnsForWidth(period1Panel.width)
+                                            model: period1Panel.displayColumns
                                             delegate: Item {
                                                 id: fsHCell
                                                 readonly property var col: modelData
@@ -10747,7 +10785,7 @@ NumberAnimation {
                                                 clip: true
 
                                                 Repeater {
-                                                    model: mainWindow.fsColumnsForWidth(period1Panel.width)
+                                                    model: fsRowEmbedded.isPeriodSeparator ? null : period1Panel.displayColumns
                                                     delegate: Item {
                                                         id: fsCellE
                                                         readonly property var col: modelData
@@ -10758,8 +10796,9 @@ NumberAnimation {
                                                         Layout.fillHeight: true
                                                         clip: col.id === "dxcc"
                                                         Text {
-                                                            visible: fsCellE.col.id !== "dxcc"
                                                             anchors.fill: parent
+                                                            anchors.rightMargin: fsEmbeddedBadge.item
+                                                                                 ? fsEmbeddedBadge.width + Math.max(2, Math.round(3 * fs)) : 0
                                                             text: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
                                                             color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id, fsRowEmbedded.highlightHex, fsRowEmbedded.baseHighlightHex)
                                                             font.bold: mainWindow.fsCellBold(fsRowEmbedded.entry, fsCellE.col.id)
@@ -10774,31 +10813,12 @@ NumberAnimation {
                                                             fontSizeMode: fsCellE.col.id === "dxcc" ? Text.HorizontalFit : Text.FixedSize
                                                             minimumPixelSize: fsCellE.col.id === "dxcc" ? Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * fs * 0.65)) : 0
                                                         }
-                                                        Item {
-                                                            visible: fsCellE.col.id === "dxcc"
-                                                            anchors.fill: parent
-                                                            Text {
-                                                                anchors.fill: parent
-                                                                anchors.rightMargin: fsRowEmbedded.entry.isLotw === true ? fsRowEmbeddedLotwBadge.width + Math.max(2, Math.round(3 * fs)) : 0
-                                                                text: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
-                                                                color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id, fsRowEmbedded.highlightHex, fsRowEmbedded.baseHighlightHex)
-                                                                font.family: mainWindow.decodedTextFontFamily
-                                                                font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs)
-                                                                horizontalAlignment: Text.AlignRight
-                                                                verticalAlignment: Text.AlignVCenter
-                                                                maximumLineCount: 1
-                                                                elide: Text.ElideRight
-                                                                fontSizeMode: Text.HorizontalFit
-                                                                minimumPixelSize: Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * fs * 0.65))
-                                                            }
-                                                            LotwBadge {
-                                                                id: fsRowEmbeddedLotwBadge
-                                                                visible: fsRowEmbedded.entry.isLotw === true
-                                                                sizeScale: fs
-                                                                accent: mainWindow.lotwMarkerColor()
-                                                                anchors.right: parent.right
-                                                                anchors.verticalCenter: parent.verticalCenter
-                                                            }
+                                                        Loader {
+                                                            id: fsEmbeddedBadge
+                                                            active: fsCellE.col.id === "dxcc" && fsRowEmbedded.entry.isLotw === true
+                                                            anchors.right: parent.right
+                                                            anchors.verticalCenter: parent.verticalCenter
+                                                            sourceComponent: fsLotwBadgeComponent
                                                         }
                                                     }
                                                 }
@@ -16069,6 +16089,8 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 	        // figlio del Window, trascinava la finestra da qualsiasi punto del corpo. Il
 	        // move resta SOLO sull'header (MouseArea 'p1DragArea'), header-only come le
 	        // altre pop-out, con dock magnetico (che startSystemMove bypassava).
+        readonly property string columnKey: mainWindow.fsColumnKeyForWidth(width)
+        readonly property var displayColumns: mainWindow.fsColumnsFromKey(columnKey)
 	        readonly property bool compactColumns: width < 560
 	        readonly property int utcColumnWidth: compactColumns ? 66 : 84
 	        readonly property int dbColumnWidth: compactColumns ? 34 : 38
@@ -16364,7 +16386,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                         spacing: 6
 
                         Repeater {
-                            model: mainWindow.fsColumnsForWidth(period1FloatingWindow.width)
+                            model: period1FloatingWindow.displayColumns
                             delegate: Item {
                                 id: fsHCellF
                                 readonly property var col: modelData
@@ -16714,7 +16736,7 @@ NumberAnimation {
                                 clip: true
 
                                 Repeater {
-                                    model: mainWindow.fsColumnsForWidth(period1FloatingWindow.width)
+                                    model: fsRowFloating.isPeriodSeparator ? null : period1FloatingWindow.displayColumns
                                     delegate: Item {
                                         id: fsCellF
                                         readonly property var col: modelData
@@ -16725,8 +16747,9 @@ NumberAnimation {
                                         Layout.fillHeight: true
                                         clip: col.id === "dxcc"
                                         Text {
-                                            visible: fsCellF.col.id !== "dxcc"
                                             anchors.fill: parent
+                                            anchors.rightMargin: fsFloatingBadge.item
+                                                                 ? fsFloatingBadge.width + Math.max(2, Math.round(3 * fs)) : 0
                                             text: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
                                             color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id, fsRowFloating.highlightHex, fsRowFloating.baseHighlightHex)
                                             font.bold: mainWindow.fsCellBold(fsRowFloating.entry, fsCellF.col.id)
@@ -16741,31 +16764,12 @@ NumberAnimation {
                                             fontSizeMode: fsCellF.col.id === "dxcc" ? Text.HorizontalFit : Text.FixedSize
                                             minimumPixelSize: fsCellF.col.id === "dxcc" ? Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * fs * 0.65)) : 0
                                         }
-                                        Item {
-                                            visible: fsCellF.col.id === "dxcc"
-                                            anchors.fill: parent
-                                            Text {
-                                                anchors.fill: parent
-                                                anchors.rightMargin: fsRowFloating.entry.isLotw === true ? fsRowFloatingLotwBadge.width + Math.max(2, Math.round(3 * fs)) : 0
-                                                text: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
-                                                color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id, fsRowFloating.highlightHex, fsRowFloating.baseHighlightHex)
-                                                font.family: mainWindow.decodedTextFontFamily
-                                                font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs)
-                                                horizontalAlignment: Text.AlignRight
-                                                verticalAlignment: Text.AlignVCenter
-                                                maximumLineCount: 1
-                                                elide: Text.ElideRight
-                                                fontSizeMode: Text.HorizontalFit
-                                                minimumPixelSize: Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * fs * 0.65))
-                                            }
-                                            LotwBadge {
-                                                id: fsRowFloatingLotwBadge
-                                                visible: fsRowFloating.entry.isLotw === true
-                                                sizeScale: fs
-                                                accent: mainWindow.lotwMarkerColor()
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                            }
+                                        Loader {
+                                            id: fsFloatingBadge
+                                            active: fsCellF.col.id === "dxcc" && fsRowFloating.entry.isLotw === true
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            sourceComponent: fsLotwBadgeComponent
                                         }
                                     }
                                 }

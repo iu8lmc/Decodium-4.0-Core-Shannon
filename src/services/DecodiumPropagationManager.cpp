@@ -23,6 +23,7 @@ DecodiumPropagationManager::DecodiumPropagationManager(QObject * parent)
     : QObject(parent)
     , m_network(new QNetworkAccessManager(this))
 {
+    m_refreshTimer.setObjectName(QStringLiteral("decodiumPropagationRefreshTimer"));
     connect(m_network, &QNetworkAccessManager::finished,
             this, &DecodiumPropagationManager::onNetworkFinished);
     connect(&m_refreshTimer, &QTimer::timeout,

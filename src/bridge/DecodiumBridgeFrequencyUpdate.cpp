@@ -2,6 +2,8 @@
 #include "DecodiumLegacyBackend.h"
 #include "Radio.hpp"
 #include "models/Bands.hpp"
+#include <QDebug>
+#include <QElapsedTimer>
 #include <cmath>
 
 void DecodiumBridge::setFrequency(double v) {
@@ -16,6 +18,7 @@ void DecodiumBridge::setFrequency(double v) {
     }
     bool const monitorShouldStayActive = m_monitoring || m_monitorRequested;
     quint64 const monitorSessionId = m_periodTimerSessionId;
+    bool const modeFrequencyUpdate = property("_decodiumModeFrequencyUpdateInProgress").toBool();
     bool frequencyChangedForRecovery = false;
     double oldFreq = m_frequency;
     bool const legacyDialNeedsSync =
@@ -42,10 +45,26 @@ void DecodiumBridge::setFrequency(double v) {
     // case as well, otherwise UI and decoder can silently use different bands.
     if (legacyBackendAvailable()
         && (frequencyChangedForRecovery || legacyDialNeedsSync)) {
-        m_legacyBackend->setDialFrequency(v);
+        QElapsedTimer legacyDialTimer;
+        if (modeFrequencyUpdate) legacyDialTimer.start();
+        bool const coalesceModeDialStatus = modeFrequencyUpdate
+            && (m_mode == QStringLiteral("FT2")
+                || m_mode == QStringLiteral("FT4")
+                || m_mode == QStringLiteral("FT8"));
+        m_legacyBackend->setDialFrequency(v, coalesceModeDialStatus);
+        if (modeFrequencyUpdate && legacyDialTimer.elapsed() >= 10) {
+            qInfo().noquote() << "[MODE-QSY-PROFILE] stage=legacy_dial_sync elapsed_ms="
+                              << legacyDialTimer.elapsed();
+        }
     }
     if (m_bandManager) {
+        QElapsedTimer bandManagerTimer;
+        if (modeFrequencyUpdate) bandManagerTimer.start();
         m_bandManager->updateFromFrequency(v);
+        if (modeFrequencyUpdate && bandManagerTimer.elapsed() >= 10) {
+            qInfo().noquote() << "[MODE-QSY-PROFILE] stage=band_manager_update elapsed_ms="
+                              << bandManagerTimer.elapsed();
+        }
     }
     // RTL-SDR owns its own asynchronous retune/reopen cycle.  Sending it
     // through the generic audio-capture recovery path would create a second

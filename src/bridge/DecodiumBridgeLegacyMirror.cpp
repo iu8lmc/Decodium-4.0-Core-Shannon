@@ -18,6 +18,9 @@ QVariantList DecodiumBridge::mirrorLegacyDecodeLines(QStringList const& lines,
                                                      bool rxPane,
                                                      QVariantList const& previousEntries) const
 {
+    if (lines.isEmpty()) {
+        return {};
+    }
     DecodeUserFilterConfig const userFilterConfig = readDecodeUserFilterConfig();
     return mirrorLegacyDecodeLines(lines, rxPane, previousEntries, userFilterConfig);
 }
@@ -30,6 +33,9 @@ QVariantList DecodiumBridge::mirrorLegacyDecodeLines(QStringList const& lines,
                                                      QVariantList const& previousEntries,
                                                      DecodeUserFilterConfig const& userFilterConfig) const
 {
+    if (lines.isEmpty()) {
+        return {};
+    }
     int const sourceRowCount = lines.size();
     int const firstSourceRow =
         decodium::legacy::recent_decode_window_start(sourceRowCount);

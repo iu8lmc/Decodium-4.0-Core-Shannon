@@ -57,6 +57,7 @@ namespace decodium::audio { class RttyRxRecovery; }
 
 class ActiveStationsModel;
 class QSettings;
+class QUrl;
 class DecodiumAlertManager;
 class DecodiumDecoPortGateway;
 class DecodiumNativeCatShare;
@@ -1859,6 +1860,8 @@ public:
     Q_INVOKABLE bool openExternalUrl(const QString& url);
     Q_INVOKABLE void openWavForDecode(const QString& path);
     Q_INVOKABLE void openWavFolderDecode(const QString& folderPath);
+    Q_INVOKABLE void openWavForDecodeUrl(const QUrl& fileUrl);
+    Q_INVOKABLE void openWavFolderDecodeUrl(const QUrl& folderUrl);
 
     // CAT
     Q_INVOKABLE void openSetupSettings(int tabIndex = -1);
@@ -2659,7 +2662,8 @@ private:
     void beginDecodeCallbackShutdown();
     bool isTimeSyncDecodeMode(const QString& mode) const;
     void resetRxPeriodAccumulation(bool reserveAudioBuffer);
-    void armPeriodTimerForCurrentMode(quint64 sessionId, const QString& reason);
+    void armPeriodTimerForCurrentMode(quint64 sessionId, const QString& reason,
+                                      bool dispatchAutoTxAtFirstBoundary = false);
     void maybeDispatchBridgeOwnedJtDecodeFallback();
     int minimumDecodeSamplesForMode(const QString& mode) const;
     void requestRigFrequencyFromBridge(double hz, const QString& reason);
@@ -2932,6 +2936,12 @@ private:
     QString m_grid {"JN70"};
     double m_frequency {14074000.0};
     QString m_mode {"FT2"};
+    // Mode changes clear the current QSO and the decode window as one
+    // transaction. Setters can defer derived list/TX refreshes until the
+    // destination mode is fully configured.
+    bool m_modeTransitionResetBatch {false};
+    unsigned m_modeTransitionTxChangedMask {0};
+    bool m_modeTransitionCurrentTxMessageChangedPending {false};
     bool m_ft2LinkAccessUnlocked {false};
     bool m_startupModeAutoPending {true};
     qint64 m_startupModeAutoUntilMs {0};
@@ -5248,6 +5258,7 @@ private:
     void primeLegacyAllTxtCursor();
     void clearDecodeWindowsForBandChange(double previousFrequency, double nextFrequency, const QString& reason);
     void clearDecodeWindowsForModeChange(const QString& previousMode, const QString& nextMode);
+    void flushModeTransitionTxNotifications();
     void reloadBridgeSettingsFromPersistentStore();
     void syncLegacyBackendDecodeList();
     void queueLegacyDecodeSecondaryWork(QVariantList const& entries,

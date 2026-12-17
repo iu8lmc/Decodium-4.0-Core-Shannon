@@ -344,7 +344,7 @@ private:
                            int textureFullUploads,
                            bool gpuDirectReady,
                            int pendingRows);
-    void recordQsgFrameMetric(qint64 frameUs, qint64 swapUs);
+    void recordQsgFrameMetric(qint64 frameUs, qint64 swapUs, qint64 guiDispatchDelayUs);
 
     // Conversioni frequenza ↔ pixel (rispetta zoom/pan)
     int   freqToX(int freq) const;
@@ -520,11 +520,14 @@ private:
     QMetaObject::Connection m_qsgBeforeRenderConnection;
     QMetaObject::Connection m_qsgAfterRenderConnection;
     std::atomic_bool m_qsgFrameTimingResetPending {false};
-    qint64 m_qsgFrameLastSwapUs = 0;
+    std::atomic<qint64> m_qsgFrameLastSwapUs {0};
+    std::atomic<quint64> m_qsgFrameTimingEpoch {0};
     qint64 m_qsgFrameMetricLastLogMs = 0;
     qint64 m_qsgFrameMetricAccumUs = 0;
+    qint64 m_qsgGuiDispatchDelayAccumUs = 0;
     int    m_qsgFrameMetricSamples = 0;
     int    m_qsgFrameMetricMaxUs = 0;
+    int    m_qsgGuiDispatchDelayMaxUs = 0;
     int    m_qsgFrameSpikeCount = 0;
     int    m_qsgFrameMetricSpikeSamples = 0;
     int    m_qsgFrameMetricSpikeMaxUs = 0;

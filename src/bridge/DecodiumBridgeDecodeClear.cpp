@@ -5,7 +5,9 @@
 #include "controllers/ActiveStationsModel.hpp"
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileInfo>
+#include <QDebug>
 #include <QTimer>
 #include <utility>
 #include <cmath>
@@ -117,6 +119,19 @@ void DecodiumBridge::primeLegacyAllTxtCursor()
 
 void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode, const QString& nextMode)
 {
+    bool const profileModeChange = qEnvironmentVariableIntValue("DECODIUM_MODE_PROFILE") > 0;
+    QElapsedTimer stageTimer;
+    stageTimer.start();
+    auto const profileStage = [this, &stageTimer, profileModeChange](QString const& stage) {
+        qint64 const elapsedMs = stageTimer.restart();
+        if (!profileModeChange && elapsedMs < 10) {
+            return;
+        }
+        qInfo().noquote() << "[MODE-CLEAR-PROFILE] stage=" << stage
+                          << "stage_ms=" << elapsedMs
+                          << "decode_rows=" << m_decodeList.size()
+                          << "rx_rows=" << m_rxDecodeList.size();
+    };
     decodiumBridgeDecodeClearLog(QStringLiteral("mode-change decode/map reset: %1 -> %2").arg(previousMode, nextMode));
     invalidateDecodeSession();
     invalidateLegacyDecodeModelDeltaFastPath();
@@ -135,6 +150,7 @@ void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode
     m_pendingDecodeReleaseQueue.clear();
 
     resetWorldMapDisplayFromCurrentDecodes();
+    profileStage(QStringLiteral("world_map_reset"));
 
     m_legacyModeChangeClearedDecodeKeys.clear();
     m_legacyPrunedBandMirrorKeys.clear();
@@ -152,6 +168,7 @@ void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode
     if (usingLegacyBackendForTx() && legacyBackendAvailable()) {
         rememberClearedKeys(mirrorLegacyDecodeLines(m_legacyBackend->bandActivityLines(), false, m_decodeList));
         rememberClearedKeys(mirrorLegacyDecodeLines(m_legacyBackend->rxFrequencyLines(), true, m_rxDecodeList));
+        profileStage(QStringLiteral("legacy_rows_snapshot_and_keys"));
         m_legacyBackend->clearBandActivity();
         m_legacyBackend->clearRxFrequency();
         m_legacyBandActivityRevision = -1;
@@ -173,6 +190,7 @@ void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode
     m_nativeDecodeSecondaryQueue.clear();
     m_nativeDecodeSecondaryPendingKeys.clear();
     clearRemoteActivityCache(true);
+    profileStage(QStringLiteral("clear_bridge_decode_state"));
     // Do not wait for the next asynchronous snapshot to clear visible rows.
     // A model reset also removes delegates retained by ListView transitions.
     if (m_bandActivityModel) m_bandActivityModel->resetForContextChange();
@@ -182,8 +200,10 @@ void DecodiumBridge::clearDecodeWindowsForModeChange(const QString& previousMode
     if (m_activeStations) {
         m_activeStations->clear();
     }
+    profileStage(QStringLiteral("reset_visible_models"));
     emit decodeListChanged();
     emit rxDecodeListChanged();
+    profileStage(QStringLiteral("deliver_model_notifications"));
 }
 
 void DecodiumBridge::clearDecodeWindowsForBandChange(double previousFrequency,

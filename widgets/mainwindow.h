@@ -207,7 +207,7 @@ public:
   void legacyClearBandActivity();
   void legacyClearRxFrequency();
   void legacySetMode(QString const& mode);
-  void legacySetDialFrequency(Frequency frequency);
+  void legacySetDialFrequency(Frequency frequency, bool deferStatusUntilModeSet = false);
   void legacySetMonitoring(bool enabled);
   void legacySetAutoSeq(bool enabled);
   void legacySetTxEnabled(bool enabled);
@@ -917,6 +917,9 @@ private:
   Frequency m_remoteDialFrequencyTarget {0};
   qint64 m_remoteDialFrequencyGuardUntilMs {0};
   qint64 m_lastRemoteDialFrequencyRetryMs {0};
+  bool m_suppressModeDialStatusRefresh {false};
+  bool m_deferredModeDialStatusRefreshPending {false};
+  quint64 m_statusChangedGeneration {0};
   Frequency  m_lastDialFreq;
   QString m_lastBand;
   QString m_lastCallsign;

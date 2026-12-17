@@ -86,6 +86,9 @@ ComboBox {
     }
 
     delegate: ItemDelegate {
+        objectName: control.objectName.length > 0
+                    ? control.objectName + ".item." + index
+                    : ""
         width: ListView.view ? ListView.view.width : Math.max(control.width, control.popupMinWidth)
         height: control.itemHeight
 

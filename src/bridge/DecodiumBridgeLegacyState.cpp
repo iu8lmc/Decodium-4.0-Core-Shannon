@@ -233,6 +233,20 @@ void DecodiumBridge::syncLegacyBackendState()
         || (m_monitorRequested
             && usingLegacyBackendForRx()
             && (legacyMonitoringStartPending || legacyTxOrTune));
+    if (m_monitorRequested && monitorBeforeLegacySync && !effectiveLegacyMonitoring) {
+        bridgeLog(QStringLiteral("[RX-STATE-DROP] mode=%1 legacy_monitor=%2 start_pending=%3 legacy_tx=%4 legacy_tune=%5 bridge_tx=%6 bridge_tune=%7 native_sstv=%8 native_bridge=%9 ft2_link=%10 startup_grace=%11")
+                      .arg(m_mode)
+                      .arg(m_legacyBackend->monitoring() ? 1 : 0)
+                      .arg(legacyMonitoringStartPending ? 1 : 0)
+                      .arg(legacyTransmittingNow ? 1 : 0)
+                      .arg(m_legacyBackend->tuning() ? 1 : 0)
+                      .arg(m_bridgeAudioLegacyTxActive ? 1 : 0)
+                      .arg(m_bridgeAudioTuneActive ? 1 : 0)
+                      .arg(nativeSstvMonitoring ? 1 : 0)
+                      .arg(nativeBridgeMonitoring ? 1 : 0)
+                      .arg(ft2LinkLegacyRxRequested ? 1 : 0)
+                      .arg(startupMonitorGrace ? 1 : 0));
+    }
     updateBool(m_monitoring, effectiveLegacyMonitoring, [this]() { emit monitoringChanged(); });
     if (m_monitorRequested && monitorBeforeLegacySync && !m_monitoring) {
         scheduleMonitorRecovery(QStringLiteral("legacy state sync"),

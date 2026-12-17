@@ -746,6 +746,7 @@ Rectangle {
 
     Timer {
         id: rebuildTimer
+        objectName: "liveMapRebuildTimer"
         // 1.0.209 — Debounce 1s. Era interval:0 (fires next tick) che con
         // 13 signal del bridge che invocavano scheduleRebuild() (decodeList,
         // rxDecodeList, transmitting, tuning, dxCall, dxGrid, currentTx,
@@ -772,6 +773,7 @@ Rectangle {
     }
 
     Timer {
+        objectName: "liveMapMoonOverlayTimer"
         interval: 60000
         repeat: true
         triggeredOnStart: true
@@ -782,6 +784,7 @@ Rectangle {
 
     Timer {
         id: pskInitialFetchTimer
+        objectName: "liveMapPskInitialFetchTimer"
         interval: 1200
         repeat: false
         onTriggered: root.requestPskData()
@@ -789,6 +792,7 @@ Rectangle {
 
     Timer {
         id: pskMapRefreshTimer
+        objectName: "liveMapPskRefreshTimer"
         interval: 65000
         repeat: true
         running: root.visible && root.mapLayerEnabled("psk")
@@ -798,6 +802,7 @@ Rectangle {
 
     Timer {
         id: mapSnapshotSyncTimer
+        objectName: "liveMapSnapshotSyncTimer"
         interval: 450
         repeat: false
         onTriggered: {
@@ -4789,8 +4794,7 @@ Rectangle {
                                             { label: qsTr("Confirmed"), value: statisticsContent.stats.confirmed || 0 },
                                             { label: qsTr("Calls"), value: statisticsContent.stats.calls || 0 },
                                             { label: qsTr("DXCC"), value: statisticsContent.stats.dxcc || 0 },
-                                            { label: qsTr("Grids"), value: statisticsContent.stats.grids || 0 },
-                                            { label: qsTr("Live spots"), value: statisticsContent.stats.live || 0 }
+                                            { label: qsTr("Grids"), value: statisticsContent.stats.grids || 0 }
                                         ]
                                         delegate: Rectangle {
                                             required property var modelData
@@ -4816,6 +4820,31 @@ Rectangle {
                                                     color: root.textSecondary
                                                     font.pixelSize: 8
                                                 }
+                                            }
+                                        }
+                                    }
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 40
+                                        radius: 3
+                                        color: "#101a28"
+                                        border.width: 1
+                                        border.color: root.glassBorder
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 1
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: root.mapLayers ? root.mapLayers.liveSpotCount : 0
+                                                color: root.secondaryCyan
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                            }
+                                            Text {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: qsTr("Live spots")
+                                                color: root.textSecondary
+                                                font.pixelSize: 8
                                             }
                                         }
                                     }
@@ -5887,6 +5916,7 @@ Rectangle {
 
     Timer {
         id: spotPathRefreshTimer
+        objectName: "liveMapSpotPathRefreshTimer"
         interval: 2000
         repeat: false
         onTriggered: {

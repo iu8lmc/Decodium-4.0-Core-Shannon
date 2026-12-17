@@ -4,7 +4,8 @@ from pathlib import Path
 R=Path(__file__).resolve().parents[2]
 def run(*a,**k):return subprocess.run(a,check=True,text=True,**k)
 a=(R/'tests/bridge_refactor_fixtures/legacy_mirror_before.inc').read_text().strip();new=(R/'src/bridge/DecodiumBridgeLegacyMirror.cpp').read_text();start='QVariantList DecodiumBridge::mirrorLegacyDecodeLines(';b=new[new.index(start):].strip().replace('decodiumBridgeMirrorEntryKey(', 'decodeMirrorEntryKey(').replace('decodiumBridgeMirrorSemanticKey(', 'decodeMirrorSemanticKey(').replace('decodiumBridgeDecodeFlowLog(', 'bridgeLog(')
-if a!=b:raise RuntimeError('legacy mirror differs from pre-extraction snapshot')
+guard='    if (lines.isEmpty()) {\n        return {};\n    }\n'
+if b.count(guard)!=2 or a!=b.replace(guard,''):raise RuntimeError('unexpected changes beyond the two empty-input guards')
 if re.match(r'^(\d{4}|\d{6})\s+(-?\d+)\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+\S+\s+(.*)$', '1200 -10  0.1 1500~   CQ W1AW FN31'):raise RuntimeError('fallback fixture unexpectedly matches fast path')
 flags=shlex.split(run('pkg-config','--cflags','--libs','Qt6Core','Qt6Network',stdout=subprocess.PIPE).stdout)
 with tempfile.TemporaryDirectory(prefix='decodium-legacymirror-ab-') as tmp:

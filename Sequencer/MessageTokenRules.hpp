@@ -93,6 +93,8 @@ QString signalReportFromMessage(QString const& message);
 
 bool messageCarries73Payload(QString const& message);
 
+bool isInferredLocalSignoff(QString const& original, QString const& resolved, QString const& localCall);
+
 bool messageCarries73PayloadForCall(QString const& message,
 
                                            QString const& fullCall,

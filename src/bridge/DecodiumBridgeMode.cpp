@@ -70,14 +70,35 @@ void DecodiumBridge::setMode(const QString& v) {
 
     if (m_mode != normalizedMode) {
         bool const profileModeChange = qEnvironmentVariableIntValue("DECODIUM_MODE_PROFILE") > 0;
-        QString const profilePreviousMode = profileModeChange ? m_mode : QString {};
+        QString const profilePreviousMode = m_mode;
         QElapsedTimer modeProfileTimer;
-        if (profileModeChange) modeProfileTimer.start();
+        QElapsedTimer modeProfileStageTimer;
+        modeProfileTimer.start();
+        modeProfileStageTimer.start();
+        auto const profileModeStage = [&](QString const& stage) {
+            qint64 const stageMs = modeProfileStageTimer.restart();
+            if (!profileModeChange && stageMs < 50) {
+                return;
+            }
+            qInfo().noquote() << "[MODE-PROFILE-STAGE] from=" << profilePreviousMode
+                              << "to=" << normalizedMode
+                              << "stage=" << stage
+                              << "stage_ms=" << stageMs
+                              << "total_ms=" << modeProfileTimer.elapsed();
+        };
         auto const modeProfileGuard = qScopeGuard([&]() {
-            if (profileModeChange) {
+            if (profileModeChange || modeProfileTimer.elapsed() >= 50) {
                 qInfo().noquote() << "[MODE-PROFILE] from=" << profilePreviousMode
                                   << "to=" << normalizedMode
                                   << "sync_ms=" << modeProfileTimer.elapsed();
+            }
+        });
+        bool const previousResetBatch = m_modeTransitionResetBatch;
+        m_modeTransitionResetBatch = true;
+        auto const resetBatchGuard = qScopeGuard([this, previousResetBatch]() {
+            m_modeTransitionResetBatch = previousResetBatch;
+            if (!previousResetBatch) {
+                flushModeTransitionTxNotifications();
             }
         });
         if (m_q65Doppler) m_q65Doppler->setEnabled(false);
@@ -121,6 +142,7 @@ void DecodiumBridge::setMode(const QString& v) {
         if (m_multiAnswerMode) {
             setMultiAnswerMode(false);
         }
+        profileModeStage(QStringLiteral("stop_active_call_automation"));
         clearResumeQsoOnReplyArm(modeChangeReason);
         m_partnerMemory.clear();
         m_partnerMemoryLastPruneMs = 0;
@@ -136,6 +158,7 @@ void DecodiumBridge::setMode(const QString& v) {
         clearPendingAutoLogSnapshot();
         clearLateAutoLogSnapshot();
         clearAutoCqPartnerLock();
+        profileModeStage(QStringLiteral("clear_tx_and_caller_models"));
         resetCompletedQsoLatchesForCq(modeChangeReason);
         m_qsoLogged = false;
         m_qsoStartedOn = QDateTime {};
@@ -160,6 +183,7 @@ void DecodiumBridge::setMode(const QString& v) {
         m_txWatchdogLastProgressLogMs = 0;
         m_autoCQPeriodsMissed = 0;
         m_autoCqCycleCount = 0;
+        profileModeStage(QStringLiteral("clear_qso_metadata"));
         bool const enteringCw = normalizedMode == QStringLiteral("CW")
             && previousMode != QStringLiteral("CW");
         bool const leavingCw = previousMode == QStringLiteral("CW")
@@ -301,7 +325,9 @@ void DecodiumBridge::setMode(const QString& v) {
             // configurato (e' la stessa strada di FT8) e la frequenza la
             // sceglie il piano di banda di JTTY.
             if (m_legacyBackend && m_legacyBackend->monitoring()) {
+                profileModeStage(QStringLiteral("legacy_monitor_stop_begin"));
                 m_legacyBackend->setMonitoring(false);
+                profileModeStage(QStringLiteral("legacy_monitor_stop_end"));
             }
             m_legacyPcmSpectrumFeed = false;
             m_legacyStartupModeGuard.clear();
@@ -355,6 +381,7 @@ void DecodiumBridge::setMode(const QString& v) {
             }
 #endif
         }
+        profileModeStage(QStringLiteral("rx_workspace_transition"));
 
         if (m_autoCallEnabled && !autoCallModeSupported()) {
             bridgeLog(QStringLiteral("[AUTOCALL] disabled by mode change to %1").arg(m_mode));
@@ -407,10 +434,12 @@ void DecodiumBridge::setMode(const QString& v) {
             bridgeLog(QStringLiteral("Leaving FT2 mode: legacy FT2 async/sync decode stopped (next=%1)")
                           .arg(m_mode));
         }
+        profileModeStage(QStringLiteral("decoder_and_guard_reset"));
         configureNtpClientForMode(m_mode);
         if (m_ntpClient && m_ntpEnabled && isTimeSyncDecodeMode(m_mode)) {
             m_ntpClient->syncNow();
         }
+        profileModeStage(QStringLiteral("ntp_sync_request"));
         // FT2 rule (mainwindow: "Async L2 is mandatory and always ON"):
         // cbAsyncDecode forced=true, disabled when in FT2.  Mirror that here.
         if (m_mode == "FT2") {
@@ -445,8 +474,18 @@ void DecodiumBridge::setMode(const QString& v) {
             // updateForMode emits bandFrequencyRequested(), whose sole bridge
             // handler owns the QSY.  Reissuing it here produced a second CAT
             // transaction with an already-overwritten previous frequency.
-            m_bandManager->updateForMode(bandMode);
+            // This mode transition resets the RX buffer and schedules monitor
+            // recovery below.  Mark the synchronous QSY signal so its generic
+            // band-change handler does not repeat those same operations.
+            {
+                setProperty("_decodiumModeFrequencyUpdateInProgress", true);
+                auto const modeFrequencyUpdateGuard = qScopeGuard([this]() {
+                    setProperty("_decodiumModeFrequencyUpdateInProgress", false);
+                });
+                m_bandManager->updateForMode(bandMode);
+            }
         }
+        profileModeStage(QStringLiteral("band_frequency_update"));
         // Riavvia la cattura se attiva per adattare il periodo
         if (m_monitoring) {
             resetRxPeriodAccumulation(true);
@@ -463,17 +502,23 @@ void DecodiumBridge::setMode(const QString& v) {
                 m_asyncDecodeTimer->stop();
                 m_asyncDecodePending = false;
             }
+            profileModeStage(QStringLiteral("reset_rx_period_state"));
             if ((rearmModernMonitor || legacyToBridgeRxHandoff)
                 && !nativePcmToLegacyRxHandoff) {
+                profileModeStage(QStringLiteral("audio_capture_restart_begin"));
                 restartAudioCaptureForModeChange(previousMode);
+                profileModeStage(QStringLiteral("audio_capture_restart_end"));
                 armPeriodTimerForCurrentMode(monitorSessionId, QStringLiteral("setMode"));
             }
         }
         clearDecodeWindowsForModeChange(previousMode, m_mode);
+        profileModeStage(QStringLiteral("clear_decode_models"));
         resetFtxDecodeWorkersForModeChange(previousMode, m_mode);
+        profileModeStage(QStringLiteral("reset_decoder_workers"));
 
         emit periodMillisecondsChanged();
         emit modeChanged();
+        profileModeStage(QStringLiteral("mode_changed_signal_delivery"));
         if (legacyBackendAvailable()
             && !bridgeOwnedExplicitQ65
             && !isFt2LinkApplicationMode(normalizedMode)
@@ -484,7 +529,9 @@ void DecodiumBridge::setMode(const QString& v) {
             m_legacyBackend->setStationIdentity(m_callsign, m_grid);
             m_legacyBackend->setFt2DecodeEnabled(normalizedMode == QStringLiteral("FT2"));
             QString const legacyMode = normalizedMode;
+            profileModeStage(QStringLiteral("legacy_backend_set_mode_begin"));
             m_legacyBackend->setMode(legacyMode);
+            profileModeStage(QStringLiteral("legacy_backend_set_mode_end"));
             applyAutoCqBurstCadenceToLegacyBackend();
             m_legacyStartupModeGuard = legacyMode.trimmed();
             m_legacyStartupModeGuardUntilMs = QDateTime::currentMSecsSinceEpoch() + 6000;
@@ -493,7 +540,9 @@ void DecodiumBridge::setMode(const QString& v) {
                    && !isStreamingKeyboardMode(normalizedMode)) {
             m_legacyBackend->setStationIdentity(m_callsign, m_grid);
             m_legacyBackend->setFt2DecodeEnabled(false);
+            profileModeStage(QStringLiteral("legacy_backend_set_mode_begin"));
             m_legacyBackend->setMode(QStringLiteral("FT2"));
+            profileModeStage(QStringLiteral("legacy_backend_set_mode_end"));
             applyAutoCqBurstCadenceToLegacyBackend();
             m_legacyStartupModeGuard = QStringLiteral("FT2");
             m_legacyStartupModeGuardUntilMs = QDateTime::currentMSecsSinceEpoch() + 6000;
@@ -504,6 +553,7 @@ void DecodiumBridge::setMode(const QString& v) {
         if (!m_callsign.trimmed().isEmpty()) {
             regenerateTxMessages();
         }
+        profileModeStage(QStringLiteral("legacy_backend_and_tx_refresh"));
         QString const configuredRigMode = configuredCatRigMode();
         QString const rttyRestoreMode = m_rttyRigModeState.restoreTarget(
             rttyCatContext(), configuredRigMode, QDateTime::currentMSecsSinceEpoch());
@@ -604,6 +654,7 @@ void DecodiumBridge::setMode(const QString& v) {
             });
         }
         scheduleTxAudioPrecompute();
+        profileModeStage(QStringLiteral("mode_change_complete"));
     }
 }
 

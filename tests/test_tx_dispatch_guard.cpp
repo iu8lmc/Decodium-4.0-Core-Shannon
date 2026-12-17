@@ -72,6 +72,8 @@ private slots:
     void lifecycleTransitionsInvalidateDeferredRequests();
     void deferredCallbacksCheckRequestGeneration();
     void jttyUsesNativeManualDispatchAndBlocksGenericStart();
+    void modeResetBatchesListAndTxRefreshes();
+    void modeSelectorDefersClickWorkAndLabelsItsDelegate();
     void enteringCwPreservesTheOperatorDial();
     void cwExitVerifiesRadioModeAfterStartupCw();
 };
@@ -228,6 +230,85 @@ void TestTxDispatchGuard::jttyUsesNativeManualDispatchAndBlocksGenericStart()
     QVERIFY(app.contains(QStringLiteral("&DecodiumBridge::jttyPanelTransmitRequested")));
     QVERIFY(app.contains(QStringLiteral("jtty.send (text)")));
     QVERIFY(app.contains(QStringLiteral("&DecodiumBridge::jttyAbortRequested")));
+}
+
+void TestTxDispatchGuard::modeResetBatchesListAndTxRefreshes()
+{
+    const QString header = readSource(QStringLiteral("src/bridge/DecodiumBridge.h"));
+    const QString bridge = readSource(QStringLiteral("src/bridge/DecodiumBridge.cpp"));
+    QVERIFY(!header.isEmpty());
+    QVERIFY(!bridge.isEmpty());
+    QVERIFY(header.contains(QStringLiteral("bool m_modeTransitionResetBatch {false};")));
+
+    const QString setMode = functionBody(
+        bridge,
+        QStringLiteral("void DecodiumBridge::setMode(const QString& v)"),
+        QStringLiteral("void DecodiumBridge::setMonitoring(bool v)"));
+    QVERIFY(!setMode.isEmpty());
+    const int batchBegin = setMode.indexOf(QStringLiteral("m_modeTransitionResetBatch = true;"));
+    const int batchEnd = setMode.indexOf(
+        QStringLiteral("profileModeStage(QStringLiteral(\"clear_tx_and_caller_models\"))"));
+    const int decodeReset = setMode.indexOf(QStringLiteral("clearDecodeWindowsForModeChange"));
+    const int finalTxRefresh = setMode.lastIndexOf(QStringLiteral("regenerateTxMessages();"));
+    QVERIFY(batchBegin >= 0);
+    QVERIFY(batchEnd > batchBegin);
+    QVERIFY(decodeReset > batchEnd);
+    QVERIFY(finalTxRefresh > decodeReset);
+
+    const QString dxCallSource = readSource(QStringLiteral("src/bridge/DecodiumBridgeDxCall.cpp"));
+    const QString dxCall = functionBody(
+        dxCallSource,
+        QStringLiteral("void DecodiumBridge::setDxCall(const QString& v)"),
+        QStringLiteral("#undef bridgeDiagnosticOneLine"));
+    QVERIFY(dxCall.contains(QStringLiteral("if (!m_modeTransitionResetBatch)")));
+    QVERIFY(dxCall.contains(QStringLiteral("for (int i = 0; i < m_decodeList.size(); ++i)")));
+    QVERIFY(dxCall.contains(QStringLiteral("regenerateTxMessages();")));
+
+    const QString txSource = readSource(QStringLiteral("src/bridge/DecodiumBridgeTxMessages.cpp"));
+    const QStringList txSignatures {
+        QStringLiteral("void DecodiumBridge::setTx1("),
+        QStringLiteral("void DecodiumBridge::setTx2("),
+        QStringLiteral("void DecodiumBridge::setTx3("),
+        QStringLiteral("void DecodiumBridge::setTx4("),
+        QStringLiteral("void DecodiumBridge::setTx5("),
+        QStringLiteral("void DecodiumBridge::setTx6(")};
+    for (qsizetype i = 0; i < txSignatures.size(); ++i) {
+        const QString nextSignature = i + 1 < txSignatures.size()
+            ? txSignatures.at(i + 1)
+            : QStringLiteral("QString DecodiumBridge::txMessage(int n) const");
+        const QString setter = functionBody(txSource, txSignatures.at(i), nextSignature);
+        QVERIFY2(setter.contains(QStringLiteral("if (!m_modeTransitionResetBatch)")),
+                 qPrintable(txSignatures.at(i)));
+        QVERIFY(setter.contains(QStringLiteral("invalidateTxAudioCache();")));
+        QVERIFY(setter.contains(QStringLiteral("scheduleTxAudioPrecompute();")));
+    }
+}
+
+void TestTxDispatchGuard::modeSelectorDefersClickWorkAndLabelsItsDelegate()
+{
+    const QString txPanel = readSource(QStringLiteral("qml/decodium/components/TxPanel.qml"));
+    const QString combo = readSource(QStringLiteral("qml/decodium/components/StyledComboBox.qml"));
+    QVERIFY(!txPanel.isEmpty());
+    QVERIFY(!combo.isEmpty());
+
+    const int applyStart = txPanel.indexOf(QStringLiteral("function scheduleModeSelection(mode)"));
+    const int applyEnd = txPanel.indexOf(QStringLiteral("function scheduleModeUiRefresh()"), applyStart);
+    QVERIFY(applyStart >= 0);
+    QVERIFY(applyEnd > applyStart);
+    const QString applyMode = txPanel.mid(applyStart, applyEnd - applyStart);
+    QVERIFY(applyMode.contains(QStringLiteral("Qt.callLater")));
+    QVERIFY(applyMode.contains(QStringLiteral("txPanel.engine.mode = mode")));
+
+    const int selectorStart = txPanel.indexOf(QStringLiteral("StyledComboBox {\n                                id: modeSelector"));
+    const int selectorEnd = txPanel.indexOf(QStringLiteral("font.bold: true"), selectorStart);
+    QVERIFY(selectorStart >= 0);
+    QVERIFY(selectorEnd > selectorStart);
+    const QString selector = txPanel.mid(selectorStart, selectorEnd - selectorStart);
+    QVERIFY(selector.contains(QStringLiteral("txPanel.scheduleModeSelection(selectedMode)")));
+    QVERIFY(!selector.contains(QStringLiteral("engine.mode = selectedMode")));
+    QVERIFY(selector.contains(QStringLiteral("txPanel.scheduleModeUiRefresh()")));
+
+    QVERIFY(combo.contains(QStringLiteral("control.objectName + \".item.\" + index")));
 }
 
 void TestTxDispatchGuard::enteringCwPreservesTheOperatorDial()

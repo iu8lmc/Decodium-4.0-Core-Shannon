@@ -5,7 +5,8 @@ void decodiumBridgePeriodTimerLog(const QString& message);
 bool decodiumBridgeOwnsLegacyJtRxWhenCatSuppressed(QString const& mode);
 bool decodiumBridgeOwnsFst4Audio(QString const& mode);
 
-void DecodiumBridge::armPeriodTimerForCurrentMode(quint64 sessionId, const QString& reason)
+void DecodiumBridge::armPeriodTimerForCurrentMode(quint64 sessionId, const QString& reason,
+                                                   bool dispatchAutoTxAtFirstBoundary)
 {
     if (!m_periodTimer) {
         return;
@@ -46,7 +47,8 @@ void DecodiumBridge::armPeriodTimerForCurrentMode(quint64 sessionId, const QStri
         return;
     }
 
-    QTimer::singleShot(msToNext, this, [this, sessionId, modeSnapshot]() {
+    QTimer::singleShot(msToNext, this, [this, sessionId, modeSnapshot,
+                                        dispatchAutoTxAtFirstBoundary]() {
         if (!m_monitoring) {
             return;
         }
@@ -62,6 +64,28 @@ void DecodiumBridge::armPeriodTimerForCurrentMode(quint64 sessionId, const QStri
         m_periodTimer->start();
         decodiumBridgePeriodTimerLog("period timer started at UTC boundary (mode=" + modeSnapshot +
                   " session=" + QString::number(sessionId) + ")");
+        // AutoCQ can start while legacy RX owns the period timer. The aligned
+        // boundary starts RX accumulation, but its first QTimer tick only
+        // seeds m_lastPeriodSlot, so it cannot also dispatch the first TX.
+        // Route this one opt-in startup dispatch through the normal decode
+        // grace/deadline logic; all later slots remain driven by onPeriodTimer.
+        if (dispatchAutoTxAtFirstBoundary && m_autoCqRepeat) {
+            if (shouldDeferAutoTxUntilTimeSyncDecode(modeSnapshot)) {
+                decodiumBridgePeriodTimerLog(QStringLiteral("AutoCQ first-boundary dispatch: applying time-sync decode grace (mode=%1 session=%2)")
+                                                  .arg(modeSnapshot)
+                                                  .arg(sessionId));
+                scheduleDeferredAutoTxAfterTimeSyncDecode(modeSnapshot, sessionId);
+            } else {
+                // In the macOS MAM path the embedded backend may still be
+                // selected for ordinary TX even though MAM owns this waveform.
+                // In that case the regular period tick skips the decode grace
+                // and calls the common TX dispatcher directly.
+                decodiumBridgePeriodTimerLog(QStringLiteral("AutoCQ first-boundary dispatch: using regular TX scheduler (mode=%1 session=%2)")
+                                                  .arg(modeSnapshot)
+                                                  .arg(sessionId));
+                checkAndStartPeriodicTx();
+            }
+        }
     });
 }
 

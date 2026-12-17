@@ -75,7 +75,7 @@ public:
     void setStationIdentity(const QString& callsign, const QString& grid);
     void setMode(const QString& mode);
     void setFt2DecodeEnabled(bool enabled);
-    void setDialFrequency(double frequencyHz);
+    void setDialFrequency(double frequencyHz, bool deferStatusUntilModeSet = false);
     void setMonitoring(bool enabled);
     void rearmMonitoring(const QString& reason);
     void setAutoSeq(bool enabled);

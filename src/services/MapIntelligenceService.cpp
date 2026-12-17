@@ -2269,6 +2269,7 @@ MapIntelligenceService::MapIntelligenceService(QObject* parent,
         << "settings=" << settings.fileName();
 
     m_queryTimer = new QTimer(this);
+    m_queryTimer->setObjectName(QStringLiteral("mapIntelligenceQueryTimer"));
     m_queryTimer->setSingleShot(true);
     m_queryTimer->setInterval(kQueryDebounceMs);
     connect(m_queryTimer, &QTimer::timeout, this, [this] {
@@ -2279,6 +2280,7 @@ MapIntelligenceService::MapIntelligenceService(QObject* parent,
     });
 
     m_liveFlushTimer = new QTimer(this);
+    m_liveFlushTimer->setObjectName(QStringLiteral("mapIntelligenceLiveFlushTimer"));
     m_liveFlushTimer->setSingleShot(true);
     m_liveFlushTimer->setInterval(250);
     connect(m_liveFlushTimer, &QTimer::timeout,
@@ -2287,6 +2289,7 @@ MapIntelligenceService::MapIntelligenceService(QObject* parent,
     // Keep only the newest map result and publish it at a bounded cadence.
     // A decode/PSK burst must not fan out into repeated heavy QML updates.
     m_snapshotFlushTimer = new QTimer(this);
+    m_snapshotFlushTimer->setObjectName(QStringLiteral("mapIntelligenceSnapshotFlushTimer"));
     m_snapshotFlushTimer->setSingleShot(true);
     // SQLite results may update multiple map domains at once. A half-second
     // coalescing window keeps the Live Map current without repeatedly waking
@@ -2299,6 +2302,7 @@ MapIntelligenceService::MapIntelligenceService(QObject* parent,
     // surfaces. Deliver the current state in short groups so a decode burst
     // cannot turn into one long main-thread MetaCall on Windows.
     m_snapshotNotificationTimer = new QTimer(this);
+    m_snapshotNotificationTimer->setObjectName(QStringLiteral("mapIntelligenceNotificationTimer"));
     m_snapshotNotificationTimer->setSingleShot(true);
     connect(m_snapshotNotificationTimer, &QTimer::timeout,
             this, &MapIntelligenceService::flushSnapshotNotifications);
@@ -4378,26 +4382,52 @@ void MapIntelligenceService::flushSnapshotNotifications()
         return;
     }
 
-    // Coverage is the only map-visible data that needs the first turn. The
-    // following groups are independent dashboards and can safely yield one
-    // or two frames to the renderer between their notifications.
+    // Keep independent map dashboards out of the same GUI event. Live logs
+    // showed filters+coverage and spot-analytics+propagation taking 100-330 ms
+    // when emitted together. The filter controls update first; the coverage
+    // overlay and each analytics panel follow on later turns without dropping
+    // any notification.
     int flags = SnapshotNotifyNone;
     int nextDelayMs = 45;
-    int const coverageGroup = SnapshotNotifyFilters | SnapshotNotifyCoverage;
     int const rosterGroup = SnapshotNotifyRoster | SnapshotNotifyPreferences;
-    int const activityGroup = SnapshotNotifySpotAnalytics
-        | SnapshotNotifyBandActivity | SnapshotNotifyPropagation;
-    int const auxiliaryGroup = SnapshotNotifyAwards | SnapshotNotifyAlerts
-        | SnapshotNotifyRules | SnapshotNotifyMatrices | SnapshotNotifyStatistics;
-    if (pending & coverageGroup) {
-        flags = pending & coverageGroup;
+    if (pending & SnapshotNotifyFilters) {
+        flags = pending & SnapshotNotifyFilters;
+    } else if (pending & SnapshotNotifyCoverage) {
+        // Keep the live counter in step with the overlay built by this pass.
+        // Both are derived from the same snapshot; publishing the counter one
+        // UI turn earlier exposed stale coverage to QML and to readers that
+        // react to liveSpotCountChanged.
+        flags = pending & (SnapshotNotifyCoverage | SnapshotNotifyLiveSpotCount);
+    } else if (pending & SnapshotNotifyLiveSpotCount) {
+        flags = pending & SnapshotNotifyLiveSpotCount;
     } else if (pending & rosterGroup) {
         flags = pending & rosterGroup;
-    } else if (pending & activityGroup) {
-        flags = pending & activityGroup;
+    } else if (pending & SnapshotNotifySpotAnalytics) {
+        flags = pending & SnapshotNotifySpotAnalytics;
+    } else if (pending & SnapshotNotifyBandActivity) {
+        // Band activity and spot analytics each fan out to separate map
+        // dashboards. Emitting both in one turn made their QML bindings run
+        // back-to-back on the GUI thread (observed as 90-120 ms timer events
+        // during live FT monitoring). Keep every update, but yield one frame
+        // between the two independent surfaces.
+        flags = pending & SnapshotNotifyBandActivity;
+    } else if (pending & SnapshotNotifyPropagation) {
+        flags = pending & SnapshotNotifyPropagation;
+    } else if (pending & SnapshotNotifyAlerts) {
+        // These dashboards can each fan out into large QML models. Do not
+        // emit several of them in one GUI turn: live profiling observed
+        // alert+statistics taking 333 ms and awards+statistics 149 ms.
+        flags = pending & SnapshotNotifyAlerts;
+    } else if (pending & SnapshotNotifyAwards) {
+        flags = pending & SnapshotNotifyAwards;
+    } else if (pending & SnapshotNotifyAwardMissing) {
+        flags = pending & SnapshotNotifyAwardMissing;
+    } else if (pending & SnapshotNotifyRules) {
+        flags = pending & SnapshotNotifyRules;
+    } else if (pending & SnapshotNotifyMatrices) {
+        flags = pending & SnapshotNotifyMatrices;
     } else {
-        flags = pending & auxiliaryGroup;
-        nextDelayMs = 0;
+        flags = pending & SnapshotNotifyStatistics;
     }
     m_pendingSnapshotNotificationFlags &= ~flags;
 
@@ -4411,6 +4441,9 @@ void MapIntelligenceService::flushSnapshotNotifications()
     }
     if (flags & SnapshotNotifyRoster) {
         emit rosterChanged();
+    }
+    if (flags & SnapshotNotifyLiveSpotCount) {
+        emit liveSpotCountChanged();
     }
     if (flags & SnapshotNotifyPreferences) {
         emit rosterPreferencesChanged();
@@ -4426,6 +4459,9 @@ void MapIntelligenceService::flushSnapshotNotifications()
     }
     if (flags & SnapshotNotifyAwards) {
         emit awardsChanged();
+    }
+    if (flags & SnapshotNotifyAwardMissing) {
+        emit awardMissingChanged();
     }
     if (flags & SnapshotNotifyAlerts) {
         emit alertsChanged();
@@ -4446,6 +4482,8 @@ void MapIntelligenceService::flushSnapshotNotifications()
             << "[MAPINT] notification slice"
             << "flags=" << flags
             << "elapsed_ms=" << elapsedMs
+            << "awards_rows=" << m_awards.size()
+            << "award_missing_rows=" << m_awardMissing.size()
             << "remaining=" << m_pendingSnapshotNotificationFlags;
     }
     if (m_pendingSnapshotNotificationFlags != SnapshotNotifyNone) {
@@ -6493,11 +6531,6 @@ MapIntelligenceService::queryDatabase(const QString& databasePath,
         snapshot.propagationSummary.insert(QStringLiteral("filter"), options.propagation);
         statistics.insert(QStringLiteral("propagation"), snapshot.propagationStatistics);
         statistics.insert(QStringLiteral("propagationSummary"), snapshot.propagationSummary);
-        statistics.insert(QStringLiteral("live"), snapshot.liveSpotCount);
-        statistics.insert(QStringLiteral("roster"), snapshot.roster.size());
-        statistics.insert(QStringLiteral("spotHeatmap"), snapshot.spotHeatmap.size());
-        statistics.insert(QStringLiteral("spotTimeline"), snapshot.spotTimeline.size());
-        statistics.insert(QStringLiteral("spotPaths"), snapshot.spotPaths.size());
         statistics.insert(QStringLiteral("awardCatalogCount"), externalAwardDefinitions().size());
         statistics.insert(QStringLiteral("period"), options.period);
         statistics.insert(QStringLiteral("band"), options.band);
@@ -8218,14 +8251,14 @@ void MapIntelligenceService::applySnapshotNow(Snapshot snapshot)
         || snapshot.activeGridCount != m_activeGridCount
         || snapshot.missingGridCount != m_missingGridCount;
     bool const rosterDataChanged = snapshot.roster != m_roster
-        || snapshot.liveSpotCount != m_liveSpotCount
         || snapshot.rosterWantedCount != m_rosterWantedCount
         || snapshot.rosterNewCount != m_rosterNewCount
         || snapshot.rosterUnconfirmedCount != m_rosterUnconfirmedCount;
+    bool const liveSpotCountDataChanged = snapshot.liveSpotCount != m_liveSpotCount;
     bool const rosterPreferencesDataChanged =
         snapshot.rosterPreferences != m_rosterPreferences;
-    bool const awardsDataChanged = snapshot.awards != m_awards
-        || snapshot.awardMissing != m_awardMissing;
+    bool const awardsDataChanged = snapshot.awards != m_awards;
+    bool const awardMissingDataChanged = snapshot.awardMissing != m_awardMissing;
     bool const alertsDataChanged = snapshot.alerts != m_alerts
         || snapshot.unreadAlertCount != m_unreadAlertCount;
     bool const spotAnalyticsDataChanged = snapshot.spotHeatmap != m_spotHeatmap
@@ -8317,8 +8350,10 @@ void MapIntelligenceService::applySnapshotNow(Snapshot snapshot)
     if (filtersDataChanged) notificationFlags |= SnapshotNotifyFilters;
     if (coverageDataChanged) notificationFlags |= SnapshotNotifyCoverage;
     if (rosterDataChanged) notificationFlags |= SnapshotNotifyRoster;
+    if (liveSpotCountDataChanged) notificationFlags |= SnapshotNotifyLiveSpotCount;
     if (rosterPreferencesDataChanged) notificationFlags |= SnapshotNotifyPreferences;
     if (awardsDataChanged) notificationFlags |= SnapshotNotifyAwards;
+    if (awardMissingDataChanged) notificationFlags |= SnapshotNotifyAwardMissing;
     if (alertsDataChanged) notificationFlags |= SnapshotNotifyAlerts;
     if (spotAnalyticsDataChanged) notificationFlags |= SnapshotNotifySpotAnalytics;
     if (bandActivityDataChanged) notificationFlags |= SnapshotNotifyBandActivity;

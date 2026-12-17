@@ -158,6 +158,55 @@ private Q_SLOTS:
               qPrintable (decoded.join ('\n')));
   }
 
+  void collisionDoesNotPrioritiseIdleSignoff ()
+  {
+    // Both recipients produce the same type-4 waveform. Reuse the worker
+    // across a DX change to exercise the cached context as well.
+    std::array<int, 79> tones {};
+    std::array<signed char, 174> bits {};
+    std::array<char, 37> sent {};
+    auto const message = QByteArray ("<EC1A> TC26YOTA RR73").leftJustified (37, ' ');
+    QVERIFY (ftx_encode_ft8_candidate_c (message.constData (), sent.data (),
+                                        tones.data (), bits.data ()) != 0);
+    auto const wave = decodium::txwave::generateFt8Wave (
+        tones.data (), 79, 1920, 2.f, 12000.f, 1779.f);
+    decodium::ft8::DecodeRequest request;
+    request.audio.fill (0, 180000);
+    int const offset = 700 * 12;
+    QVERIFY (!wave.isEmpty () && wave.size () + offset <= request.audio.size ());
+    for (int i = 0; i < wave.size (); ++i)
+      request.audio[i + offset] = short (2000.f * wave[i]);
+    request.availableSamples = request.audio.size ();
+    request.nfa = 1600; request.nfb = 1950;
+    request.nfqso = request.nftx = 1779;
+    request.mycall = "9H1SR";
+    request.lft8apon = 1;
+    request.apMyCallEnabled = false;
+    request.ndepth = 2;
+    request.threadCount = 2;
+    decodium::ft8::FT8DecodeWorker worker;
+    QVector<decodium::ft8::DecodedEntry> entries;
+    connect (&worker, &decodium::ft8::FT8DecodeWorker::decodedEntriesReady, this,
+             [&] (quint64, QVector<decodium::ft8::DecodedEntry> rows) { entries = rows; },
+             Qt::DirectConnection);
+    for (int slot : {230515, 230545, 230615})
+      {
+        bool const selected = slot == 230545;
+        request.nutc = slot;
+        request.hiscall = selected ? QByteArray ("TC26YOTA") : QByteArray ();
+        entries.clear ();
+        worker.decode (request);
+        QStringList rows;
+        for (auto const& decoded : entries) rows.append (decoded.row);
+        QVERIFY2 (entries.size () == 1, qPrintable (rows.join ('\n')));
+        auto const& entry = entries.constFirst ();
+        QVERIFY2 (entry.message.endsWith (QStringLiteral (" TC26YOTA RR73")), qPrintable (entry.row));
+        QCOMPARE (entry.addressedToMe, selected);
+        QCOMPARE (entry.isUiPriority (), selected);
+        QCOMPARE (entry.row.contains (QStringLiteral ("9H1SR")), selected);
+      }
+  }
+
   void cleanupTestCase () { decodium::ft8::shutdownHashSeedWorker (); }
 };
 

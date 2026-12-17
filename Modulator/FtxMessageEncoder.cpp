@@ -1589,19 +1589,21 @@ Maybe<QByteArray> unpack77_cpp (MessageBits77 const& bits, int i3, int n3,
         {
           context->addRecentCall (call2);
           context->saveHashCall (call2);
-          if (received
-              && context->hasDxCall () && context->hasMyCall ()
-              && normalize_hash_callsign (call2) == normalize_hash_callsign (context->dxCall ())
-              && n12 == context->hashMy12 ())
+          if (received && context->hasMyCall () && n12 == context->hashMy12 ())
             {
-              call1 = bracket_hash_call (context->myCall ());
-            }
-          if (received
-              && context->hasMyCall ()
-              && call1.contains (QStringLiteral ("<...>"))
-              && n12 == context->hashMy12 ())
-            {
-              call1 = bracket_hash_call (context->myCall ());
+              // Type 4 carries only 12 bits for the recipient. A signoff can
+              // match our hash by chance. Require the selected sender as well,
+              // even if the cache was seeded before setMyCall().
+              bool const fromDx = context->hasDxCall ()
+                  && normalize_hash_callsign (call2) == context->dxCall ();
+              if (fromDx || (nrpt == 0 && call1 == QStringLiteral ("<...>")))
+                {
+                  call1 = bracket_hash_call (context->myCall ());
+                }
+              else if (nrpt != 0 && normalize_hash_callsign (call1) == context->myCall ())
+                {
+                  call1 = QStringLiteral ("<...>");
+                }
             }
         }
       else if (context && iflip == 1)

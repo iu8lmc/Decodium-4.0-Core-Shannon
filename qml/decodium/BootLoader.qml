@@ -112,13 +112,6 @@ GlassApplicationWindow {
                     console.log("BootLoader: Main window graphics configured before show="
                                 + graphicsConfigured)
                 }
-                if (mainWindowObject.closing) {
-                    // Con il tray la X nasconde la finestra: l'app resta viva.
-                    mainWindowObject.closing.connect(function() {
-                        if (!mainWindowObject.closesToTray)
-                            Qt.quit()
-                    })
-                }
                 if (mainWindowObject.showRestoredWindowState)
                     mainWindowObject.showRestoredWindowState()
                 else if (mainWindowObject.show)

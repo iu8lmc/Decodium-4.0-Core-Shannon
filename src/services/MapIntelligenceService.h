@@ -31,7 +31,7 @@ class MapIntelligenceService final : public QObject
     Q_PROPERTY(QVariantList roster READ roster NOTIFY rosterChanged)
     Q_PROPERTY(QVariantList rosterPreferences READ rosterPreferences NOTIFY rosterPreferencesChanged)
     Q_PROPERTY(QVariantList awards READ awards NOTIFY awardsChanged)
-    Q_PROPERTY(QVariantList awardMissing READ awardMissing NOTIFY awardsChanged)
+    Q_PROPERTY(QVariantList awardMissing READ awardMissing NOTIFY awardMissingChanged)
     Q_PROPERTY(QVariantList alerts READ alerts NOTIFY alertsChanged)
     Q_PROPERTY(QVariantList spotHeatmap READ spotHeatmap NOTIFY spotAnalyticsChanged)
     Q_PROPERTY(QVariantList spotTimeline READ spotTimeline NOTIFY spotAnalyticsChanged)
@@ -68,7 +68,7 @@ class MapIntelligenceService final : public QObject
     Q_PROPERTY(QStringList availableAwardPrograms READ availableAwardPrograms CONSTANT)
     Q_PROPERTY(QStringList availableAwardGoals READ availableAwardGoals CONSTANT)
     Q_PROPERTY(QStringList availableAwardConfirmations READ availableAwardConfirmations CONSTANT)
-    Q_PROPERTY(QStringList availableAwardEndorsements READ availableAwardEndorsements NOTIFY awardsChanged)
+    Q_PROPERTY(QStringList availableAwardEndorsements READ availableAwardEndorsements NOTIFY activeAwardProgramChanged)
     Q_PROPERTY(QStringList availablePskDisplayModes READ availablePskDisplayModes CONSTANT)
     Q_PROPERTY(QStringList availableSpotAgeFilters READ availableSpotAgeFilters CONSTANT)
     Q_PROPERTY(QStringList availableCorrelationFilters READ availableCorrelationFilters CONSTANT)
@@ -142,7 +142,7 @@ class MapIntelligenceService final : public QObject
     Q_PROPERTY(int confirmedGridCount READ confirmedGridCount NOTIFY coverageChanged)
     Q_PROPERTY(int activeGridCount READ activeGridCount NOTIFY coverageChanged)
     Q_PROPERTY(int missingGridCount READ missingGridCount NOTIFY coverageChanged)
-    Q_PROPERTY(int liveSpotCount READ liveSpotCount NOTIFY rosterChanged)
+    Q_PROPERTY(int liveSpotCount READ liveSpotCount NOTIFY liveSpotCountChanged)
     Q_PROPERTY(int rosterCount READ rosterCount NOTIFY rosterChanged)
     Q_PROPERTY(int rosterWantedCount READ rosterWantedCount NOTIFY rosterChanged)
     Q_PROPERTY(int rosterNewCount READ rosterNewCount NOTIFY rosterChanged)
@@ -394,8 +394,10 @@ public:
 signals:
     void coverageChanged();
     void rosterChanged();
+    void liveSpotCountChanged();
     void rosterPreferencesChanged();
     void awardsChanged();
+    void awardMissingChanged();
     void alertsChanged();
     void statisticsChanged();
     void filtersChanged();
@@ -462,6 +464,8 @@ private slots:
     void flushSnapshotNotifications();
 
 private:
+    friend struct MapIntelligenceServiceTestAccess;
+
     enum SnapshotNotification : int {
         SnapshotNotifyNone          = 0,
         SnapshotNotifyFilters       = 1 << 0,
@@ -475,7 +479,9 @@ private:
         SnapshotNotifyPropagation   = 1 << 8,
         SnapshotNotifyRules         = 1 << 9,
         SnapshotNotifyMatrices      = 1 << 10,
-        SnapshotNotifyStatistics    = 1 << 11
+        SnapshotNotifyStatistics    = 1 << 11,
+        SnapshotNotifyLiveSpotCount = 1 << 12,
+        SnapshotNotifyAwardMissing  = 1 << 13
     };
 
     struct QsoRecord {

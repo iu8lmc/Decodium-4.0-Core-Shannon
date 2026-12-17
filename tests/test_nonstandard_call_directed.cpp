@@ -251,9 +251,8 @@ int main (int argc, char* argv[])
   // suoi messaggi hanno quella forma, quindi dedurre il destinatario dal QSO in
   // corso sbaglia sempre, prima o poi.
   //
-  // La certezza pero' esiste gia' dentro il decoder: nei messaggi di tipo 4 il
-  // destinatario viaggia come hash a 12 bit, e unpack77 lo confronta con l'hash
-  // del nostro nominativo. Qui si prova proprio quello, sul codice vero.
+  // Nei messaggi di tipo 4 unpack77 confronta l'hash a 12 bit del destinatario
+  // con il nostro. La corrispondenza da sola non esclude una collisione.
   {
     QString const kSpeciale {QStringLiteral ("8Z96ND")};     // non standard, come in aria
     QString const kNostro {QStringLiteral ("IT9MRM")};
@@ -301,6 +300,68 @@ int main (int argc, char* argv[])
               QStringLiteral ("il bridge non indovina piu' il partner dall'hash non risolto"));
     verifica (corpo.contains (QStringLiteral ("splitNonStandardDirected")),
               QStringLiteral ("resta il caso con il destinatario scritto, che si confronta"));
+  }
+
+  // --- 6. Due destinatari distinti, stessi bit e toni nelle chiusure di tipo 4.
+  {
+    using namespace decodium::txmsg;
+    QString const local = QStringLiteral ("9H1SR");
+    QString const peer = QStringLiteral ("TC26YOTA");
+    QString const other = QStringLiteral ("EC1A");
+    Decode77Context rx;
+    rx.saveHashCall (local); // semina precedente alla configurazione del nominativo
+    rx.setMyCall (local);
+    rx.setDxCall (other);
+    verifica (rx.hashMy12 () == rx.hashDx12 () && rx.hashMy22 () != rx.hashDx22 (),
+              QStringLiteral ("collisione limitata all'hash corto"));
+
+    for (auto const& tail : {QStringLiteral ("RRR"), QStringLiteral ("RR73"), QStringLiteral ("73")})
+      {
+        QString const suffix = QStringLiteral (" %1 %2").arg (peer, tail);
+        auto const sent = encodeFt8 (QStringLiteral ("<EC1A>") + suffix);
+        auto const mine = encodeFt8 (QStringLiteral ("<9H1SR>") + suffix);
+        verifica (sent.ok && mine.ok && sent.i3 == 4 && mine.i3 == 4
+                  && sent.msgbits.size () == 77 && sent.msgbits == mine.msgbits
+                  && sent.tones.size () == 79 && sent.tones == mine.tones,
+                  tail + QStringLiteral (" identico in aria per i due destinatari"));
+        auto const check = [&] (Decode77Context& ctx, QString const& recipient, QString const& label) {
+          auto const result = decode77 (sent.msgbits, &ctx, true);
+          QString const actual = QString::fromLatin1 (result.msgsent).trimmed ();
+          verifica (result.ok && actual == recipient + suffix, label + QStringLiteral (" -> ") + actual);
+        };
+        Decode77Context idle;
+        idle.setMyCall (local);
+        check (idle, QStringLiteral ("<...>"), QStringLiteral ("in ascolto"));
+        check (rx, QStringLiteral ("<...>"), QStringLiteral ("cache locale e DX diverso"));
+        idle.saveHashCall (other);
+        check (idle, QStringLiteral ("<EC1A>"), QStringLiteral ("terzo gia' risolto"));
+        idle.setDxCall (peer);
+        check (idle, QStringLiteral ("<9H1SR>"), QStringLiteral ("corrispondente selezionato"));
+        idle.setDxCall (QString ());
+        check (idle, QStringLiteral ("<EC1A>"), QStringLiteral ("dopo azzeramento DX"));
+        QString const unknown = QStringLiteral ("<...>") + suffix;
+        verifica (decodium::seq::isInferredLocalSignoff (unknown, local + suffix, local)
+                  && decodium::seq::isInferredLocalSignoff (unknown, QStringLiteral ("<9H1SR>") + suffix,
+                                                            local + QStringLiteral ("/P"))
+                  && !decodium::seq::isInferredLocalSignoff (unknown, other + suffix, local),
+                  tail + QStringLiteral (" lo storico non puo' attribuirci una chiusura ambigua"));
+      }
+
+    Decode77Context idle;
+    idle.setMyCall (local);
+    auto const first = encodeFt8 (QStringLiteral ("<9H1SR> TC26YOTA"));
+    auto const directed = decode77 (first.msgbits, &idle, true);
+    verifica (first.ok && first.i3 == 4 && directed.ok && directed.msgsent.trimmed () == "<9H1SR> TC26YOTA",
+              QStringLiteral ("chiamata iniziale senza DX selezionato"));
+    auto const plain = encodeFt8 (QStringLiteral ("9H1SR <TC26YOTA> RR73"));
+    auto const clear = decode77 (plain.msgbits, &idle, true);
+    verifica (plain.ok && plain.i3 == 1 && clear.ok && clear.msgsent.trimmed () == "9H1SR <TC26YOTA> RR73",
+              QStringLiteral ("destinatario esplicito conservato anche in ascolto"));
+    verifica (!decodium::seq::isInferredLocalSignoff (QStringLiteral ("9H1SR <...> 73"),
+                                                     QStringLiteral ("9H1SR TC26YOTA 73"), local)
+              && !decodium::seq::isInferredLocalSignoff (QStringLiteral ("<...> TC26YOTA -15"),
+                                                        QStringLiteral ("9H1SR TC26YOTA -15"), local),
+              QStringLiteral ("recupero del mittente e dei rapporti invariato"));
   }
 
   std::printf ("\n%s (%d controlli falliti)\n", falliti == 0 ? "TUTTO A POSTO" : "CI SONO ERRORI",

@@ -73,11 +73,14 @@ void DecodiumBridge::setDxCall(const QString& v) {
         // inesistente. Pulizia simmetrica al reset di setDxCall("").
         m_lastTransmittedMessage.clear();
         emit dxCallChanged();
-        // 1.0.134: ri-popola matchesDxCall sulle decode già in lista quando
-        // l'utente cambia DxCall (evita di dover re-decodificare). Il QML
-        // legge SOLO modelData.matchesDxCall — niente funzioni live che
-        // accedono a bridge.dxCall (= regressione 1.0.132 risolta).
-        {
+        // A mode reset clears both decode windows synchronously later in the
+        // same setMode() call. Rebuilding match flags here would refresh the
+        // full visible list just before it is discarded.
+        if (!m_modeTransitionResetBatch) {
+            // 1.0.134: ri-popola matchesDxCall sulle decode già in lista quando
+            // l'utente cambia DxCall (evita di dover re-decodificare). Il QML
+            // legge SOLO modelData.matchesDxCall — niente funzioni live che
+            // accedono a bridge.dxCall (= regressione 1.0.132 risolta).
             QString const dxTrim = m_dxCall.trimmed().toUpper();
             bool anyChanged = false;
             for (int i = 0; i < m_decodeList.size(); ++i) {
@@ -98,7 +101,9 @@ void DecodiumBridge::setDxCall(const QString& v) {
         if (usingLegacyBackendForTx()) {
             m_legacyBackend->setDxCall(next);
         }
-        regenerateTxMessages();
+        if (!m_modeTransitionResetBatch) {
+            regenerateTxMessages();
+        }
         if ((m_multiAnswerMode || m_autoCqRepeat) && !activeQueueCall.isEmpty()) {
             removeCallerFromQueue(activeQueueCall);
         }

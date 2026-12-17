@@ -1,6 +1,7 @@
 #include "DecodiumBridge.h"
 #include "DecodiumLegacyBackend.h"
 #include "Modulator/FtxMessageEncoder.hpp"
+#include <utility>
 
 extern QString decodiumBridgeCustomCqPrefix(const QString&, const QString&);
 extern QString decodiumBridgeStandardFtxCq(const QString&, const QString&, const QString&);
@@ -10,73 +11,128 @@ QString DecodiumBridge::tx1() const { return m_tx1; }
 void DecodiumBridge::setTx1(const QString& v) {
     if (m_tx1!=v) {
         m_tx1=v;
-        emit tx1Changed();
-        emit txMessagesChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionTxChangedMask |= 1U << 0;
+        } else {
+            emit tx1Changed();
+            emit txMessagesChanged();
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->setTxMessage(1, v);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
 }
 QString DecodiumBridge::tx2() const { return m_tx2; }
 void DecodiumBridge::setTx2(const QString& v) {
     if (m_tx2!=v) {
         m_tx2=v;
-        emit tx2Changed();
-        emit txMessagesChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionTxChangedMask |= 1U << 1;
+        } else {
+            emit tx2Changed();
+            emit txMessagesChanged();
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->setTxMessage(2, v);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
 }
 QString DecodiumBridge::tx3() const { return m_tx3; }
 void DecodiumBridge::setTx3(const QString& v) {
     if (m_tx3!=v) {
         m_tx3=v;
-        emit tx3Changed();
-        emit txMessagesChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionTxChangedMask |= 1U << 2;
+        } else {
+            emit tx3Changed();
+            emit txMessagesChanged();
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->setTxMessage(3, v);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
 }
 QString DecodiumBridge::tx4() const { return m_tx4; }
 void DecodiumBridge::setTx4(const QString& v) {
     if (m_tx4!=v) {
         m_tx4=v;
-        emit tx4Changed();
-        emit txMessagesChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionTxChangedMask |= 1U << 3;
+        } else {
+            emit tx4Changed();
+            emit txMessagesChanged();
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->setTxMessage(4, v);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
 }
 QString DecodiumBridge::tx5() const { return m_tx5; }
 void DecodiumBridge::setTx5(const QString& v) {
     if (m_tx5!=v) {
         m_tx5=v;
-        emit tx5Changed();
-        emit txMessagesChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionTxChangedMask |= 1U << 4;
+        } else {
+            emit tx5Changed();
+            emit txMessagesChanged();
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->setTxMessage(5, v);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
 }
 QString DecodiumBridge::tx6() const { return m_tx6; }
 void DecodiumBridge::setTx6(const QString& v) {
     if (m_tx6!=v) {
         m_tx6=v;
-        emit tx6Changed();
-        emit txMessagesChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionTxChangedMask |= 1U << 5;
+        } else {
+            emit tx6Changed();
+            emit txMessagesChanged();
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->setTxMessage(6, v);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
+}
+
+void DecodiumBridge::flushModeTransitionTxNotifications()
+{
+    unsigned const changedMask = std::exchange(m_modeTransitionTxChangedMask, 0U);
+    bool const currentMessageChanged = std::exchange(
+        m_modeTransitionCurrentTxMessageChangedPending, false);
+    if (changedMask == 0U && !currentMessageChanged) {
+        return;
+    }
+
+    if ((changedMask & (1U << 0)) != 0U) emit tx1Changed();
+    if ((changedMask & (1U << 1)) != 0U) emit tx2Changed();
+    if ((changedMask & (1U << 2)) != 0U) emit tx3Changed();
+    if ((changedMask & (1U << 3)) != 0U) emit tx4Changed();
+    if ((changedMask & (1U << 4)) != 0U) emit tx5Changed();
+    if ((changedMask & (1U << 5)) != 0U) emit tx6Changed();
+    if (changedMask != 0U) emit txMessagesChanged();
+    emit currentTxMessageChanged();
 }
 
 QString DecodiumBridge::txMessage(int n) const

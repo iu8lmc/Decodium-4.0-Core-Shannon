@@ -1,7 +1,9 @@
 #include <QtTest>
 
+#include <algorithm>
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -20,6 +22,102 @@
 #include "src/services/MapLayerModel.h"
 #include "src/services/MapOperationsService.h"
 #include "src/services/MapPskFeedService.h"
+
+struct MapIntelligenceServiceTestAccess
+{
+    static void clearPendingNotifications(MapIntelligenceService& service)
+    {
+        if (service.m_queryTimer) {
+            service.m_queryTimer->stop();
+        }
+        if (service.m_liveFlushTimer) {
+            service.m_liveFlushTimer->stop();
+        }
+        if (service.m_snapshotFlushTimer) {
+            service.m_snapshotFlushTimer->stop();
+        }
+        if (service.m_snapshotNotificationTimer) {
+            service.m_snapshotNotificationTimer->stop();
+        }
+        service.m_pendingSnapshotNotificationFlags = MapIntelligenceService::SnapshotNotifyNone;
+        service.m_pendingDecodes.clear();
+        service.m_snapshotPending = false;
+        service.m_pendingSnapshot = MapIntelligenceService::Snapshot {};
+    }
+
+    static void queueAuxiliaryNotifications(MapIntelligenceService& service)
+    {
+        service.queueSnapshotNotifications(
+            MapIntelligenceService::SnapshotNotifyAlerts
+            | MapIntelligenceService::SnapshotNotifyAwards
+            | MapIntelligenceService::SnapshotNotifyAwardMissing
+            | MapIntelligenceService::SnapshotNotifyStatistics);
+    }
+
+    static void queueHeavyDashboardNotifications(MapIntelligenceService& service)
+    {
+        service.queueSnapshotNotifications(
+            MapIntelligenceService::SnapshotNotifyFilters
+            | MapIntelligenceService::SnapshotNotifyCoverage
+            | MapIntelligenceService::SnapshotNotifySpotAnalytics
+            | MapIntelligenceService::SnapshotNotifyPropagation);
+    }
+
+    static void applyLiveActivityOnlySnapshot(MapIntelligenceService& service)
+    {
+        MapIntelligenceService::Snapshot snapshot;
+        snapshot.coverage = service.m_rawCoverage;
+        snapshot.roster = service.m_roster;
+        snapshot.rosterPreferences = service.m_rosterPreferences;
+        snapshot.awards = service.m_awards;
+        snapshot.awardMissing = service.m_awardMissing;
+        snapshot.alerts = service.m_alerts;
+        snapshot.spotHeatmap = service.m_spotHeatmap;
+        snapshot.spotTimeline = service.m_spotTimeline;
+        snapshot.spotPaths = service.m_spotPaths;
+        snapshot.bandActivity = service.m_bandActivity;
+        snapshot.bandActivityTimeline = service.m_bandActivityTimeline;
+        snapshot.bandActivitySummary = service.m_bandActivitySummary;
+        snapshot.propagationStatistics = service.m_propagationStatistics;
+        snapshot.propagationSummary = service.m_propagationSummary;
+        snapshot.rosterRules = service.m_rosterRules;
+        snapshot.rosterWantedMatrix = service.m_rosterWantedMatrix;
+        snapshot.rosterExceptionMatrix = service.m_rosterExceptionMatrix;
+        snapshot.statistics = service.m_statistics;
+        snapshot.bands = service.m_availableBands;
+        snapshot.modes = service.m_availableModes;
+        snapshot.continents = service.m_availableContinents;
+        snapshot.dxcc = service.m_availableDxcc;
+        snapshot.sources = service.m_availableSources;
+        snapshot.qsoCount = service.m_qsoCount;
+        snapshot.workedGridCount = service.m_workedGridCount;
+        snapshot.confirmedGridCount = service.m_confirmedGridCount;
+        snapshot.activeGridCount = service.m_activeGridCount;
+        snapshot.missingGridCount = service.m_missingGridCount;
+        snapshot.liveSpotCount = service.m_liveSpotCount + 1;
+        snapshot.rosterWantedCount = service.m_rosterWantedCount;
+        snapshot.rosterNewCount = service.m_rosterNewCount;
+        snapshot.rosterUnconfirmedCount = service.m_rosterUnconfirmedCount;
+        snapshot.unreadAlertCount = service.m_unreadAlertCount;
+
+        QVariantMap const liveRow {
+            {QStringLiteral("grid"), QStringLiteral("FN31")},
+            {QStringLiteral("count"), 1}
+        };
+        snapshot.spotHeatmap.append(liveRow);
+        snapshot.spotTimeline.append(liveRow);
+        snapshot.spotPaths.append(liveRow);
+        if (snapshot.statistics.contains(QStringLiteral("live"))) {
+            snapshot.statistics.insert(QStringLiteral("live"), snapshot.liveSpotCount);
+            snapshot.statistics.insert(QStringLiteral("roster"), snapshot.roster.size());
+            snapshot.statistics.insert(QStringLiteral("spotHeatmap"), snapshot.spotHeatmap.size());
+            snapshot.statistics.insert(QStringLiteral("spotTimeline"), snapshot.spotTimeline.size());
+            snapshot.statistics.insert(QStringLiteral("spotPaths"), snapshot.spotPaths.size());
+        }
+
+        service.applySnapshotNow(std::move(snapshot));
+    }
+};
 
 namespace {
 
@@ -472,6 +570,22 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(service.qsoCount(), 2, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(
             service.statistics().value(QStringLiteral("grids")).toInt(), 5, 5000);
+
+        QStringList const expectedVuccCoverage {
+            QStringLiteral("FN20"), QStringLiteral("FN21"),
+            QStringLiteral("FN22"), QStringLiteral("JN70"),
+            QStringLiteral("JN71")
+        };
+        auto coverageHasAllVuccGrids = [&service, &expectedVuccCoverage]() {
+            QSet<QString> grids;
+            for (QVariant const& value : service.coverageCells()) {
+                grids.insert(value.toMap().value(QStringLiteral("grid")).toString());
+            }
+            return std::all_of(
+                expectedVuccCoverage.cbegin(), expectedVuccCoverage.cend(),
+                [&grids](QString const& grid) { return grids.contains(grid); });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(coverageHasAllVuccGrids(), 5000);
 
         QSet<QString> coverageGrids;
         for (QVariant const& value : service.coverageCells()) {
@@ -959,6 +1073,19 @@ private slots:
         QCOMPARE(liveRow.value(QStringLiteral("frequencyHz")).toLongLong(), 14075500);
         QCOMPARE(liveRow.value(QStringLiteral("dxcc")).toString(), QStringLiteral("Italy"));
         QCOMPARE(liveRow.value(QStringLiteral("distanceKm")).toDouble(), 1234.0);
+        auto hasLiveCqStatus = [&service]() {
+            for (QVariant const& value : service.coverageCells()) {
+                QVariantMap const cell = value.toMap();
+                if (cell.value(QStringLiteral("grid")).toString()
+                        == QStringLiteral("JN70")
+                    && cell.value(QStringLiteral("liveStatus")).toString()
+                        == QStringLiteral("CQ")) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(hasLiveCqStatus(), 5000);
         bool hasLiveOpacity = false;
         for (QVariant const& cellValue : service.coverageCells()) {
             QVariantMap const cell = cellValue.toMap();
@@ -1750,6 +1877,188 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(service.rosterCount(), 3, 5000);
         persisted.refresh();
         QTRY_COMPARE_WITH_TIMEOUT(persisted.rosterCount(), 3, 5000);
+    }
+
+    void spotAnalyticsAndBandActivityNotificationsYieldSeparately()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           tempDir.path());
+
+        MapIntelligenceService service(
+            nullptr, tempDir.filePath(QStringLiteral("notification-slices.sqlite")));
+        service.setNetworkOfflineMode(true);
+
+        QSignalSpy spotAnalytics(&service, &MapIntelligenceService::spotAnalyticsChanged);
+        QSignalSpy bandActivity(&service, &MapIntelligenceService::bandActivityChanged);
+        QVERIFY(spotAnalytics.isValid());
+        QVERIFY(bandActivity.isValid());
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        qint64 spotAnalyticsMs = -1;
+        qint64 bandActivityMs = -1;
+        connect(&service, &MapIntelligenceService::spotAnalyticsChanged,
+                &service, [&] { spotAnalyticsMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::bandActivityChanged,
+                &service, [&] { bandActivityMs = elapsed.elapsed(); });
+
+        QVariantMap decode;
+        decode.insert(QStringLiteral("message"), QStringLiteral("CQ W1XYZ FN31"));
+        decode.insert(QStringLiteral("mode"), QStringLiteral("FT8"));
+        decode.insert(QStringLiteral("time"),
+                      QDateTime::currentDateTimeUtc().toString(QStringLiteral("hhmmss")));
+        decode.insert(QStringLiteral("db"), QStringLiteral("-10"));
+        decode.insert(QStringLiteral("dt"), QStringLiteral("0.1"));
+        decode.insert(QStringLiteral("freq"), QStringLiteral("1200"));
+        decode.insert(QStringLiteral("isCQ"), true);
+        service.ingestDecodeEntry(decode, 14074000, QStringLiteral("20m"));
+
+        QTRY_VERIFY_WITH_TIMEOUT(spotAnalyticsMs >= 0 && bandActivityMs >= 0, 12000);
+        QVERIFY(spotAnalytics.count() > 0);
+        QVERIFY(bandActivity.count() > 0);
+        QVERIFY2(qAbs(spotAnalyticsMs - bandActivityMs) >= 30,
+                 "spot analytics and band activity should be delivered in separate UI turns");
+    }
+
+    void auxiliarySnapshotNotificationsYieldBetweenUiTurns()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           tempDir.path());
+
+        MapIntelligenceService service(
+            nullptr, tempDir.filePath(QStringLiteral("aux-notification-slices.sqlite")));
+        service.setNetworkOfflineMode(true);
+        QTRY_VERIFY_WITH_TIMEOUT(!service.loading(), 5000);
+
+        QSignalSpy alerts(&service, &MapIntelligenceService::alertsChanged);
+        QSignalSpy awards(&service, &MapIntelligenceService::awardsChanged);
+        QSignalSpy awardMissing(&service, &MapIntelligenceService::awardMissingChanged);
+        QSignalSpy statistics(&service, &MapIntelligenceService::statisticsChanged);
+        QVERIFY(alerts.isValid());
+        QVERIFY(awards.isValid());
+        QVERIFY(awardMissing.isValid());
+        QVERIFY(statistics.isValid());
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        qint64 alertsMs = -1;
+        qint64 awardsMs = -1;
+        qint64 awardMissingMs = -1;
+        qint64 statisticsMs = -1;
+        connect(&service, &MapIntelligenceService::alertsChanged,
+                &service, [&] { alertsMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::awardsChanged,
+                &service, [&] { awardsMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::awardMissingChanged,
+                &service, [&] { awardMissingMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::statisticsChanged,
+                &service, [&] { statisticsMs = elapsed.elapsed(); });
+
+        MapIntelligenceServiceTestAccess::clearPendingNotifications(service);
+        MapIntelligenceServiceTestAccess::queueAuxiliaryNotifications(service);
+        QTRY_VERIFY_WITH_TIMEOUT(alerts.count() == 1
+                                     && awards.count() == 1
+                                     && awardMissing.count() == 1
+                                     && statistics.count() == 1,
+                                 5000);
+        QVERIFY2(qAbs(alertsMs - awardsMs) >= 30,
+                 "alerts and awards must be delivered in separate UI turns");
+        QVERIFY2(qAbs(awardsMs - statisticsMs) >= 30,
+                 "awards and statistics must be delivered in separate UI turns");
+        QVERIFY2(qAbs(awardsMs - awardMissingMs) >= 30,
+                 "award and missing-entity lists must be delivered in separate UI turns");
+    }
+
+    void heavyDashboardNotificationsYieldBetweenUiTurns()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           tempDir.path());
+
+        MapIntelligenceService service(
+            nullptr, tempDir.filePath(QStringLiteral("heavy-dashboard-slices.sqlite")));
+        service.setNetworkOfflineMode(true);
+        QTRY_VERIFY_WITH_TIMEOUT(!service.loading(), 5000);
+
+        QSignalSpy filters(&service, &MapIntelligenceService::filtersChanged);
+        QSignalSpy coverage(&service, &MapIntelligenceService::coverageChanged);
+        QSignalSpy spotAnalytics(&service, &MapIntelligenceService::spotAnalyticsChanged);
+        QSignalSpy propagation(&service, &MapIntelligenceService::propagationStatisticsChanged);
+        QVERIFY(filters.isValid());
+        QVERIFY(coverage.isValid());
+        QVERIFY(spotAnalytics.isValid());
+        QVERIFY(propagation.isValid());
+
+        QElapsedTimer elapsed;
+        elapsed.start();
+        qint64 filtersMs = -1;
+        qint64 coverageMs = -1;
+        qint64 spotAnalyticsMs = -1;
+        qint64 propagationMs = -1;
+        connect(&service, &MapIntelligenceService::filtersChanged,
+                &service, [&] { filtersMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::coverageChanged,
+                &service, [&] { coverageMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::spotAnalyticsChanged,
+                &service, [&] { spotAnalyticsMs = elapsed.elapsed(); });
+        connect(&service, &MapIntelligenceService::propagationStatisticsChanged,
+                &service, [&] { propagationMs = elapsed.elapsed(); });
+
+        MapIntelligenceServiceTestAccess::clearPendingNotifications(service);
+        MapIntelligenceServiceTestAccess::queueHeavyDashboardNotifications(service);
+        QTRY_VERIFY_WITH_TIMEOUT(filters.count() == 1
+                                     && coverage.count() == 1
+                                     && spotAnalytics.count() == 1
+                                     && propagation.count() == 1,
+                                 5000);
+        QList<qint64> deliveryTimes {filtersMs, coverageMs,
+                                     spotAnalyticsMs, propagationMs};
+        std::sort(deliveryTimes.begin(), deliveryTimes.end());
+        for (qsizetype i = 1; i < deliveryTimes.size(); ++i) {
+            QVERIFY2(deliveryTimes.at(i) - deliveryTimes.at(i - 1) >= 30,
+                     qPrintable(QStringLiteral("independent heavy dashboards should yield between UI turns: %1 ms then %2 ms")
+                                    .arg(deliveryTimes.at(i - 1))
+                                    .arg(deliveryTimes.at(i))));
+        }
+    }
+
+    void liveActivityDoesNotInvalidateRosterOrLogbookStatistics()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                           tempDir.path());
+
+        MapIntelligenceService service(
+            nullptr, tempDir.filePath(QStringLiteral("live-activity-notifications.sqlite")));
+        service.setNetworkOfflineMode(true);
+        QTRY_VERIFY_WITH_TIMEOUT(!service.loading(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(service.statistics().contains(QStringLiteral("totalQso")), 5000);
+        MapIntelligenceServiceTestAccess::clearPendingNotifications(service);
+
+        QSignalSpy roster(&service, &MapIntelligenceService::rosterChanged);
+        QSignalSpy liveSpotCount(&service, &MapIntelligenceService::liveSpotCountChanged);
+        QSignalSpy statistics(&service, &MapIntelligenceService::statisticsChanged);
+        QSignalSpy spotAnalytics(&service, &MapIntelligenceService::spotAnalyticsChanged);
+        QVERIFY(roster.isValid());
+        QVERIFY(liveSpotCount.isValid());
+        QVERIFY(statistics.isValid());
+        QVERIFY(spotAnalytics.isValid());
+
+        int const previousLiveSpotCount = service.liveSpotCount();
+        MapIntelligenceServiceTestAccess::applyLiveActivityOnlySnapshot(service);
+
+        QTRY_COMPARE_WITH_TIMEOUT(service.liveSpotCount(), previousLiveSpotCount + 1, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(spotAnalytics.count(), 1, 5000);
+        QCoreApplication::processEvents();
+        QCOMPARE(statistics.count(), 0);
+        QCOMPARE(roster.count(), 0);
+        QCOMPARE(liveSpotCount.count(), 1);
     }
 
     void keepsAllTimeAwardProgressWithTemporaryMapPeriod()

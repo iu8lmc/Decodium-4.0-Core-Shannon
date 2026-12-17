@@ -19,7 +19,9 @@ void DecodiumBridge::setDxGrid(const QString& v) {
         if (usingLegacyBackendForTx()) {
             m_legacyBackend->setDxGrid(clean);
         }
-        regenerateTxMessages();
+        if (!m_modeTransitionResetBatch) {
+            regenerateTxMessages();
+        }
         emitCurrentWorldMapQsoPath();
     }
 }

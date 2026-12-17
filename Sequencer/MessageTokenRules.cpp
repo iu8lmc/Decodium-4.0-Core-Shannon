@@ -904,6 +904,18 @@ bool messageCarries73Payload(QString const& message)
 }
 
 
+// ALL.TXT has no payload bits. A time/frequency match cannot prove that
+// the recipient left unresolved by the decoder was the local station.
+bool isInferredLocalSignoff(QString const& original, QString const& resolved, QString const& localCall)
+{
+    if (localCall.isEmpty() || !original.trimmed().startsWith(QStringLiteral("<...>"))
+        || !messageCarries73Payload(original)) {
+        return false;
+    }
+    QString const recipient = resolved.simplified().section(QLatin1Char(' '), 0, 0);
+    return tokenMatchesCall(recipient, localCall, normalizedBaseCall(localCall));
+}
+
 bool messageCarries73PayloadForCall(QString const& message,
 
                                            QString const& fullCall,

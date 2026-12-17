@@ -5,6 +5,7 @@
 #include <QMetaObject>
 #include <QMutexLocker>
 #include <QTimer>
+#include <QUrl>
 #include <cstdint>
 #include <cstring>
 
@@ -129,6 +130,18 @@ void DecodiumBridge::openWavForDecode(const QString& path)
     }, Qt::QueuedConnection);
 }
 
+void DecodiumBridge::openWavForDecodeUrl(const QUrl& fileUrl)
+{
+    if (!fileUrl.isLocalFile()) {
+        if (fileUrl.isEmpty()) {
+            return;
+        }
+        emit errorMessage(tr("The selected WAV file is not a local file."));
+        return;
+    }
+    openWavForDecode(fileUrl.toLocalFile());
+}
+
 void DecodiumBridge::openWavFolderDecode(const QString& folderPath)
 {
     QDir dir(folderPath);
@@ -156,5 +169,17 @@ void DecodiumBridge::openWavFolderDecode(const QString& folderPath)
         });
         delay += 500;
     }
+}
+
+void DecodiumBridge::openWavFolderDecodeUrl(const QUrl& folderUrl)
+{
+    if (!folderUrl.isLocalFile()) {
+        if (folderUrl.isEmpty()) {
+            return;
+        }
+        emit errorMessage(tr("The selected WAV folder is not a local folder."));
+        return;
+    }
+    openWavFolderDecode(folderUrl.toLocalFile());
 }
 

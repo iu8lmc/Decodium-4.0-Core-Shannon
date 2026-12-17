@@ -140,7 +140,8 @@ void DecodiumBridge::setAutoCqRepeat(bool v)
                 // FT4/FT8/FT2 waveform, so start it explicitly here.
                 quint64 const sessionId = ++m_periodTimerSessionId;
                 armPeriodTimerForCurrentMode(sessionId,
-                                             QStringLiteral("AutoCQ enable MAM bridge TX"));
+                                             QStringLiteral("AutoCQ enable MAM bridge TX"),
+                                             true);
             }
             if (!usingLegacyBackendForTx()) {
                 quint64 const requestGeneration = m_txRequestGeneration;

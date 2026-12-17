@@ -48,10 +48,16 @@ bool DecodiumBridge::selectCurrentTxIfAllowed(int txNum, const QString& reason)
         consumeOperatorFt8LateRequest();
         m_currentTx = txNum;
         emit currentTxChanged();
-        emit currentTxMessageChanged();
+        if (m_modeTransitionResetBatch) {
+            m_modeTransitionCurrentTxMessageChangedPending = true;
+        } else {
+            emit currentTxMessageChanged();
+        }
         if (usingLegacyBackendForTx()) m_legacyBackend->selectTxMessage(txNum);
-        invalidateTxAudioCache();
-        scheduleTxAudioPrecompute();
+        if (!m_modeTransitionResetBatch) {
+            invalidateTxAudioCache();
+            scheduleTxAudioPrecompute();
+        }
     }
     return true;
 }

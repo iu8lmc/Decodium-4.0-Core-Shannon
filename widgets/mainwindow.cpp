@@ -5285,6 +5285,9 @@ void MainWindow::legacyClearRxFrequency()
 
 void MainWindow::legacySetMode(QString const& mode)
 {
+  bool const refreshStatusAfterMode = m_deferredModeDialStatusRefreshPending;
+  m_deferredModeDialStatusRefreshPending = false;
+  quint64 const statusGenerationBeforeMode = m_statusChangedGeneration;
   auto const effectiveCallsign = legacyCallsign ();
   if (!effectiveCallsign.isEmpty ()) {
     m_baseCall = Radio::base_callsign (effectiveCallsign);
@@ -5294,6 +5297,16 @@ void MainWindow::legacySetMode(QString const& mode)
       m_embeddedFt2MonitorPrepared = false;
     }
   onRemoteSetModeRequested(QString {}, mode);
+  if (refreshStatusAfterMode && m_statusChangedGeneration == statusGenerationBeforeMode) {
+    // A mode-specific dial update already refreshed the frequency widgets.
+    // If the requested legacy mode was already active (so its action handler
+    // emitted no statusChanged), publish the combined state once here.
+    statusChanged();
+  }
+  if (refreshStatusAfterMode && qEnvironmentVariableIntValue("DECODIUM_MODE_PROFILE") > 0) {
+    qInfo().noquote() << "[MODE-QSY-STATUS] mode=" << m_mode
+                      << "status_refreshes=" << (m_statusChangedGeneration - statusGenerationBeforeMode);
+  }
   if (m_ft2DecodeWorker) {
     m_ft2DecodeWorker->setDecodeEnabled (m_ft2DecodeEnabled && m_mode == "FT2");
   }
@@ -5367,7 +5380,7 @@ void MainWindow::legacySetFt2DecodeEnabled(bool enabled)
     }
 }
 
-void MainWindow::legacySetDialFrequency(Frequency frequency)
+void MainWindow::legacySetDialFrequency(Frequency frequency, bool deferStatusUntilModeSet)
 {
   if (!frequency) {
     return;
@@ -5381,7 +5394,16 @@ void MainWindow::legacySetDialFrequency(Frequency frequency)
   }
   if (m_embeddedShellMode)
     {
+      bool const deferForMode = deferStatusUntilModeSet && m_embeddedShellMode;
+      bool const previousSuppression = m_suppressModeDialStatusRefresh;
+      if (deferForMode) {
+        m_suppressModeDialStatusRefresh = true;
+      }
       onRemoteSetDialFrequencyRequested(QString {}, static_cast<qint64>(frequency));
+      m_suppressModeDialStatusRefresh = previousSuppression;
+      if (deferForMode) {
+        m_deferredModeDialStatusRefreshPending = true;
+      }
       return;
     }
   setRig(frequency);
@@ -6068,10 +6090,19 @@ void MainWindow::legacySetWaterfallPalette(QString const& palette)
 
   if (m_wideGraph)
     {
+      // The bridge also calls this on its periodic state refresh. WideGraph
+      // ignores unchanged/unknown names, but saveSettings rewrites the INI.
+      if (m_wideGraph->waterfallPaletteName () == palette)
+        {
+          return;
+        }
       m_wideGraph->setWaterfallPaletteName (palette);
-      m_wideGraph->saveSettings ();
+      if (m_wideGraph->waterfallPaletteName () == palette)
+        {
+          m_wideGraph->saveSettings ();
+        }
     }
-  else if (m_settings)
+  else if (m_settings && m_settings->value ("WideGraph/WaterfallPalette").toString () != palette)
     {
       m_settings->setValue ("WideGraph/WaterfallPalette", palette);
     }
@@ -10810,6 +10841,7 @@ void MainWindow::stopWCTimeout()
 
 void MainWindow::statusChanged()
 {
+  ++m_statusChangedGeneration;
   m_specOp=m_config.special_op_id();  // update m_specOp
   if (m_specOp==SpecOp::Q65_PILEUP && m_mode != "Q65") on_actionQ65_triggered();
   QTimer::singleShot (50, [=] {       // only allow Wait & Call where it is appropriate
@@ -14734,7 +14766,13 @@ bool MainWindow::prepareDecodedRow (QByteArray line_read, bool bDisplayPoints, D
     prepared.decodedtext = *structuredFt8Entry->decodedText;
   } else {
     prepared.decodedtext0 = DecodedText {prepared.rawLine};
-    prepared.decodedtext = DecodedText {QString (prepared.rawLine).remove ("TU; ")};
+    // Only the contest prefix changes the second parse, including the
+    // pack/unpack check for standard messages.
+    if (prepared.rawLine.contains ("TU; ")) {
+      prepared.decodedtext = DecodedText {QString (prepared.rawLine).remove ("TU; ")};
+    } else {
+      prepared.decodedtext = prepared.decodedtext0;
+    }
   }
 
   QString ghostFilterDetails;
@@ -21387,9 +21425,11 @@ void MainWindow::updateQueueTabVisibility()
 
   bool const showQueueTab = (SpecOp::FOX == m_specOp) || m_bDXpedMode;
 #if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
-  ui->tabWidget->setTabVisible(1, showQueueTab);
+  if (ui->tabWidget->isTabVisible(1) != showQueueTab)
+    ui->tabWidget->setTabVisible(1, showQueueTab);
 #else
-  ui->tabWidget->setTabEnabled(1, showQueueTab);
+  if (ui->tabWidget->isTabEnabled(1) != showQueueTab)
+    ui->tabWidget->setTabEnabled(1, showQueueTab);
 #endif
   if (!showQueueTab && ui->tabWidget->currentIndex() == 1) {
     ui->tabWidget->setCurrentIndex(0);
@@ -29881,7 +29921,7 @@ static bool legacy_hash_messages_compatible (QString const& hashedMessage,
   return placeholders > 0;
 }
 
-static QString legacy_hash_resolve_alltxt_line (QString const& rawLine)
+static QString legacy_hash_resolve_alltxt_line (QString const& rawLine, QString const& localCall)
 {
   QString const line = rawLine.trimmed ();
   if (!line.contains ("<...>")) {
@@ -29943,7 +29983,8 @@ static QString legacy_hash_resolve_alltxt_line (QString const& rawLine)
     }
   }
 
-  if (resolvedMessage.isEmpty ()) {
+  if (resolvedMessage.isEmpty ()
+      || decodium::seq::isInferredLocalSignoff (hashedMessage, resolvedMessage, localCall)) {
     return line;
   }
 
@@ -30036,7 +30077,7 @@ void MainWindow::write_all(QString txRx, QString message)
   QFile f{m_config.writeable_data_dir().absoluteFilePath(file_name)};
   if (f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Append)) {
     QTextStream out(&f);
-    out << legacy_hash_resolve_alltxt_line (line)
+    out << legacy_hash_resolve_alltxt_line (line, m_baseCall)
 #if QT_VERSION >= QT_VERSION_CHECK (5, 15, 0)
         << Qt::endl
 #else
@@ -32420,6 +32461,12 @@ void MainWindow:: on_actionVHF_UHF_Buttons_triggered ()
 void MainWindow::check_button_color()
 {
     updateQueueTabVisibility();
+    // Periodic refreshes would otherwise repolish even unchanged widgets.
+    auto const setStyle = [](QWidget *widget, QString const& style) {
+      if (widget->styleSheet() != style)
+        widget->setStyleSheet(style);
+    };
+    QString autoStyle;
     //debugToFile(QString{"check_button m_externalCtrl:%1 is_externalCtrlMode:%2 wait_features_enabled:%3"}.arg(m_externalCtrl).arg(is_externalCtrlMode()).arg(m_config.Wait_features_enabled()));    //avt
     //avt 10/1/25
     // Yellow background for the DX Call and Enable Tx buttons when the rig is allowed to Tx automatically
@@ -32427,54 +32474,51 @@ void MainWindow::check_button_color()
           m_specOp==SpecOp::NONE && ui->cbAutoSeq->isChecked() && ui->cbAutoSeq->isChecked()
           && m_config.Wait_features_enabled()) or m_specOp==SpecOp::HOUND) && (m_hisCall!="" or ((m_mode=="FT8" or m_mode=="FT2") && m_specOp==SpecOp::HOUND))) {
         if (ui->DX_Call_Button->isChecked()) {
-            ui->DX_Call_Button->setStyleSheet("QPushButton {background-color: #ff0000; color: #ffffff; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}");
+            setStyle(ui->DX_Call_Button, QStringLiteral("QPushButton {background-color: #ff0000; color: #ffffff; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}"));
         } else {
           if ((m_mode=="FT8" or m_mode=="FT2") && m_specOp==SpecOp::HOUND && m_hisCall=="") {
               if (m_useDarkStyle) {
-                ui->DX_Call_Button->setStyleSheet("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 4px; padding: 3px; outline: none;}");
+                setStyle(ui->DX_Call_Button, QStringLiteral("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 4px; padding: 3px; outline: none;}"));
               } else {
-                ui->DX_Call_Button->setStyleSheet("QPushButton {background-color: #9fafd5; border: none;}");
+                setStyle(ui->DX_Call_Button, QStringLiteral("QPushButton {background-color: #9fafd5; border: none;}"));
               }
           } else {
-            ui->DX_Call_Button->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 4px; padding: 3px; outline: none;}");
+            setStyle(ui->DX_Call_Button, QStringLiteral("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 4px; padding: 3px; outline: none;}"));
           }
         }
         if (!m_auto) {
           if ((m_mode=="FT8" or m_mode=="FT2") && m_specOp==SpecOp::HOUND && m_hisCall=="") {
             if (m_useDarkStyle) {
-              ui->autoButton->setStyleSheet("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+              autoStyle = QStringLiteral("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
             } else {
-              ui->autoButton->setStyleSheet("");
-              ui->autoButton->setStyleSheet("QPushButton {min-width: 5em;}");
+              autoStyle = QStringLiteral("QPushButton {min-width: 5em;}");
             }
           } else {
-            ui->autoButton->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 4px; padding: 3px; outline: none; min-width: 5em;}");
+            autoStyle = QStringLiteral("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 4px; padding: 3px; outline: none; min-width: 5em;}");
           }
         }
-        if (m_auto) ui->autoButton->setStyleSheet("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+        if (m_auto) autoStyle = QStringLiteral("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
     } else {
         bool tx_en = is_externalCtrlMode() ? m_autoButtonState : m_auto;      //avt 10/1/25
         //debugToFile(QString{"check_button is_externalCtrlMode:%1 tx_en:%2"}.arg(is_externalCtrlMode()).arg(tx_en));    //avt
         ui->DX_Call_Button->setChecked(false);
         if (m_useDarkStyle) {
-          ui->DX_Call_Button->setStyleSheet("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 4px; padding: 3px; outline: none;}");
+          setStyle(ui->DX_Call_Button, QStringLiteral("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 4px; padding: 3px; outline: none;}"));
           if (!tx_en) {    //avt
-            ui->autoButton->setStyleSheet("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+            autoStyle = QStringLiteral("QPushButton {background-color: #1a2838; color: #00e0f0; border: 1px solid #152030; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
           } else {    //avt
-            ui->autoButton->setStyleSheet("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+            autoStyle = QStringLiteral("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
           }
         } else {
-          ui->DX_Call_Button->setStyleSheet("QPushButton {background-color: #9fafd5; border: none;}");
+          setStyle(ui->DX_Call_Button, QStringLiteral("QPushButton {background-color: #9fafd5; border: none;}"));
           if (!tx_en) {    //avt
-            ui->autoButton->setStyleSheet("");
-            ui->autoButton->setStyleSheet("QPushButton {min-width: 5em;}");
+            autoStyle = QStringLiteral("QPushButton {min-width: 5em;}");
           } else {    //avt
-            ui->autoButton->setStyleSheet("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+            autoStyle = QStringLiteral("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
           }
         }
     }
 
-    ui->autoButton->setToolTip("Toggle Auto-Tx On/Off");
     if (m_config.Wait_features_enabled()) {
         ui->DX_Call_Button->setToolTip("Toggle Wait & Call On/Off.\n"
                                        "Right-click to clear the DX Call box.");
@@ -32492,10 +32536,13 @@ void MainWindow::check_button_color()
                                     "Double-click to erase both windows.");
     }
     if (pounce && !m_auto) {
-        ui->autoButton->setStyleSheet("QPushButton {background-color: #ff7a05; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+        autoStyle = QStringLiteral("QPushButton {background-color: #ff7a05; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 5em;}");
+        setStyle(ui->autoButton, autoStyle);
         ui->autoButton->setChecked(false);  // ensure autoButton is unchecked
         m_autoButtonState = false;   //avt 10/2/25
         debugToFile(QString{"onStopTxButt 2 m_autoButtonState:%1"}.arg(m_autoButtonState));   //avt 2/2/24
+    } else {
+        setStyle(ui->autoButton, autoStyle);
     }
     if (m_config.Territory1()=="") {
       ui->actionHideTerritory1->setText("Hide stations from Territory 1");
@@ -32536,137 +32583,43 @@ void MainWindow::check_button_color()
       ui->actionHighlightToday->setText("Highlight callsigns worked today");
     }
 
+    auto const setSelection = [this, &setStyle](QWidget *button, bool selected, bool alternate = false) {
+      if (alternate)
+        setStyle(button, QStringLiteral("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}"));
+      else if (selected)
+        setStyle(button, QStringLiteral("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}"));
+      else
+        setStyle(button, m_useDarkStyle
+            ? QStringLiteral("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}")
+            : QStringLiteral("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}"));
+    };
+
     if (!m_config.button_coloring_disabled()) {
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==15 && m_nSubMode==0) {
-          ui->pb15A->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              ui->pb15A->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              ui->pb15A->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==15 && m_nSubMode==2) {
-          ui->pb15C->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              ui->pb15C->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              ui->pb15C->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==30 && m_nSubMode==1) {
-          ui->pb30B->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              ui->pb30B->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              ui->pb30B->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==2) {
-          ui->pb60C->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->pb60C->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             ui->pb60C->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==3) {
-          ui->pb60D->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-              ui->pb60D->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-              ui->pb60D->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (m_mode=="Q65" && m_config.enable_VHF_features() && m_TRperiod==60 && m_nSubMode==4) {
-          ui->pb60E->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->pb60E->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-          } else {
-             ui->pb60E->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-          }
-      }
-      if (ui->houndButton->isChecked() && !m_config.button_coloring_disabled()) {
-          ui->houndButton->setStyleSheet("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-        if (SpecOp::FOX==m_specOp && !m_config.button_coloring_disabled()) {
-          ui->houndButton->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-        } else {
-          if (m_useDarkStyle) {
-             ui->houndButton->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->houndButton->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-        }
-      }
-      if (m_mode=="FT8") {
-          ui->ft8Button->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->ft8Button->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->ft8Button->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
-      if (m_mode=="FT4") {
-          ui->ft4Button->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->ft4Button->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->ft4Button->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
-      if (m_mode=="FT2") {
-          ui->ft2Button->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->ft2Button->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->ft2Button->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
-      if (m_mode=="MSK144") {
-          ui->msk144Button->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->msk144Button->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->msk144Button->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
-      if (m_mode=="Q65") {
-          ui->q65Button->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->q65Button->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->q65Button->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
-      if (m_mode=="JT65") {
-          ui->jt65Button->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->jt65Button->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->jt65Button->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
-      if (m_mode=="Echo" && ui->echoButton->isVisible()) {
-          ui->echoButton->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
-      } else {
-          if (m_useDarkStyle) {
-             ui->echoButton->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}");
-          } else {
-             ui->echoButton->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
-          }
-      }
+      bool const q65 = m_mode == "Q65" && m_config.enable_VHF_features();
+      setSelection(ui->pb15A, q65 && m_TRperiod == 15 && m_nSubMode == 0);
+      setSelection(ui->pb15C, q65 && m_TRperiod == 15 && m_nSubMode == 2);
+      setSelection(ui->pb30B, q65 && m_TRperiod == 30 && m_nSubMode == 1);
+      setSelection(ui->pb60C, q65 && m_TRperiod == 60 && m_nSubMode == 2);
+      setSelection(ui->pb60D, q65 && m_TRperiod == 60 && m_nSubMode == 3);
+      setSelection(ui->pb60E, q65 && m_TRperiod == 60 && m_nSubMode == 4);
+
+      auto const modeOff = m_useDarkStyle
+          ? QStringLiteral("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none; min-width: 3em;}")
+          : QStringLiteral("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none; min-width: 3em;}");
+      auto const modeOn = QStringLiteral("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}");
+      if (ui->houndButton->isChecked())
+        setStyle(ui->houndButton, QStringLiteral("QPushButton {background-color: #ff0000; color: #ffffff; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}"));
+      else if (SpecOp::FOX == m_specOp)
+        setStyle(ui->houndButton, QStringLiteral("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none; min-width: 3em;}"));
+      else
+        setStyle(ui->houndButton, modeOff);
+      setStyle(ui->ft8Button, m_mode == "FT8" ? modeOn : modeOff);
+      setStyle(ui->ft4Button, m_mode == "FT4" ? modeOn : modeOff);
+      setStyle(ui->ft2Button, m_mode == "FT2" ? modeOn : modeOff);
+      setStyle(ui->msk144Button, m_mode == "MSK144" ? modeOn : modeOff);
+      setStyle(ui->q65Button, m_mode == "Q65" ? modeOn : modeOff);
+      setStyle(ui->jt65Button, m_mode == "JT65" ? modeOn : modeOff);
+      setStyle(ui->echoButton, m_mode == "Echo" && ui->echoButton->isVisible() ? modeOn : modeOff);
     }
     if (m_config.enable_VHF_features() && m_config.decode_at_52s()) {
         ui->echoButton->setVisible (true);
@@ -32674,13 +32627,13 @@ void MainWindow::check_button_color()
         ui->echoButton->setVisible (false);
     }
     if (m_mode=="JT65" && m_config.enable_VHF_features() && ui->cbShMsgs->isChecked()) {
-        ui->tx3->setStyleSheet("color: #000000; background-color: #66ffff");
-        ui->tx4->setStyleSheet("color: #000000; background-color: #66ffff");
-        if (!keepTx5) ui->tx5->setStyleSheet("color: #000000; background-color: #66ffff");
+        setStyle(ui->tx3, QStringLiteral("color: #000000; background-color: #66ffff"));
+        setStyle(ui->tx4, QStringLiteral("color: #000000; background-color: #66ffff"));
+        if (!keepTx5) setStyle(ui->tx5, QStringLiteral("color: #000000; background-color: #66ffff"));
     } else {
-        ui->tx3->setStyleSheet("");
-        ui->tx4->setStyleSheet("");
-        if (!keepTx5) ui->tx5->setStyleSheet("");
+        setStyle(ui->tx3, QStringLiteral(""));
+        setStyle(ui->tx4, QStringLiteral(""));
+        if (!keepTx5) setStyle(ui->tx5, QStringLiteral(""));
     }
     if (ui->actionBand_Buttons->isChecked()) {
       QString band=m_config.bands()->find(m_freqNominal);
@@ -32711,123 +32664,19 @@ void MainWindow::check_button_color()
           ui->pb5G->setVisible(true);
           ui->pb10G->setVisible(true);
           ui->pb24G->setVisible(true);
-          if (band=="8m") {
-            ui->pb8->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb8->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb8->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="6m") {
-              ui->pb50->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb50->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb50->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="4m") {
-              ui->pb4->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb4->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb4->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="2m") {
-              ui->pb144->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb144->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb144->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="1.25m") {
-              ui->pb220->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb220->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb220->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="70cm") {
-              ui->pb432->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb432->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb432->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="33cm") {
-            ui->pb902->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb902->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb902->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="23cm") {
-            ui->pb23->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb23->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb23->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="13cm") {
-            ui->pb13->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb13->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb13->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="9cm") {
-            ui->pb9->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb9->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb9->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="6cm") {
-            ui->pb5G->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb5G->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb5G->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="3cm") {
-            ui->pb10G->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb10G->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb10G->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-          if (band=="1.25cm") {
-            ui->pb24G->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb24G->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb24G->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
+          setSelection(ui->pb8, band == "8m");
+          setSelection(ui->pb50, band == "6m");
+          setSelection(ui->pb4, band == "4m");
+          setSelection(ui->pb144, band == "2m");
+          setSelection(ui->pb220, band == "1.25m");
+          setSelection(ui->pb432, band == "70cm");
+          setSelection(ui->pb902, band == "33cm");
+          setSelection(ui->pb23, band == "23cm");
+          setSelection(ui->pb13, band == "13cm");
+          setSelection(ui->pb9, band == "9cm");
+          setSelection(ui->pb5G, band == "6cm");
+          setSelection(ui->pb10G, band == "3cm");
+          setSelection(ui->pb24G, band == "1.25cm");
       } else {
         ui->pb160->setVisible(true);
         ui->pb80->setVisible(true);
@@ -32855,131 +32704,19 @@ void MainWindow::check_button_color()
         ui->pb5G->setVisible(false);
         ui->pb10G->setVisible(false);
         ui->pb24G->setVisible(false);
-        if (band=="160m") {
-            ui->pb160->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb160->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb160->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="80m") {
-            ui->pb80->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb80->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb80->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="60m") {
-            ui->pb60->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb60->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb60->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="40m") {
-            ui->pb40->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb40->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb40->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="30m") {
-            ui->pb30->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb30->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb30->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="20m") {
-            ui->pb20->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb20->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb20->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="17m") {
-            ui->pb17->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb17->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb17->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="15m") {
-            ui->pb15->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb15->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb15->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="12m") {
-            ui->pb12->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb12->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb12->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="10m") {
-            ui->pb10->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb10->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb10->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="6m") {
-            ui->pb6->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-            if (m_useDarkStyle) {
-               ui->pb6->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-            } else {
-               ui->pb6->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-            }
-        }
-        if (band=="4m" or band=="1.25m" ) {
-            ui->pb2->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-          if (band=="2m") {
-              ui->pb2->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb2->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb2->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-        }
-        if (band=="23cm") {
-            ui->pb70->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-        } else {
-          if (band=="70cm") {
-              ui->pb70->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border: 1px solid #32414B; border-radius: 5px; padding: 3px; outline: none;}");
-          } else {
-              if (m_useDarkStyle) {
-                 ui->pb70->setStyleSheet("QPushButton {background-color: #505F69; border: 1px solid #32414B; color: #F0F0F0; border-radius: 4px; padding: 3px; outline: none;}");
-              } else {
-                 ui->pb70->setStyleSheet("QPushButton {background-color: #e1e1e1; border: 1px solid #adadad; border-radius: 0px; padding: 3px; outline: none;}");
-              }
-          }
-        }
+        setSelection(ui->pb160, band == "160m");
+        setSelection(ui->pb80, band == "80m");
+        setSelection(ui->pb60, band == "60m");
+        setSelection(ui->pb40, band == "40m");
+        setSelection(ui->pb30, band == "30m");
+        setSelection(ui->pb20, band == "20m");
+        setSelection(ui->pb17, band == "17m");
+        setSelection(ui->pb15, band == "15m");
+        setSelection(ui->pb12, band == "12m");
+        setSelection(ui->pb10, band == "10m");
+        setSelection(ui->pb6, band == "6m");
+        setSelection(ui->pb2, band == "2m", band == "4m" || band == "1.25m");
+        setSelection(ui->pb70, band == "70cm", band == "23cm");
       }
     } else {
       ui->pb160->setVisible(false);
@@ -33011,22 +32748,22 @@ void MainWindow::check_button_color()
     }
     if (ui->monitorButton->isChecked()) {
       if (m_saveAll or m_saveDecoded) {
-        ui->monitorButton->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}");
+        setStyle(ui->monitorButton, QStringLiteral("QPushButton {background-color: #ffff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}"));
       } else {
-        ui->monitorButton->setStyleSheet("QPushButton {background-color: #00ff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}");
+        setStyle(ui->monitorButton, QStringLiteral("QPushButton {background-color: #00ff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}"));
       }
     } else {
-      ui->monitorButton->setStyleSheet("");
+      setStyle(ui->monitorButton, QStringLiteral(""));
     }
     if (ui->pbBandHopping->isChecked()) {
       //keep_last_tx_label = false;      //avt 10/4/25
-      ui->pbBandHopping->setStyleSheet("QPushButton {background-color: #ff0000; color: #ffffff; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}");
+      setStyle(ui->pbBandHopping, QStringLiteral("QPushButton {background-color: #ff0000; color: #ffffff; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}"));
       //last_tx_label.setText(" Band Hopping On ");   //avt 10/4/25
-      ui->genStdMsgsPushButton->setStyleSheet("QPushButton {background-color: #ffff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}");
+      setStyle(ui->genStdMsgsPushButton, QStringLiteral("QPushButton {background-color: #ffff00; color: #000000; border-style: outset; border-width: 1px; border-radius: 5px; border-color: black; min-width: 5em; padding: 3px;}"));
     } else {
-      ui->pbBandHopping->setStyleSheet ("");
+      setStyle(ui->pbBandHopping, QStringLiteral(""));
       //if (!keep_last_tx_label) last_tx_label.setText ("");   //avt 10/4/25
-      ui->genStdMsgsPushButton->setStyleSheet ("");
+      setStyle(ui->genStdMsgsPushButton, QStringLiteral(""));
     }
 }
 
@@ -34617,7 +34354,9 @@ void MainWindow::onRemoteSetDialFrequencyRequested(QString const& commandId, qin
       m_wideGraph->setDialFreq(frequency / 1.e6);
     }
   displayDialFrequency();
-  statusChanged();
+  if (!m_suppressModeDialStatusRefresh) {
+    statusChanged();
+  }
   QTimer::singleShot(1000, [=] { keep_frequency = false; });
   showStatusMessage(tr("Remote dial frequency set: %1 MHz")
                     .arg(static_cast<double>(frequency) / 1000000.0, 0, 'f', 6));

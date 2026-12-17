@@ -1629,7 +1629,8 @@ PanadapterItem::PanadapterItem(QQuickItem* parent)
         disconnectMetricSignal(m_qsgBeforeRenderConnection);
         disconnectMetricSignal(m_qsgAfterRenderConnection);
         m_qsgMetricWindow = win;
-        m_qsgFrameLastSwapUs = 0;
+        m_qsgFrameLastSwapUs.store(0, std::memory_order_release);
+        m_qsgFrameTimingEpoch.fetch_add(1, std::memory_order_acq_rel);
         m_qsgBeforeSyncUs.store(0, std::memory_order_relaxed);
         m_qsgBeforeRenderUs.store(0, std::memory_order_relaxed);
         m_qsgAfterRenderUs.store(0, std::memory_order_relaxed);
@@ -1685,6 +1686,7 @@ PanadapterItem::PanadapterItem(QQuickItem* parent)
             }
             // Do not include the interval while the window could not present
             // in the QSG frame timing metrics.
+            m_qsgFrameTimingEpoch.fetch_add(1, std::memory_order_acq_rel);
             m_qsgFrameTimingResetPending.store(true, std::memory_order_release);
             qInfo().noquote()
                 << "[PANDBG] Panadapter render"
@@ -1696,16 +1698,32 @@ PanadapterItem::PanadapterItem(QQuickItem* parent)
             QMetaObject::invokeMethod(this, [this]() { update(); }, Qt::QueuedConnection);
         });
         m_qsgFrameConnection = connect(win, &QQuickWindow::frameSwapped, this, [this]() {
+            quint64 const timingEpoch = m_qsgFrameTimingEpoch.load(std::memory_order_acquire);
             qint64 const nowUs = monotonicUs();
             if (m_qsgFrameTimingResetPending.exchange(false, std::memory_order_acq_rel)) {
-                m_qsgFrameLastSwapUs = nowUs;
+                m_qsgFrameLastSwapUs.store(nowUs, std::memory_order_release);
                 return;
             }
-            ++m_qsgSwapCount;
-            if (m_qsgFrameLastSwapUs > 0)
-                recordQsgFrameMetric(nowUs - m_qsgFrameLastSwapUs, nowUs);
-            m_qsgFrameLastSwapUs = nowUs;
-        });
+            qint64 const previousSwapUs =
+                m_qsgFrameLastSwapUs.exchange(nowUs, std::memory_order_acq_rel);
+            if (previousSwapUs <= 0)
+                return;
+
+            qint64 const frameUs = nowUs - previousSwapUs;
+            if (timingEpoch != m_qsgFrameTimingEpoch.load(std::memory_order_acquire))
+                return;
+            // frameSwapped is emitted on Qt Quick's render thread. Capture the
+            // actual swap time there, then queue only the accounting to the UI
+            // thread. This keeps renderer cadence separate from time spent
+            // waiting for the GUI event loop to deliver the measurement.
+            QMetaObject::invokeMethod(this, [this, frameUs, nowUs, timingEpoch]() {
+                if (timingEpoch != m_qsgFrameTimingEpoch.load(std::memory_order_acquire))
+                    return;
+                qint64 const guiDispatchDelayUs = qMax<qint64>(0, monotonicUs() - nowUs);
+                ++m_qsgSwapCount;
+                recordQsgFrameMetric(frameUs, nowUs, guiDispatchDelayUs);
+            }, Qt::QueuedConnection);
+        }, Qt::DirectConnection);
     });
 }
 
@@ -1968,7 +1986,9 @@ void PanadapterItem::recordPaintMetric(qint64 elapsedUs,
     m_paintMetricTextureFullUploads = 0;
 }
 
-void PanadapterItem::recordQsgFrameMetric(qint64 frameUs, qint64 swapUs)
+void PanadapterItem::recordQsgFrameMetric(qint64 frameUs,
+                                          qint64 swapUs,
+                                          qint64 guiDispatchDelayUs)
 {
     constexpr qint64 kSpikeThresholdUs = 80000;
 
@@ -1977,6 +1997,11 @@ void PanadapterItem::recordQsgFrameMetric(qint64 frameUs, qint64 swapUs)
     m_qsgFrameMetricAccumUs += frameUs;
     ++m_qsgFrameMetricSamples;
     m_qsgFrameMetricMaxUs = qMax(m_qsgFrameMetricMaxUs, static_cast<int>(qMin<qint64>(frameUs, std::numeric_limits<int>::max())));
+    m_qsgGuiDispatchDelayAccumUs += qMax<qint64>(0, guiDispatchDelayUs);
+    m_qsgGuiDispatchDelayMaxUs = qMax(
+        m_qsgGuiDispatchDelayMaxUs,
+        static_cast<int>(qMin<qint64>(qMax<qint64>(0, guiDispatchDelayUs),
+                                      std::numeric_limits<int>::max())));
 
     int const beforeSyncCount = m_qsgBeforeSyncCount.load(std::memory_order_relaxed);
     int const beforeRenderCount = m_qsgBeforeRenderCount.load(std::memory_order_relaxed);
@@ -2039,6 +2064,8 @@ void PanadapterItem::recordQsgFrameMetric(qint64 frameUs, qint64 swapUs)
         << "[PANMETRIC] qsg_frame"
         << "avg_ms=" << QString::number(static_cast<double>(m_qsgFrameMetricAccumUs) / m_qsgFrameMetricSamples / 1000.0, 'f', 2)
         << "max_ms=" << QString::number(static_cast<double>(m_qsgFrameMetricMaxUs) / 1000.0, 'f', 2)
+        << "gui_dispatch_avg_ms=" << QString::number(static_cast<double>(m_qsgGuiDispatchDelayAccumUs) / m_qsgFrameMetricSamples / 1000.0, 'f', 2)
+        << "gui_dispatch_max_ms=" << QString::number(static_cast<double>(m_qsgGuiDispatchDelayMaxUs) / 1000.0, 'f', 2)
         << "samples=" << m_qsgFrameMetricSamples
         << "spikes=" << m_qsgFrameMetricSpikeSamples
         << "spike_max_ms=" << QString::number(static_cast<double>(m_qsgFrameMetricSpikeMaxUs) / 1000.0, 'f', 2)
@@ -2068,8 +2095,10 @@ void PanadapterItem::recordQsgFrameMetric(qint64 frameUs, qint64 swapUs)
     }
     m_qsgFrameMetricLastLogMs = nowMs;
     m_qsgFrameMetricAccumUs = 0;
+    m_qsgGuiDispatchDelayAccumUs = 0;
     m_qsgFrameMetricSamples = 0;
     m_qsgFrameMetricMaxUs = 0;
+    m_qsgGuiDispatchDelayMaxUs = 0;
     m_qsgFrameMetricSpikeSamples = 0;
     m_qsgFrameMetricSpikeMaxUs = 0;
     m_qsgPhaseIdleAccumUs = 0;

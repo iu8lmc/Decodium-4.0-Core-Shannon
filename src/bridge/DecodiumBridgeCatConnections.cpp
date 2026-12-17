@@ -5,6 +5,8 @@
 #include "Radio.hpp"
 #include "Q65DopplerTracker.h"
 #include <QDateTime>
+#include <QDebug>
+#include <QElapsedTimer>
 #include <QScopeGuard>
 #include <QSettings>
 #include <QTimer>
@@ -32,16 +34,25 @@ void DecodiumBridge::initialiseCatConnections()
 
     // BandManager → aggiorna frequenza sul radio quando si cambia banda
     connect(m_bandManager, &BandManager::bandFrequencyRequested, this, [this](double freq) {
+        bool const modeChangeOwnsRxReset =
+            property("_decodiumModeFrequencyUpdateInProgress").toBool();
         bool const monitorShouldStayActive = m_monitoring || m_monitorRequested;
         quint64 const monitorSessionId = m_periodTimerSessionId;
         double const previousFrequency = m_frequency;
+        QElapsedTimer modeQsyTimer;
+        if (modeChangeOwnsRxReset) modeQsyTimer.start();
         // requestRigFrequencyFromBridge() records the current dial as the
         // previous CAT value before it publishes the requested one.  Do not
         // call setFrequency() first: doing so made previous==target, so a
         // delayed CAT poll containing the old mode's dial was mistaken for a
         // manual retune and could undo FT4 -> FT8 (or the reverse).
         requestRigFrequencyFromBridge(freq, QStringLiteral("band/mode"));
-        if (m_monitoring) {
+        if (modeChangeOwnsRxReset && modeQsyTimer.elapsed() >= 10) {
+            qInfo().noquote() << "[MODE-QSY-PROFILE] stage=bridge_qsy_request elapsed_ms="
+                              << modeQsyTimer.elapsed()
+                              << "target_hz=" << QString::number(freq, 'f', 0);
+        }
+        if (m_monitoring && !modeChangeOwnsRxReset) {
             {
                 QMutexLocker locker(&m_audioBufferMutex);
                 m_audioBuffer.clear();
@@ -49,11 +60,13 @@ void DecodiumBridge::initialiseCatConnections()
             m_periodTicks = 0;
             m_lastPeriodSlot = -1;  // next onPeriodTimer tick re-anchors UTC slot
         }
-        scheduleMonitorRecovery(QStringLiteral("band QSY %1 -> %2 Hz")
-                                    .arg(QString::number(previousFrequency, 'f', 0),
-                                         QString::number(freq, 'f', 0)),
-                                monitorSessionId,
-                                monitorShouldStayActive);
+        if (!modeChangeOwnsRxReset) {
+            scheduleMonitorRecovery(QStringLiteral("band QSY %1 -> %2 Hz")
+                                        .arg(QString::number(previousFrequency, 'f', 0),
+                                             QString::number(freq, 'f', 0)),
+                                    monitorSessionId,
+                                    monitorShouldStayActive);
+        }
     });
 
     // Helper: collega i segnali di un manager alle property del bridge, con guard backend

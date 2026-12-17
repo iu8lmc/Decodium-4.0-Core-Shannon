@@ -944,10 +944,11 @@ void DecodiumLegacyBackend::setFt2DecodeEnabled(bool enabled)
     }
 }
 
-void DecodiumLegacyBackend::setDialFrequency(double frequencyHz)
+void DecodiumLegacyBackend::setDialFrequency(double frequencyHz, bool deferStatusUntilModeSet)
 {
     if (m_mainWindow && frequencyHz > 0.0) {
-        m_mainWindow->legacySetDialFrequency(static_cast<MainWindow::Frequency>(qRound64(frequencyHz)));
+        m_mainWindow->legacySetDialFrequency(static_cast<MainWindow::Frequency>(qRound64(frequencyHz)),
+                                             deferStatusUntilModeSet);
     }
 }
 

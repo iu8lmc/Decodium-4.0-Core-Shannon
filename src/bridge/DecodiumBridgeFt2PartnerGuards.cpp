@@ -85,21 +85,8 @@ bool DecodiumBridge::isDirectedToLocalHashFromActivePartner(const QString& messa
         }
     }
 
-    // CASO 2: hash NON risolto ("<...>"). Qui non c'e' piu' niente da dedurre,
-    // e non si deve dedurre: la prova l'ha gia' fatta il decoder.
-    //
-    // Nei messaggi di tipo 4 il destinatario viaggia come hash a 12 bit. In
-    // unpack77 (FtxMessageEncoder.cpp) quell'hash viene confrontato con quello
-    // del NOSTRO nominativo e, se coincide, il testo esce col nominativo
-    // scritto: "<IT9MRM> 8Z96ND RR73". FT8, FT4 e FT2 passano tutti e tre da
-    // quel decode77 con il nostro nominativo nel contesto.
-    //
-    // Se quindi leggiamo ancora "<...>", l'hash non era il nostro: il messaggio
-    // e' per un altro. Segnalato in aria il 22/09/2026 da IT9MRM mentre
-    // lavorava 8Z96ND (nominativo non standard): il QSO veniva chiuso sulla
-    // risposta che 8Z96ND dava a una terza stazione. Con un corrispondente non
-    // standard TUTTI i suoi messaggi hanno quella forma, quindi dedurre il
-    // destinatario dal QSO in corso non poteva che sbagliare, prima o poi.
+    // Un hash non risolto puo' anche coincidere con il nostro a 12 bit.
+    // Il solo mittente non basta per attribuire una chiusura al nostro QSO.
     return false;
 }
 

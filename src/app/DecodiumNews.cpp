@@ -35,6 +35,7 @@ DecodiumNews::DecodiumNews(QObject* parent, QNetworkAccessManager* network)
     , m_nam(network ? network : new QNetworkAccessManager(this))
     , m_timer(new QTimer(this))
 {
+    m_timer->setObjectName(QStringLiteral("decodiumNewsRefreshTimer"));
     m_timer->setInterval(kRefreshMs);
     connect(m_timer, &QTimer::timeout, this, &DecodiumNews::refresh);
     m_timer->start();

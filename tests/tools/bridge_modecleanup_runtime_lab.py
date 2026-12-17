@@ -75,7 +75,11 @@ probe_body = r'''
    else if(index%4==1)m_multiAnswerMode=true;
    else if(index%4==2){m_autoCallEnabled=true;m_autoCallCurrentCandidate=staleCall;}
    else {m_targetCallActive=true;m_targetCallSign=staleCall;m_targetCallSavedDxCall=QString();}
+   int txMessagesSignals=0,currentTxMessageSignals=0;
+   auto txMessagesConnection=connect(this,&DecodiumBridge::txMessagesChanged,this,[&](){++txMessagesSignals;});
+   auto currentTxMessageConnection=connect(this,&DecodiumBridge::currentTxMessageChanged,this,[&](){++currentTxMessageSignals;});
    setMode(to);
+   disconnect(txMessagesConnection);disconnect(currentTxMessageConnection);
    const bool reset=m_dxCall.isEmpty()&&m_dxGrid.isEmpty()&&m_tx1.isEmpty()&&m_tx2.isEmpty()
       &&m_tx3.isEmpty()&&m_tx4.isEmpty()&&m_tx5.isEmpty()&&!m_txEnabled
       &&m_currentTx==6&&m_qsoProgress==0&&m_reportSent==QStringLiteral("-10")
@@ -88,7 +92,9 @@ probe_body = r'''
       &&m_tx6.contains(m_callsign)&&!m_tx6.contains(staleCall,Qt::CaseInsensitive);
    allReset=allReset&&reset;
    cases.append(QVariantMap{{QStringLiteral("from"),from},{QStringLiteral("to"),to},
-                            {QStringLiteral("reset"),reset},{QStringLiteral("tx6"),m_tx6}});
+                            {QStringLiteral("reset"),reset},{QStringLiteral("tx6"),m_tx6},
+                            {QStringLiteral("txMessagesSignals"),txMessagesSignals},
+                            {QStringLiteral("currentTxMessageSignals"),currentTxMessageSignals}});
    ++index;
   }
   return {{QStringLiteral("allReset"),allReset},{QStringLiteral("cases"),cases},
@@ -175,7 +181,9 @@ try:
             results.append(value)
             print(
                 f"{label}: allReset={value['allReset']} transitions={len(value['cases'])} "
-                f"cat={value['cat']} transmitting={value['tx']}",
+                f"cat={value['cat']} transmitting={value['tx']} "
+                f"txMessagesSignals={sum(case['txMessagesSignals'] for case in value['cases'])} "
+                f"currentTxMessageSignals={sum(case['currentTxMessageSignals'] for case in value['cases'])}",
                 flush=True,
             )
             sockets.clear()

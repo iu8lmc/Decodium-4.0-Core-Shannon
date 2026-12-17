@@ -26,6 +26,8 @@ Item {
     property bool detachedSurface: false
     // 1.0.342 — nascondi la band-bar interna quando un'altra (es. DX-Pedition ROW2) e' gia' presente.
     property bool showBandBar: true
+    property int modeSelectionApplySerial: 0
+    property int modeUiRefreshSerial: 0
 
     // 1.0.308 (#4 fix) — filtro "bande operative" nel band-bar REALE. BandSelector.qml era
     // codice morto (non istanziato): il selettore effettivo è questo (bandSelectorBar).
@@ -514,6 +516,26 @@ Item {
         syncQ65SubmodeSelector()
     }
 
+    function scheduleModeSelection(mode) {
+        var serial = ++modeSelectionApplySerial
+        Qt.callLater(function() {
+            if (serial !== txPanel.modeSelectionApplySerial || !txPanel.engine)
+                return
+            txPanel.engine.mode = mode
+        })
+    }
+
+    function scheduleModeUiRefresh() {
+        var serial = ++modeUiRefreshSerial
+        Qt.callLater(function() {
+            if (serial !== txPanel.modeUiRefreshSerial)
+                return
+            txPanel.syncModeSelector()
+            txPanel.syncQ65SubmodeSelector()
+            txPanel.refreshWorkingFrequencyOptions()
+        })
+    }
+
     function syncQ65SubmodeSelector() {
         if (typeof q65SubmodeSelector === "undefined" || !q65SubmodeSelector)
             return
@@ -865,6 +887,7 @@ Item {
 
                             StyledComboBox {
                                 id: modeSelector
+                                objectName: "txModeSelector"
                                 anchors.fill: parent
                                 anchors.margins: 1
                                 model: txPanel.supportedModes
@@ -876,21 +899,24 @@ Item {
                                     var selectedMode = String(model[index] || "")
                                     if (selectedMode.toUpperCase() === "FT2-LINK"
                                             && !engine.ft2LinkAccessUnlocked) {
-                                        txPanel.ft2LinkAccessRequested()
-                                        Qt.callLater(txPanel.syncModeSelector)
+                                        var requestSerial = ++txPanel.modeSelectionApplySerial
+                                        Qt.callLater(function() {
+                                            if (requestSerial !== txPanel.modeSelectionApplySerial)
+                                                return
+                                            txPanel.ft2LinkAccessRequested()
+                                            txPanel.syncModeSelector()
+                                        })
                                         return
                                     }
                                     if (selectedMode.toUpperCase() === "Q65")
                                         selectedMode = "Q65-60A"
                                     if (selectedMode.length > 0)
-                                        engine.mode = selectedMode
+                                        txPanel.scheduleModeSelection(selectedMode)
                                 }
                                 Connections {
                                     target: engine
                                     function onModeChanged() {
-                                        txPanel.syncModeSelector()
-                                        txPanel.syncQ65SubmodeSelector()
-                                        txPanel.refreshWorkingFrequencyOptions()
+                                        txPanel.scheduleModeUiRefresh()
                                     }
                                     function onFrequencyChanged() {
                                         txPanel.syncWorkingFrequencySelector()
@@ -1288,6 +1314,7 @@ Item {
                                 // MouseArea unica: hover + click + long-press->drag.
                                 MouseArea {
                                     id: dragMA
+                                    objectName: "txpanel-" + slot.buttonId
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor

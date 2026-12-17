@@ -22,6 +22,7 @@ Item {
     property int  spectrumHeight: 150
     property bool restoringSettings: false
     property bool syncingPaletteChoice: false
+    property bool syncingZoom: false
     property bool showDecodeCallsigns: true
     property var spectrumDecodeLabels: []
     property bool dxClusterRefreshPending: false
@@ -145,6 +146,24 @@ Item {
         scheduleGraphSave()
     }
 
+    // The wheel changes the native float directly. Share its actual value
+    // across panels and let the existing debounced save persist uiZoomFactor.
+    function applyZoomFactor(value, userChange) {
+        if (syncingZoom)
+            return
+        syncingZoom = true
+        var zoom = clampNumber(value, zoomSlider.from, zoomSlider.to, waterfallDisplay.zoomFactor)
+        if (waterfallDisplay.zoomFactor !== zoom)
+            waterfallDisplay.zoomFactor = zoom
+        zoomSlider.value = waterfallDisplay.zoomFactor
+        if (bridge.uiZoomFactor !== waterfallDisplay.zoomFactor) {
+            bridge.uiZoomFactor = waterfallDisplay.zoomFactor
+            if (userChange && !restoringSettings)
+                scheduleGraphSave()
+        }
+        syncingZoom = false
+    }
+
     function isValidClickableAudioFreq(freq) {
         return freq >= 100 && freq <= 5000
     }
@@ -214,7 +233,7 @@ Item {
         gainSlider.value = bridge.getSetting("uiWaterfallColorGain", 50)
         contrastSlider.value = bridge.getSetting("uiWaterfallContrast", 80)
         speedSlider.value = bridge.getSetting("spectrumInterval", 20)
-        zoomSlider.value = bridge.uiZoomFactor > 0 ? bridge.uiZoomFactor : 1.0
+        applyZoomFactor(bridge.uiZoomFactor, false)
         labelFontSlider.value = bridge.getSetting("uiLabelFontSize", 8)
         labelSpacingSlider.value = bridge.getSetting("uiLabelSpacing", 2)
         labelBoldCheck.checked = boolSetting("uiLabelBold", true)
@@ -243,7 +262,6 @@ Item {
         waterfallDisplay.blackLevel = blackSlider.value
         waterfallDisplay.colorGain = gainSlider.value
         waterfallDisplay.contrastLevel = contrastSlider.value
-        waterfallDisplay.zoomFactor = zoomSlider.value
         waterfallDisplay.labelFontSize = labelFontSlider.value
         waterfallDisplay.labelSpacing = labelSpacingSlider.value
         waterfallDisplay.labelBold = labelBoldCheck.checked
@@ -309,6 +327,7 @@ Item {
 
     Timer {
         id: decodeLabelSourceRefreshTimer
+        objectName: "waterfallDecodeLabelSourceRefreshTimer"
         interval: 160
         repeat: false
         onTriggered: waterfallPanel.refreshDecodeLabelsNow()
@@ -379,6 +398,7 @@ Item {
 
     Timer {
         id: dxClusterRefreshTimer
+        objectName: "waterfallDxClusterRefreshTimer"
         interval: 250
         repeat: false
         onTriggered: {
@@ -1130,14 +1150,8 @@ Item {
                 Slider {
                     id: zoomSlider
                     width: 70
-                    from: 1; to: 8; value: bridge.uiZoomFactor > 0 ? bridge.uiZoomFactor : 1.0; stepSize: 0.5
-                    onValueChanged: {
-                        waterfallDisplay.zoomFactor = value
-                        if (!waterfallPanel.restoringSettings) {
-                            bridge.uiZoomFactor = value
-                            waterfallPanel.persistGraphSetting("uiZoomFactor", value)
-                        }
-                    }
+                    from: 1; to: 16; stepSize: 0.5
+                    onMoved: waterfallPanel.applyZoomFactor(value, true)
                     background: Rectangle {
                         x: zoomSlider.leftPadding; y: zoomSlider.topPadding + zoomSlider.availableHeight/2 - 2
                         width: zoomSlider.availableWidth; height: 4; radius: 2
@@ -1334,7 +1348,6 @@ Item {
             }
             autoRange:      autoRangeCheck.checked
             peakHold:       true
-            zoomFactor:     bridge.uiZoomFactor > 0 ? bridge.uiZoomFactor : 1.0
 
             readonly property real rxFilterHz: 300
             readonly property real txSignalBandwidthHz: waterfallPanel.txSignalBandwidthHz(bridge.mode)
@@ -1362,10 +1375,7 @@ Item {
                     waterfallPanel.setPaletteIndex(paletteIndex, true)
                 }
             }
-            onZoomFactorChanged: if (!waterfallPanel.restoringSettings) {
-                bridge.uiZoomFactor = zoomFactor
-                waterfallPanel.persistGraphSetting("uiZoomFactor", zoomFactor)
-            }
+            onZoomFactorChanged: waterfallPanel.applyZoomFactor(zoomFactor, true)
             onMeasuredFloorChanged: waterfallPanel.applyManualContrast()
             onGpuFftActivated: function(backend) {
                 bridge.setGpuPanadapterFftActive(true, backend)
@@ -1487,6 +1497,7 @@ Item {
 
                 Timer {
                     id: staticOverlayRefreshTimer
+                    objectName: "waterfallStaticOverlayRefreshTimer"
                     interval: 120
                     repeat: false
                     onTriggered: {
@@ -1512,10 +1523,25 @@ Item {
                 // competizione col paint del waterfall → label che saltano
                 // frame e si "accavallano". Cachiamo il risultato e
                 // refreshiamo al massimo 4 volte al secondo.
+                // Keep delegates alive across decode bursts and viewport changes.
+                // ListModel.set notifies only the roles whose values changed.
+                ListModel { id: decodeLabelRows }
                 property var cachedDecodeLabelModel: []
+                onCachedDecodeLabelModelChanged: {
+                    var rows = cachedDecodeLabelModel
+                    if (decodeLabelRows.count > rows.length)
+                        decodeLabelRows.remove(rows.length, decodeLabelRows.count - rows.length)
+                    for (var i = 0; i < rows.length; ++i) {
+                        if (i < decodeLabelRows.count)
+                            decodeLabelRows.set(i, rows[i])
+                        else
+                            decodeLabelRows.append(rows[i])
+                    }
+                }
 
                 Timer {
                     id: decodeLabelRefreshTimer
+                    objectName: "waterfallDecodeLabelRefreshTimer"
                     interval: 250
                     repeat: false
                     onTriggered: {
@@ -1623,7 +1649,9 @@ Item {
                         items.push({
                             x: Math.round(x),
                             text: text,
-                            color: decodeColor(d),
+                            // Both the custom QColor and the automatic highlight
+                            // must use the same ListModel role type.
+                            color: String(decodeColor(d)),
                             call: call,
                             freq: freq,
                             widthHint: Math.max(24, text.length * Math.max(6, effectiveLabelFontSize * 0.68))
@@ -1750,34 +1778,35 @@ Item {
                 }
 
                 Repeater {
-                    model: spectrumGpuOverlay.nativeDecodeLabelsEnabled
-                           ? spectrumGpuOverlay.cachedDecodeLabelModel
-                           : (spectrumGpuOverlay.cppOverlayEnabled ? [] : spectrumGpuOverlay.cachedDecodeLabelModel)
+                    model: (spectrumGpuOverlay.nativeDecodeLabelsEnabled || !spectrumGpuOverlay.cppOverlayEnabled)
+                           ? decodeLabelRows : null
                     Item {
+                        id: decodeLabel
+                        required property var model
                         width: spectrumGpuOverlay.width
                         height: spectrumGpuOverlay.height
                         Rectangle {
-                            x: modelData.x
+                            x: decodeLabel.model.x
                             y: 0
                             width: 1
                             height: Math.max(0, spectrumGpuOverlay.height - 20)
-                            color: modelData.color
+                            color: decodeLabel.model.color
                             opacity: 0.52
                         }
                         Rectangle {
-                            x: Math.round(modelData.textX - 2)
-                            y: Math.round(modelData.y - 1)
-                            width: Math.round(modelData.widthHint + 4)
-                            height: Math.round(modelData.rowHeight)
+                            x: Math.round(decodeLabel.model.textX - 2)
+                            y: Math.round(decodeLabel.model.y - 1)
+                            width: Math.round(decodeLabel.model.widthHint + 4)
+                            height: Math.round(decodeLabel.model.rowHeight)
                             color: "#000000"
                             opacity: 0.48
                             radius: 0
                         }
                         Text {
-                            x: Math.round(modelData.textX)
-                            y: Math.round(modelData.y)
-                            text: modelData.text
-                            color: modelData.color
+                            x: Math.round(decodeLabel.model.textX)
+                            y: Math.round(decodeLabel.model.y)
+                            text: decodeLabel.model.text
+                            color: decodeLabel.model.color
                             font.family: spectrumGpuOverlay.fixedFontFamily
                             font.pixelSize: Math.max(10, waterfallDisplay.labelFontSize)
                             font.bold: waterfallDisplay.labelBold
@@ -1785,10 +1814,10 @@ Item {
                             renderType: Text.QtRendering
                         }
                         MouseArea {
-                            x: Math.round(modelData.textX - 3)
-                            y: Math.round(modelData.y - 2)
-                            width: Math.round(modelData.widthHint + 6)
-                            height: Math.round(modelData.rowHeight + 2)
+                            x: Math.round(decodeLabel.model.textX - 3)
+                            y: Math.round(decodeLabel.model.y - 2)
+                            width: Math.round(decodeLabel.model.widthHint + 6)
+                            height: Math.round(decodeLabel.model.rowHeight + 2)
                             acceptedButtons: Qt.LeftButton
                             propagateComposedEvents: true
                             cursorShape: Qt.PointingHandCursor
@@ -1799,12 +1828,21 @@ Item {
                             // cliccandolo. Per la sola frequenza restano il click sul
                             // waterfall fuori dall'etichetta e Ctrl+click sull'etichetta,
                             // che non viene accettato qui e passa all'item C++.
-                            onPressed: function(mouse) { mouse.accepted = !(mouse.modifiers & Qt.ControlModifier) }
+                            // A reused row can acquire a different station before release.
+                            property string pressedCall: ""
+                            property int pressedFreq: 0
+                            onPressed: function(mouse) {
+                                mouse.accepted = !(mouse.modifiers & Qt.ControlModifier)
+                                pressedCall = decodeLabel.model.call
+                                pressedFreq = decodeLabel.model.freq
+                            }
                             onClicked: function(mouse) {
-                                if (mouse.modifiers & Qt.ControlModifier)
+                                if ((mouse.modifiers & Qt.ControlModifier)
+                                        || pressedCall !== decodeLabel.model.call
+                                        || pressedFreq !== decodeLabel.model.freq)
                                     return
-                                if (waterfallPanel.isValidClickableAudioFreq(modelData.freq))
-                                    bridge.engageDxClusterSpot(modelData.call, modelData.freq)
+                                if (waterfallPanel.isValidClickableAudioFreq(pressedFreq))
+                                    bridge.engageDxClusterSpot(pressedCall, pressedFreq)
                             }
                         }
                     }
@@ -2448,6 +2486,7 @@ Item {
         function onRtlSdrRfViewChanged() { syncRtlSdrRfMarkers() }
         function onRtlSdrRfCenterFrequencyChanged() { syncRtlSdrRfMarkers() }
         function onRtlSdrRfSelectedFrequencyChanged() { syncRtlSdrRfMarkers() }
+        function onUiZoomFactorChanged() { waterfallPanel.applyZoomFactor(bridge.uiZoomFactor, false) }
         function onSettingValueChanged(key, value) {
             waterfallPanel.restoringSettings = true
             if (key === "uiPaletteIndex") {
@@ -2481,8 +2520,7 @@ Item {
             } else if (key === "spectrumInterval") {
                 speedSlider.value = waterfallPanel.clampNumber(value, speedSlider.from, speedSlider.to, speedSlider.value)
             } else if (key === "uiZoomFactor") {
-                zoomSlider.value = waterfallPanel.clampNumber(value, zoomSlider.from, zoomSlider.to, zoomSlider.value)
-                waterfallDisplay.zoomFactor = zoomSlider.value
+                waterfallPanel.applyZoomFactor(value, false)
             } else if (key === "uiLabelFontSize") {
                 labelFontSlider.value = waterfallPanel.clampNumber(value, labelFontSlider.from, labelFontSlider.to, labelFontSlider.value)
                 waterfallDisplay.labelFontSize = labelFontSlider.value
