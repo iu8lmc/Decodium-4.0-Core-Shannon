@@ -15,6 +15,7 @@
 #include "../../src/sstv/core/SstvVisCodec.h"
 #include "../../src/sstv/diagnostics/SstvDiagnosticLogging.h"
 #include "../../src/sstv/integration/SstvRxRuntime.h"
+#include "../../src/sstv/integration/SstvWavReplayController.h"
 #include "../../src/sstv/integration/SstvTxSources.h"
 #include "../../src/sstv/tx/SstvToneGenerator.h"
 
@@ -1021,6 +1022,97 @@ private slots:
             error += std::abs(int(images[0].pixels[i].red) - int(pixels[i]));
         }
         QVERIFY(error / pixels.size() < 25.0);
+    }
+
+    void externalRadiofaxVector()
+    {
+        const QString path = qEnvironmentVariable("DECODIUM_EXTERNAL_FAX_WAV");
+        if (path.isEmpty()) QSKIP("Set DECODIUM_EXTERNAL_FAX_WAV to an external WEFAX recording");
+        auto config = smallConfig();
+        config.ingress.maximumQueuedSamples = 262'144U;
+        config.ingress.maximumSamplesPerCall = 16'384U;
+        SstvFaxConfig fax;
+        fax.width = 1809U;
+        fax.height = 100U;
+        config.radiofax = fax;
+        SstvRxRuntime runtime(config);
+        SstvWavReplayController::Config replayConfig;
+        replayConfig.tailSilenceMs = 3000U;
+        replayConfig.backpressurePollMs = 1U;
+        SstvWavReplayController replay(&runtime, replayConfig);
+        QSignalSpy finished(&replay, &SstvWavReplayController::replayFinished);
+        QVERIFY2(replay.startReplay(QUrl::fromLocalFile(path)), qPrintable(replay.lastError()));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 120000);
+        QVERIFY2(finished.first().first().toBool(), qPrintable(replay.lastError()));
+        const auto snapshot = runtime.snapshot();
+        qInfo() << "external fax" << snapshot.image.available << snapshot.image.complete
+                << snapshot.image.partial << snapshot.image.linesPublished
+                << snapshot.image.radiofaxStopDetected << snapshot.image.coverage;
+        QVERIFY(snapshot.image.available);
+        QVERIFY(snapshot.image.linesPublished > 0);
+        QCOMPARE(snapshot.ingress.queue.droppedSamples, quint64(0));
+        const QString outputPath = qEnvironmentVariable("DECODIUM_EXTERNAL_FAX_RAW");
+        if (!outputPath.isEmpty()) {
+            const auto image = runtime.latestImageSnapshot();
+            QVERIFY(image);
+            QFile out(outputPath);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QByteArray pixels;
+            pixels.reserve(qsizetype(image->width) * snapshot.image.linesPublished);
+            for (quint32 y = 0; y < snapshot.image.linesPublished; ++y)
+                for (quint32 x = 0; x < image->width; ++x)
+                    pixels.append(char(image->pixel(x, y).red));
+            QCOMPARE(out.write(pixels), qint64(pixels.size()));
+        }
+        QVERIFY(runtime.stop());
+    }
+
+    void externalSstvVector()
+    {
+        const QString path = qEnvironmentVariable("DECODIUM_EXTERNAL_SSTV_WAV");
+        if (path.isEmpty()) QSKIP("Set DECODIUM_EXTERNAL_SSTV_WAV to an external SSTV recording");
+        auto config = smallConfig();
+        config.ingress.maximumQueuedSamples = 262'144U;
+        config.ingress.maximumSamplesPerCall = 16'384U;
+        SstvRxRuntime runtime(config);
+        SstvWavReplayController::Config replayConfig;
+        replayConfig.tailSilenceMs = 3000U;
+        replayConfig.backpressurePollMs = 1U;
+        SstvWavReplayController replay(&runtime, replayConfig);
+        QSignalSpy finished(&replay, &SstvWavReplayController::replayFinished);
+        QVERIFY2(replay.startReplay(QUrl::fromLocalFile(path)), qPrintable(replay.lastError()));
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 120000);
+        QVERIFY2(finished.first().first().toBool(), qPrintable(replay.lastError()));
+        const auto snapshot = runtime.snapshot();
+        qInfo() << "external sstv" << snapshot.vis.valid << snapshot.vis.mappedMode
+                << snapshot.image.available << snapshot.image.complete
+                << snapshot.image.linesPublished << snapshot.image.width << snapshot.image.height
+                << "coverage" << snapshot.image.coverage;
+        QVERIFY(snapshot.image.available);
+        QCOMPARE(snapshot.ingress.queue.droppedSamples, quint64(0));
+        const QString outputPath = qEnvironmentVariable("DECODIUM_EXTERNAL_SSTV_RAW");
+        if (!outputPath.isEmpty()) {
+            const auto image = runtime.latestImageSnapshot();
+            QVERIFY(image);
+            for (quint32 y = 0; y < image->height; ++y) {
+                if (!image->isScanlineComplete(y)) {
+                    QStringList missing;
+                    for (quint32 x = 0; x < image->width; ++x)
+                        if (image->coverageMask(x, y) != 7)
+                            missing << QStringLiteral("%1:%2").arg(x).arg(image->coverageMask(x, y));
+                    qInfo() << "incomplete sstv line" << y << missing;
+                }
+            }
+            QFile out(outputPath);
+            QVERIFY(out.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QByteArray pixels;
+            pixels.reserve(qsizetype(image->width) * image->height * 3);
+            for (const auto& pixel : image->pixels) {
+                pixels.append(char(pixel.red)); pixels.append(char(pixel.green)); pixels.append(char(pixel.blue));
+            }
+            QCOMPARE(out.write(pixels), qint64(pixels.size()));
+        }
+        QVERIFY(runtime.stop());
     }
 
     void radiofaxTxAudioReachesRxRuntimeAt48k()

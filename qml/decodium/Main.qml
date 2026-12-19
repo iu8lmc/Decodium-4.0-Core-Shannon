@@ -2061,6 +2061,8 @@ GlassApplicationWindow {
             shutdownLoader(ssbWindowLoader)
         if (typeof cwWindowLoader !== "undefined")
             shutdownLoader(cwWindowLoader)
+        if (typeof packetWindowLoader !== "undefined")
+            shutdownLoader(packetWindowLoader)
         if (typeof rttyWindowLoader !== "undefined")
             shutdownLoader(rttyWindowLoader)
         if (typeof jttyWindowLoader !== "undefined")
@@ -2170,6 +2172,15 @@ GlassApplicationWindow {
             bridge.mode = "CW"
         if (bridge.mode === "CW")
             mainWindow.showCwWindow()
+    }
+
+    function openPacketWindow() {
+        packetWindowLoader.active = true
+        if (packetWindowLoader.item) {
+            packetWindowLoader.item.show()
+            packetWindowLoader.item.raise()
+            packetWindowLoader.item.requestActivate()
+        }
     }
 
     // Il rotore d'antenna (da DecoRotor). Non e' un modo: si apre dal menu.
@@ -2323,6 +2334,18 @@ GlassApplicationWindow {
             item.raise()
             item.requestActivate()
         }
+    }
+    Loader {
+        id: packetWindowLoader
+        active: false
+        asynchronous: true
+        source: "components/PacketWindow.qml"
+        onLoaded: { item.show(); item.raise(); item.requestActivate() }
+    }
+    Connections {
+        target: packetWindowLoader.item
+        ignoreUnknownSignals: true
+        function onReleaseRequested() { mainWindow.releaseLoadedWindow(packetWindowLoader) }
     }
     Connections {
         target: cwWindowLoader.item
@@ -3777,6 +3800,15 @@ GlassApplicationWindow {
     property string decodedTextFontFamily: bridge.fontSettingFamily("DecodedTextFont", "Courier", 10)
     property int decodedTextFontPixelSize: bridge.fontSettingPixelSize("DecodedTextFont", "Courier", 10)
     property int decodedTextHeaderPixelSize: Math.max(8, decodedTextFontPixelSize - 1)
+    FontMetrics {
+        id: fullSpectrumFontMetrics
+        font.family: mainWindow.decodedTextFontFamily
+        font.pixelSize: Math.max(1, Math.round(mainWindow.decodedTextFontPixelSize * mainWindow.fs))
+        font.bold: true
+    }
+    readonly property int fullSpectrumTextRowHeight: Math.max(
+        Math.round(fullSpectrumRowHeight * fs),
+        Math.ceil(fullSpectrumFontMetrics.height) + (compactFullSpectrum ? 2 : 8))
     property int decodeColorRevision: 0
 
     function refreshDecodedTextFont() {
@@ -10699,7 +10731,7 @@ NumberAnimation {
 	                                            width: evenPeriodList.width
                                             // 1.0.229 — height adattiva via mainWindow.fullSpectrumRowHeight
                                             // (compact 14px / normal 26px). Toggle via toolbar o Ctrl+Shift+C.
-                                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.fullSpectrumRowHeight * fs)
+                                            height: isPeriodSeparator ? Math.round(4 * fs) : mainWindow.fullSpectrumTextRowHeight
 	                                            property string baseHighlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeHighlightHex(modelData)
 	                                            property string highlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeRowHighlightHex(modelData, baseHighlightHex)
 	                                            property var highlightFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightFill(modelData, highlightHex)
@@ -13879,6 +13911,16 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         }
 
         MenuItem {
+            text: qsTr("Packet / APRS receiver...")
+            onTriggered: mainWindow.openPacketWindow()
+            background: Rectangle {
+                color: parent.highlighted ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2) : "transparent"
+                radius: 6
+            }
+            contentItem: Text { text: parent.text; font.pixelSize: 12; color: textPrimary; leftPadding: 10 }
+        }
+
+        MenuItem {
             // Rotore d'antenna PRO.SIS.TEL (dal progetto DecoRotor).
             text: qsTr("Rotator - antenna control...")
             icon.source: ""
@@ -16700,7 +16742,7 @@ NumberAnimation {
 		                            readonly property bool isPeriodSeparator: !!(modelData && modelData.isSeparator === true)
 		                            readonly property var entry: modelData || ({})
 		                            // 1.0.229 — height adattiva compact mode (vedi mainWindow.fullSpectrumRowHeight)
-	                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.fullSpectrumRowHeight * fs)
+	                            height: isPeriodSeparator ? Math.round(4 * fs) : mainWindow.fullSpectrumTextRowHeight
 		                            radius: 3
 		                            property string baseHighlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeHighlightHex(modelData)
 		                            property string highlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeRowHighlightHex(modelData, baseHighlightHex)
@@ -16733,7 +16775,10 @@ NumberAnimation {
                             RowLayout {
                                 visible: !parent.isPeriodSeparator
                                 anchors.fill: parent
-                                anchors.margins: 4
+                                anchors.leftMargin: 4
+                                anchors.rightMargin: 4
+                                anchors.topMargin: mainWindow.compactFullSpectrum ? 1 : 4
+                                anchors.bottomMargin: mainWindow.compactFullSpectrum ? 1 : 4
                                 spacing: 6
                                 clip: true
 

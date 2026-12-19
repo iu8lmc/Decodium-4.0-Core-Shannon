@@ -141,9 +141,13 @@ void DecodiumBridge::loadWorldMapCall3Cache()
             self->m_worldMapCall3Loading = false;
             self->m_worldMapCall3Loaded = true;
             self->m_worldMapCall3RecordCount = result.loaded;
-            for (auto it = result.grids.cbegin(); it != result.grids.cend(); ++it) {
-                if (!self->m_worldMapGridByCall.contains(it.key())) {
-                    self->m_worldMapGridByCall.insert(it.key(), it.value());
+            if (self->m_worldMapGridByCall.isEmpty()) {
+                self->m_worldMapGridByCall.swap(result.grids);
+            } else {
+                for (auto it = result.grids.cbegin(); it != result.grids.cend(); ++it) {
+                    if (!self->m_worldMapGridByCall.contains(it.key())) {
+                        self->m_worldMapGridByCall.insert(it.key(), it.value());
+                    }
                 }
             }
             if (result.loaded > 0) {

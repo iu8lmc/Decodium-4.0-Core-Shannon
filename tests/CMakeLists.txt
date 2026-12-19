@@ -303,6 +303,11 @@ target_include_directories (test_transceiver_base_split PRIVATE ${CMAKE_SOURCE_D
 target_link_libraries (test_transceiver_base_split wsjt_qt wsjt_cxx wsjt_fort Qt6::Test)
 add_test (NAME test_transceiver_base_split COMMAND $<TARGET_FILE:test_transceiver_base_split>)
 
+add_executable (test_tci_recovery test_tci_recovery.cpp)
+target_include_directories (test_tci_recovery PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_link_libraries (test_tci_recovery wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::WebSockets)
+add_test (NAME test_tci_recovery COMMAND $<TARGET_FILE:test_tci_recovery>)
+
 # A no-hardware release contract: use the same Hamlib shared library linked by
 # the package and verify the IC-7300 CAT model/capabilities Decodium exposes.
 add_executable (test_hamlib_release_contract test_hamlib_release_contract.cpp)
@@ -732,6 +737,10 @@ add_test (NAME test_adif_udp_payload COMMAND $<TARGET_FILE:test_adif_udp_payload
 add_executable (test_jt4_roundtrip test_jt4_roundtrip.cpp)
 target_link_libraries (test_jt4_roundtrip wsjt_qt wsjt_cxx Qt6::Core)
 add_test (NAME test_jt4_roundtrip COMMAND $<TARGET_FILE:test_jt4_roundtrip>)
+
+add_executable (test_sota_spot_tracker test_sota_spot_tracker.cpp ../src/services/SotaSpotTracker.cpp ../src/services/SotaSpotTracker.h)
+target_link_libraries (test_sota_spot_tracker Qt6::Test Qt6::Network Qt6::Core)
+add_test (NAME test_sota_spot_tracker COMMAND test_sota_spot_tracker)
 
 add_executable (test_dx_cluster_band test_dx_cluster_band.cpp ../src/services/DecodiumDxCluster.cpp)
 target_link_libraries (test_dx_cluster_band Qt6::Test Qt6::Network Qt6::Core)

@@ -103,8 +103,22 @@ Popup {
         exportSelection = copy
     }
 
+    function selectFilteredForExport() {
+        if (!qsoList || !bridge) return
+        var rows = bridge.exportSelectionForQsoListModel(qsoList)
+        var selected = ({})
+        for (var i = 0; i < rows.length; ++i)
+            selected[String(rows[i].exportIndex)] = rows[i]
+        exportSelection = selected
+    }
+
     Menu {
         id: exportScopeMenu
+        MenuItem {
+            text: qsTr("Select all filtered QSOs")
+            enabled: logWindow.qsoList !== null
+            onTriggered: logWindow.selectFilteredForExport()
+        }
         MenuItem {
             text: qsTr("Export selected QSOs (%1)").arg(logWindow.exportSelectionCount)
             enabled: logWindow.exportSelectionCount > 0

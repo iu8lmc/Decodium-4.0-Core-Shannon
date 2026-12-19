@@ -1926,6 +1926,7 @@ endif ()
 # JTTY: il modo nuovo di WSJT-X 3.2, portato in C++ (niente Fortran).
 add_subdirectory (src/jtty)
 add_subdirectory (src/cw)
+add_subdirectory (src/packet)
 add_subdirectory (src/ssb)
 add_subdirectory (src/voicekeyer)
 add_subdirectory (src/rotor)
@@ -3132,6 +3133,8 @@ add_executable (decodium_qml
   src/services/MapPskFeedService.cpp
   src/services/MapPskFeedService.h
   src/services/MapOperationsService.cpp
+  src/services/SotaSpotTracker.cpp
+  src/services/SotaSpotTracker.h
   src/services/MapOperationsService.h
   src/services/MapExternalOverlayService.cpp
   src/services/MapExternalOverlayService.h
@@ -3384,7 +3387,7 @@ endif ()
 
 
 target_link_libraries (decodium_qml decodium_jtty)
-target_link_libraries (decodium_qml decodium_cw decodium_ssb decodium_voicekeyer)
+target_link_libraries (decodium_qml decodium_cw decodium_ssb decodium_voicekeyer decodium_packet)
 target_link_libraries (decodium_qml decodium_rotor)
 
 # DecoRTTY: la libreria di aggancio porta con se' tutte le altre.

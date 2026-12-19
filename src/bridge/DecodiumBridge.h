@@ -2124,6 +2124,7 @@ public:
     Q_INVOKABLE QAbstractItemModel* createQsoListModel(QObject* owner);
     Q_INVOKABLE QVariantMap refreshQsoListModel(QAbstractItemModel* model, const QString& search,
                                                 const QString& band, const QString& mode) const;
+    Q_INVOKABLE QVariantList exportSelectionForQsoListModel(QAbstractItemModel* model) const;
     Q_INVOKABLE void warmLogCacheAsync();
     bool adifImportInProgress() const { return m_adifImportInProgress; }
     int adifImportProgress() const { return m_adifImportProgress; }
@@ -3150,6 +3151,7 @@ private:
     static constexpr int kDecodeListCap = 192;
     static constexpr int kDecodeListRetainRows = 128;
     static constexpr int kRxDecodeListCap = 192;
+    static constexpr int kRxDecodeListTxCap = 192;
     static constexpr int kRxDecodeListRetainRxRows = 128;
     static constexpr int kRxDecodeListRetainTxRows = 32;
     void trimDecodeListsIfNeeded();

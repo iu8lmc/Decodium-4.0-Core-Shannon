@@ -361,6 +361,46 @@ private slots:
         service.setAutoOpenOnQsoStart(originalAutoOpen);
     }
 
+    void eqslAuthenticityInLocalAndBackgroundImports()
+    {
+        CallsignIntelligenceService service;
+        const QByteArray payload("# Callsign,GridSquare,AG,Last_Upload_Date\n"
+                                 "Z9AGTEST,JN70,Y,2026-12-19\n"
+                                 "Z9NONAG,JN71,N,2026-12-19\n");
+        QVERIFY(service.importBytes(QStringLiteral("eqsl"), payload, QString()));
+        QVERIFY(service.localLookup(QStringLiteral("Z9AGTEST")).value(QStringLiteral("eqsl")).toBool());
+        QVERIFY(!service.localLookup(QStringLiteral("Z9NONAG")).value(QStringLiteral("eqsl")).toBool());
+        QCOMPARE(service.localLookup(QStringLiteral("Z9NONAG")).value(QStringLiteral("grid")).toString(), QStringLiteral("JN71"));
+        service.cacheResult(service.localLookup(QStringLiteral("Z9AGTEST")));
+        QVERIFY(service.cachedLookup(QStringLiteral("Z9AGTEST")).value(QStringLiteral("eqsl")).toBool());
+
+        const QByteArray background("# Callsign,GridSquare,AG,Last_Upload_Date\n"
+                                    "Z9AGTEST,JN70,N,2026-12-19\n"
+                                    "Z9NONAG,JN71,Y,2026-12-19\n");
+        service.startDatabaseImport(QStringLiteral("eqsl"), background);
+        QTRY_VERIFY_WITH_TIMEOUT(service.m_databaseImportWatcher == nullptr, 10000);
+        QVERIFY(service.cachedLookup(QStringLiteral("Z9AGTEST")).isEmpty());
+        QVERIFY(!service.localLookup(QStringLiteral("Z9AGTEST")).value(QStringLiteral("eqsl")).toBool());
+        QVERIFY(service.localLookup(QStringLiteral("Z9NONAG")).value(QStringLiteral("eqsl")).toBool());
+    }
+
+    void eqslOfficialFileBackgroundImport()
+    {
+        const QString path = qEnvironmentVariable("DECODIUM_EQSL_FIXTURE");
+        if (path.isEmpty()) QSKIP("Set DECODIUM_EQSL_FIXTURE to test a downloaded eQSL list");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray data = file.readAll();
+        CallsignIntelligenceService service;
+        service.startDatabaseImport(QStringLiteral("eqsl"), data);
+        QTRY_VERIFY_WITH_TIMEOUT(service.m_databaseImportWatcher == nullptr, 120000);
+        const QVariantMap nonAg = service.localLookup(QStringLiteral("0E1PFC"));
+        QCOMPARE(nonAg.value(QStringLiteral("grid")).toString(), QStringLiteral("JN88DE"));
+        QVERIFY(!nonAg.value(QStringLiteral("eqsl")).toBool());
+        QVERIFY(service.localLookup(QStringLiteral("1B/DF8AN")).value(QStringLiteral("eqsl")).toBool());
+        QVERIFY(service.localLookup(QStringLiteral("ZZZZZZ")).value(QStringLiteral("providers")).toStringList().isEmpty());
+    }
+
     void importsLotwHeaderlessActivity()
     {
         QTemporaryDir directory;

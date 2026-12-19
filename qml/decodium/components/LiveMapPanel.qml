@@ -34,6 +34,7 @@ Rectangle {
     property var baseMapService: mapLayers ? mapLayers.baseMapService : null
     property var externalOverlays: mapLayers ? mapLayers.externalOverlayService : null
     property var mapOperations: mapLayers ? mapLayers.operationsService : null
+    readonly property var sotaSource: (typeof sotaTracker !== "undefined") ? sotaTracker : null
     readonly property bool liquidGlassTheme: root.detached && !!(engine && engine.themeManager
                                                 && engine.themeManager.isGlassTheme
                                                 && engine.themeManager.glassTransparencySupported)
@@ -213,6 +214,8 @@ Rectangle {
     function syncOperations() {
         if (!worldMap)
             return
+        if (sotaSource && sotaSource.enabled !== mapLayerEnabled("sota"))
+            sotaSource.enabled = mapLayerEnabled("sota")
         if (mapOperations && engine)
             mapOperations.operatorCall = String(engine.callsign || "").toUpperCase()
         var operationalMarkers = []
@@ -220,6 +223,16 @@ Rectangle {
                 ? (mapOperations.operationalMarkers || []) : []
         for (var markerIndex = 0; markerIndex < sourceMarkers.length; ++markerIndex)
             operationalMarkers.push(sourceMarkers[markerIndex])
+        if (sotaSource && sotaSource.enabled) {
+            var sotaMarkers = sotaSource.markers || []
+            for (var sotaIndex = 0; sotaIndex < sotaMarkers.length; ++sotaIndex)
+                operationalMarkers.push(sotaMarkers[sotaIndex])
+        }
+        if (typeof packetModule !== "undefined" && mapLayerEnabled("aprs")) {
+            var packetMarkers = packetModule.markers || []
+            for (var packetIndex = 0; packetIndex < packetMarkers.length; ++packetIndex)
+                operationalMarkers.push(packetMarkers[packetIndex])
+        }
         if (satelliteTracking && satelliteTracking.mapMarkers) {
             var satelliteMarkers = satelliteTracking.mapMarkers || []
             for (var satelliteIndex = 0; satelliteIndex < satelliteMarkers.length; ++satelliteIndex)
@@ -408,6 +421,10 @@ Rectangle {
                     .arg(engine ? engine.pskMapSpotWindowMinutes : 15)
         if (layerId === "pota")
             return qsTr("Live Parks on the Air activator spots. Disabling this layer immediately removes all POTA markers from the map.")
+        if (layerId === "sota")
+            return qsTr("Reported SOTA summits from recent DX cluster spots. Summit details are looked up only while this layer is enabled.")
+        if (layerId === "aprs")
+            return qsTr("Recent positions decoded from APRS packets while Packet reception is active.")
         if (layerId === "states")
             return qsTr("United States state boundaries from the U.S. Census TIGER service. The map focuses on the United States when enabled.")
         if (layerId === "counties")
@@ -5953,6 +5970,18 @@ Rectangle {
     }
 
     Connections {
+        target: root.sotaSource
+        ignoreUnknownSignals: true
+        function onMarkersChanged() { root.syncOperations() }
+    }
+
+    Connections {
+        target: typeof packetModule !== "undefined" ? packetModule : null
+        ignoreUnknownSignals: true
+        function onMarkersChanged() { root.syncOperations() }
+    }
+
+    Connections {
         target: root.satelliteTracking
         ignoreUnknownSignals: true
 
@@ -5993,7 +6022,7 @@ Rectangle {
                 // visible instead of looking like an empty world layer.
                 root.worldMap.focusLocation(-98.5, 39.0, 72, 44)
             }
-            if (layerId === "pota" || layerId === "states"
+            if (layerId === "pota" || layerId === "sota" || layerId === "aprs" || layerId === "states"
                     || layerId === "counties" || layerId === "iota"
                     || layerId === "wpx" || layerId === "earthquakes")
                 root.syncOperations()

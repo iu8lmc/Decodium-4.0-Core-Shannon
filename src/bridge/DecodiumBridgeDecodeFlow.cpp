@@ -85,6 +85,35 @@ void DecodiumBridge::trimDecodeListsIfNeeded()
             ++m_rxTrimCount;
     m_rxTrimCountedSize = m_rxDecodeList.size();
     int const rxDecodeRows = m_rxTrimCount;
+    int const txRows = m_rxDecodeList.size() - rxDecodeRows;
+
+    // A long run of TX with little or no RX must also be bounded. Preserve
+    // every RX row and keep the most recent TX rows in their original order.
+    if (rxDecodeRows < kRxDecodeListCap && txRows >= kRxDecodeListTxCap) {
+        QVariantList retained;
+        retained.reserve(rxDecodeRows + kRxDecodeListRetainTxRows);
+        int keptTx = 0;
+        for (auto it = m_rxDecodeList.crbegin(); it != m_rxDecodeList.crend(); ++it) {
+            if (it->toMap().value(QStringLiteral("isTx")).toBool()) {
+                if (keptTx++ >= kRxDecodeListRetainTxRows)
+                    continue;
+            }
+            retained.append(*it);
+        }
+        std::reverse(retained.begin(), retained.end());
+        m_rxDecodeList = std::move(retained);
+        m_rxTrimCount = -1;
+        m_rxTrimCountedSize = 0;
+        rebuildRxDecodeMirrorIndex();
+        if (m_rxDecodeModel)
+            rebuildRxDecodeModel();
+        decodiumBridgeDecodeFlowLog(QStringLiteral("decode auto-prune: Signal RX pruned oldest TX rows=%1, retained TX=%2, RX=%3")
+                                        .arg(txRows - kRxDecodeListRetainTxRows)
+                                        .arg(kRxDecodeListRetainTxRows)
+                                        .arg(rxDecodeRows));
+        emitRxDecodeListChangedThrottled(false);
+        return;
+    }
 
     if (rxDecodeRows >= kRxDecodeListCap) {
         QVariantList preservedRows;

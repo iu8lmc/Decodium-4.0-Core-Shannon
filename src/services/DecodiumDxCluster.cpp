@@ -26,6 +26,19 @@ qsizetype const kMaxVerifiedSpotBufferBytes = 65536;
 qsizetype const kMaxVerifiedSpotPendingBytes = 1024;
 qint64 const kVerifiedSpotReadChunkBytes = 4096;
 
+QVariantMap withSotaReference(QVariantMap spot)
+{
+    // A reference in a spot comment is a reported summit, not proof that
+    // the activator or the summit has been independently verified.
+    static const QRegularExpression reference(
+        QStringLiteral("(?<![A-Z0-9/])([A-Z0-9]{1,4}/[A-Z0-9]{2}-[0-9]{3})(?![A-Z0-9])"),
+        QRegularExpression::CaseInsensitiveOption);
+    const auto match = reference.match(spot.value(QStringLiteral("comment")).toString());
+    if (match.hasMatch())
+        spot.insert(QStringLiteral("sotaRef"), match.captured(1).toUpper());
+    return spot;
+}
+
 void beginConfiguredSettingsGroup(QSettings& settings)
 {
     auto const* app = QCoreApplication::instance();
@@ -1159,7 +1172,7 @@ void DecodiumDxCluster::injectSpot(const QVariantMap& spot)
             removeSpotAt(i);
         }
     }
-    appendSpot(spot);
+    appendSpot(withSotaReference(spot));
     // Niente newSpot: quello e' per gli spot del nodo di Decodium (e per chi li
     // ritrasmette in rete locale), questi hanno gia' una loro strada.
     scheduleSpotsChanged();
@@ -1348,6 +1361,7 @@ void DecodiumDxCluster::processLine(const QString& line)
         QVariantMap spot = parseSpotLine(line);
         if (!spot.isEmpty()) {
             // Maintain a capped ring-buffer: remove oldest entries from front.
+            spot = withSotaReference(spot);
             appendSpot(spot);
             emit newSpot(spot);
             scheduleSpotsChanged();
@@ -1397,6 +1411,7 @@ void DecodiumDxCluster::processLine(const QString& line)
             spot["mode"]      = mode;
             spot["timestamp"] = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
 
+            spot = withSotaReference(spot);
             appendSpot(spot);
             emit newSpot(spot);
             scheduleSpotsChanged();
