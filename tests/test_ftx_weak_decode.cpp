@@ -15,15 +15,20 @@
 #include <vector>
 
 #include <fftw3.h>
+#include "Ft2TestDrift.hpp"
 
 #include <QByteArray>
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QtEndian>
 #include <QMutexLocker>
 #include <QString>
 #include <QTextStream>
 #include <QVector>
 
 #include "Detector/FortranRuntimeGuard.hpp"
+#include "Detector/FtxApStorico.hpp"
 #include "Modulator/FtxMessageEncoder.hpp"
 #include "Modulator/FtxWaveformGenerator.hpp"
 
@@ -113,6 +118,24 @@ extern "C"
                           signed char bits77[], char decodeds[], int* nout,
                           size_t, size_t, size_t);
   void ftx_ft2_stage7_clravg_c ();
+  int ftx_ft2_costas_peak_c (std::complex<float> const*, int, int, int);
+  int ftx_ft2_remove_carrier_c (float*, int);
+  int ftx_ft2_clean_carriers_c (float*, int);
+  void superldpc_set_ft8_mode_c (int);
+  void superldpc_set_ft2_max_hard_c (int);
+  void superldpc_decode174_91_batch_c (int, float const*, signed char const*, int, int, int,
+                                      signed char*, signed char*, int*, int*, float*);
+  bool ftx_ft2_adaptive_carrier_c (float const*, float const*, float*);
+  void ftx_ft2_phase_marginal_c (float const*, float const*, float, float*);
+  void ftx_ft2_bicm_c (float const*, float const*, float*);
+  void ftx_ft2_drift_llr_c (float const*, float const*, float*);
+  void ftx_ft2_timing_llr_c (float const*, float const*, float, float*);
+  void ftx_ft2_local_noise_llr_c (float const*, float const*, float*);
+  void ftx_ft2_phase_accum_c (std::complex<float> const*, float const*, int, float*, float*);
+  void ftx_ft2_phase_weights_c (std::complex<float> const*, float const*, int, float*, float*, float*, float*);
+  void ftx_ft2_aligned_accum_c (std::complex<float> const*, float const*, int, float*, float*);
+  void ftx_ft2_joint_scores_c (std::complex<float> const*, float const*, int, float*, float*, float*, float*, float*, float*);
+  void ftx_ft2_set_accumulo_enabled_c (int on);
 }
 
 namespace
@@ -175,7 +198,7 @@ namespace
     return value.simplified ().toUpper ();
   }
 
-  QVector<float> make_wave (Mode mode, QString const& message, int nsps)
+  QVector<float> make_wave (Mode mode, QString const& message, int nsps, float carrier)
   {
     decodium::txmsg::EncodedMessage encoded;
     switch (mode)
@@ -206,11 +229,102 @@ namespace
                                                   nsps, static_cast<float> (kSampleRate),
                                                   kCarrierHz);
       case Mode::Ft2:
+        if (qEnvironmentVariableIsSet ("DECODIUM_FT2_TRACE_BITS") && encoded.tones.size () == 103)
+          {
+            QByteArray bits;
+            for (int s = 0; s < 103; ++s)
+              if (s % 33 >= 4)
+                {
+                  int const tone = encoded.tones[s];
+                  int const label = tone ^ (tone >> 1);
+                  bits.append (char ('0' + (label >> 1)));
+                  bits.append (char ('0' + (label & 1)));
+                }
+            std::fprintf (stderr, "FT2TX %s\n", bits.constData ());
+          }
         return decodium::txwave::generateFt2Wave (encoded.tones.constData (), encoded.tones.size (),
                                                   nsps, static_cast<float> (kSampleRate),
-                                                  kCarrierHz);
+                                                  carrier);
       }
     return {};
+  }
+
+  // Diagnostic only. Integrate the four tones directly at the generator
+  // boundaries. The generator starts with sin(0) and one ramp symbol.
+  // At 1500 Hz each 24 ms symbol advances by exactly 36 carrier cycles.
+  bool ft2_oracle (std::vector<short> const& pcm, ModeConfig const& cfg,
+                   QString const& message, float snr, QTextStream& out)
+  {
+    constexpr int n = 288;
+    if (cfg.nsps != n || kCarrierHz != 1500 || kSampleRate != 12000
+        || qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_HZ")
+        || qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_MS")
+        || qgetenv ("FT2_BENCH_INTRA_DRIFT_HZ").toFloat () != 0.f
+        || qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY")
+        || cfg.offsetSamples + 104*n > int (pcm.size ())) return false;
+    auto const tx = decodium::txmsg::encodeFt2 (message);
+    if (!tx.ok || tx.tones.size () != 103) return false;
+    using C = std::complex<float>;
+    static auto const basis = [] {
+      std::array<C, 4*288> table {};
+      for (int label = 0; label < 4; ++label)
+        for (int i = 0; i < 288; ++i)
+          {
+            double const a = 6.283185307179586 * (36 + (label ^ (label >> 1))) * i / 288;
+            table[label*288+i] = C (float (std::sin (a)), float (std::cos (a)));
+          }
+      return table;
+    } ();
+    std::array<C, 412> iq {};
+    C pilot {};
+    for (int s = 0; s < 103; ++s)
+      {
+        for (int k = 0; k < 4; ++k)
+          for (int i = 0; i < n; ++i)
+            iq[4*s+k] += float (pcm[cfg.offsetSamples + (s+1)*n+i]) * basis[k*n+i];
+        if (s % 33 < 4)
+          {
+            int const tone = tx.tones[s]; // public Costas symbols only
+            pilot += iq[4*s+(tone ^ (tone >> 1))];
+          }
+      }
+    std::array<float, 348> llr {};
+    std::array<float, 174> neutral {};
+    float const gain = std::sqrt (5000.f / kSampleRate) * std::pow (10.f, snr / 20.f) / 100.f;
+    for (int lane = 0; lane < 2; ++lane)
+      {
+        C const rot = lane == 0 ? std::polar (1.f, -std::arg (pilot)) : C (1, 0);
+        std::array<float, 412> scores {};
+        for (int i = 0; i < 412; ++i) scores[i] = gain * (iq[i] * rot).real ();
+        ftx_ft2_bicm_c (scores.data (), neutral.data (), llr.data () + 174*lane);
+      }
+    std::array<signed char, 348> mask {}, cw {};
+    std::array<signed char, 182> msg {};
+    int type[2] {}, errors[2] {};
+    float distance[2] {};
+    superldpc_set_ft8_mode_c (0);
+    // Isolate the last hard-error filter on the diagnostic lanes only.
+    // These words never enter the receiver or its hit counters.
+    superldpc_set_ft2_max_hard_c (174);
+    superldpc_decode174_91_batch_c (2, llr.data (), mask.data (), 91, 3, 3,
+                                   msg.data (), cw.data (), type, errors, distance);
+    superldpc_set_ft2_max_hard_c (0);
+    out << "oracle phase_deg=" << std::arg (pilot)*57.29578f;
+    for (int lane = 0; lane < 2; ++lane)
+      {
+        int raw = 0, wrong = 0;
+        for (int j = 0; j < 174; ++j)
+          {
+            int const tone = tx.tones[j/2 + 4*(1+j/58)];
+            int const bit = ((tone ^ (tone >> 1)) >> (1-j%2)) & 1;
+            raw += (llr[174*lane+j] >= 0) != bit;
+            wrong += cw[174*lane+j] != bit;
+          }
+        out << (lane ? " known=" : " pilot=") << (errors[lane] < 0 ? 0 : wrong ? -1 : 1)
+            << " raw=" << raw << " hard=" << errors[lane];
+      }
+    out << "\n";
+    return true;
   }
 
   float target_snr_db ()
@@ -290,9 +404,17 @@ namespace
   }
 
   std::vector<short> synthesize_weak_frame (ModeConfig const& config, QString const& message,
-                                            float snrDb, int trial)
+                                            float snrDb, int trial, bool silent = false, int driftSteps = 0)
   {
-    QVector<float> const wave = make_wave (config.mode, message, config.nsps);
+    bool const drift = config.mode == Mode::Ft2
+        && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
+        && qEnvironmentVariableIntValue ("FT2_BENCH_DRIFT") == 1;
+    int const step = drift ? driftSteps : 0;
+    int const offsetHz = config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
+        ? qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_HZ") : 0;
+    QVector<float> wave = make_wave (config.mode, message, config.nsps, kCarrierHz + step + offsetHz);
+    if (config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
+      ft2test::apply_linear_drift (wave, qgetenv ("FT2_BENCH_INTRA_DRIFT_HZ").toFloat (), kSampleRate);
     if (wave.isEmpty ())
       {
         return {};
@@ -300,20 +422,39 @@ namespace
 
     std::vector<short> pcm (static_cast<size_t> (config.frameSamples), 0);
     float const bandwidthRatio = 2500.0f / (static_cast<float> (kSampleRate) / 2.0f);
-    float const signalScale = std::sqrt (2.0f * bandwidthRatio)
+    bool const noiseOnly = config.mode == Mode::Ft2
+        && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
+        && qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY") == 1;
+    float const signalScale = (silent || noiseOnly) ? 0.0f : std::sqrt (2.0f * bandwidthRatio)
         * std::pow (10.0f, 0.05f * snrDb);
-    std::mt19937 rng {config.seed + static_cast<unsigned> (trial * 2654435761u)};
+    unsigned const seedOffset = config.mode == Mode::Ft2
+        && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
+        ? qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET") : 0;
+    std::mt19937 rng {config.seed + (static_cast<unsigned> (trial) + seedOffset) * 2654435761u};
     std::normal_distribution<float> noise {0.0f, 1.0f};
+    // Shift the waveform independently of the carrier and the noise seed.
+    int const timingMs = config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
+        ? std::clamp (qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_MS"), -500, 500) : 0;
+    int const startSample = config.offsetSamples + (step + timingMs) * (kSampleRate / 1000);
+    // Alternate noise power over 250 ms, preserving unit mean variance
+    // over a full period. Move bursts relative to the symbols each trial.
+    bool const variableNoise = config.mode == Mode::Ft2
+        && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
+        && qEnvironmentVariableIntValue ("FT2_BENCH_VARIABLE_NOISE") == 1;
+    constexpr int period = kSampleRate / 4;
+    int const phase = int (((trial + seedOffset) * 997u) % period);
 
     for (int i = 0; i < config.frameSamples; ++i)
       {
         float signal = 0.0f;
-        int const waveIndex = i - config.offsetSamples;
+        int const waveIndex = i - startSample;
         if (waveIndex >= 0 && waveIndex < wave.size ())
           {
             signal = wave[waveIndex];
           }
-        float const sample = 100.0f * (signalScale * signal + noise (rng));
+        float const scale = !variableNoise ? 1.f :
+            ((i + phase) % period < period/4 ? std::sqrt (2.5f) : std::sqrt (0.5f));
+        float const sample = 100.0f * (signalScale * signal + scale * noise (rng));
         float const clipped = std::max (-32767.0f, std::min (32767.0f, sample));
         pcm[static_cast<size_t> (i)] = static_cast<short> (std::lround (clipped));
       }
@@ -766,6 +907,18 @@ namespace
       case Mode::Ft4:
         return decode_ft4 (pcm, config);
       case Mode::Ft2:
+        if (qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
+          {
+            auto band = config;
+            int const radius = qEnvironmentVariableIntValue ("FT2_BENCH_RADIUS_HZ");
+            if (radius > 0 && radius <= 1300)
+              {
+                band.searchLowHz = 1500 - radius;
+                band.searchHighHz = 1500 + radius;
+              }
+            int depth = qEnvironmentVariableIntValue ("FT2_BENCH_DEPTH");
+            return decode_ft2 (pcm, band, depth > 0 ? depth : 4);
+          }
         return decode_ft2 (pcm, config);
       }
     return {};
@@ -776,11 +929,317 @@ int main (int argc, char* argv[])
 {
   QCoreApplication app {argc, argv};
   QTextStream out {stdout};
+  if (app.arguments ().contains (QStringLiteral ("--check-ft2-phase-accum")))
+    {
+      constexpr int sync[4][4] = {{0,1,3,2},{1,0,2,3},{2,3,1,0},{3,2,0,1}};
+      constexpr int gray[4] = {0,1,3,2};
+      constexpr int stride = 4 * 103;
+      std::array<std::complex<float>, 3 * stride> cs {};
+      float const beta[] = {1.f, 0.8f, 1.2f};
+      for (int slot = 0; slot < 3; ++slot)
+        for (int s = 0; s < 103; ++s)
+          {
+            int const tone = s % 33 < 4 ? sync[s/33][s%33] : gray[s%4];
+            float const phase = slot * 2.0943951f + (slot - 1) * 6.2831853f * 0.024f * s;
+            cs[slot * stride + 4*s + tone] = std::polar (1.f, phase);
+          }
+      std::array<float, 174> all {}, previous {}, reference {}, unused {};
+      ftx_ft2_phase_accum_c (cs.data (), beta, 3, all.data (), previous.data ());
+      ftx_ft2_phase_accum_c (cs.data () + stride, beta + 1, 2, reference.data (), unused.data ());
+      if (previous != reference) return EXIT_FAILURE;
+      for (int j = 0; j < 174; ++j)
+        {
+          int const symbol = j / 2 + 4 * (1 + j / 58);
+          int const sign = (symbol % 4) & (2 >> (j % 2)) ? 1 : -1;
+          if (!(all[j] * sign > 0 && previous[j] * sign > 0)) return EXIT_FAILURE;
+        }
+      // Independent residual offsets on each repetition: +/- 6 Hz and
+      // +/- 4 downsampled samples. The oldest-only sum must not use slot 0.
+      auto shifted = cs;
+      for (int slot = 0; slot < 3; ++slot)
+        for (int s = 0; s < 103; ++s)
+          for (int tone = 0; tone < 4; ++tone)
+            shifted[slot * stride + 4*s + tone] *= std::polar (1.f,
+                (slot - 1) * 6.2831853f * (6.f * 0.024f * s + 4.f * tone / 32.f));
+      ftx_ft2_aligned_accum_c (shifted.data (), beta, 3, all.data (), previous.data ());
+      ftx_ft2_aligned_accum_c (shifted.data () + stride, beta + 1, 2, reference.data (), unused.data ());
+      if (previous != reference) return EXIT_FAILURE;
+      for (int j = 0; j < 174; ++j)
+        {
+          int const symbol = j / 2 + 4 * (1 + j / 58);
+          int const sign = (symbol % 4) & (2 >> (j % 2)) ? 1 : -1;
+          if (!(all[j] * sign > 0 && previous[j] * sign > 0)) return EXIT_FAILURE;
+        }
+      std::array<float, 174> joint {}, priorJoint {}, jointReference {}, ignored {};
+      auto const aligned = all;
+      std::array<float, 412> tonesAll {}, tonesPrior {}, tonesReference {};
+      ftx_ft2_joint_scores_c (shifted.data (), beta, 3, all.data (), previous.data (),
+                              joint.data (), priorJoint.data (), tonesAll.data (), tonesPrior.data ());
+      if (all != aligned || previous != reference) return EXIT_FAILURE;
+      ftx_ft2_joint_scores_c (shifted.data () + stride, beta + 1, 2, reference.data (), unused.data (),
+                              jointReference.data (), ignored.data (), tonesReference.data (), nullptr);
+      if (priorJoint != jointReference || tonesPrior != tonesReference) return EXIT_FAILURE;
+      std::array<float, 174> neutral {};
+      ftx_ft2_bicm_c (tonesAll.data (), neutral.data (), ignored.data ());
+      if (ignored != joint) return EXIT_FAILURE;
+      for (int j = 0; j < 174; ++j)
+        if (!(joint[j] * all[j] > 0 && priorJoint[j] * previous[j] > 0)) return EXIT_FAILURE;
+      // A single strong, isolated tone has little phase support. Check
+      // that its weight changes and history stays independent of slot 0.
+      std::fill_n (cs.begin () + stride, stride, std::complex<float> {});
+      cs[stride + 4 * 4 + 3] = {5.f, 0.f};
+      std::array<float, 174> weighted {}, history {}, prefix {}, scratch {};
+      ftx_ft2_phase_weights_c (cs.data (), beta, 3, all.data (), previous.data (),
+                               weighted.data (), history.data ());
+      ftx_ft2_phase_weights_c (cs.data () + stride, beta + 1, 2, reference.data (), unused.data (),
+                               prefix.data (), scratch.data ());
+      if (history != prefix || previous != reference || all == weighted) return EXIT_FAILURE;
+      for (float value : weighted) if (!std::isfinite (value)) return EXIT_FAILURE;
+      return EXIT_SUCCESS;
+    }
+  if (app.arguments ().contains (QStringLiteral ("--check-ft2-costas")))
+    {
+      std::vector<float> carrier (45000);
+      for (double phase : {0.0, 1.4, -2.1})
+        {
+          for (int i = 0; i < 45000; ++i)
+            carrier[i] = float (std::cos (phase + 6.283185307179586 * 1541.72 * i / 12000.));
+          auto burst = carrier;
+          std::fill_n (burst.begin (), 9000, 0.f);
+          auto const original = burst;
+          if (ftx_ft2_remove_carrier_c (burst.data (), 1500) || burst != original) return EXIT_FAILURE;
+          if (!ftx_ft2_remove_carrier_c (carrier.data (), 1500)) return EXIT_FAILURE;
+          for (float sample : carrier)
+            if (!(std::fabs (sample) < 0.002f)) return EXIT_FAILURE;
+        }
+      // Two continuous carriers, drifting in opposite directions. The
+      // second pass must recompute the spectrum of the residual frame.
+      for (int i = 0; i < 45000; ++i)
+        {
+          double const t = i / 12000.;
+          carrier[i] = float (std::cos (0.7 + 6.283185307179586 * t * (1500.13 + 0.08*t))
+              + 0.8 * std::cos (2.1 + 6.283185307179586 * t * (1583.73 - 0.10*t)));
+        }
+      if (!ftx_ft2_remove_carrier_c (carrier.data (), 1500)
+          || !ftx_ft2_remove_carrier_c (carrier.data (), 1500)) return EXIT_FAILURE;
+      double residual = 0.;
+      for (float v : carrier) residual += v*v;
+      if (!(residual < 0.01 * carrier.size ())) return EXIT_FAILURE;
+      // The weaker in-band line represents about 1% of residual power.
+      // The stronger out-of-band reference must survive both passes.
+      std::vector<float> reference (45000);
+      for (int i = 0; i < 45000; ++i)
+        {
+          double const t = 6.283185307179586 * i / 12000.;
+          reference[i] = float (std::cos (800.*t));
+          carrier[i] = reference[i] + float (0.5*std::cos (1500.*t) + 0.1*std::sin (1540.*t));
+        }
+      auto single = carrier;
+      if (!ftx_ft2_remove_carrier_c (single.data (), 1500)
+          || ftx_ft2_remove_carrier_c (single.data (), 1500)) return EXIT_FAILURE;
+      if (ftx_ft2_clean_carriers_c (carrier.data (), 1500) != 2) return EXIT_FAILURE;
+      for (size_t i = 0; i < carrier.size (); ++i)
+        if (!(std::fabs (carrier[i] - reference[i]) < 0.002f)) return EXIT_FAILURE;
+      // Exactly one isolated impulse; leave an adjacent pair untouched.
+      carrier.assign (45000, 0.f);
+      carrier[100] = 100.f;
+      carrier[300] = carrier[301] = -100.f;
+      if (ftx_ft2_clean_carriers_c (carrier.data (), 1500) != 0
+          || carrier[100] != 0.f || carrier[300] != -100.f || carrier[301] != -100.f)
+        return EXIT_FAILURE;
+      // Keyed tone with off-grid edges and a quiet interval in the middle.
+      for (int i = 0; i < 45000; ++i)
+        {
+          bool const active = (i >= 2470 && i < 18120) || (i >= 26330 && i < 40770);
+          carrier[i] = active ? float (std::cos (0.65 + 6.283185307179586*1541.72*i/12000.)) : 0.f;
+        }
+      if (ftx_ft2_clean_carriers_c (carrier.data (), 1500) != 1) return EXIT_FAILURE;
+      residual = 0.;
+      for (float v : carrier) residual += v*v;
+      if (!(residual < 0.01 * carrier.size ())) return EXIT_FAILURE;
+      for (int i = 18500; i < 26000; ++i)
+        if (carrier[i] != 0.f) return EXIT_FAILURE;
+      constexpr int start = 82, length = 103 * 32;
+      std::array<std::complex<float>, length + start> samples {};
+      if (ftx_ft2_costas_peak_c (samples.data (), length - 1, -8, 100) != -1) return EXIT_FAILURE;
+      if (ftx_ft2_costas_peak_c (samples.data (), samples.size (), 0, 100) != -1) return EXIT_FAILURE;
+      int const tones[4][4] = {{0,1,3,2}, {1,0,2,3}, {2,3,1,0}, {3,2,0,1}};
+      for (int g = 0; g < 4; ++g)
+        for (int i = 0; i < 128; ++i)
+          samples[start + g * 33 * 32 + i] = std::polar (1.f,
+              0.73f + 6.28318530718f * tones[g][i / 32] * (i % 32) / 32.f);
+      return ftx_ft2_costas_peak_c (samples.data (), samples.size (), 0, 100) == start
+          ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+  if (app.arguments ().contains (QStringLiteral ("--check-ft2-bicm")))
+    {
+      // A zero phase span reduces to the standard demapper. A symmetric
+      // span must be invariant under conjugation of the IQ samples.
+      {
+        std::array<float, 824> iq {};
+        std::array<float, 174> ext {}, ref {}, actual {};
+        for (int i = 0; i < 824; ++i) iq[i] = std::sin (0.13f*i);
+        for (int i = 0; i < 174; ++i) ext[i] = std::cos (0.31f*i);
+        ftx_ft2_bicm_c (iq.data (), ext.data (), ref.data ());
+        ftx_ft2_phase_marginal_c (iq.data (), ext.data (), 0.f, actual.data ());
+        auto same = [&] {
+          for (int i = 0; i < 174; ++i)
+            if (!(std::fabs (ref[i] - actual[i]) < 0.002f)) return false;
+          return true;
+        };
+        if (!same ()) return EXIT_FAILURE;
+        ftx_ft2_phase_marginal_c (iq.data (), ext.data (), 0.35f, ref.data ());
+        for (int i = 412; i < 824; ++i) iq[i] = -iq[i];
+        ftx_ft2_phase_marginal_c (iq.data (), ext.data (), 0.35f, actual.data ());
+        if (!same ()) return EXIT_FAILURE;
+      }
+      // No new search at zero offset. Both signs of a quarter-Hz
+      // residual must recover the same metrics as the aligned signal.
+      {
+        std::array<float, 824> iq {};
+        std::array<float, 174> neutral {}, aligned {}, result {};
+        for (float hz : {0.f, -0.25f, 0.25f})
+          {
+            for (int s = 0; s < 103; ++s)
+              for (int k = 0; k < 4; ++k)
+                {
+                  auto z = std::polar (k == s%4 ? 4.f : 0.5f, 6.28318530718f * hz * 0.024f * s);
+                  iq[4*s+k] = z.real ();
+                  iq[412+4*s+k] = z.imag ();
+                }
+            bool const used = ftx_ft2_adaptive_carrier_c (iq.data (), neutral.data (), result.data ());
+            if (used != (hz != 0.f)) return EXIT_FAILURE;
+            if (!used) ftx_ft2_phase_marginal_c (iq.data (), neutral.data (), 0.174532925f, aligned.data ());
+            else for (int i = 0; i < 174; ++i)
+              if (!(std::fabs (aligned[i] - result[i]) < 0.002f)) return EXIT_FAILURE;
+          }
+      }
+      // Anchor the phase with the first two tones of the last two
+      // Costas groups. Their physical tone indices differ from Gray labels.
+      {
+        std::array<float, 824> iq {};
+        std::array<float, 174> neutral {}, bits {};
+        auto const tx = decodium::txmsg::encodeFt2 (QStringLiteral ("CQ F4ABC JN18"));
+        if (!tx.ok || tx.tones.size () != 103) return EXIT_FAILURE;
+        for (int s = 0; s < 103; ++s)
+          {
+            bool const data = s % 33 >= 4;
+            if (!data && (s < 66 || s % 33 >= 2)) continue;
+            int const tone = tx.tones[s];
+            int const label = tone ^ (tone >> 1);
+            // Symmetric data evidence alone cannot resolve the sign.
+            for (int k = 0; k < 4; ++k)
+              iq[412+4*s+k] = data ? ((k == label || k == (label ^ 1)) ? 1.f : -1.f)
+                                    : (k == label ? 8.f : -8.f);
+          }
+        ftx_ft2_phase_marginal_c (iq.data (), neutral.data (), 0.35f, bits.data ());
+        for (int j = 0; j < 174; j += 2)
+          {
+            int const tone = tx.tones[j/2 + 4*(1+j/58)];
+            if (!(bits[j] * (tone >= 2 ? 1.f : -1.f) > 0.f)) return EXIT_FAILURE;
+          }
+      }
+      // Uniform quadrature power must preserve the baseline. A burst at
+      // symbol 4 should reduce confidence relative to symbol 10.
+      {
+        std::array<float, 824> iq {};
+        std::array<float, 174> neutral {}, baseline {}, adjusted {};
+        for (int s = 0; s < 103; ++s) iq[4*s] = 4.f;
+        ftx_ft2_bicm_c (iq.data (), neutral.data (), baseline.data ());
+        for (float q : {0.f, 1.f})
+          {
+            std::fill_n (iq.data () + 412, 412, q);
+            ftx_ft2_local_noise_llr_c (iq.data (), neutral.data (), adjusted.data ());
+            if (adjusted != baseline) return EXIT_FAILURE;
+          }
+        iq[412+4*4] = 12.f;
+        ftx_ft2_local_noise_llr_c (iq.data (), neutral.data (), adjusted.data ());
+        if (!(adjusted[0] < 0.f && adjusted[0] > adjusted[12])) return EXIT_FAILURE;
+      }
+      // Undo a known phase ramp and compare all 174 LLRs to unshifted IQ.
+      for (float dt : {-1.5f, 1.5f})
+        {
+          std::array<float, 824> iq {};
+          std::array<float, 412> base {};
+          std::array<float, 174> prior {}, reference {}, corrected {};
+          for (int j = 0; j < 412; ++j)
+            {
+              int const label = j % 4;
+              int const tone = label ^ (label >> 1);
+              base[j] = label == (j/4)%4 ? 4.f : 0.f;
+              auto z = std::complex<float> (base[j], 1.f) *
+                  std::polar (1.f, -6.2831853f * dt * (tone-1.5f) / 32.f);
+              iq[j] = z.real ();
+              iq[412+j] = z.imag ();
+            }
+          prior.fill (0.5f);
+          ftx_ft2_bicm_c (base.data (), prior.data (), reference.data ());
+          ftx_ft2_timing_llr_c (iq.data (), prior.data (), dt, corrected.data ());
+          for (int j = 0; j < 174; ++j)
+            if (!(std::fabs (corrected[j]-reference[j]) < 1.e-4f)) return EXIT_FAILURE;
+        }
+      // Check both drift directions with a simultaneous carrier offset.
+      for (float drift : {-2.f, 0.f, 2.f})
+        {
+          std::array<float, 824> iq {};
+          std::array<float, 174> neutral {}, corrected {};
+          constexpr int sync[4][4] = {{0,1,2,3}, {1,0,3,2}, {3,2,1,0}, {2,3,0,1}};
+          for (int s = 0; s < 103; ++s)
+            {
+              int const label = s % 33 < 4 ? sync[s/33][s%33] : s % 4;
+              float const phase = 1.2f + 6.2831853f * 0.024f *
+                  (0.875f*s + 0.5f*drift*(s-51)*(s-51)/102.f);
+              iq[4*s+label] = 4.f * std::cos (phase);
+              iq[412+4*s+label] = 4.f * std::sin (phase);
+            }
+          ftx_ft2_drift_llr_c (iq.data (), neutral.data (), corrected.data ());
+          for (int j = 0; j < 174; ++j)
+            {
+              int const s = 4 + j/2 + 4*(j/58);
+              int const sign = (s % 4) & (2 >> (j % 2)) ? 1 : -1;
+              if (!(corrected[j] * sign > 0.f)) return EXIT_FAILURE;
+            }
+        }
+      // Favour 00/11 or 01/10. The latter must reverse the sign of
+      // the companion bit. Neither case may feed a prior back to itself.
+      std::array<float, 103 * 4> scores {};
+      std::array<float, 174> ext {}, llr {};
+      for (int j = 0; j < 174; ++j)
+        {
+          int const symbol = 4 + j / 2 + 4 * (j / 58);
+          for (int opposite : {0, 1})
+            for (float prior : {-2.f, -0.5f, 0.5f, 2.f})
+              {
+                scores.fill (0);
+                scores[4 * symbol + opposite] = scores[4 * symbol + 3 - opposite] = 3.f;
+                ext[j] = prior;
+                ftx_ft2_bicm_c (scores.data (), ext.data (), llr.data ());
+                float const expected = opposite ? -prior : prior;
+                for (int i = 0; i < 174; ++i)
+                  if (!std::isfinite (llr[i]) || (i == (j ^ 1) ? llr[i] * expected <= 0 : llr[i] != 0))
+                    {
+                      out << "FT2 BICM mismatch at bit " << j << " prior " << prior
+                          << " opposite " << opposite << " output " << i << "\n";
+                      return EXIT_FAILURE;
+                    }
+              }
+          ext[j] = 0;
+        }
+      return EXIT_SUCCESS;
+    }
   QString const message = target_message ();
   QString const want = canonical (message);
   float const commonSnrDb = target_snr_db ();
   float const ft2SnrDb = target_ft2_snr_db (commonSnrDb);
   int const trials = target_trials ();
+  bool const benchmark = qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1;
+  int const repeatCount = benchmark ? qEnvironmentVariableIntValue ("FT2_BENCH_REPEATS") : 1;
+  if (repeatCount > 1)
+    {
+      qputenv ("DECODIUM_FT2_ACCUMULO_BANCO", "1");
+      if (!qEnvironmentVariableIsSet ("DECODIUM_FT2_ACCUMULO"))
+        qputenv ("DECODIUM_FT2_ACCUMULO", "1");
+    }
   bool const acceptedMiss = accept_decode_miss ();
   std::array<ModeConfig, 3> const modes {{
       {Mode::Ft8, "FT8", 180000, 1920, 6000, 1450, 1550, 0x8F2401u},
@@ -802,19 +1261,101 @@ int main (int argc, char* argv[])
       bool synthesized = false;
       int lastRowCount = 0;
 
-      for (int trial = 0; trial < trials && !recovered; ++trial)
+      int hits = 0;
+      int totalRows = 0;
+      int unexpected = 0;
+      // Optional mono 12 kHz S16LE interference, one independent slot per
+      // trial. Keep the synthetic signal and AWGN identical between runs.
+      QFile background;
+      if (benchmark && mode.mode == Mode::Ft2 && qEnvironmentVariableIsSet ("FT2_BENCH_BACKGROUND_PCM"))
         {
-          std::vector<short> const pcm = synthesize_weak_frame (mode, message, snrDb, trial);
+          background.setFileName (qEnvironmentVariable ("FT2_BENCH_BACKGROUND_PCM"));
+          if (repeatCount > 1 || !background.open (QIODevice::ReadOnly)
+              || background.size () != qint64 (trials) * mode.frameSamples * 2)
+            {
+              out << "Expected one 45000-sample S16LE background per single-slot trial\n";
+              return EXIT_FAILURE;
+            }
+          out << "FT2 background RMS=50, nominal SNR relative to AWGN only\n";
+        }
+      bool const transition = mode.mode == Mode::Ft2 && repeatCount > 1
+          && qEnvironmentVariableIntValue ("FT2_BENCH_TRANSITION") == 1;
+      for (int trial = 0; trial < trials && (benchmark || !recovered); ++trial)
+        {
+          auto pcm = synthesize_weak_frame (mode, message, snrDb, trial);
+          if (background.isOpen ())
+            {
+              auto const bytes = background.read (mode.frameSamples * 2);
+              if (bytes.size () != mode.frameSamples * 2 || pcm.empty ()) return EXIT_FAILURE;
+              std::vector<qint16> samples (pcm.size ());
+              qFromLittleEndian<qint16> (bytes.constData (), mode.frameSamples, samples.data ());
+              double energy = 0.;
+              for (auto v : samples) energy += double (v) * v;
+              if (energy == 0.) return EXIT_FAILURE;
+              double const gain = 50. / std::sqrt (energy / samples.size ());
+              for (size_t j = 0; j < pcm.size (); ++j)
+                pcm[j] = short (std::clamp (std::lround (pcm[j] + gain * samples[j]), -32767L, 32767L));
+            }
           if (pcm.empty ())
             {
               continue;
             }
           synthesized = true;
+          if (mode.mode == Mode::Ft2)
+            {
+              // Each trial is a new channel. Prior messages otherwise become
+              // eligible after 5.5 s of wall time, depending on machine speed.
+              // Keep history only inside a single repeated-message sequence.
+              decodium::apstorico::azzera ();
+              if (decodium::apstorico::quanti_messaggi () || decodium::apstorico::quante ())
+                {
+                  out << "FT2 stale decode history at trial " << trial + 1 << "\n";
+                  return EXIT_FAILURE;
+                }
+              ftx_ft2_set_accumulo_enabled_c (0);
+              if (qEnvironmentVariableIntValue ("DECODIUM_FT2_ACCUMULO"))
+                ftx_ft2_set_accumulo_enabled_c (1);
+            }
           out << mode.name << " synthetic " << snrDb << " dB trial " << (trial + 1)
               << "/" << trials << " decode start\n";
           out.flush ();
+          QElapsedTimer timer;
+          if (benchmark && mode.mode == Mode::Ft2 && qEnvironmentVariableIsSet ("DECODIUM_FT2_TRACE_SYNC"))
+            std::fprintf (stderr, "FT2SYNC trial %d\n", trial + 1);
+          if (benchmark) timer.start ();
           QList<DecodeRow> rows;
-          if (mode.mode == Mode::Ft8 && snrDb <= -23.0f)
+          if (repeatCount > 1 && mode.mode == Mode::Ft2)
+            {
+              auto band = mode;
+              band.searchLowHz = 1350;
+              band.searchHighHz = 1650;
+              int const repeats = std::min (8, repeatCount);
+              // Preserve the original spacing of noise seeds when replaying one trial.
+              int const stride = std::max (trials, qEnvironmentVariableIntValue ("FT2_BENCH_SEED_STRIDE"));
+              for (int i = 0; i < repeats; ++i)
+                {
+                  bool const changed = transition && i >= repeats / 2;
+                  bool const silent = changed && trial % 2 == 0;
+                  QString const current = changed ? QStringLiteral ("CQ W9XYZ EN50") : message;
+                  // Alternate direction across trials. One Hz and one ms per repetition.
+                  auto frame = i ? synthesize_weak_frame (mode, current, snrDb, trial + i * stride, silent,
+                      (trial + qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET")) % 2 ? i : -i) : pcm;
+                  if (frame.empty ()) return EXIT_FAILURE;
+                  auto decoded = decode_ft2 (frame, band, 4, i == 0, i == repeats - 1);
+                  for (auto const& row : decoded)
+                    if (silent || canonical (row.text) != canonical (current))
+                      {
+                        ++unexpected;
+                        out << "unexpected slot=" << i + 1 << " text=" << row.text << "\n";
+                      }
+                  rows.append (decoded);
+                  if (transition) continue;
+                  if (std::any_of (decoded.begin (), decoded.end (), [&] (DecodeRow const& row) {
+                        return canonical (row.text) == want;
+                      })) { out << "recovered_slot=" << i + 1 << "\n"; break; }
+                }
+            }
+          else if (mode.mode == Mode::Ft8 && snrDb <= -23.0f)
             {
               std::vector<short> const preseed = synthesize_weak_frame (mode, message, -16.0f, trial + 1000);
               if (!preseed.empty ())
@@ -855,6 +1396,9 @@ int main (int argc, char* argv[])
               rows = decode_mode (mode, pcm);
             }
           lastRowCount = rows.size ();
+          totalRows += lastRowCount;
+          auto const elapsedUs = benchmark ? timer.nsecsElapsed () / 1000 : 0;
+          bool hit = false;
           for (DecodeRow const& row : rows)
             {
               out << mode.name << " row: snr=" << row.snr
@@ -862,12 +1406,43 @@ int main (int argc, char* argv[])
                   << " f=" << qRound (row.freq)
                   << " text=\"" << row.text.trimmed () << "\"\n";
               out.flush ();
+              if (benchmark && repeatCount <= 1 && mode.mode == Mode::Ft2 && canonical (row.text) != want)
+                {
+                  ++unexpected;
+                  ok = false;
+                }
               if (canonical (row.text) == want)
                 {
                   recovered = true;
+                  hit = true;
                   recoveredSnr = row.snr;
                 }
             }
+          if (benchmark)
+            {
+              if (mode.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("FT2_BENCH_ORACLE") == 1
+                  && (repeatCount > 1 || !ft2_oracle (pcm, mode, message, snrDb, out)))
+                {
+                  out << "Unsupported FT2 oracle configuration\n";
+                  return EXIT_FAILURE;
+                }
+              hits += hit;
+              out << mode.name << " decode_us=" << elapsedUs << " hit=" << int (hit) << "\n";
+            }
+        }
+      if (benchmark) out << mode.name << " hits=" << hits << "/" << trials << "\n";
+      if (benchmark && mode.mode == Mode::Ft2)
+        {
+          out << "unexpected_rows=" << unexpected << "\n";
+          if (unexpected || !synthesized) ok = false;
+          if (transition) continue;
+        }
+      if (benchmark && mode.mode == Mode::Ft2 && synthesized
+          && qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY") == 1)
+        {
+          out << "FT2 noise-only rows=" << totalRows << "\n";
+          if (totalRows != 0) ok = false;
+          continue;
         }
       if (!synthesized)
         {

@@ -220,6 +220,7 @@ extern "C"
   void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ibmax, int ibstp,
                           Complex const* ctwk, int itwk, float* sync_best, int* ibest);
   void ftx_ft2_bitmetrics_c (Complex const* cd, float* bitmetrics, int* badsync);
+  int ftx_ft2_costas_peak_c (Complex const*, int, int, int);
   void ftx_ft2_symbol_mags_c (Complex const* cd, float* mags);
   // Accumulo fra slot (DECODIUM_FT2_ACCUMULO): spettri di simbolo di una
   // finestra e bit-metrics dalla somma di piu' finestre (FtxBitmetrics.cpp).
@@ -227,6 +228,17 @@ extern "C"
   // Metriche coerenti: fase stimata dai simboli di sincronismo, 206 righe
   // normalizzate (vedi FtxBitmetrics.cpp).
   void ftx_ft2_bitmetrics_coherent_c (Complex const* cd, float* rows_out);
+  void ftx_ft2_bitmetrics_phase_iq_c (Complex const* cd, float* rows_out, float* linear_out, bool fitOffset, float* scores, float* quadrature, bool fixed);
+  bool ftx_ft2_adaptive_carrier_c (float const*, float const*, float*);
+  void ftx_ft2_phase_marginal_c (float const*, float const*, float, float*);
+  void ftx_ft2_bicm_c (float const*, float const*, float*);
+  void ftx_ft2_phase_weights_c (Complex const*, float const*, int, float*, float*, float*, float*);
+  void ftx_ft2_joint_scores_c (Complex const*, float const*, int, float*, float*, float*, float*, float*, float*);
+  int superldpc_extrinsic174_91_v2_c (float const*, int, int, int, float, float*);
+  void ftx_ft2_drift_llr_c (float const*, float const*, float*);
+  void ftx_ft2_timing_llr_c (float const*, float const*, float, float*);
+  void ftx_ft2_local_noise_llr_c (float const*, float const*, float*);
+  int ftx_ft2_clean_carriers_c (float*, int);
   void ftx_ft2_bitmetrics_accum_c (Complex const* cs, float const* beta, int nslot,
                                    float* bitmetrics);
   void ftx_ft2_bitmetrics_diag_c (Complex const* cd,
@@ -710,6 +722,8 @@ struct DecodePassResult
   std::array<signed char, kFt2Bits> bits {};
   int iaptype {0};
   int selected_pass {0};
+  bool aligned {false};
+  bool joint {false};
   int nharderror {-1};
   int maxosd {0};
   float dmin {0.0f};
@@ -789,7 +803,7 @@ struct Stage7State
   // sfrattata nella stessa chiamata in cui era entrata (misurato sui WAV di
   // lab/ft2q). Lo sfratto va alla voce con lo smax piu' basso.
   static constexpr int kAccumuloVoci = 16;
-  static constexpr int kAccumuloSlot = 4;
+  static constexpr int kAccumuloSlot = 8;
   struct AccumuloSlot
   {
     std::array<Complex, kFt2Nn * 4> cs {};
@@ -800,6 +814,8 @@ struct Stage7State
   struct AccumuloVoce
   {
     bool valid {false};
+    bool alignmentBlocked {false};
+    bool jointBlocked {false};
     float f {0.0f};
     float dt {0.0f};
     long long last_call {0};
@@ -815,6 +831,7 @@ struct Stage7State
   // da 3,75 s (ft2_accumulo_slot_id()), non un contatore di chiamate -- vedi
   // il commento su quella funzione per il motivo.
   long long accumulo_call {0};
+  unsigned accumulo_generation {0};
 };
 
 Stage7State& stage7_state ()
@@ -1587,6 +1604,138 @@ void stage7_debug_compare_with_reference (std::array<float, kFt2Codeword> const&
   static_cast<void> (hiscall);
 }
 
+void build_coherent_llr (Complex const* cd, std::array<float, kFt2Codeword>& llr,
+                         std::array<float, kFt2Codeword>* alt = nullptr, bool fitOffset = false,
+                         float* scores = nullptr, bool fixed = false)
+{
+  std::array<float, kFt2Rows> phase {};
+  std::array<float, kFt2Rows> linear {};
+  ftx_ft2_bitmetrics_phase_iq_c (cd, phase.data (), alt ? linear.data () : nullptr, fitOffset, scores,
+                                scores ? scores + 4 * kFt2Nn : nullptr, fixed);
+  // Three blocks of 58 data bits, each preceded by eight sync bits.
+  for (int j = 0; j < kFt2Codeword; ++j)
+    {
+      int const row = j + 8 * (1 + j / 58);
+      llr[j] = 2.83f * phase[row];
+      if (alt) (*alt)[j] = 2.83f * linear[row];
+    }
+}
+
+// Use the four quadrature bins as a noise proxy independent of the
+// winning tone. Only attenuate excess energy, never amplify quiet symbols.
+bool ft2_weight_quadrature (float const* scores,
+                            std::array<float, kFt2Codeword> const& coherent,
+                            std::array<float, kFt2Codeword>& weighted, int mode)
+{
+  constexpr int symbols = kFt2Codeword / 2;
+  std::array<float, symbols> power {};
+  float const* q = scores + 4 * kFt2Nn;
+  for (int j = 0; j < symbols; ++j)
+    {
+      int const s = j + 4 * (1 + j / 29);
+      for (int i = 4*s; i < 4*s + 4; ++i) power[j] += q[i] * q[i];
+      if (!std::isfinite (power[j])) return false;
+    }
+  auto sorted = power;
+  auto mid = sorted.begin () + symbols / 2;
+  std::nth_element (sorted.begin (), mid, sorted.end ());
+  float const ref = *mid;
+  if (!(ref > 0.f)) return false;
+  for (int j = 0; j < symbols; ++j)
+    {
+      float const excess = std::max (0.f, power[j] / ref - 1.f);
+      float const gain = std::max (0.4f, 1.f / (1.f + (mode == 1 ? 0.25f : 0.75f) * excess));
+      weighted[2*j] = gain * coherent[2*j];
+      weighted[2*j+1] = gain * coherent[2*j+1];
+    }
+  return true;
+}
+
+int ft2_phase_mode ()
+{
+  static int const mode = [] {
+    auto e = std::getenv ("DECODIUM_FT2_PHASE_MARGINAL");
+    return e && e[0] >= '1' && e[0] <= '3' ? int (e[0] - '0') : 0;
+  } ();
+  return mode;
+}
+
+// Fit a small residual phase and frequency error from soft symbol estimates.
+// The two half-frame phasors refer to centres 51.5 symbols apart.
+void refine_phase_llr (float const* scores, float const* ext, float* llr)
+{
+  auto const q = scores + 4 * kFt2Nn;
+  Complex sums[2] {};
+  for (int s = 0; s < kFt2Nn; ++s)
+    {
+      if (s % 33 < 4) continue;
+      int const j = 2 * (s - 4 * (1 + s / 33));
+      float logp[4];
+      for (int i = 0; i < 4; ++i)
+        logp[i] = scores[4*s+i] + ((i & 2) ? ext[j] : 0.f) + ((i & 1) ? ext[j+1] : 0.f);
+      float const peak = *std::max_element (logp, logp + 4);
+      Complex sum {};
+      float total = 0;
+      for (int i = 0; i < 4; ++i)
+        {
+          float const p = std::exp (logp[i] - peak);
+          sum += p * Complex (scores[4*s+i], q[4*s+i]);
+          total += p;
+        }
+      sums[s >= 52] += sum / total;
+    }
+  float const left = std::arg (sums[0]), right = std::arg (sums[1]);
+  float const slope = std::clamp ((right - left) / 51.5f, -0.02f, 0.02f);
+  Complex rot = std::polar (1.f, 51.f * slope - 0.5f * (left + right));
+  Complex const step = std::polar (1.f, -slope);
+  std::array<float, 4 * kFt2Nn> adjusted;
+  for (int s = 0; s < kFt2Nn; ++s, rot *= step)
+    for (int i = 4*s; i < 4*s+4; ++i)
+      adjusted[i] = scores[i] * rot.real () - q[i] * rot.imag ();
+  ftx_ft2_bicm_c (adjusted.data (), ext, llr);
+}
+
+// Fit a shared phase to overlapping 17-symbol windows. Use max-log over
+// the four labels at each data symbol, using known labels only for sync.
+void window_phase_llr (float const* scores, float const* ext, float* llr)
+{
+  constexpr int bins = 8, radius = 8;
+  constexpr int sync[4][4] = {{0,1,2,3}, {1,0,3,2}, {3,2,1,0}, {2,3,0,1}};
+  auto const q = scores + 4 * kFt2Nn;
+  std::array<float, 4 * kFt2Nn> marginal;
+  marginal.fill (-1.e30f);
+  for (int b = 0; b < bins; ++b)
+    {
+      Complex const rot = std::polar (1.f, 6.28318530718f * b / bins);
+      float prefix[kFt2Nn + 1] {};
+      float projected[4 * kFt2Nn];
+      for (int s = 0; s < kFt2Nn; ++s)
+        {
+          float* w = projected + 4*s;
+          for (int i = 0; i < 4; ++i)
+            w[i] = scores[4*s+i] * rot.real () - q[4*s+i] * rot.imag ();
+          if (s % 33 < 4)
+            prefix[s+1] = prefix[s] + w[sync[s/33][s%33]];
+          else
+            {
+              int const j = 2 * (s - 4 * (1 + s / 33));
+              float const a = std::max (w[0], w[1] + ext[j+1]);
+              float const c = std::max (w[2], w[3] + ext[j+1]);
+              prefix[s+1] = prefix[s] + std::max (a, c + ext[j]);
+            }
+        }
+      for (int s = 0; s < kFt2Nn; ++s)
+        {
+          // Remove this symbol before combining its four alternatives.
+          float const neighbours = prefix[s] - prefix[std::max (0, s-radius)]
+              + prefix[std::min (kFt2Nn, s+radius+1)] - prefix[s+1];
+          for (int i = 4*s; i < 4*s+4; ++i)
+            marginal[i] = std::max (marginal[i], neighbours + projected[i]);
+        }
+    }
+  ftx_ft2_bicm_c (marginal.data (), ext, llr);
+}
+
 void build_llr_sets (float const* metrics,
                      std::array<float, kFt2Codeword>& llra,
                      std::array<float, kFt2Codeword>& llrb,
@@ -1929,10 +2078,12 @@ int ft2_genie_ibest ()
 // sicure per costruzione, non serve instradare la chiamata sul thread del
 // worker come per le richieste di decodifica vere.
 std::atomic<int> g_ft2_accumulo_da_ui {-1};
+std::atomic<unsigned> g_ft2_accumulo_generation {0};
 
 extern "C" void ftx_ft2_set_accumulo_enabled_c (int on)
 {
   g_ft2_accumulo_da_ui.store (on != 0 ? 1 : 0);
+  if (!on) ++g_ft2_accumulo_generation;
 }
 
 bool ft2_accumulo_attivo ()
@@ -1970,12 +2121,12 @@ float ft2_accumulo_dt ()
   return v;
 }
 
-// Quanti slot si sommano (2..4) e dopo quante chiamate senza contributi una
+// Quanti slot si sommano (2..8) e dopo quante chiamate senza contributi una
 // voce decade.
 int ft2_accumulo_max_slot ()
 {
   static int const v = [] {
-    int const n = static_cast<int> (ft2_accumulo_env_f ("DECODIUM_FT2_ACCUMULO_SLOT", 4.0f));
+    int const n = static_cast<int> (ft2_accumulo_env_f ("DECODIUM_FT2_ACCUMULO_SLOT", 8.0f));
     return std::max (2, std::min (n, Stage7State::kAccumuloSlot));
   }();
   return v;
@@ -2462,6 +2613,28 @@ bool ft2_symbol_is_costas (int k)
   return (k >= 0 && k <= 3) || (k >= 33 && k <= 36) || (k >= 66 && k <= 69) || (k >= 99 && k <= 102);
 }
 
+// An old message can cross the LDPC threshold when noise is added. Require
+// independent tone contrast in the newest slot, excluding shared sync tones.
+bool ft2_current_slot_supports (Complex const* newest,
+                                std::array<signed char, kFt2Bits> const& bits)
+{
+  std::array<int, kFt2Nn> tones {};
+  if (!message77_to_ft2_tones (bits, &tones)) return false;
+  double sum = 0.0, squares = 0.0;
+  for (int k = 0; k < kFt2Nn; ++k)
+    {
+      if (ft2_symbol_is_costas (k)) continue;
+      auto const* row = newest + 4 * k;
+      double const hit = std::abs (row[tones[k] & 3]);
+      double const total = std::abs (row[0]) + std::abs (row[1])
+                         + std::abs (row[2]) + std::abs (row[3]);
+      double const contrast = 4.0 * hit - total;
+      sum += contrast;
+      squares += contrast * contrast;
+    }
+  return sum > 2.5 * std::sqrt (squares);
+}
+
 std::atomic<int> g_ft2_msg_tentativi {0};
 std::atomic<int> g_ft2_msg_successi {0};
 std::atomic<int> g_ft2_msg_candidati {0};
@@ -2822,7 +2995,13 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
                                     bool averaged, float apmag,
                                     float const* symbol_mags = nullptr,
                                     std::array<float, kFt2Codeword> const* llr_coerente = nullptr,
-                                    int max_hard = 0)
+                                    int max_hard = 0,
+                                    std::array<float, kFt2Codeword> const* localPhase = nullptr,
+                                    float const* scores = nullptr,
+                                    std::array<float, kFt2Codeword> const* weightedPhase = nullptr,
+                                    std::array<float, kFt2Codeword> const* alignedPhase = nullptr,
+                                    std::array<float, kFt2Codeword> const* jointPhase = nullptr,
+                                    float const* jointScores = nullptr)
 {
   DecodePassResult result;
 
@@ -2852,6 +3031,8 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
   // che con quindici corsie vuote su sedici.
   struct PreparedPass
   {
+    bool aligned {false};
+    bool joint {false};
     std::array<float, kFt2Codeword> llr {};
     std::array<signed char, kFt2Codeword> apmask {};
     int ipass {0};
@@ -2861,6 +3042,7 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
   prepared.reserve (static_cast<size_t> (npasses));
 
   std::array<signed char, kFt2Codeword> apmask {};
+  int coherentLane = -1;
   for (int ipass = 1; ipass <= npasses; ++ipass)
     {
       if (stage7_should_cancel ())
@@ -2886,11 +3068,14 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
         }
       else if (ipass == 4)
         {
+          // Reuse pass 4 on the initial narrow search or pass 2
+          // on refinement, where pass 4 already carries quadratic LLRs.
           llr = llrd_base;
           apmask.fill (0);
         }
       else if (ipass == 5)
         {
+          if (scores && !llr_coerente) coherentLane = static_cast<int> (prepared.size ());
           llr = llre;
           apmask.fill (0);
         }
@@ -2898,6 +3083,16 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
                                  nfqso, f_for_ap, apmag, ipass, llr, apmask, &iaptype))
         {
           continue;
+        }
+
+      if (scores && ipass == (weightedPhase ? 4 : 2))
+        {
+          static int const qWeight = [] {
+            auto e = std::getenv ("DECODIUM_FT2_Q_WEIGHT");
+            return e && e[0] == '1' ? 1 : e && e[0] == '2' ? 2 : 0;
+          } ();
+          if (qWeight)
+            ft2_weight_quadrature (scores, llr_coerente ? *llr_coerente : llre, llr, qWeight);
         }
 
       stage7_debug_log_llr_state (ipass, iaptype, f_for_ap, llr, apmask);
@@ -2956,6 +3151,7 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
   // modo.
   if (llr_coerente != nullptr)
     {
+      coherentLane = static_cast<int> (prepared.size ());
       PreparedPass entry;
       entry.llr = *llr_coerente;
       entry.apmask.fill (0);
@@ -2963,6 +3159,39 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
       entry.iaptype = 0;
       stage7_debug_log_llr_state (entry.ipass, entry.iaptype, f_for_ap, entry.llr, entry.apmask);
       prepared.push_back (entry);
+      if (weightedPhase && *weightedPhase != *llr_coerente)
+        {
+          entry.llr = *weightedPhase;
+          entry.ipass = npasses + 4;
+          stage7_debug_log_llr_state (entry.ipass, entry.iaptype, f_for_ap, entry.llr, entry.apmask);
+          prepared.push_back (entry);
+        }
+      if (alignedPhase)
+        {
+          entry.aligned = true;
+          entry.llr = *alignedPhase;
+          entry.ipass = npasses + 5;
+          stage7_debug_log_llr_state (entry.ipass, entry.iaptype, f_for_ap, entry.llr, entry.apmask);
+          prepared.push_back (entry);
+          if (jointPhase && *jointPhase != *alignedPhase)
+            {
+              entry.llr = *jointPhase;
+              entry.joint = true;
+              entry.ipass = npasses + 6;
+              stage7_debug_log_llr_state (entry.ipass, entry.iaptype, f_for_ap, entry.llr, entry.apmask);
+              prepared.push_back (entry);
+            }
+        }
+      else if (localPhase)
+        {
+          // Both estimates use the same samples. Average instead of adding
+          // evidence, so conflicting signs reduce confidence in that bit.
+          for (int i = 0; i < kFt2Codeword; ++i)
+            entry.llr[i] = 0.5f * (entry.llr[i] + (*localPhase)[i]);
+          entry.ipass = npasses + 4;
+          stage7_debug_log_llr_state (entry.ipass, entry.iaptype, f_for_ap, entry.llr, entry.apmask);
+          prepared.push_back (entry);
+        }
     }
 
   // Tipo 8: VERIFICA DIRETTA del messaggio atteso, fuori dall'LDPC.
@@ -3106,11 +3335,184 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
   if (!compatibility)
     {
       superldpc_set_ft2_max_hard_c (max_hard);
+      static bool const traceBits = std::getenv ("DECODIUM_FT2_TRACE_BITS") != nullptr;
+      auto traceLane = [&] (int k, int lane) {
+        auto const& pass = prepared[k];
+        std::array<float, kFt2Codeword> delta {};
+        // With input clipping correction disabled the exported difference
+        // is posterior minus raw input. Read it before the next SIMD call.
+        if (superldpc_extrinsic174_91_v2_c (pass.llr.data (), 3, lane, 0, 1.e6f, delta.data ()) != 0) return;
+        char header[96];
+        std::snprintf (header, sizeof header, "FT2BITS %.3f %d %d %d", f_for_ap,
+                       pass.ipass, pass.iaptype, batch_nhard[k]);
+        QByteArray row (header);
+        row.reserve (2048);
+        for (int j = 0; j < kFt2Codeword; ++j)
+          {
+            row.append (' ');
+            row.append (QByteArray::number (pass.llr[j], 'g', 6));
+            row.append (pass.llr[j] + delta[j] > 0.f ? '+' : '-');
+          }
+        row.append ('\n');
+        std::fwrite (row.constData (), 1, row.size (), stderr);
+      };
       superldpc_decode174_91_batch_c (nprep, batch_llr.data (), batch_apmask.data (),
                                      91, maxosd, 3,
                                      batch_msg.data (), batch_cw.data (),
                                      batch_ntype.data (), batch_nhard.data (),
                                      batch_dmin.data ());
+      // Only a single batch has addressable posteriors for all its lanes.
+      bool const traceNear = traceBits && !averaged && std::fabs (f_for_ap - nfqso) <= 2.f;
+      if (traceNear && nprep <= 16)
+        for (int k = 0; k < nprep; ++k) traceLane (k, k);
+      if (scores && coherentLane >= 0 && nprep <= 16
+          && !stage7_should_cancel ()
+          && std::all_of (batch_nhard.begin (), batch_nhard.end (), [] (int h) { return h < 0; }))
+        {
+          std::array<float, kFt2Codeword> ext {};
+          int const k = coherentLane;
+          auto& pass = prepared[k];
+          if (superldpc_extrinsic174_91_v2_c (pass.llr.data (), 3, k, 1, 2.0f, ext.data ()) == 0)
+            {
+              // Keep the first extrinsic estimate fixed to avoid feeding the
+              // second demapping decision back into its own symbol prior.
+              static bool const multiSymbol = [] {
+                auto e = std::getenv ("DECODIUM_FT2_MULTISYMBOL");
+                return e && e[0] == '1';
+              } ();
+              static bool const driftFit = [] {
+                auto e = std::getenv ("DECODIUM_FT2_BICM_DRIFT");
+                return !e || e[0] != '0';
+              } ();
+              static bool const fineTiming = [] {
+                auto e = std::getenv ("DECODIUM_FT2_FINE_TIMING");
+                return !e || e[0] != '0';
+              } ();
+              static bool const localNoise = [] {
+                auto e = std::getenv ("DECODIUM_FT2_LOCAL_NOISE");
+                return !e || e[0] != '0';
+              } ();
+              int const phaseMode = ft2_phase_mode ();
+              float const phaseStep = phaseMode == 2 ? 0.34906585f : 0.174532925f;
+              int const attempts = phaseMode == 3 ? 9 : phaseMode ? 8 : 7;
+              for (int attempt = 0; attempt < attempts && batch_nhard[k] < 0; ++attempt)
+                {
+                  if (attempt == 2 && !multiSymbol) continue;
+                  if (attempt == 3 && !driftFit) continue;
+                  if ((attempt == 4 || attempt == 5) && !fineTiming) continue;
+                  if (attempt == 6 && !localNoise) continue;
+                  if (stage7_should_cancel ()) break;
+                  if (attempt == 0) ftx_ft2_bicm_c (scores, ext.data (), pass.llr.data ());
+                  else if (attempt == 1) refine_phase_llr (scores, ext.data (), pass.llr.data ());
+                  else if (attempt == 2) window_phase_llr (scores, ext.data (), pass.llr.data ());
+                  else if (attempt == 3) ftx_ft2_drift_llr_c (scores, ext.data (), pass.llr.data ());
+                  else if (attempt == 8)
+                    {
+                      if (!ftx_ft2_adaptive_carrier_c (scores, ext.data (), pass.llr.data ())) continue;
+                    }
+                  else if (attempt == 7) ftx_ft2_phase_marginal_c (scores, ext.data (), phaseStep, pass.llr.data ());
+                  else if (attempt == 6) ftx_ft2_local_noise_llr_c (scores, ext.data (), pass.llr.data ());
+                  else ftx_ft2_timing_llr_c (scores, ext.data (), attempt == 4 ? -1.5f : 1.5f,
+                                             pass.llr.data ());
+                  pass.ipass = npasses + 5 + attempt;
+                  stage7_debug_log_llr_state (pass.ipass, pass.iaptype, f_for_ap, pass.llr, pass.apmask);
+                  superldpc_decode174_91_batch_c (1, pass.llr.data (), pass.apmask.data (),
+                      91, maxosd, 3, batch_msg.data () + k * kFt2Message91,
+                      batch_cw.data () + k * kFt2Codeword, &batch_ntype[k], &batch_nhard[k], &batch_dmin[k]);
+                  if (traceNear) traceLane (k, 0);
+                }
+            }
+        }
+      // Optional standard CQ rescue. Require independent phase agreement
+      // between the Costas groups and the 14 complete CQ prefix symbols.
+      static bool const cqPilot = [] {
+        auto e = std::getenv ("DECODIUM_FT2_CQ_PILOT");
+        return e && e[0] == '1';
+      } ();
+      if (cqPilot && scores && coherentLane >= 0 && ncontest == 0 && doosd
+          && !stage7_should_cancel () && std::any_of (prepared.begin (), prepared.end (),
+               [] (PreparedPass const& p) { return p.iaptype == 1; })
+          && std::all_of (batch_nhard.begin (), batch_nhard.end (), [] (int h) { return h < 0; }))
+        {
+          constexpr int sync[4][4] = {{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+          auto tone = [scores] (int s, int k) {
+            return Complex (scores[4*s+k], scores[412+4*s+k]);
+          };
+          Complex anchors {}, prefix {};
+          float energy = 0.f;
+          for (int s = 0; s < kFt2Nn; ++s)
+            {
+              if (s % 33 < 4) anchors += tone (s, sync[s/33][s%33]);
+              for (int k = 0; k < 4; ++k) energy += std::norm (tone (s,k));
+            }
+          for (int j = 0; j < 28; j += 2)
+            prefix += tone (4+j/2, 2*(state.mcq[j] > 0) + (state.mcq[j+1] > 0));
+          float const noise = energy / 412.f;
+          float const agreement = std::real (prefix * std::conj (anchors));
+          if (agreement > 24.f * noise && std::norm (prefix + anchors) > 240.f * noise)
+            {
+              int const k = coherentLane;
+              auto& pass = prepared[k];
+              auto const rotation = std::conj (prefix + anchors) / std::abs (prefix + anchors);
+              std::array<float, 412> projected {};
+              std::array<float, kFt2Codeword> neutral {};
+              for (int i = 0; i < 412; ++i)
+                projected[i] = std::real (rotation * tone (i/4, i%4));
+              ftx_ft2_bicm_c (projected.data (), neutral.data (), pass.llr.data ());
+              pass.iaptype = 1;
+              pass.ipass = npasses + 14;
+              for (int j = 0; j < 29; ++j)
+                {
+                  pass.apmask[j] = 1;
+                  pass.llr[j] = apmag * state.mcq[j];
+                }
+              // Standard type 1, no /R suffix or reply flag.
+              for (int j : {57,58,74,75,76})
+                {
+                  pass.apmask[j] = 1;
+                  pass.llr[j] = ((j == 76) != bool (state.rvec[j])) ? apmag : -apmag;
+                }
+              superldpc_decode174_91_batch_c (1, pass.llr.data (), pass.apmask.data (),
+                  91, maxosd, 3, batch_msg.data () + k * kFt2Message91,
+                  batch_cw.data () + k * kFt2Codeword, &batch_ntype[k], &batch_nhard[k], &batch_dmin[k]);
+            }
+        }
+      // Restart only failed joint accumulation batches. A uniform change
+      // in confidence preserves hard signs and normalized distance.
+      static bool const jointRestart = [] {
+        auto flag = std::getenv ("DECODIUM_FT2_ACCUMULO_RESTART");
+        return !flag || flag[0] != '0';
+      } ();
+      if (jointPhase && jointRestart && !stage7_should_cancel ()
+          && std::all_of (batch_nhard.begin (), batch_nhard.end (), [] (int h) { return h < 0; }))
+        for (int k = 0; k < nprep; ++k)
+          {
+            auto& pass = prepared[k];
+            if (!pass.joint) continue;
+            auto const original = pass.llr;
+            // Read the original posterior before any restart overwrites it.
+            std::array<float, kFt2Codeword> ext {};
+            static bool const useExtrinsic = [] {
+              auto flag = std::getenv ("DECODIUM_FT2_ACCUMULO_EXTRINSIC");
+              return !flag || flag[0] != '0';
+            } ();
+            bool const remap = useExtrinsic && jointScores && !scores && nprep <= 16
+                && superldpc_extrinsic174_91_v2_c (original.data (), 3, k, 1, 2.f, ext.data ()) == 0;
+            constexpr float scales[] = {0.7f, 1.35f};
+            for (int attempt = 0; attempt < (remap ? 3 : 2); ++attempt)
+              {
+                if (stage7_should_cancel ()) break;
+                if (attempt == 2)
+                  ftx_ft2_bicm_c (jointScores, ext.data (), pass.llr.data ());
+                else
+                  for (int j = 0; j < kFt2Codeword; ++j) pass.llr[j] = original[j] * scales[attempt];
+                superldpc_decode174_91_batch_c (1, pass.llr.data (), pass.apmask.data (),
+                    91, maxosd, 3, batch_msg.data () + k * kFt2Message91,
+                    batch_cw.data () + k * kFt2Codeword, &batch_ntype[k], &batch_nhard[k], &batch_dmin[k]);
+                stage7_debug_logf ("joint restart attempt=%d nharderror=%d", attempt, batch_nhard[k]);
+                if (batch_nhard[k] >= 0) break;
+              }
+          }
       superldpc_set_ft2_max_hard_c (0);
     }
 
@@ -3178,6 +3580,17 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
               static_cast<signed char> ((message91[static_cast<size_t> (i)] + state.rvec[static_cast<size_t> (i)]) & 1);
         }
 
+      // The CQ prior fixes the first call. A Field Day acknowledgement
+      // (type 0.3/0.4 with R set) instead requires two station calls.
+      if (iaptype == 1 && message77[56] && !message77[74] && !message77[75] && !message77[76])
+        {
+          int const n3 = 4*message77[71] + 2*message77[72] + message77[73];
+          if (n3 == 3 || n3 == 4)
+            {
+              result.stop_candidate = false;
+              continue;
+            }
+        }
       QByteArray decoded;
       if (!unpack_message77_with_context (message77, context, &decoded))
         {
@@ -3209,6 +3622,8 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
       result.bits = message77;
       result.iaptype = iaptype;
       result.selected_pass = ipass;
+      result.aligned = prepared[static_cast<size_t> (k)].aligned;
+      result.joint = prepared[static_cast<size_t> (k)].joint;
       result.nharderror = nharderror;
       result.maxosd = maxosd;
       result.dmin = dmin;
@@ -3318,13 +3733,19 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
   if (accumulo)
     {
       state.accumulo_call = ft2_accumulo_slot_id ();
+      // The UI can switch off and on between worker calls. Discard old spectra
+      // here on the worker, even if it never observed the disabled state.
+      auto const generation = g_ft2_accumulo_generation.load ();
       for (auto& v : state.accumulo)
         {
-          if (v.valid && state.accumulo_call - v.last_call > ft2_accumulo_max_age ())
+          if (v.valid && (state.accumulo_generation != generation
+                          || state.accumulo_call < v.last_call
+                          || state.accumulo_call - v.last_call > ft2_accumulo_max_age ()))
             {
               v = Stage7State::AccumuloVoce {};
             }
         }
+      state.accumulo_generation = generation;
     }
 
   std::array<float, kFt2NMax> dd {};
@@ -3335,6 +3756,14 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
 
   int const qso_progress = std::max (0, std::min (5, nqsoprogress));
   int const ndepth0 = ndepth & 7;
+  static bool const removeCarrier = [] {
+    auto flag = std::getenv ("DECODIUM_FT2_REMOVE_CARRIER");
+    return !flag || flag[0] != '0';
+  } ();
+  if (removeCarrier && ndepth0 >= 3 && nfb > nfa && nfb - nfa <= 300
+      && nfqso >= nfa && nfqso <= nfb && g_ft2AsyncIbHi < g_ft2AsyncIbLo
+      && g_ft2ExpectHi < g_ft2ExpectLo)
+    ftx_ft2_clean_carriers_c (dd.data (), nfqso);
   bool dosubtract = true;
   bool doosd = true;
   int nsp = 4;
@@ -3473,6 +3902,25 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
             }
           candidate = merged;
           ncand = nm;
+          // A weak reply at the tuned frequency may be hidden by stronger peaks.
+          // Keep the ordinary sync and LDPC checks for this extra hypothesis.
+          if (sync_mode == 1 && g_ft2ExpectHi < g_ft2ExpectLo && nfb > nfa && nfb - nfa <= 300
+              && nfqso >= nfa && nfqso <= nfb && ncand < kFt2MaxCand)
+            {
+              bool covered = false;
+              for (int j = 0; j < ncand; ++j)
+                if (std::fabs (candidate[2 * j] - nfqso) <= 1.0f)
+                  {
+                    covered = true;
+                    break;
+                  }
+              if (!covered)
+                {
+                  candidate[2 * ncand] = static_cast<float> (nfqso);
+                  candidate[2 * ncand + 1] = ft2_lump_snr_field (savg.data (), sbase.data (), nfqso);
+                  ++ncand;
+                }
+            }
         }
 
       // Candidato ATTESO: dove la memoria ha un messaggio sentito due slot
@@ -3671,9 +4119,46 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
             }
         }
 
+      // Try the tuned frequency last. A stronger, unrelated Costas peak
+      // can hide a weak reply at a different start time.
+      int retry = -1;
+      int alternate = -1;
+      int coherent = -1;
+      std::array<int, 3> primaryTime {};
+      bool offsetTried = false;
+      if (isp == 1 && !accumulo && ndepth0 >= 3 && nfb > nfa && nfb - nfa <= 300
+          && nfqso >= nfa && nfqso <= nfb && ncand < kFt2MaxCand
+          && g_ft2ExpectHi < g_ft2ExpectLo && ft2_sync_candidates_mode () == 1)
+        {
+          retry = ncand++;
+          candidate[2 * retry] = static_cast<float> (nfqso);
+          candidate[2 * retry + 1] = ft2_lump_snr_field (savg.data (), sbase.data (), nfqso);
+          static bool const secondPeak = [] {
+            auto flag = std::getenv ("DECODIUM_FT2_SECOND_PEAK");
+            return !flag || flag[0] != '0';
+          } ();
+          if (secondPeak && ncand < kFt2MaxCand)
+            {
+              alternate = ncand++;
+              candidate[2 * alternate] = candidate[2 * retry];
+              candidate[2 * alternate + 1] = candidate[2 * retry + 1];
+              static bool const commonPhase = [] {
+                auto flag = std::getenv ("DECODIUM_FT2_COSTAS_COHERENT");
+                return flag && flag[0] == '1';
+              } ();
+              if ((commonPhase || ft2_phase_mode () == 3) && ncand < kFt2MaxCand)
+                {
+                  coherent = ncand++;
+                  candidate[2 * coherent] = candidate[2 * retry];
+                  candidate[2 * coherent + 1] = candidate[2 * retry + 1];
+                }
+            }
+        }
       int newdata = 1;
       for (int icand = 0; icand < ncand; ++icand)
         {
+          bool const tuned = icand == retry || icand == alternate || icand == coherent;
+          if (tuned && ndecodes > 0) break;
           if (abort_if_cancelled ())
             {
               return;
@@ -3728,7 +4213,15 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               int idfbest = 0;
               float smax = -99.0f;
 
-              for (int isync = 1; isync <= 2; ++isync)
+              if (icand == coherent)
+                {
+                  if (iseg != 1) break;
+                  ibest = ftx_ft2_costas_peak_c (cd2.data (), kFt2NdMax,
+                      async_incremental ? range_lo : 216, async_incremental ? range_hi : 1120);
+                  if (ibest < 0) break;
+                  ftx_sync2d_c (cd2.data (), kFt2NdMax, ibest, state.ctwk2[idf_index (0)].data (), 1, &smax);
+                }
+              for (int isync = 1; icand != coherent && isync <= 2; ++isync)
                 {
                   if (abort_if_cancelled ())
                     {
@@ -3767,14 +4260,21 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                     }
                   else
                     {
-                      idfmin = idfbest - 4;
-                      idfmax = idfbest + 4;
+                      // The fine search also has to fit the 33 stored templates.
+                      idfmin = std::max (-16, idfbest - 4);
+                      idfmax = std::min (16, idfbest + 4);
                       idfstp = 1;
                       ibmin = ibest - 5;
                       ibmax = ibest + 5;
                       ibstp = 1;
                     }
 
+                  if (tuned)
+                    {
+                      idfmin = -2;
+                      idfmax = 2;
+                      idfstp = 1;
+                    }
                   ibest = -1;
                   idfbest = 0;
                   smax = -99.0f;
@@ -3786,11 +4286,25 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                         }
                       // One scan per frequency step: the tweaked sync templates are built once for
                       // all the start offsets (same first-strict-maximum rule as the per-offset loop).
-                      float scan_sync = 0.0f;
+                      float scan_sync = -1.0e30f;
                       int scan_ibest = 0;
-                      ftx_sync2d_scan_c (cd2.data (), kFt2NdMax, ibmin, ibmax, ibstp,
-                                         state.ctwk2[static_cast<size_t> (idf_index (idf))].data (),
-                                         1, &scan_sync, &scan_ibest);
+                      auto scan = [&] (int lo, int hi) {
+                        if (lo > hi) return;
+                        float score = 0.f;
+                        int pos = 0;
+                        ftx_sync2d_scan_c (cd2.data (), kFt2NdMax, lo, hi, ibstp,
+                            state.ctwk2[static_cast<size_t> (idf_index (idf))].data (),
+                            1, &score, &pos);
+                        if (score > scan_sync) { scan_sync = score; scan_ibest = pos; }
+                      };
+                      if (icand == alternate && isync == 1)
+                        {
+                          // Exclude half a symbol around the failed peak.
+                          int const center = primaryTime[iseg - 1];
+                          scan (ibmin, std::min (ibmax, center - 16));
+                          scan (std::max (ibmin, center + 16), ibmax);
+                        }
+                      else scan (ibmin, ibmax);
                       if (scan_sync > smax)
                         {
                           smax = scan_sync;
@@ -3798,20 +4312,61 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                           idfbest = idf;
                         }
                     }
+                  // A short incremental window may be entirely excluded.
+                  if (icand == alternate && smax <= 0.f) break;
                 }
+
+              if (icand == retry) primaryTime[iseg - 1] = ibest;
+              if (icand == alternate && smax <= 0.f) continue;
+              // Prefer a comparable peak near an established repetition.
+              static bool const trackRepeats = [] {
+                char const* flag = std::getenv ("DECODIUM_FT2_ACCUMULO_TRACK");
+                return !flag || flag[0] != '0';
+              } ();
+              if (accumulo && trackRepeats && atteso && !async_incremental
+                  && std::fabs (f0 - nfqso) <= 10.0f)
+                for (auto const& v : state.accumulo)
+                  {
+                    if (!v.valid || !v.nslot || v.last_call == state.accumulo_call
+                        || std::fabs (v.f - f0) > 10.0f) continue;
+                    int const center = static_cast<int> (std::lround (v.dt / kFt2FreqDtScale));
+                    if (center < -676 || center > 2012
+                        || iseg != (center < 216 ? 3 : center < 1120 ? 1 : 2)) continue;
+                    int const df = static_cast<int> (std::lround (v.f - f0));
+                    float local = 0.0f;
+                    int best = 0, freq = 0;
+                    auto scan = [&] (int delta)
+                      {
+                        if (delta < -16 || delta > 16) return;
+                        float score = 0.0f;
+                        int pos = 0;
+                        ftx_sync2d_scan_c (cd2.data (), kFt2NdMax, center - 12, center + 12, 1,
+                            state.ctwk2[static_cast<size_t> (idf_index (delta))].data (), 1, &score, &pos);
+                        if (score > local) { local = score; best = pos; freq = delta; }
+                      };
+                    for (int delta = df - 4; delta <= df + 4; ++delta) scan (delta);
+                    if (local < 0.8f * smax)
+                      for (int shift = 5; shift <= 8; ++shift)
+                        {
+                          scan (df - shift);
+                          scan (df + shift);
+                        }
+                    if (local >= 0.8f * smax && local > 0.0f)
+                      {
+                        smax = local;
+                        ibest = best;
+                        idfbest = freq;
+                      }
+                    break;
+                  }
 
               // Genie del tempo (banco, vedi ft2_genie_ibest): per il
               // candidato genie il ritardo e' quello vero e la frequenza fine
               // e' esatta; smax resta quello stimato, serve solo ai cancelli
               // da cui il candidato e' comunque esente.
-              if (cand_genie[static_cast<size_t> (icand)] != 0 && ft2_genie_ibest () >= 0)
-                {
-                  ibest = ft2_genie_ibest ();
-                  // f1 = f0 + idfbest deve essere la frequenza VERA anche
-                  // quando il candidato viene dalla lista normale (f0 sulla
-                  // griglia grossolana, non a 1500,0).
-                  idfbest = static_cast<int> (std::lround (ft2_genie_f () - f0));
-                }
+              const bool exactSync = cand_genie[static_cast<size_t> (icand)] != 0
+                                     && ft2_genie_ibest () >= 0;
+              if (exactSync) ibest = ft2_genie_ibest ();
 
               if (iseg == 1)
                 {
@@ -3822,13 +4377,18 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               if (ndepth0 >= 3) smaxthresh = 0.50f;
               if (isp >= 2) smaxthresh *= 0.88f;
               if (isp >= 3) smaxthresh *= 0.76f;
-              float const trace_f1 = f0 + static_cast<float> (idfbest);
+              // The fine search uses integer Hz. Keep fractional truth
+              // independent of the coarse candidate grid in benchmark mode.
+              float const trace_f1 = exactSync ? ft2_genie_f () : f0 + static_cast<float> (idfbest);
               segment_trace.smax = smax;
               segment_trace.smaxthresh = smaxthresh;
               segment_trace.segment1_smax = segment1_smax;
               segment_trace.f1 = trace_f1;
               segment_trace.ibest = ibest;
               segment_trace.idfbest = idfbest;
+              static bool const traceSync = std::getenv ("DECODIUM_FT2_TRACE_SYNC") != nullptr;
+              if (traceSync)
+                std::fprintf (stderr, "FT2SYNC peak %.3f %d\n", trace_f1, ibest);
               if (smax < smaxthresh && !atteso)
                 {
                   segment_trace.status = kFt2SearchRejectSmax;
@@ -3852,7 +4412,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   continue;
                 }
 
-              float const f1 = f0 + static_cast<float> (idfbest);
+              float const f1 = trace_f1;
               segment_trace.f1 = f1;
               if (f1 <= 10.0f || f1 >= 4990.0f)
                 {
@@ -3959,6 +4519,8 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   continue;
                 }
               segment_trace.status = kFt2SearchAccept;
+              if (traceSync)
+                std::fprintf (stderr, "FT2SYNC input %.3f %d\n", f1, ibest);
 
               if (!stage7_trace_active () || stage7_trace_match (isp, f1))
                 {
@@ -3990,18 +4552,25 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               // Stessa mappatura di build_llr_sets: le 206 righe portano i 174
               // bit in tre blocchi da 58, saltando i simboli di sincronismo.
               std::array<float, kFt2Codeword> llr_coerente {};
-              bool const usa_coerente = ft2_coerente_attivo ();
-              if (usa_coerente)
+              // Use the spare coherent pass near RX in deep narrow searches.
+              // Preserve the explicitly requested quadratic metric.
+              bool const narrowPhase = retry >= 0 && ndecodes == 0
+                  && std::fabs (f1 - nfqso) <= 6.0f && !ft2_coerente_attivo ();
+              bool const usa_coerente = ft2_coerente_attivo () || narrowPhase;
+              std::array<float, kFt2Codeword> quadratic {};
+              static bool const bicm = [] {
+                auto e = std::getenv ("DECODIUM_FT2_BICM");
+                return !e || e[0] != '0';
+              } ();
+              std::array<float, kFt2Nn * 8> toneScores;
+              auto scores = bicm && narrowPhase ? toneScores.data () : nullptr;
+              if (narrowPhase)
                 {
-                  std::array<float, kFt2Rows> righe {};
-                  ftx_ft2_bitmetrics_coherent_c (cd.data (), righe.data ());
-                  float const scalefac = 2.83f;
-                  for (int i = 0; i < 58; ++i)
-                    {
-                      llr_coerente[static_cast<size_t> (i)] = righe[static_cast<size_t> (8 + i)] * scalefac;
-                      llr_coerente[static_cast<size_t> (58 + i)] = righe[static_cast<size_t> (74 + i)] * scalefac;
-                      llr_coerente[static_cast<size_t> (116 + i)] = righe[static_cast<size_t> (140 + i)] * scalefac;
-                    }
+                  build_coherent_llr (cd.data (), quadratic, &llr_coerente, true, scores, icand == coherent);
+                }
+              else if (usa_coerente)
+                {
+                  build_coherent_llr (cd.data (), llr_coerente);
                 }
 
               DecodePassResult const decoded = run_decode_passes (
@@ -4009,7 +4578,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   qso_progress, doosd, false, nfqso, f1, false, apmag,
                   ft2_ap_msg_attivo () ? symbol_mags.data () : nullptr,
                   usa_coerente ? &llr_coerente : nullptr,
-                  ft2_max_hard_sync (nsync_qual, smax));
+                  ft2_max_hard_sync (nsync_qual, smax), narrowPhase ? &quadratic : nullptr, scores);
 
               // Gli LLR di questo candidato, con l'esito che il decodificatore
               // di oggi ne ha tratto: il confronto con altri decodificatori si
@@ -4055,11 +4624,25 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
 
               if (!decoded_best.ok)
                 {
-                  bool const enable_local_rescue =
+                  // Only the final narrow retry can use the tuned frequency as a
+                  // prior. Keep the existing rescue gates and all LDPC/CRC checks.
+                  static bool const refineEnabled = [] {
+                    char const* flag = std::getenv ("DECODIUM_FT2_REFINE_RETRY");
+                    return !flag || flag[0] != '0';
+                  } ();
+                  // At most one ordinary peak close to RX gets a timing-only retry.
+                  // Keep its measured frequency instead of pulling it onto the dial.
+                  bool const offsetRetry = retry >= 0 && !tuned && !offsetTried
+                      && !atteso && ndecodes == 0 && nsync_qual >= 20
+                      && std::fabs (f1 - nfqso) > 2.0f && std::fabs (f1 - nfqso) <= 12.0f;
+                  bool const refineRetry = refineEnabled && (tuned || offsetRetry) && nsync_qual >= 18
+                      && smax >= smaxthresh + 0.10f && !decoded_best.stop_candidate;
+                  if (refineRetry && offsetRetry) offsetTried = true;
+                  bool const enable_local_rescue = refineRetry || (
                       local_rescue_budget > 0
                       && isp >= 2
                       && nsync_qual >= 18
-                      && smax >= smaxthresh + 0.10f;
+                      && smax >= smaxthresh + 0.10f);
                   // Stessa soglia di qualita' di enable_local_rescue ma budget separato
                   // (drift_rescue_budget, vedi ft2_drift_rescue_budget) e MA senza isp>=2:
                   // misurato (6 settembre 2026) che il segnale bersaglio si trova quasi
@@ -4082,9 +4665,11 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   bool rescued = false;
                   if (enable_local_rescue)
                   {
-                  --local_rescue_budget;
-                  for (float rescue_freq_delta : freq_deltas)
+                  if (!refineRetry) --local_rescue_budget;
+                  for (size_t attempt = 0; attempt < (refineRetry ? 1u : std::size (freq_deltas)); ++attempt)
                     {
+                      float const rescue_freq_delta = refineRetry ? (offsetRetry ? 0.0f : nfqso - f1)
+                                                                 : freq_deltas[attempt];
                       if (abort_if_cancelled ())
                         {
                           return;
@@ -4115,11 +4700,14 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
 
                       for (int ibest_delta : ibest_deltas)
                         {
+                          if (refineRetry && ibest_delta == 0 && f1_try == f1) continue;
                           if (abort_if_cancelled ())
                             {
                               return;
                             }
-                          int const ibest_try = ibest_best + ibest_delta;
+                          int const ibest_try = (refineRetry ? ibest : ibest_best) + ibest_delta;
+                          if (traceSync)
+                            std::fprintf (stderr, "FT2SYNC retry %.3f %d\n", f1_try, ibest_try);
                           extract_ft2_window (cd, cb, ibest_try);
 
                           int badsync_try = 0;
@@ -4141,12 +4729,22 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                             }
 
                           std::array<float, kFt2Codeword> llra_try {};
+                          if (traceSync)
+                            std::fprintf (stderr, "FT2SYNC input %.3f %d\n", f1_try, ibest_try);
                           std::array<float, kFt2Codeword> llrb_try {};
                           std::array<float, kFt2Codeword> llrc_try {};
                           std::array<float, kFt2Codeword> llrd_try {};
                           std::array<float, kFt2Codeword> llre_try {};
                           build_llr_sets (bitmetrics.data (), llra_try, llrb_try, llrc_try,
                                           llrd_try, llre_try);
+                          // Keep three noncoherent metrics and two phase metrics.
+                          bool const fitRetry = icand == coherent || offsetRetry || std::abs (ibest_delta) == 3;
+                          auto retryScores = refineRetry && bicm && !rescued ? toneScores.data () : nullptr;
+                          std::array<float, kFt2Codeword> fitted {};
+                          if (refineRetry) build_coherent_llr (cd.data (), llrd_try, &llre_try,
+                              fitRetry, fitRetry ? retryScores : nullptr, icand == coherent);
+                          if (retryScores && !fitRetry)
+                            build_coherent_llr (cd.data (), llrd_try, &fitted, true, retryScores);
 
                           float apmag_try = 0.0f;
                           for (size_t i = 0; i < llra_try.size (); ++i)
@@ -4165,10 +4763,11 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                               ndepth0, ncontest, qso_progress, doosd, false, nfqso, f1_try,
                               false, apmag_try,
                               ft2_ap_msg_attivo () ? symbol_mags_try.data () : nullptr,
-                              nullptr, ft2_max_hard_sync (nsync_try, smax));
+                              retryScores && !fitRetry ? &fitted : nullptr,
+                              ft2_max_hard_sync (nsync_try, smax), nullptr, retryScores);
                           if (!decoded_try.ok)
                             {
-                              if (decoded_try.stop_candidate)
+                              if (decoded_try.stop_candidate && !rescued)
                                 {
                                   decoded_best = decoded_try;
                                 }
@@ -4472,6 +5071,8 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
           auto svuota = [] (Stage7State::AccumuloVoce& voce) {
             voce.nslot = 0;
             voce.next = 0;
+            voce.alignmentBlocked = false;
+            voce.jointBlocked = false;
           };
           if (gia_decodificata)
             {
@@ -4533,9 +5134,38 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
           apmag *= 1.1f;
 
           g_ft2_accumulo_tentativi.fetch_add (1);
+          std::array<float, kFt2Codeword> phase {}, previousPhase {};
+          std::array<float, kFt2Codeword> weighted {}, previousWeighted {};
+          static bool const phaseEnabled = [] {
+            auto flag = std::getenv ("DECODIUM_FT2_ACCUMULO_PHASE");
+            return !flag || flag[0] != '0';
+          } ();
+          bool const usePhase = osd_su_somma && phaseEnabled;
+          std::array<float, kFt2Codeword> aligned {}, previousAligned {};
+          std::array<float, kFt2Codeword> joint {}, priorJoint {};
+          std::array<float, 412> jointScores {}, priorScores {};
+          static bool const alignEnabled = [] {
+            auto flag = std::getenv ("DECODIUM_FT2_ACCUMULO_ALIGN");
+            return !flag || flag[0] != '0';
+          } ();
+          bool const useAlignment = usePhase && alignEnabled && !v.alignmentBlocked;
+          static bool const jointEnabled = [] {
+            auto flag = std::getenv ("DECODIUM_FT2_ACCUMULO_JOINT");
+            return !flag || flag[0] != '0';
+          } ();
+          bool const useJoint = useAlignment && jointEnabled && !v.jointBlocked;
+          if (useAlignment)
+            ftx_ft2_joint_scores_c (cs_all.data (), betas.data (), n, aligned.data (), previousAligned.data (),
+                                   useJoint ? joint.data () : nullptr, useJoint ? priorJoint.data () : nullptr,
+                                   useJoint ? jointScores.data () : nullptr, useJoint ? priorScores.data () : nullptr);
+          if (usePhase)
+            ftx_ft2_phase_weights_c (cs_all.data (), betas.data (), n, phase.data (), previousPhase.data (),
+                                     weighted.data (), previousWeighted.data ());
           DecodePassResult const decoded = run_decode_passes (
               state, ap_setup, &context, llra, llrb, llrc, llrd, llre, ndepth0, ncontest,
-              qso_progress, osd_su_somma, false, nfqso, v.f, true, apmag);
+              qso_progress, osd_su_somma, false, nfqso, v.f, true, apmag, nullptr,
+              usePhase ? &phase : nullptr, 0, nullptr, nullptr, usePhase ? &weighted : nullptr,
+              useAlignment ? &aligned : nullptr, useJoint ? &joint : nullptr, useJoint ? jointScores.data () : nullptr);
           stage7_debug_logf ("accumulo: f=%.1f nslot=%d -> %s", v.f, n,
                              decoded.ok ? "DECODIFICATA" : "niente");
           // Test di necessita': se la somma SENZA lo slot corrente decodifica
@@ -4545,6 +5175,23 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
           // In quel caso non si emette niente e la voce si svuota.
           if (decoded.ok && n >= 2)
             {
+              // A rejected extra hypothesis must not erase the ordinary
+              // accumulator. Retire that hypothesis until the ring resets.
+              auto reject = [&] {
+                if (decoded.joint) v.jointBlocked = true;
+                else if (decoded.aligned) v.alignmentBlocked = true;
+                else
+                  {
+                    v.decoded_call = state.accumulo_call;
+                    svuota (v);
+                  }
+              };
+              if (!ft2_current_slot_supports (cs_all.data (), decoded.bits))
+                {
+                  stage7_debug_logf ("accumulo: f=%.1f insufficient current-slot evidence", v.f);
+                  reject ();
+                  continue;
+                }
               std::array<float, kFt2Rows * 3> bm_prima {};
               ftx_ft2_bitmetrics_accum_c (cs_all.data () + static_cast<std::ptrdiff_t> (kFt2Nn) * 4,
                                           betas.data () + 1, n - 1, bm_prima.data ());
@@ -4557,12 +5204,14 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                 }
               DecodePassResult const prima = run_decode_passes (
                   state, ap_setup, &context, pa, pb, pc, pd, pe, ndepth0, ncontest,
-                  qso_progress, doosd, false, nfqso, v.f, true, apmag_prima * 1.1f);
+                  qso_progress, doosd, false, nfqso, v.f, true, apmag_prima * 1.1f, nullptr,
+                  usePhase ? &previousPhase : nullptr, 0, nullptr, nullptr, usePhase ? &previousWeighted : nullptr,
+                  decoded.aligned ? &previousAligned : nullptr, decoded.joint ? &priorJoint : nullptr,
+                  decoded.joint ? priorScores.data () : nullptr);
               if (prima.ok)
                 {
                   stage7_debug_logf ("accumulo: f=%.1f eco di slot precedenti, non emessa", v.f);
-                  v.decoded_call = state.accumulo_call;
-                  svuota (v);
+                  reject ();
                   continue;
                 }
             }

@@ -28,6 +28,11 @@
 
 struct Ft2Config {
     int   batch     = 64;       // parole per chiamata al min-sum, multiplo di 16
+    int history_window = 0;
+    bool osd_channel_ties = false;
+    int offset_ticks = 0;  // FT2 only, 8 ticks per LLR
+    bool damping = false;
+    int   extra_checks = 0;  // FT2 residual parity limit for BP continuation
     int   max_iter  = 30;       // iterazioni min-sum
     int   osd_order = 3;        // -1 = nessun OSD, 0..3
     int   span2     = 91;       // bit d'informazione esplorati a coppie
@@ -127,8 +132,10 @@ public:
         : cfg_(cfg), N_(code.N), c_M_(code.M),
           ms_(code, cfg.batch, cfg.max_iter),
           osd_(code, cfg.osd_order, cfg.span2, cfg.span3),
-          bits_((size_t)cfg.batch * code.N), ok_(cfg.batch), iters_(cfg.batch),
-          buf_((size_t)cfg.batch * code.N), word_(code.N) {
+          bits_((size_t)cfg.batch * code.N), ok_(cfg.batch), eligible_(cfg.batch), iters_(cfg.batch),
+          buf_((size_t)cfg.batch * code.N), word_(code.N),
+          free_counts_(cfg.batch), feature_order_(code.N) {
+        osd_.channel_ties = cfg.osd_channel_ties;
         osd_.nd_max = cfg.nd_max;
         osd_.tipi_ammessi = cfg.tipi_ammessi;
         osd_.descramble77 = cfg.descramble77;
@@ -138,6 +145,9 @@ public:
         osd_.crc_in_base = cfg.osd_k77;
         osd_.ap_vincolo = cfg.ap_vincolo;
         ms_.set_alpha(cfg.alpha_w);
+        ms_.enable_history(cfg.history_window);
+        if (cfg.damping) ms_.enable_damping();
+        else if (cfg.offset_ticks > 0) ms_.set_offset(cfg.offset_ticks);
     }
 
     // Statistiche cumulate dall'ultima reset_stats().
@@ -166,6 +176,7 @@ public:
     // effetto sul decodificatore.
     static constexpr int kPosteriorFix = 8;   // MinSumV3::LLR_FIX
     const int16_t* posterior(int b) const { return ms_.posterior(b); }
+    int unsatisfied_checks(int b) const { return ms_.unsat(b); }
 
     // apmask (opzionale): [n][174], 1 sui bit gia' noti per ipotesi a priori.
     // Gli LLR di quei bit devono gia' portare il valore noto, come fa FT2
@@ -178,7 +189,8 @@ public:
     // Un'istanza per thread: lo stato interno (batch, matrice ridotta) e'
     // per-istanza e non c'e' niente di condiviso, quindi nessuna sincronizzazione.
     int decode_batch(const float* llr, int n, uint8_t* out, uint8_t* accepted,
-                     float* nd = nullptr, const uint8_t* apmask = nullptr) {
+                     float* nd = nullptr, const uint8_t* apmask = nullptr, unsigned lateAlpha = 0,
+                     uint8_t* residual = nullptr) {
         const int B = cfg_.batch, N = N_;
         int total = 0;
         std::memset(accepted, 0, (size_t)n);
@@ -196,24 +208,18 @@ public:
         for (int off = 0; off < n; off += B) {
             const int cnt = std::min(B, n - off);
             std::memcpy(buf_.data(), &llr[(size_t)off * N], (size_t)cnt * N * sizeof(float));
-            // I bit noti per ipotesi a priori vanno bloccati PRIMA del clip,
-            // altrimenti il clip stesso ne ridurrebbe la magnitudine.
-            if (apmask) {
-                for (int b = 0; b < cnt; ++b) {
-                    const uint8_t* m = &apmask[(size_t)(off + b) * N];
-                    float* w = &buf_[(size_t)b * N];
-                    for (int v = 0; v < N; ++v)
-                        if (m[v]) w[v] = w[v] >= 0 ? kApMag : -kApMag;
-                }
-            }
-            if (cfg_.llr_clip > 0) {
+            // Count free bits once for clipping and the OSD distance gate.
+            if (apmask || cfg_.llr_clip > 0) {
                 for (int b = 0; b < cnt; ++b) {
                     const uint8_t* m = apmask ? &apmask[(size_t)(off + b) * N] : nullptr;
                     float* w = &buf_[(size_t)b * N];
                     float s = 0; int cnt_free = 0;
-                    for (int v = 0; v < N; ++v)
-                        if (!m || !m[v]) { s += w[v] < 0 ? -w[v] : w[v]; ++cnt_free; }
-                    if (cnt_free > 0) {
+                    for (int v = 0; v < N; ++v) {
+                        if (m && m[v]) w[v] = w[v] >= 0 ? kApMag : -kApMag;
+                        else { s += w[v] < 0 ? -w[v] : w[v]; ++cnt_free; }
+                    }
+                    free_counts_[b] = cnt_free;
+                    if (cfg_.llr_clip > 0 && cnt_free > 0) {
                         const float lim = cfg_.llr_clip * s / cnt_free;
                         for (int v = 0; v < N; ++v) {
                             if (m && m[v]) continue;                 // i bit AP restano al massimo
@@ -222,20 +228,14 @@ public:
                     }
                 }
             }
-            // Le corsie in eccesso dell'ULTIMO gruppo ripetono la prima parola,
-            // cosi' il gruppo lavora su dati validi; i gruppi interamente vuoti
-            // il min-sum li salta (parametro `occupate`). Prima si riempiva
-            // tutto il batch: con 6 parole vere su 64, tre gruppi di 16 su
-            // quattro decodificavano una copia da buttare.
+            // The SIMD kernel pads the final group after quantization.
             const int lanes = ms_.LANES;
             const int b_usati = std::min(B, ((cnt + lanes - 1) / lanes) * lanes);
-            for (int b = cnt; b < b_usati; ++b)
-                std::memcpy(&buf_[(size_t)b * N], buf_.data(), (size_t)N * sizeof(float));
             ++st_.chiamate;
             st_.corsie_usate += b_usati;
             st_.corsie_totali += B;
 
-            ms_.decode(buf_.data(), bits_.data(), iters_.data(), ok_.data(), cnt);
+            ms_.decode(buf_.data(), bits_.data(), iters_.data(), ok_.data(), cnt, lateAlpha);
 
             for (int b = 0; b < cnt; ++b) {
                 ++st_.words;
@@ -276,9 +276,7 @@ public:
                 int free_bits = N;
                 float ap_r = 1.0f;
                 if (apmask) {
-                    free_bits = 0;
-                    const uint8_t* m = &apmask[(size_t)i * N];
-                    for (int v = 0; v < N; ++v) free_bits += !m[v];
+                    free_bits = free_counts_[b];
                     ap_r = free_bits > 0 ? (float)N / (float)free_bits : 1.0f;
                     osd_.nd_max = base_nd * ap_r * ap_r;
                 } else {
@@ -286,7 +284,9 @@ public:
                 }
                 float d = 0;
                 if (osd_.decode(ms_.posterior(b), word_.data(), &buf_[(size_t)b * N], &d,
-                                apmask ? &apmask[(size_t)i * N] : nullptr)) {
+                                apmask ? &apmask[(size_t)i * N] : nullptr,
+                                (ok_[b] || free_bits != N) ? nullptr : ms_.history(b),
+                                B, cfg_.history_window)) {
                     if (cfg_.osd_k77) {
                         MarginFeatures& mf = mfeat_[(size_t)i];
                         mf.nd = d;
@@ -322,6 +322,38 @@ public:
                     if (nd) nd[i] = d;
                 }
             }
+            // Save each group's syndrome before the next SIMD batch overwrites it.
+            if (residual)
+                for (int b = 0; b < cnt; ++b)
+                    residual[off + b] = static_cast<uint8_t>(ms_.unsat(b));
+            // Resume failed lanes only, after OSD. Each decision depends
+            // solely on this word, including in a partially occupied batch.
+            if (cfg_.extra_checks && !lateAlpha) {
+                bool retry = false;
+                for (int b = 0; b < cnt; ++b) {
+                    const int u = ms_.unsat(b);
+                    eligible_[b] = !accepted[off + b] && u > 0 && u <= cfg_.extra_checks;
+                    retry |= eligible_[b] != 0;
+                }
+                if (!retry) continue;
+                ms_.resume(bits_.data(), iters_.data(), ok_.data(), cnt,
+                           6, 49152u, eligible_.data());
+                for (int b = 0; b < cnt; ++b) {
+                    if (!eligible_[b] || !ok_[b]) continue;
+                    const auto* dec = &bits_[(size_t)b * N];
+                    if (!crc14_ok(dec)) continue;
+                    const int i = off + b;
+                    std::memcpy(&out[(size_t)i * N], dec, (size_t)N);
+                    accepted[i] = 1;
+                    ++st_.by_bp;
+                    ++total;
+                    if (cfg_.gate_mode) {
+                        const auto& g = fill_features(i, b, dec, 0.0f,
+                            apmask ? &apmask[(size_t)i * N] : nullptr, 0);
+                        if (cfg_.gate_dump_cb) cfg_.gate_dump_cb(i, g, dec);
+                    }
+                }
+            }
         }
         return total;
     }
@@ -341,6 +373,7 @@ public:
     // decode_batch() into extrinsic information (BICM-ID): words per min-sum
     // call (posterior(b)/unsat(b) index the LAST call only) and the input
     // clip, so that what is subtracted is the LLR the min-sum really saw.
+    bool can_retry_offset() const { return !cfg_.damping && !cfg_.offset_ticks && !cfg_.extra_checks; }
     int batch_size() const { return cfg_.batch; }
     float llr_clip() const { return cfg_.llr_clip; }
 
@@ -361,10 +394,11 @@ private:
     int c_M_;
     MinSumV3 ms_;
     OsdFast  osd_;
-    std::vector<uint8_t> bits_, ok_;
+    std::vector<uint8_t> bits_, ok_, eligible_;
     std::vector<int> iters_;
     std::vector<float> buf_;
     std::vector<uint8_t> word_;
+    std::vector<int> free_counts_, feature_order_;
     std::vector<GateFeatures> feat_;
     std::vector<MarginFeatures> mfeat_;
     Stats st_;
@@ -387,7 +421,7 @@ private:
         }
         const float mean_abs = nfree ? (float)(sum_abs / nfree) : 0.0f;
         // ordinamento per |LLR|: "top" = meta' piu' affidabile
-        static thread_local std::vector<int> idx; idx.resize(N);
+        auto& idx = feature_order_;
         for (int v = 0; v < N; ++v) idx[v] = v;
         std::sort(idx.begin(), idx.end(), [&](int a, int c) {
             const float x = w[a] < 0 ? -w[a] : w[a], y = w[c] < 0 ? -w[c] : w[c]; return x > y; });

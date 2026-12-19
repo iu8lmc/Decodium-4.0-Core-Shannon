@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "Ft2AsyncTiming.hpp"
 #include "DecodeUtcTime.h"
 #include "AudioRingSnapshot.hpp"
 #include "Detector/FT2DecodeWorker.hpp"
@@ -56,9 +57,8 @@ void DecodiumBridge::onAsyncDecodeTimer()
             minAsyncDecodeIntervalMs = 350;
         }
     }
-    if (minAsyncDecodeIntervalMs > 0
-        && m_lastFt2AsyncDecodeDispatchMs > 0
-        && nowMs - m_lastFt2AsyncDecodeDispatchMs < minAsyncDecodeIntervalMs) {
+    if (decodium::ft2::withinWindow(nowMs, m_lastFt2AsyncDecodeDispatchMs,
+                                      minAsyncDecodeIntervalMs)) {
         return;
     }
     if ((m_transmitting || m_tuning) && (m_lowCpuModeEnabled || cpuPressureActive())) {
@@ -95,7 +95,7 @@ void DecodiumBridge::onAsyncDecodeTimer()
 
     int nfqsoTarget = qBound(m_nfa, m_rxFrequency, m_nfb);
     if (m_qsoPartnerFreqHz > 0 && !m_dxCall.trimmed().isEmpty()
-        && QDateTime::currentMSecsSinceEpoch() - m_qsoPartnerFreqMs < 120000) {
+        && decodium::ft2::withinWindow(nowMs, m_qsoPartnerFreqMs, 120000)) {
         nfqsoTarget = qBound(m_nfa, m_qsoPartnerFreqHz, m_nfb);
     }
     int const nfqso = nfqsoTarget;
@@ -122,15 +122,17 @@ void DecodiumBridge::onAsyncDecodeTimer()
     // Sprint2-1 (opt-in): quando ATTENDI una reply la decisione TX serve solo
     // vicino a nfqso, ma ogni tentativo async scandagliava 200-4000Hz a piena
     // profondita' (decode_ms mediana 447ms, p99 2.7s -> 43.7% delle reply
-    // azionabili solo allo slot successivo). Pass stretto nfqso+/-150Hz con
+    // azionabili solo allo slot successivo). Pass a +/-150, 350, 150 Hz con
     // full-band 1 ogni 4 cicli per non perdere la band activity.
     int reqNfa = m_nfa;
     int reqNfb = m_nfb;
     if (m_ft2NarrowAsyncDecode) {
         bool const narrowExpectingReply = m_txEnabled || m_autoCqRepeat || !m_dxCall.isEmpty();
-        if (narrowExpectingReply && (++m_ft2NarrowPassCounter % 4) != 0) {
-            int const narrowLo = qMax(m_nfa, nfqso - 150);
-            int const narrowHi = qMin(m_nfb, nfqso + 150);
+        const int radius = narrowExpectingReply
+            ? decodium::ft2::searchRadiusHz(++m_ft2NarrowPassCounter) : 0;
+        if (radius > 0) {
+            int const narrowLo = qMax(m_nfa, nfqso - radius);
+            int const narrowHi = qMin(m_nfb, nfqso + radius);
             if (narrowHi - narrowLo >= 100) {
                 reqNfa = narrowLo;
                 reqNfb = narrowHi;

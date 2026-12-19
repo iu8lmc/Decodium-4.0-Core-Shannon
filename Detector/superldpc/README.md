@@ -895,3 +895,106 @@ ma la copia usata a runtime e' quella di Decodium.
 `Detector/FtxLdpc.cpp`, e' un porting del decodificatore di WSJT-X — si vede
 dalle tabelle `Mn`/`Nm`/`nrw` indicizzate da 1 e da `platanh` con le stesse
 costanti del Fortran. Sono due cose diverse e vanno dette separate.
+
+## Offset adattivo sperimentale per FT2
+
+Impostare `DECODIUM_FT2_OFFSET_TICKS` prima di avviare il processo.
+Il valore predefinito 0 mantiene il Min-Sum normalizzato. I valori da 1 a 8
+attivano la sottrazione dopo la normalizzazione nel preset FT2 da 1 a 3.
+Con `DECODIUM_FT2_DAMPING=1` ha precedenza il damping.
+
+Per ogni controllo e corsia, dati il secondo minimo grezzo m2 e il
+parametro k, si sottrae `max(0, k - floor(m2 / 8))` da entrambe le
+magnitudini normalizzate, saturando a zero. Otto passi equivalgono a
+una unita LLR. La seconda magnitudine misura quanto sono affidabili
+gli altri contributi oltre al piu debole.
+
+Per ripetere il confronto tra implementazioni SIMD eseguire
+`test_superldpc_tiers words=12000 seed=452` in processi distinti con
+k pari a 0, 1 e 2. Controllare anche il conteggio delle parole corrette.
+La sola concordanza tra le implementazioni non misura la sensibilita.
+
+### Secondo tentativo FT2 con offset
+
+`DECODIUM_FT2_OFFSET_RETRY=24` abilita il secondo tentativo solo nella
+decodifica in batch con ordine 3 e OSD abilitato. Il valore indica il
+massimo numero di controlli di parita insoddisfatti dopo Min-Sum (1-83).
+Il valore predefinito 0 disattiva il tentativo. Riavviare il processo
+dopo ogni modifica. Per isolare la prova lasciare disattivati damping,
+offset primario, iterazioni extra e alpha adattivo.
+
+Dopo il primo passaggio si riprovano solo le parole respinte con sindrome
+non nulla entro il limite. Un secondo decoder usa gli LLR e i vincoli AP
+originali con offset 1. Le parole gia accettate e i posteriori del primo
+decoder restano invariati. I controlli finali su errori e bit AP si
+applicano a entrambi i percorsi. Un rifiuto in questi controlli finali
+non avvia un altro tentativo.
+
+### Ordinamento OSD a parita di affidabilita
+
+Con `DECODIUM_FT2_OSD_TIE=1` nei preset FT2 da 1 a 3, a parita di modulo
+del LLR posteriore, i bit senza conferma dal canale vengono trattati come
+meno affidabili dei bit confermati o marcati AP. A ulteriore parita vale
+l'indice crescente. Il criterio si applica anche al secondo tentativo se
+abilitato. Non modifica il punteggio, i limiti di ricerca o il CRC.
+Per il confronto lasciare disattivato il secondo tentativo e riavviare il
+processo fra le prove. Il valore predefinito 0 mantiene l'ordine originale.
+
+### Storia delle decisioni Min-Sum nel secondo tentativo
+
+`DECODIUM_FT2_OSD_HISTORY=8` oppure `4` abilita la somma degli LLR con
+segno nelle ultime 8 o 4 iterazioni del secondo tentativo con offset.
+Per provarlo impostare anche `DECODIUM_FT2_OFFSET_RETRY=24` e riavviare.
+La storia resta esclusa dal primo passaggio, dalle parole con bit AP,
+dalle corsie convergenti e dai casi con meno iterazioni della finestra.
+Il valore predefinito 0 disattiva la raccolta.
+
+La media viene orientata secondo la decisione finale e limitata a zero
+se di segno opposto. Serve solo a scegliere i pivot. Dopo Gauss viene
+ripristinato l'ordine per modulo del posteriore finale per rispettare
+le condizioni di arresto anticipato della ricerca OSD. La metrica di
+distanza e i controlli CRC e AP restano invariati.
+
+### Fase residua nella demodulazione probabilistica FT2
+
+Con `DECODIUM_FT2_PHASE_MARGINAL=1` il ricevitore tenta una demodulazione
+aggiuntiva dopo il fallimento dei tentativi BICM quando sono disponibili
+i punteggi IQ coerenti. Usa sette ipotesi tra -30 e +30 gradi. Il valore
+2 estende il campo a +/-60 gradi con passo di 20 gradi. Il valore
+predefinito 0 disattiva il tentativo. Riavviare dopo ogni modifica.
+
+Con `DECODIUM_FT2_PHASE_MARGINAL=3` si usa il passo di 10 gradi e si
+abilita anche il candidato Costas coerente vicino alla frequenza RX nelle
+ricerche profonde a banda stretta con secondo picco attivo. Dopo un
+insuccesso si confronta la potenza coerente dei piloti su nove frequenze
+da -0,5 a +0,5 Hz con passo 0,125 Hz. Solo se il massimo supera del
+25% la potenza a scarto zero si ripete la demodulazione con la nuova
+stima. Il test BICM verifica anche gli scarti di 0 e +/-0,25 Hz.
+
+Le probabilita dei quattro toni usano le informazioni estrinseche del
+primo passaggio. Per ogni simbolo si esclude il suo contributo dal peso
+delle ipotesi di fase. Il risultato passa al normale decoder SuperLDPC.
+Il test `test_ftx_weak_decode --check-ft2-bicm` verifica la fase nulla,
+la simmetria per coniugazione e la codifica Gray dei gruppi Costas.
+
+### Recupero CQ su un singolo intervallo FT2
+
+`DECODIUM_FT2_CQ_PILOT=1` abilita un tentativo sperimentale dopo i
+tentativi BICM falliti. Richiede ricerca stretta, OSD e una passata CQ
+gia prevista, fuori contest. I 14 simboli completi del prefisso CQ
+devono confermare la fase dei 16 Costas. Si ipotizza un CQ standard
+tipo 1 senza suffisso /R e senza indicatore di risposta. Nominativo e
+locatore non sono forniti al decoder. Restano i controlli CRC e AP.
+La funzione e' disattivata per default.
+
+Per riprodurre le prove sintetiche impostare anche
+`DECODIUM_FT2_PHASE_MARGINAL=3`, `DECODIUM_FT2_SYNC2D=1`,
+`DECODIUM_FT2_ACCUMULO=0`, `FT2_BENCH_RADIUS_HZ=150`,
+`FT2_BENCH_REPEATS=1`, `DECODIUM_WEAK_TEST_MODE=FT2`,
+`DECODIUM_WEAK_TEST_BENCH=1`, `DECODIUM_WEAK_TEST_TRIALS=100` e
+`DECODIUM_WEAK_TEST_FT2_SNR=-20` per test_ftx_weak_decode.
+Per i due gruppi usare FT2_BENCH_SEED_OFFSET pari a 1930000 oppure
+7120000 piu 10000*i, i da 0 a 9. Alternare DECODIUM_WEAK_TEST_MESSAGE
+tra CQ F4ABC JN18 e CQ W9XYZ EN50 nel primo gruppo, tra CQ K1ABC FN42
+e CQ G4ABC IO91 nel secondo. Il primo messaggio usa i pari.
+Le prove sono su rumore gaussiano, con ricevitore centrato sul segnale.

@@ -2321,7 +2321,37 @@ extern "C" void ftx_ft8_bitmetrics_bicm_c (Complex const* cs, float scale, float
 //
 // Uscita: 206 righe normalizzate, stesso formato di un piano di
 // ftx_ft2_bitmetrics_c, da mappare con gli indici di build_llr_sets.
-extern "C" void ftx_ft2_bitmetrics_coherent_c (Complex const* cd, float* rows_out)
+static float ft2_fit_pilot (std::array<Complex, 103> const& pilot, bool fixed,
+                            Complex& correction, Complex& step, int radius = 24)
+{
+  constexpr int NN = 103;
+  // 24 ms per FT2 symbol, in steps of 1/8 Hz.
+  static auto const turns = [] {
+    std::array<Complex, 129> values {};
+    for (int bin = -64; bin <= 64; ++bin)
+      values[bin + 64] = std::polar (1.0f, -bin * (6.28318530718f * 0.024f / 8.0f));
+    return values;
+  } ();
+  float best = 0.0f;
+  // The coherent Costas candidate is already aligned to the RX bin.
+  // Keep that frequency hypothesis instead of fitting the same peak again.
+  for (int bin = fixed ? 0 : -radius; bin <= (fixed ? 0 : radius); ++bin)
+    {
+      Complex const turn = turns[bin + 64];
+      Complex sum {};
+      for (int s = NN - 1; s >= 0; --s) sum = sum * turn + pilot[s];
+      float const power = std::norm (sum);
+      if (power > best)
+        {
+          best = power;
+          step = turn;
+          correction = std::conj (sum) / std::sqrt (power);
+        }
+    }
+  return best;
+}
+
+extern "C" void ftx_ft2_bitmetrics_phase_iq_c (Complex const* cd, float* rows_out, float* linear_out, bool fitOffset, float* scores, float* quadrature, bool fixed)
 {
   constexpr int NN = 103;
   constexpr int NSS = 32;
@@ -2341,8 +2371,13 @@ extern "C" void ftx_ft2_bitmetrics_coherent_c (Complex const* cd, float* rows_ou
       cs[static_cast<size_t> (k)] = tones;
       pwr[static_cast<size_t> (k)] = power;
     }
-  float const noise_var = ft2_legacy_base_noise_var (pwr);
-  float const beta = clamp_value (0.5f / noise_var, 0.01f, 50.0f);
+  float const beta = clamp_value (0.5f / ft2_legacy_base_noise_var (pwr), 0.01f, 50.0f);
+  // With a phase reference, the log likelihood is linear in the projection.
+  // Estimate one amplitude per frame instead of weighting noisy peaks twice.
+  float syncPower = 0.0f, noisePower = 0.0f;
+  ft2_sync_levels (pwr, syncPower, noisePower);
+  noisePower = std::max (noisePower, kTiny);
+  float const gain = 2.0f * std::sqrt (std::max (syncPower - noisePower, noisePower)) / noisePower;
 
   // Ancore di fase sui quattro gruppi Costas.
   std::array<Complex, 4> ancora {};
@@ -2359,12 +2394,22 @@ extern "C" void ftx_ft2_bitmetrics_coherent_c (Complex const* cd, float* rows_ou
       centro[static_cast<size_t> (g)] = static_cast<float> (gruppo[g]) + 1.5f;
     }
 
-  std::array<float, rows> m {};
-  for (int r = 0; r < rows; ++r)
+  // Fit residual frequency and phase separately for each timing hypothesis.
+  // The sync groups alone alias every 33 symbols. Include the mean of the
+  // four possible tones between them, without guessing any message bits.
+  Complex correction {1.0f, 0.0f}, step {1.0f, 0.0f};
+  bool fitted = false;
+  if (linear_out && fitOffset)
     {
-      int const s = r / 2;
-      int const mio = 1 - (r % 2);
+      std::array<Complex, NN> pilot {};
+      for (int s = 0; s < NN; ++s)
+        pilot[s] = s % 33 < 4 ? cs[s][icos[s / 33][s % 33]]
+            : 0.25f * (cs[s][0] + cs[s][1] + cs[s][2] + cs[s][3]);
+      fitted = ft2_fit_pilot (pilot, fixed, correction, step) > 0.f;
+    }
 
+  for (int s = 0; s < NN; ++s)
+    {
       float const x = static_cast<float> (s);
       Complex rif;
       if (x <= centro[0]) rif = ancora[0];
@@ -2380,31 +2425,397 @@ extern "C" void ftx_ft2_bitmetrics_coherent_c (Complex const* cd, float* rows_ou
         }
       float const rmag = std::abs (rif);
       Complex const rot = rmag > 0.0f ? std::conj (rif / rmag) : Complex {1.0f, 0.0f};
-
-      float w[4];
+      float quadratic[4], linear[4];
       for (int i = 0; i < 4; ++i)
         {
-          float const proj = std::real (cs[static_cast<size_t> (s)][static_cast<size_t> (graymap[static_cast<size_t> (i)])] * rot);
-          w[i] = beta * proj * std::fabs (proj);
+          float const proj = std::real (cs[s][graymap[i]] * rot);
+          quadratic[i] = beta * proj * std::fabs (proj);
+          linear[i] = gain * (fitted ? std::real (cs[s][graymap[i]] * correction) : proj);
+          if (quadrature) quadrature[4*s+i] = gain * std::imag (cs[s][graymap[i]] * (fitted ? correction : rot));
         }
-      float max1 = -1.0e30f, max0 = -1.0e30f;
-      for (int i = 0; i < 4; ++i)
-        {
-          if ((i & (1 << mio)) != 0) max1 = std::max (max1, w[i]);
-          else max0 = std::max (max0, w[i]);
-        }
-      float lse1 = 0.0f, lse0 = 0.0f;
-      for (int i = 0; i < 4; ++i)
-        {
-          if ((i & (1 << mio)) != 0) lse1 += decodium::ftx_expf (w[i] - max1);
-          else lse0 += decodium::ftx_expf (w[i] - max0);
-        }
-      m[static_cast<size_t> (r)] = (max1 + std::log (std::max (lse1, kTiny)))
-                                   - (max0 + std::log (std::max (lse0, kTiny)));
+      if (fitted) correction *= step;
+      auto emitBits = [s] (float const* w, float* m) {
+        for (int r = 2 * s; r < 2 * s + 2; ++r)
+          {
+            int const mio = 1 - r % 2;
+            float max1 = -1.0e30f, max0 = -1.0e30f;
+            for (int i = 0; i < 4; ++i)
+              {
+                if ((i & (1 << mio)) != 0) max1 = std::max (max1, w[i]);
+                else max0 = std::max (max0, w[i]);
+              }
+            float lse1 = 0.0f, lse0 = 0.0f;
+            for (int i = 0; i < 4; ++i)
+              {
+                if ((i & (1 << mio)) != 0) lse1 += decodium::ftx_expf (w[i] - max1);
+                else lse0 += decodium::ftx_expf (w[i] - max0);
+              }
+            m[static_cast<size_t> (r)] = (max1 + std::log (std::max (lse1, kTiny)))
+                                         - (max0 + std::log (std::max (lse0, kTiny)));
+          }
+      };
+      emitBits (quadratic, rows_out);
+      if (linear_out) emitBits (linear, linear_out);
+      if (scores) std::copy_n (linear, 4, scores + 4 * s);
     }
+  normalizebmet_cpp (rows_out, rows);
+  if (linear_out) normalizebmet_cpp (linear_out, rows);
+}
 
-  normalizebmet_cpp (m.data (), rows);
-  std::copy_n (m.data (), rows, rows_out);
+extern "C" void ftx_ft2_bitmetrics_phase_scores_c (Complex const* cd, float* rows_out, float* linear_out, bool fitOffset, float* scores)
+{
+  ftx_ft2_bitmetrics_phase_iq_c (cd, rows_out, linear_out, fitOffset, scores, nullptr, false);
+}
+
+extern "C" void ftx_ft2_bitmetrics_phase_pair_c (Complex const* cd, float* rows_out, float* linear_out, bool fitOffset)
+{
+  ftx_ft2_bitmetrics_phase_scores_c (cd, rows_out, linear_out, fitOffset, nullptr);
+}
+
+extern "C" void ftx_ft2_bitmetrics_coherent_c (Complex const* cd, float* rows_out)
+{
+  ftx_ft2_bitmetrics_phase_pair_c (cd, rows_out, nullptr, false);
+}
+
+// Scores are in binary label order after Gray mapping. Only the OTHER
+// bit in the symbol contributes a prior, never the bit being demapped.
+extern "C" void ftx_ft2_bicm_c (float const* scores, float const* ext, float* llr)
+{
+  auto add = [] (float a, float b) {
+    return std::max (a, b) + std::log1p (std::exp (-std::fabs (a - b)));
+  };
+  float rows[206];
+  for (int s = 0; s < 103; ++s)
+    {
+      int const j = 2 * (s - 4 * (1 + s / 33));
+      bool const data = s % 33 >= 4;
+      float const hi = data ? ext[j] : 0.0f;
+      float const lo = data ? ext[j + 1] : 0.0f;
+      auto w = scores + 4 * s;
+      rows[2*s] = add (w[2], w[3] + lo) - add (w[0], w[1] + lo);
+      rows[2*s+1] = add (w[1], w[3] + hi) - add (w[0], w[2] + hi);
+    }
+  normalizebmet_cpp (rows, 206);
+  for (int j = 0; j < 174; ++j) llr[j] = 2.83f * rows[j + 8 * (1 + j / 58)];
+}
+
+// After carrier correction a coherent tone lies on the real axis.
+// Marginalize a common residual phase over seven hypotheses. Input is
+// [412 in-phase, 412 quadrature] in Gray-label order. The current symbol
+// contributes no prior to its own phase weights.
+extern "C" void ftx_ft2_phase_marginal_c (float const* iq, float const* ext,
+                                           float step, float* llr)
+{
+  constexpr int sync[4][4] = {{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+  auto add = [] (float a, float b) {
+    return std::max (a,b) + std::log1p (std::exp (-std::fabs (a-b)));
+  };
+  std::array<float, 412> marginal;
+  marginal.fill (-1.e30f);
+  for (int bin = -3; bin <= 3; ++bin)
+    {
+      float const c = std::cos (bin * step), q = std::sin (bin * step);
+      float projected[412], evidence[103];
+      double total = 0;
+      for (int s = 0; s < 103; ++s)
+        {
+          float* w = projected + 4*s;
+          for (int i = 4*s; i < 4*s+4; ++i)
+            projected[i] = c * iq[i] - q * iq[412+i];
+          if (s % 33 < 4)
+            evidence[s] = w[sync[s/33][s%33]];
+          else
+            {
+              int const j = 2 * (s - 4 * (1 + s/33));
+              float const lo = ext[j+1];
+              evidence[s] = add (add (w[0], w[1]+lo), add (w[2], w[3]+lo)+ext[j]);
+            }
+          total += evidence[s];
+        }
+      for (int s = 0; s < 103; ++s)
+        {
+          float const prior = float (total - evidence[s]);
+          for (int i = 4*s; i < 4*s+4; ++i)
+            marginal[i] = add (marginal[i], prior + projected[i]);
+        }
+    }
+  ftx_ft2_bicm_c (marginal.data (), ext, llr);
+}
+
+// Refit only when a nearby carrier explains the pilots appreciably
+// better. The data pilot averages all four labels without deciding bits.
+extern "C" bool ftx_ft2_adaptive_carrier_c (float const* iq, float const* ext, float* llr)
+{
+  constexpr int sync[4][4] = {{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1}};
+  std::array<Complex, 103> pilot {};
+  Complex dc {};
+  for (int s = 0; s < 103; ++s)
+    {
+      auto tone = [=] (int k) { return Complex (iq[4*s+k], iq[412+4*s+k]); };
+      pilot[s] = s % 33 < 4 ? tone (sync[s/33][s%33])
+                             : 0.25f * (tone (0) + tone (1) + tone (2) + tone (3));
+      dc += pilot[s];
+    }
+  Complex rotation {}, turn {};
+  float const power = ft2_fit_pilot (pilot, false, rotation, turn, 4);
+  if (!(power > 1.25f * std::norm (dc))) return false;
+  std::array<float, 824> adjusted {};
+  for (int s = 0; s < 103; ++s, rotation *= turn)
+    for (int i = 4*s; i < 4*s+4; ++i)
+      {
+        Complex const z = rotation * Complex (iq[i], iq[412+i]);
+        adjusted[i] = z.real ();
+        adjusted[412+i] = z.imag ();
+      }
+  ftx_ft2_phase_marginal_c (adjusted.data (), ext, 0.174532925f, llr);
+  return true;
+}
+
+// Estimate local noise from quadrature, without selecting a winning tone.
+extern "C" void ftx_ft2_local_noise_llr_c (float const* scores, float const* ext, float* llr)
+{
+  std::array<float, 103> energy {};
+  float total = 0.f;
+  for (int s = 0; s < 103; ++s)
+    {
+      for (int k = 0; k < 4; ++k)
+        {
+          float const q = scores[412 + 4*s + k];
+          energy[s] += q*q;
+        }
+      total += energy[s];
+    }
+  float const mean = total / 103.f;
+  std::array<float, 412> adjusted;
+  for (int s = 0; s < 103; ++s)
+    {
+      float const local = (energy[std::max (s-1, 0)] + 2.f*energy[s] + energy[std::min (s+1, 102)]) * 0.25f;
+      float const gain = mean > kTiny ? std::clamp (2.f*mean / (mean+local), 0.5f, 1.5f) : 1.f;
+      for (int k = 4*s; k < 4*s+4; ++k) adjusted[k] = scores[k] * gain;
+    }
+  ftx_ft2_bicm_c (adjusted.data (), ext, llr);
+}
+
+// A residual timing offset rotates the four FFT bins by different angles.
+// Preserve the fitted phase at the band centre and the original bit prior.
+extern "C" void ftx_ft2_timing_llr_c (float const* scores, float const* ext, float dt, float* llr)
+{
+  constexpr int gray[] = {0, 1, 3, 2};
+  std::array<float, 412> adjusted;
+  for (int i = 0; i < 4; ++i)
+    {
+      auto const r = std::polar (1.f, 6.2831853f * dt * (gray[i]-1.5f) / 32.f);
+      for (int j = i; j < 412; j += 4)
+        adjusted[j] = scores[j] * r.real () - scores[412+j] * r.imag ();
+    }
+  ftx_ft2_bicm_c (adjusted.data (), ext, llr);
+}
+
+// A linear frequency drift produces quadratic phase about the frame centre.
+// Refit residual carrier for each drift to avoid locking to a side peak.
+extern "C" void ftx_ft2_drift_llr_c (float const* scores, float const* ext, float* llr)
+{
+  constexpr int sync[4][4] = {{0,1,2,3}, {1,0,3,2}, {3,2,1,0}, {2,3,0,1}};
+  static auto const curves = [] {
+    std::array<std::array<Complex, 103>, 9> table {};
+    for (int b = -4; b <= 4; ++b)
+      for (int s = 0; s < 103; ++s)
+        table[b+4][s] = std::polar (1.f, -3.14159265f * 0.024f * (0.5f*b) * (s-51)*(s-51) / 102.f);
+    return table;
+  } ();
+  auto iq = [scores] (int i) { return Complex (scores[i], scores[412+i]); };
+  std::array<Complex, 103> pilot {};
+  for (int s = 0; s < 103; ++s)
+    if (s % 33 < 4)
+      pilot[s] = iq (4*s + sync[s/33][s%33]);
+    else
+      for (int i = 0; i < 4; ++i) pilot[s] += 0.25f * iq (4*s+i);
+  float best = 0.f;
+  Complex rot {1.f, 0.f}, step {1.f, 0.f};
+  int selected = 4;
+  for (int b = 0; b < 9; ++b)
+    {
+      std::array<Complex, 103> corrected;
+      for (int s = 0; s < 103; ++s) corrected[s] = pilot[s] * curves[b][s];
+      Complex r {}, d {};
+      float const power = ft2_fit_pilot (corrected, false, r, d, 12);
+      if (power > best) { best = power; rot = r; step = d; selected = b; }
+    }
+  std::array<float, 412> adjusted;
+  for (int s = 0; s < 103; ++s, rot *= step)
+    for (int i = 4*s; i < 4*s+4; ++i)
+      adjusted[i] = std::real (iq (i) * curves[selected][s] * rot);
+  ftx_ft2_bicm_c (adjusted.data (), ext, llr);
+}
+
+extern "C" void ftx_ft2_joint_scores_c (Complex const* cs, float const* beta, int count,
+                                       float* llr, float* previous, float* joint, float* priorJoint,
+                                       float* scores, float* priorScores)
+{
+  constexpr int tones[4][4] = {{0,1,3,2},{1,0,2,3},{2,3,1,0},{3,2,0,1}};
+  constexpr int gray[4] = {0,1,3,2};
+  std::array<float, 412> sum {};
+  std::array<float, 412> refined {};
+  static auto const timingGrid = [] {
+    constexpr int offsets[] = {0, -2, 2, -4, 4};
+    std::array<std::array<Complex, 4>, 5> grid {};
+    for (int j = 0; j < 5; ++j)
+      for (int k = 0; k < 4; ++k)
+        grid[j][k] = std::polar (1.f, 6.28318530718f * k * offsets[j] / 32.f);
+    return grid;
+  } ();
+  std::array<float, 174> const noPrior {};
+  for (int slot = count - 1; slot >= 0; --slot)
+    {
+      if (!slot) ftx_ft2_bicm_c (sum.data (), noPrior.data (), previous);
+      if (!slot && priorJoint) ftx_ft2_bicm_c (refined.data (), noPrior.data (), priorJoint);
+      if (!slot && priorScores) std::copy (refined.begin (), refined.end (), priorScores);
+      auto c = cs + 412 * slot;
+      float best = 0.f;
+      Complex rot {}, step {};
+      std::array<Complex, 4> timing {};
+      // Timing error adds a linear phase ramp across the four tone bins.
+      for (auto const& shift : timingGrid)
+        {
+          std::array<Complex, 103> pilot {};
+          for (int s = 0; s < 103; ++s)
+            if (s % 33 < 4)
+              {
+                int const k = tones[s/33][s%33];
+                pilot[s] = c[4*s+k] * shift[k];
+              }
+            else
+              for (int k = 0; k < 4; ++k) pilot[s] += 0.25f * c[4*s+k] * shift[k];
+          Complex r {}, d {};
+          float const power = ft2_fit_pilot (pilot, false, r, d, 64);
+          if (power > best) { best = power; rot = r; step = d; timing = shift; }
+        }
+      float const gain = std::sqrt (8.f * beta[slot]);
+      if (joint)
+        {
+          // Use earlier bursts as a soft tone prior. Fit timing, frequency
+          // and phase on this burst without modifying the original history.
+          Complex r = rot, d = step;
+          auto jointTiming = timing;
+          if (slot < count - 1)
+            {
+              std::array<Complex, 412> weighted {};
+              float const scale = 0.5f / std::sqrt (float (count - slot - 1));
+              for (int s = 0; s < 103; ++s)
+                {
+                  if (s % 33 < 4)
+                    {
+                      int const k = tones[s/33][s%33];
+                      weighted[4*s+k] = c[4*s+k];
+                      continue;
+                    }
+                  auto w = sum.data () + 4*s;
+                  float const peak = *std::max_element (w, w + 4);
+                  float total = 0.f;
+                  for (int i = 0; i < 4; ++i)
+                    {
+                      float const p = std::exp ((w[i] - peak) * scale);
+                      weighted[4*s+gray[i]] = p * c[4*s+gray[i]];
+                      total += p;
+                    }
+                  for (int k = 0; k < 4; ++k) weighted[4*s+k] /= total;
+                }
+              float peakPower = 0.f;
+              for (auto const& shift : timingGrid)
+                {
+                  std::array<Complex, 103> pilot {};
+                  for (int s = 0; s < 103; ++s)
+                    for (int k = 0; k < 4; ++k) pilot[s] += weighted[4*s+k] * shift[k];
+                  Complex phase {}, delta {};
+                  float const power = ft2_fit_pilot (pilot, false, phase, delta, 64);
+                  if (power > peakPower)
+                    {
+                      peakPower = power;
+                      r = phase;
+                      d = delta;
+                      jointTiming = shift;
+                    }
+                }
+            }
+          for (int s = 0; s < 103; ++s, r *= d)
+            for (int i = 0; i < 4; ++i)
+              refined[4*s+i] += gain * std::real (c[4*s+gray[i]] * jointTiming[gray[i]] * r);
+        }
+      for (int s = 0; s < 103; ++s, rot *= step)
+        for (int i = 0; i < 4; ++i)
+          sum[4*s+i] += gain * std::real (c[4*s+gray[i]] * timing[gray[i]] * rot);
+    }
+  ftx_ft2_bicm_c (sum.data (), noPrior.data (), llr);
+  if (joint) ftx_ft2_bicm_c (refined.data (), noPrior.data (), joint);
+  if (scores) std::copy (refined.begin (), refined.end (), scores);
+}
+
+extern "C" void ftx_ft2_joint_accum_c (Complex const* cs, float const* beta, int count,
+                                       float* llr, float* previous, float* joint, float* priorJoint)
+{
+  ftx_ft2_joint_scores_c (cs, beta, count, llr, previous, joint, priorJoint, nullptr, nullptr);
+}
+
+extern "C" void ftx_ft2_aligned_accum_c (Complex const* cs, float const* beta, int count,
+                                         float* llr, float* previous)
+{
+  ftx_ft2_joint_accum_c (cs, beta, count, llr, previous, nullptr, nullptr);
+}
+
+extern "C" void ftx_ft2_phase_weights_c (Complex const* cs, float const* beta, int count,
+                                       float* llr, float* previous, float* weighted, float* previousWeighted)
+{
+  constexpr int tones[4][4] = {{0,1,3,2},{1,0,2,3},{2,3,1,0},{3,2,0,1}};
+  constexpr int gray[4] = {0,1,3,2};
+  std::array<float, 103 * 4> scores {};
+  std::array<float, 103 * 4> combined {};
+  std::array<float, 174> const noPrior {};
+  // Oldest first. Snapshot the historical sum before adding the current
+  // burst so the stale-message check uses exactly the same demodulator.
+  for (int slot = count - 1; slot >= 0; --slot)
+    {
+      if (slot == 0) ftx_ft2_bicm_c (scores.data (), noPrior.data (), previous);
+      if (slot == 0 && previousWeighted) ftx_ft2_bicm_c (combined.data (), noPrior.data (), previousWeighted);
+      auto const* c = cs + slot * 103 * 4;
+      std::array<Complex, 103> pilot {};
+      for (int s = 0; s < 103; ++s)
+        {
+          auto w = c + 4*s;
+          pilot[s] = s % 33 < 4 ? w[tones[s/33][s%33]] : 0.25f * (w[0]+w[1]+w[2]+w[3]);
+        }
+      Complex rot {}, step {};
+      if (!ft2_fit_pilot (pilot, false, rot, step)) continue;
+      float const gain = std::sqrt (8.f * beta[slot]);
+      // Estimate alignment from the pilot alone, independently per slot.
+      Complex sum {}, r = rot;
+      float energy = 0.f;
+      for (auto sample : pilot)
+        {
+          sum += sample * r;
+          energy += std::norm (sample);
+          r *= step;
+        }
+      // Coherent power divided by total energy is about one for a
+      // random phase at a fixed frequency. Saturate at 12 and retain
+      // a tenth of each usable burst even when the fit is weak.
+      if (!(energy > 0.f)) continue;
+      float const weight = std::clamp (std::norm (sum) / (energy * 12.f), 0.1f, 1.f);
+      for (int s = 0; s < 103; ++s, rot *= step)
+        for (int i = 0; i < 4; ++i)
+          {
+            float const value = gain * std::real (c[4*s+gray[i]] * rot);
+            scores[4*s+i] += value;
+            combined[4*s+i] += weight * value;
+          }
+    }
+  ftx_ft2_bicm_c (scores.data (), noPrior.data (), llr);
+  if (weighted) ftx_ft2_bicm_c (combined.data (), noPrior.data (), weighted);
+}
+
+extern "C" void ftx_ft2_phase_accum_c (Complex const* cs, float const* beta, int count,
+                                       float* llr, float* previous)
+{
+  ftx_ft2_phase_weights_c (cs, beta, count, llr, previous, nullptr, nullptr);
 }
 
 extern "C" void ftx_ft2_symbol_spectra_c (Complex const* cd, Complex* cs_out, float* beta_out)

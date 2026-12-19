@@ -1083,6 +1083,184 @@ extern "C" void ftx_ft8var_downsample_c (float const* dd, int* newdat, float con
     }
 }
 
+// Detect a keyed carrier by testing phase continuity across its gaps.
+// Each 50 ms block must support the same oscillator when it is active.
+static bool remove_keyed_carrier (float* dd, int peak, double energy)
+{
+  using Phasor = std::complex<double>;
+  constexpr double tau = 6.283185307179586;
+  constexpr int length = 600, count = kFt2NMax / length;
+  std::array<Phasor, count> blocks {};
+  auto step = std::polar (1., -tau * peak / kFt2NMax);
+  Phasor rot {1., 0.};
+  for (int i = 0; i < kFt2NMax; ++i, rot *= step)
+    blocks[i / length] += dd[i] * (2. / length) * rot;
+  std::array<double, count> levels {};
+  for (int b = 0; b < count; ++b) levels[b] = std::abs (blocks[b]);
+  std::sort (levels.begin (), levels.end ());
+  double const high = levels[count * 4 / 5];
+  if (high*high < 0.30 * energy / kFt2NMax || levels[count/8] > 0.25*high) return false;
+  Phasor best {};
+  double offset = 0.;
+  for (int j = -24; j <= 24; ++j)
+    {
+      auto delta = std::polar (1., -tau * j / (40. * count));
+      Phasor sum {}, phase {1., 0.};
+      for (auto block : blocks)
+        {
+          if (std::abs (block) > 0.7*high) sum += block * phase;
+          phase *= delta;
+        }
+      if (std::norm (sum) > std::norm (best)) { best = sum; offset = j / 40.; }
+    }
+  std::array<bool, count> active {};
+  int strong = 0, on = 0;
+  Phasor mean {};
+  for (int b = 0; b < count; ++b)
+    {
+      auto const z = blocks[b] * std::polar (1., -tau * offset * (b + 0.5) / count);
+      if (std::abs (z) > 0.7*high) { mean += z; ++strong; }
+      active[b] = std::abs (z) > 0.5*high;
+      on += active[b];
+    }
+  if (strong < 12 || on > count-8) return false;
+  mean /= double (strong);
+  if (std::abs (mean) < 0.82*high) return false;
+  for (int b = 0; b < count; ++b)
+    {
+      auto const z = blocks[b] * std::polar (1., -tau * offset * (b + 0.5) / count);
+      if (active[b] && std::abs (z - mean) > 0.60*high) return false;
+    }
+  // Refine each on/off edge by minimizing residual energy between
+  // adjacent block centres. Do not subtract through the quiet gaps.
+  step = std::polar (1., tau * (peak + offset) / kFt2NMax);
+  rot = mean;
+  std::vector<float> tone (kFt2NMax);
+  for (auto& sample : tone) { sample = float (rot.real ()); rot *= step; }
+  int start = 0;
+  for (int b = 1; b <= count; ++b)
+    {
+      if (b < count && active[b-1] == active[b]) continue;
+      int edge = kFt2NMax;
+      if (b < count)
+        {
+          int const lo = b * length - length/2;
+          edge = lo;
+          double cost = 0., minimum = 0.;
+          for (int i = lo; i < lo+length; ++i)
+            {
+              cost += (active[b-1] ? 1. : -1.) * tone[i] * (tone[i] - 2.*dd[i]);
+              if (cost < minimum) { minimum = cost; edge = i+1; }
+            }
+        }
+      if (active[b-1])
+        for (int i = start; i < edge; ++i) dd[i] -= tone[i];
+      start = edge;
+    }
+  return true;
+}
+
+// Remove one continuous interferer across the four tuned FT2 tones.
+// Work on the decoder's private frame, never the incoming audio.
+static int remove_ft2_carrier (float* dd, int tuned, double minFraction, bool keyed = false)
+{
+  if (!dd || tuned < 20 || tuned > 5000) return 0;
+  auto& ws = ft2_downsample_workspace ();
+  compute_ft2_long_fft (ws, dd);
+  if (!ws.long_valid) return 0;
+  ws.long_valid = false; // The following downsample must use the final frame.
+  constexpr double tau = 6.283185307179586;
+  constexpr double binsPerHz = kFt2NMax / 12000.0;
+  auto bin = [&] (int k) { return Complex (ws.long_freq[k][0], ws.long_freq[k][1]); };
+  int peak = int ((tuned - 10) * binsPerHz);
+  for (int k = peak + 1; k <= (tuned + 135) * binsPerHz; ++k)
+    if (std::norm (bin (k)) > std::norm (bin (peak))) peak = k;
+  double energy = 0.;
+  for (int i = 0; i < kFt2NMax; ++i) energy += double (dd[i]) * dd[i];
+  if (2. * std::norm (bin (peak)) <= minFraction * kFt2NMax * energy) return 0;
+  if (keyed && remove_keyed_carrier (dd, peak, energy)) return 1;
+  Complex const left = bin (peak-1), right = bin (peak+1);
+  Complex const denom = 2.f * bin (peak) - left - right;
+  if (std::norm (denom) == 0.f) return 0;
+  double const offset = std::real ((left-right) / denom);
+  if (!std::isfinite (offset)) return 0;
+  using Phasor = std::complex<double>;
+  double const base = peak + std::clamp (offset, -0.55, 0.55);
+  Phasor step = std::polar (1., -tau * base / kFt2NMax);
+  Phasor rate {1., 0.};
+  Phasor rot {1., 0.}, sum {};
+  std::array<Phasor, 10> blocks {};
+  for (int i = 0; i < kFt2NMax; ++i, rot *= step)
+    blocks[i / (kFt2NMax / 10)] += double (dd[i]) * rot;
+  for (auto block : blocks) sum += block;
+  // Fit the unwrapped block phases to a centred quadratic. Orthogonal
+  // linear and quadratic terms give the residual frequency and drift.
+  constexpr int length = kFt2NMax / 10;
+  double phase = 0., linear = 0., quadratic = 0., norm1 = 0., norm2 = 0.;
+  for (int b = 0; b < 10; ++b)
+    {
+      if (b) phase += std::arg (blocks[b] * std::conj (blocks[b-1]));
+      double const x = b - 4.5, y = x*x - 8.25;
+      linear += x * phase;
+      quadratic += y * phase;
+      norm1 += x*x;
+      norm2 += y*y;
+    }
+  linear /= norm1;
+  quadratic /= norm2;
+  double const driftHz = 20. * quadratic * 12000. / (tau * length);
+  if (std::abs (driftHz) > 1.1) return 0;
+  if (std::abs (driftHz) >= 0.10)
+    {
+      double const slope = 2. * quadratic / (double (length) * length);
+      double const first = tau * base / kFt2NMax + linear / length
+          - slope * (kFt2NMax * 0.5 - 1.);
+      step = std::polar (1., -first);
+      rate = std::polar (1., -slope);
+      auto delta = step;
+      rot = {1., 0.};
+      blocks.fill ({});
+      sum = {};
+      for (int i = 0; i < kFt2NMax; ++i, rot *= delta, delta *= rate)
+        blocks[i / length] += double (dd[i]) * rot;
+      for (auto block : blocks) sum += block;
+    }
+  // Reject bursts and modulated signals, including FT2 itself.
+  for (auto block : blocks)
+    if (std::abs (block * 10. - sum) > 0.35 * std::abs (sum)) return 0;
+  rot = std::conj (sum) * (2. / kFt2NMax);
+  for (int i = 0; i < kFt2NMax; ++i, rot *= step, step *= rate)
+    dd[i] -= float (rot.real ());
+  return 1;
+}
+
+extern "C" int ftx_ft2_remove_carrier_c (float* dd, int tuned)
+{
+  return remove_ft2_carrier (dd, tuned, 0.03);
+}
+
+extern "C" int ftx_ft2_clean_carriers_c (float* dd, int tuned)
+{
+  if (!dd || tuned < 20 || tuned > 5000) return 0;
+  double energy = 0.;
+  for (int i = 0; i < kFt2NMax; ++i) energy += double (dd[i]) * dd[i];
+  float const rms = float (std::sqrt (energy / kFt2NMax));
+  // Blank isolated impulses only. Adjacent large samples may be part
+  // of the signal; don't let a previous replacement affect detection.
+  float previous = dd[0];
+  for (int i = 1; i < kFt2NMax-1; ++i)
+    {
+      float const current = dd[i];
+      if (std::abs (current) > 5.5f*rms && std::abs (previous) < 3.f*rms && std::abs (dd[i+1]) < 3.f*rms)
+        dd[i] = 0.f;
+      previous = current;
+    }
+  if (!remove_ft2_carrier (dd, tuned, 0.03, true)) return 0;
+  // Only after confirming the dominant carrier, look for a weaker line
+  // in the residual. Keep the same ten-block coherence requirement.
+  return 1 + remove_ft2_carrier (dd, tuned, 0.004);
+}
+
 extern "C" void ftx_ft2_downsample_c (float const* dd, int* newdata, float f0, fftwf_complex* c)
 {
   if (!c)

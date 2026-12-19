@@ -871,7 +871,7 @@ SettingsPageScroll {
                     hoverEnabled: true
                     DecoTemplates.ToolTip.visible: hovered
                     DecoTemplates.ToolTip.delay: 400
-                    DecoTemplates.ToolTip.text: qsTr("Sums the signal energy of repeated FT2 transmissions from the same station across slots, to decode weaker signals than a single slot allows.
+                    DecoTemplates.ToolTip.text: qsTr("Combines up to eight repeated FT2 transmissions at matching frequency and timing to recover weak messages.
 
 Experimental, never confirmed on real air traffic. Resets to OFF on every restart.
 
@@ -1006,7 +1006,7 @@ Default: OFF.")
                     hoverEnabled: true
                     DecoTemplates.ToolTip.visible: hovered
                     DecoTemplates.ToolTip.delay: 400
-                    DecoTemplates.ToolTip.text: qsTr("When WAITING FOR A REPLY (AutoCQ or active QSO), decodes a narrow window around your RX frequency (±150 Hz) instead of the whole band, with a full-band pass every 4th cycle.\n\nThe reply is decoded earlier in the slot (less CPU per attempt), so TX can react in the same slot instead of the next one. Band activity is still scanned 1 cycle out of 4.\n\nDefault: OFF.")
+                    DecoTemplates.ToolTip.text: qsTr("When WAITING FOR A REPLY (AutoCQ or active QSO), decodes a narrow window around the partner or RX frequency (±150, ±350, ±150 Hz) instead of the whole band, with a full-band pass every 4th cycle.\n\nThe reply is decoded earlier in the slot (less CPU per attempt), so TX can react in the same slot instead of the next one. Band activity is still scanned 1 cycle out of 4.\n\nDefault: OFF.")
                 }
 
                 // 1.0.293/294 — FT2: AP hashed-callsign cache (Phase 1: display-only rescue)

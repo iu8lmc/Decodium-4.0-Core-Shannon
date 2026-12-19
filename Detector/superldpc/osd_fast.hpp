@@ -152,6 +152,7 @@ public:
     //
     // Spento, decode() e' identica a prima, bit per bit.
     bool crc_in_base = false;
+    bool channel_ties = false;
 
     // Solo con crc_in_base: i bit noti per ipotesi a priori (apmask) sono un
     // VINCOLO della ricerca. Un candidato che ne contraddice uno non viene
@@ -199,9 +200,10 @@ public:
     }
 
     bool decode(const int16_t* L, uint8_t* out, const float* llr_ch = nullptr,
-                float* nd = nullptr, const uint8_t* apmask = nullptr) {
+                float* nd = nullptr, const uint8_t* apmask = nullptr,
+                const int16_t* history = nullptr, int stride = 0, int window = 0) {
         have2_ = false; last_nd2_ = 1.0f;
-        if (crc_in_base) return decode77(L, out, llr_ch, nd, apmask);
+        if (crc_in_base) return decode77(L, out, llr_ch, nd, apmask, history, stride, window);
         OSD_TSTART();
         const int N = c_.N, M = c_.M;
         mrows_ = M;
@@ -209,7 +211,7 @@ public:
             const int a = L[v] < 0 ? -L[v] : L[v];
             absL_[v] = a; hard_[v] = (uint8_t)(L[v] < 0);
         }
-        radix_sort_by_absL(N);      // perm_ = indici per |LLR| crescente, poi per indice
+        sort_pivots(N, llr_ch, apmask, history, stride, window);
 
         OSD_T(t_sort);
         // ---- Gauss: pivot sulle colonne meno affidabili (most reliable basis)
@@ -233,13 +235,13 @@ public:
             // toccare le sole righe con 1 (meta' degli XOR): costa di piu', 83
             // letture a stride 32 byte con catena seriale di OR battono il
             // risparmio. Idem per lo srotolamento esplicito.
-            const Row pv = rows_[nused];
-            eliminate(0, nused, pv, wd, sh);
-            eliminate(nused + 1, M, pv, wd, sh);
+            eliminate(nused, M, wd, sh);
             pivcol_[nused] = col; ++nused;
         }
         if (nused < M) return false;                    // H singolare: non accade per questo codice
 
+        // Enumeration uses early breaks on raw posterior distance.
+        if (history) sort_reliability(N, llr_ch, apmask);
         OSD_T(t_gauss);
         std::fill(ispiv_.begin(), ispiv_.end(), (uint8_t)0);
         for (int r = 0; r < M; ++r) ispiv_[pivcol_[r]] = 1;
@@ -395,22 +397,21 @@ public:
             const int tau = std::min (ntau, std::min (M, 20));
             pick_tau (M, tau);
             const int Kp = (pair_span > 0 && pair_span < K) ? pair_span : K;
-            build_pairs (Kp, tau);
+            const int nstart = std::min (K, span2_ > 0 ? span2_ : K);
+            build_pairs (Kp, tau, nstart);
+            const uint32_t baseKey = key_of (d0, tau);
 
             // 1) dal candidato base, 2) da ciascun singolo flip: sono i punti
             //    di partenza da cui la coppia deve completare la correzione.
-            const int nstart = std::min (K, span2_ > 0 ? span2_ : K);
             for (int st = -1; st < nstart; ++st) {
-                Mask dbase = d0;
                 long lb0 = 0;
                 uint16_t syn_base = syn0;
                 if (st >= 0) {
                     lb0 = absL_[info_[st]];
                     if (lb0 >= best_score_) break;      // info_ ordinato per |LLR| crescente
-                    xorm (dbase, colmask (st));
                     syn_base = (uint16_t) (syn_base ^ dcrc_[st]);
                 }
-                const uint32_t want = key_of (dbase, tau);
+                const uint32_t want = st < 0 ? baseKey : baseKey ^ pkey_[st];
                 if (box_gen_[want] != box_generation_) continue;   // nessuna coppia con quel pattern
                 for (int idx = box_head_[want]; idx >= 0; idx = box_next_[(size_t) idx]) {
                     const int i1 = box_i1_[(size_t) idx], i2 = box_i2_[(size_t) idx];
@@ -419,7 +420,8 @@ public:
                     if (lb >= best_score_) continue;
                     OSD_C(1);
                     if ((uint16_t) (syn_base ^ dcrc_[i1] ^ dcrc_[i2]) != 0) continue;   // CRC: uno XOR
-                    Mask d = dbase;
+                    Mask d = d0;
+                    if (st >= 0) xorm (d, colmask (st));
                     xorm (d, colmask (i1));
                     xorm (d, colmask (i2));
                     if (st >= 0) eval3 (d, info_[st], info_[i1], info_[i2], lb);
@@ -491,37 +493,85 @@ private:
     struct alignas(32) Row { uint64_t w[RW]; };     // bitset su N
     using Mask = std::array<uint64_t, MWMAX>;       // bitset su M
 
-    // XOR della riga pivot su tutte le righe di [lo,hi) che hanno 1 nella
-    // colonna in esame, senza salto condizionato: la maschera vale 0 oppure ~0.
-    inline void eliminate(int lo, int hi, const Row& pv, int wd, int sh) {
-        for (int m = lo; m < hi; ++m) {
+    // Un ciclo continuo include anche il pivot. Ripristinarlo dalla copia
+    // locale evita due cicli di lunghezza variabile per ogni colonna.
+    inline void eliminate(int pivot, int count, int wd, int sh) {
+        const Row pv = rows_[pivot];
+#if defined(__AVX2__)
+        const auto v = _mm256_load_si256(reinterpret_cast<const __m256i*>(pv.w));
+        const auto bit = _mm256_set1_epi64x(static_cast<long long>(1ull << sh));
+        for (int m = 0; m < count; ++m) {
+            auto* row = reinterpret_cast<__m256i*>(rows_[m].w);
+            const auto word = _mm256_set1_epi64x(static_cast<long long>(rows_[m].w[wd]));
+            const auto mask = _mm256_cmpeq_epi64(_mm256_and_si256(word, bit), bit);
+            _mm256_store_si256(row, _mm256_xor_si256(_mm256_load_si256(row),
+                                                     _mm256_and_si256(v, mask)));
+        }
+#else
+        for (int m = 0; m < count; ++m) {
             const uint64_t sel = (uint64_t)0 - ((rows_[m].w[wd] >> sh) & 1ull);
             for (int w = 0; w < RW; ++w) rows_[m].w[w] ^= pv.w[w] & sel;
         }
+#endif
+        rows_[pivot] = pv;
     }
 
     static void setb(Row& r, int i) { r.w[i >> 6] |= 1ull << (i & 63); }
     static void xorm(Mask& a, const Mask& b) { for (int w = 0; w < MWMAX; ++w) a[w] ^= b[w]; }
+
+    void sort_pivots(int N, const float* channel, const uint8_t* apmask,
+                     const int16_t* history, int stride, int window) {
+        if (!history || window <= 0) {
+            sort_reliability(N, channel, apmask);
+            return;
+        }
+        // Project the signed mean onto the final decision. Reversals
+        // cancel, even when the last sample alone looks reliable.
+        int keys[512];
+        for (int v = 0; v < N; ++v) {
+            const int sum = history[(size_t)v * stride];
+            const int support = hard_[v] ? -sum : sum;
+            keys[v] = apmask && apmask[v] ? absL_[v]
+                : std::max(0, (support + window / 2) / window);
+        }
+        radix_sort_by_absL(N, keys);
+    }
 
     // Ordina gli indici per |LLR| crescente. I |LLR| sono interi a 11 bit
     // (saturati a LLR_MAX = 2047), quindi due passate radix da 6 bit bastano e
     // costano meno di un std::sort con confronti. Il radix LSD e' stabile e si
     // parte dall'ordine naturale degli indici: il tie-break e' quindi
     // l'indice crescente, deterministico e uguale a quello del riferimento.
-    void radix_sort_by_absL(int N) {
+    void sort_reliability(int N, const float* channel, const uint8_t* apmask) {
+        if (!channel_ties || !channel) {
+            radix_sort_by_absL(N, absL_.data());
+            return;
+        }
+        // Two 6-bit passes leave one spare bit after the 11-bit magnitude.
+        // Never change absL_: score bounds and pruning still use it directly.
+        int keys[512]; // N < 512 checked by the constructor
+        for (int v = 0; v < N; ++v) {
+            const float support = hard_[v] ? -channel[v] : channel[v];
+            const bool reliable = (apmask && apmask[v]) || support > 0;
+            keys[v] = 2 * absL_[v] + int(reliable);
+        }
+        radix_sort_by_absL(N, keys);
+    }
+
+    void radix_sort_by_absL(int N, const int* keys) {
         constexpr int BITS = 6, BUCKETS = 1 << BITS, MASKB = BUCKETS - 1;
         int cnt[BUCKETS];
         for (int pass = 0; pass < 2; ++pass) {
             const int sh = pass * BITS;
             const int* src = pass == 0 ? nullptr : rbuf_.data();
             for (int i = 0; i < BUCKETS; ++i) cnt[i] = 0;
-            for (int i = 0; i < N; ++i) ++cnt[(absL_[pass == 0 ? i : src[i]] >> sh) & MASKB];
+            for (int i = 0; i < N; ++i) ++cnt[(keys[pass == 0 ? i : src[i]] >> sh) & MASKB];
             int sum = 0;
             for (int i = 0; i < BUCKETS; ++i) { const int c = cnt[i]; cnt[i] = sum; sum += c; }
             int* dst = pass == 0 ? rbuf_.data() : perm_.data();
             for (int i = 0; i < N; ++i) {
                 const int v = pass == 0 ? i : src[i];
-                dst[cnt[(absL_[v] >> sh) & MASKB]++] = v;
+                dst[cnt[(keys[v] >> sh) & MASKB]++] = v;
             }
         }
     }
@@ -572,13 +622,21 @@ private:
     // letture fuori dalla cache di primo livello costano piu' delle scritture
     // sequenziali. Misurato: 71.8 us contro 67.3 a K pieno, 46.2 contro 40.9 a
     // K=48.
-    void build_pairs (int K, int tau) {
+    void build_pairs (int K, int tau, int nstart) {
         const size_t nbox = (size_t) 1 << tau;
         if (box_head_.size () != nbox) { box_head_.assign (nbox, -1); box_gen_.assign (nbox, 0); }
         ++box_generation_;
         const size_t npair = (size_t) K * (K - 1) / 2;
         box_next_.resize (npair); box_i1_.resize (npair); box_i2_.resize (npair);
-        for (int t = 0; t < K; ++t) pkey_[(size_t) t] = key_of (colmask (t), tau);
+        // Only the selected parity rows contribute to a pair key. Defer
+        // materializing the full column until a candidate needs scoring.
+        for (int t = 0; t < std::max(K, nstart); ++t) {
+            const int v = info_[t], wd = v >> 6, sh = v & 63;
+            uint32_t key = 0;
+            for (int j = 0; j < tau; ++j)
+                key |= uint32_t((rows_[tau_idx_[j]].w[wd] >> sh) & 1ull) << j;
+            pkey_[t] = key;
+        }
         int cnt = 0;
         for (int i1 = 0; i1 < K; ++i1)
             for (int i2 = i1 + 1; i2 < K; ++i2) {
@@ -664,7 +722,8 @@ private:
     // candidato da restituire si tiene il suo concorrente (vedi eval77). Il
     // taglio per limite inferiore si fa quindi su bound_, non sul migliore.
     bool decode77(const int16_t* L, uint8_t* out, const float* llr_ch,
-                  float* nd, const uint8_t* apmask) {
+                  float* nd, const uint8_t* apmask,
+                  const int16_t* history, int stride, int window) {
         OSD_TSTART();
         const int N = c_.N, M = c_.M + NCRCB;
         mrows_ = M;
@@ -680,7 +739,7 @@ private:
         if (vincolo)
             for (int v = 0; v < N; ++v)
                 if (apmask[v]) { hard_[v] = (uint8_t)(llr_ch[v] < 0); absL_[v] = kAbsMax; }
-        radix_sort_by_absL(N);
+        sort_pivots(N, llr_ch, apmask, history, stride, window);
 
         OSD_T(t_sort);
         std::copy(base_.begin(), base_.end(), rows_.begin());
@@ -693,13 +752,13 @@ private:
             for (int m = nused; m < M; ++m) if (rows_[m].w[wd] & bit) { pr = m; break; }
             if (pr < 0) continue;
             if (pr != nused) std::swap(rows_[pr], rows_[nused]);
-            const Row pv = rows_[nused];
-            eliminate(0, nused, pv, wd, sh);
-            eliminate(nused + 1, M, pv, wd, sh);
+            eliminate(nused, M, wd, sh);
             pivcol_[nused] = col; ++nused;
         }
         if (nused < M) return false;                    // non accade: il rango e' 97
 
+        // Enumeration uses early breaks on raw posterior distance.
+        if (history) sort_reliability(N, llr_ch, apmask);
         OSD_T(t_gauss);
         std::fill(ispiv_.begin(), ispiv_.end(), (uint8_t)0);
         for (int r = 0; r < M; ++r) ispiv_[pivcol_[r]] = 1;
@@ -775,18 +834,17 @@ private:
             const int tau = std::min (ntau, std::min (M, 20));
             pick_tau (M, tau);
             const int Kp = (pair_span > 0 && pair_span < K) ? pair_span : K;
-            build_pairs (Kp, tau);
             const int nstart = std::min (K, span2_ > 0 ? span2_ : K);
+            build_pairs (Kp, tau, nstart);
+            const uint32_t baseKey = key_of (d0, tau);
             for (int st = -1; st < nstart; ++st) {
-                Mask dbase = d0;
                 long lb0 = 0;
                 if (st >= 0) {
                     lb0 = absL_[info_[st]];
                     if (lb0 >= bound_) break;
                     if (apinfo_[st]) continue;
-                    xorm (dbase, colmask (st));
                 }
-                const uint32_t want = key_of (dbase, tau);
+                const uint32_t want = st < 0 ? baseKey : baseKey ^ pkey_[st];
                 if (box_gen_[want] != box_generation_) continue;
                 for (int idx = box_head_[want]; idx >= 0; idx = box_next_[(size_t) idx]) {
                     const int i1 = box_i1_[(size_t) idx], i2 = box_i2_[(size_t) idx];
@@ -794,7 +852,8 @@ private:
                     const long lb = lb0 + absL_[info_[i1]] + absL_[info_[i2]];
                     if (lb >= bound_) continue;
                     if (apinfo_[i1] || apinfo_[i2]) continue;
-                    Mask d = dbase;
+                    Mask d = d0;
+                    if (st >= 0) xorm (d, colmask (st));
                     xorm (d, colmask (i1));
                     xorm (d, colmask (i2));
                     eval77 (d, st, i1, i2, lb);

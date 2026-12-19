@@ -519,13 +519,14 @@ void gate_dump_callback (int /*i*/, const GateFeatures& g, const uint8_t* word) 
     gate_dump_write (g, label, g_modo_ft8, g_gate_trial);
 }
 
-Ft2Decoder& decoder_for_preset (int ndeep) {
+Ft2Decoder& decoder_for_preset (int ndeep, bool offsetRetry = false) {
     // Anche i decoder per thread sono perdite volute, per lo stesso motivo:
     // il distruttore di Ft2Decoder libererebbe memoria da dentro
     // LdrShutdownThread.
     static thread_local Ft2Decoder* ord1 = nullptr, *ord2 = nullptr, *ord3 = nullptr;
     static thread_local Ft2Decoder* ord1_ft8 = nullptr, *ord2_ft8 = nullptr, *ord3_ft8 = nullptr;
-    Ft2Decoder*& slot1 = g_modo_ft8 ? ord1_ft8 : ord1;
+    static thread_local Ft2Decoder* retry = nullptr;
+    Ft2Decoder*& slot1 = g_modo_ft8 ? ord1_ft8 : (offsetRetry ? retry : ord1);
     Ft2Decoder*& slot2 = g_modo_ft8 ? ord2_ft8 : ord2;
     Ft2Decoder*& slot3 = g_modo_ft8 ? ord3_ft8 : ord3;
 
@@ -715,6 +716,26 @@ Ft2Decoder& decoder_for_preset (int ndeep) {
             c.ap_vincolo = c.osd_k77 && superldpc_ap_check ();
             c.margin_gate = (c.osd_k77 && !k77_senza_gate ()) ? 1 : 0;
             c.margin = margine_parametri ();
+            if (!g_modo_ft8 && !std::getenv ("DECODIUM_FT2_ADAPTIVE_ALPHA")) {
+                if (const char* e = std::getenv ("DECODIUM_FT2_EXTRA_CHECKS"))
+                    c.extra_checks = std::clamp(std::atoi(e), 0, 16);
+            }
+            if (!g_modo_ft8) {
+                if (const char* e = std::getenv ("DECODIUM_FT2_DAMPING"))
+                    c.damping = e[0] == '1';
+                if (const char* e = std::getenv ("DECODIUM_FT2_OFFSET_TICKS"))
+                    c.offset_ticks = std::clamp(std::atoi(e), 0, 8);
+                if (const char* e = std::getenv ("DECODIUM_FT2_OSD_TIE"))
+                    c.osd_channel_ties = e[0] == '1' && !e[1];
+            }
+            if (offsetRetry) {
+                // Keep the primary pass independent of history.
+                if (const char* e = std::getenv ("DECODIUM_FT2_OSD_HISTORY"))
+                    c.history_window = std::atoi(e);
+                c.offset_ticks = 1;
+                c.extra_checks = 0;
+                c.damping = false;
+            }
             slot1 = new Ft2Decoder (shared_code(), c);
         }
         return *slot1;
@@ -1080,8 +1101,6 @@ extern "C" void SUPERLDPC_EXPORT(decode174_91_batch_c) (int n, float const* llr_
                                                     float* dmin_out)
 {
     if (n <= 0 || !llr_in || !apmask_in || Keff != 91) return;
-    (void) maxosd; // mantenuto nella firma pubblica per compatibilita' ABI
-
     Ft2Decoder& dec = decoder_for_preset (norder);
 
     // I buffer di lavoro per thread NON si distruggono alla morte del
@@ -1108,7 +1127,88 @@ extern "C" void SUPERLDPC_EXPORT(decode174_91_batch_c) (int n, float const* llr_
 
     const long bp_before = dec.stats ().by_bp;
     auto const t_ldpc0 = std::chrono::steady_clock::now ();
-    dec.decode_batch (llr.data (), n, bits.data (), accepted.data (), nullptr, apmask.data ());
+    // FT2 only. The optional second decoder leaves the original posterior
+    // intact for extrinsic feedback. Do not stack experiments.
+    static int const retryLimit = [] {
+        const auto e = std::getenv ("DECODIUM_FT2_OFFSET_RETRY");
+        return e ? std::clamp(std::atoi(e), 0, 83) : 0;
+    } ();
+    const bool dual = retryLimit && !g_modo_ft8 && norder == 3 && maxosd >= 0
+                      && dec.can_retry_offset ();
+    static thread_local auto& residual = *new std::vector<uint8_t>;
+    if (dual) residual.resize(n);
+    int const hits = dec.decode_batch (llr.data (), n, bits.data (), accepted.data (),
+                                       nullptr, apmask.data (), 0, dual ? residual.data () : nullptr);
+    // The min-sum posterior is available only for the last SIMD batch.
+    static bool const traceChecks = std::getenv ("DECODIUM_LDPC_CHECKS") != nullptr;
+    if (traceChecks && !g_modo_ft8 && n <= dec.batch_size ()) {
+        static thread_local unsigned long long histogram[2][5] {};
+        static thread_local unsigned calls = 0;
+        for (int b = 0; b < n; ++b) {
+            int const u = dec.unsatisfied_checks (b);
+            ++histogram[accepted[b] != 0][u == 0 ? 0 : u <= 4 ? 1 : u <= 8 ? 2 : u <= 16 ? 3 : 4];
+        }
+        if (++calls % 1000 == 0)
+            for (int a = 0; a < 2; ++a) {
+                auto const* h = histogram[a];
+                std::fprintf (stderr, "[LDPC_CHECKS] calls=%u accepted=%d zero=%llu 1-4=%llu 5-8=%llu 9-16=%llu more=%llu\n",
+                              calls, a, h[0], h[1], h[2], h[3], h[4]);
+            }
+    }
+    // Experimental FT2 retry only for a failed candidate contained in one
+    // batch. The last syndrome is not available for earlier batches.
+    static int const adaptive = [] {
+        auto e = std::getenv ("DECODIUM_FT2_ADAPTIVE_ALPHA");
+        return e && e[0] == '2' ? 2 : e && e[0] == '1' ? 1 : 0;
+    } ();
+    if (adaptive && !hits && !g_modo_ft8 && norder == 3 && maxosd >= 0
+        && n <= dec.batch_size () && max_iter_scelto () >= 5) {
+        // A small residual syndrome triggers the retry, but does not reliably
+        // identify which metric will converge. Preserve the full candidate.
+        int residual = 15;
+        for (int w = 0; w < n; ++w) {
+            int const u = dec.unsatisfied_checks (w);
+            if (u > 0 && u < residual) residual = u;
+        }
+        // Q16, iterations 5..8 only. Mode 1 keeps the fixed 0.75 retry.
+        // Mode 2 limits the retry to near convergence and increases
+        // check weight as the best lane approaches parity.
+        unsigned const late = adaptive == 2 && residual <= 4 ? 53248u : 49152u;
+        int const limit = adaptive == 2 ? 8 : 14;
+        if (residual <= limit && late != (alpha_scelto () & ~1u))
+            dec.decode_batch (llr.data (), n, bits.data (), accepted.data (), nullptr, apmask.data (), late);
+    }
+    if (dual && !adaptive && hits < n) {
+        // Compact failed words only. Preserve AP masks and original indices
+        // through the normal CRC, OSD gates and final hard-error checks.
+        constexpr int width = 16;
+        struct Scratch {
+            float input[width * kN];
+            uint8_t mask[width * kN], output[width * kN], ok[width];
+            int index[width];
+        };
+        static thread_local auto& r = *new Scratch;
+        int count = 0;
+        auto flush = [&] {
+            auto& second = decoder_for_preset (norder, true);
+            second.decode_batch (r.input, count, r.output, r.ok, nullptr, r.mask);
+            for (int j = 0; j < count; ++j) {
+                if (!r.ok[j]) continue;
+                const int w = r.index[j];
+                std::copy_n (r.output + j * kN, kN, bits.data () + (size_t)w * kN);
+                accepted[w] = 1;
+            }
+            count = 0;
+        };
+        for (int w = 0; w < n; ++w) {
+            if (accepted[w] || !residual[w] || residual[w] > retryLimit) continue;
+            r.index[count] = w;
+            std::copy_n (llr.data () + (size_t)w * kN, kN, r.input + count * kN);
+            std::copy_n (apmask.data () + (size_t)w * kN, kN, r.mask + count * kN);
+            if (++count == width) flush ();
+        }
+        if (count) flush ();
+    }
     tempo_ldpc_ms ().fetch_add (
         std::chrono::duration_cast<std::chrono::microseconds> (
             std::chrono::steady_clock::now () - t_ldpc0).count (),

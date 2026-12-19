@@ -517,6 +517,49 @@ extern "C" void ftx_sync2d_c (Complex const* cd0, int np, int i0,
   *sync = sync4_metric (cd0, np, i0, ctwk, itwk != 0);
 }
 
+// FT2 only. Test a common phase across all four groups at the RX bin.
+extern "C" int ftx_ft2_costas_peak_c (Complex const* samples, int np, int lo, int hi)
+{
+  Sync4Templates const tpl (nullptr, false);
+  // Average the four tone references for unknown data. Sum the three
+  // data blocks before applying this template, without assuming any bits.
+  static auto const meanTone = [] {
+    std::array<Complex, 16> values {};
+    for (int i = 0; i < 16; ++i)
+      for (int tone = 0; tone < 4; ++tone)
+        values[i] += std::polar (0.25f, -2.f * kPi * i * tone / 16.f);
+    return values;
+  } ();
+  float best = 0.f;
+  int pos = -1;
+  hi = std::min (hi, np - 103 * 32);
+  std::array<Complex, 16> blocks {};
+  int const begin = std::max (lo, 0);
+  if (begin > hi) return -1;
+  auto dataSum = [&] (int start) {
+    Complex sum {};
+    for (int g = 0; g < 3; ++g)
+      for (int s = 4; s < 33; ++s)
+        sum += samples[start + (33*g + s) * 32];
+    return sum;
+  };
+  // Advancing by two samples reuses 15 of the 16 data sums.
+  for (int i = 0; i < 15; ++i) blocks[i] = dataSum (begin + 2*i);
+  for (int t = begin; t <= hi; t += 2)
+    {
+      int const head = ((t - begin) / 2) % 16;
+      blocks[(head + 15) % 16] = dataSum (t + 30);
+      Complex z {};
+      for (int i = 0; i < 16; ++i) z += blocks[(head+i)%16] * meanTone[i];
+      for (int g = 0; g < 4; ++g)
+        for (int i = 0; i < 64; ++i)
+          z += samples[t + g * 33 * 32 + 2*i] * std::conj ((*tpl.ref[g])[i]);
+      float const power = std::norm (z);
+      if (power > best) { best = power; pos = t; }
+    }
+  return pos;
+}
+
 // Best FT2 sync over a range of start offsets for one frequency tweak: same result as calling
 // ftx_sync2d_c for every offset and keeping the first strict maximum, with the tweaked templates built
 // once. Start offsets can be negative, so "nothing found" is signalled by *sync_best staying at -1e30

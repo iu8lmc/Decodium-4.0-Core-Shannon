@@ -8,12 +8,13 @@
 // sprecati. Prima di riscrivere Stage4 per mettere nello stesso blocco
 // candidati diversi, questo banco dice quanto varrebbe: e' il tetto.
 //
-// Uso: superldpc_batch_bench [ripetizioni]
+// Uso: superldpc_batch_bench [ripetizioni] [FT2|FT8]
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <vector>
 
@@ -30,7 +31,12 @@ int main (int argc, char** argv)
     int const ripetizioni = argc > 1 ? std::atoi (argv[1]) : 400;
     constexpr int kN = 174;
 
-    superldpc_set_ft8_mode_c (1);
+    if (ripetizioni <= 0 || argc > 3) return 2;
+    bool const ft2 = argc == 3 && std::strcmp (argv[2], "FT2") == 0;
+    if (argc == 3 && !ft2 && std::strcmp (argv[2], "FT8") != 0) return 2;
+    int const order = ft2 ? 3 : 2;
+    superldpc_set_ft8_mode_c (!ft2);
+    std::printf ("SuperLDPC %s\n", ft2 ? "FT2" : "FT8");
 
     std::printf ("%d ripetizioni per punto, LLR di solo rumore (caso peggiore: nessuna\n"
                  "parola chiude subito, quindi il min-sum itera fino in fondo)\n\n", ripetizioni);
@@ -51,13 +57,13 @@ int main (int argc, char** argv)
             std::vector<float> dmin (static_cast<size_t> (n));
 
             // un giro a vuoto: la prima chiamata costruisce il decoder del thread
-            superldpc_decode174_91_batch_c (n, llr.data (), apmask.data (), 91, 2, 2,
+            superldpc_decode174_91_batch_c (n, llr.data (), apmask.data (), 91, 2, order,
                                            msg.data (), cw.data (), ntype.data (),
                                            hard.data (), dmin.data ());
 
             auto const t0 = std::chrono::steady_clock::now ();
             for (int r = 0; r < ripetizioni; ++r)
-                superldpc_decode174_91_batch_c (n, llr.data (), apmask.data (), 91, 2, 2,
+                superldpc_decode174_91_batch_c (n, llr.data (), apmask.data (), 91, 2, order,
                                                msg.data (), cw.data (), ntype.data (),
                                                hard.data (), dmin.data ());
             auto const t1 = std::chrono::steady_clock::now ();
@@ -68,7 +74,7 @@ int main (int argc, char** argv)
             if (n == 16) costo16 = ms;
         }
 
-    if (costo5 > 0.0 && costo16 > 0.0)
+    if (!ft2 && costo5 > 0.0 && costo16 > 0.0)
         {
             double const oggi = costo5 / 5.0;             // ms per parola come chiama Decodium
             double const pieno = costo16 / 16.0;          // ms per parola a corsie piene

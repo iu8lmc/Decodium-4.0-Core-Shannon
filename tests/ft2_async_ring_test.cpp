@@ -10,6 +10,20 @@
 // vecchio ciclo, per documentare il difetto.
 
 #include "widgets/Ft2AsyncRing.hpp"
+#include "../src/bridge/Ft2AsyncTiming.hpp"
+
+static_assert(decodium::ft2::dedupeSeconds * 1000 > 3750);
+static_assert(decodium::ft2::dedupeSeconds * 1000 < 7500);
+static_assert(decodium::ft2::searchRadiusHz(1) == 150);
+static_assert(decodium::ft2::searchRadiusHz(2) == 350);
+static_assert(decodium::ft2::searchRadiusHz(3) == 150);
+static_assert(decodium::ft2::searchRadiusHz(4) == 0);
+static_assert(decodium::ft2::searchRadiusHz(5) == 150);
+
+static_assert(!decodium::ft2::withinWindow(5000, 10000, 350));
+static_assert(decodium::ft2::withinWindow(10349, 10000, 350));
+static_assert(!decodium::ft2::withinWindow(10350, 10000, 350));
+static_assert(!decodium::ft2::withinWindow(10000, 10000, 0));
 
 #include <cstdio>
 #include <vector>

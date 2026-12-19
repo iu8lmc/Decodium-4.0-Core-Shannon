@@ -1,4 +1,6 @@
 #include "DecodiumBridge.h"
+#include <chrono>
+#include "Ft2AsyncTiming.hpp"
 #include "Radio.hpp"
 #include "DecodeUtcTime.h"
 #include "DecodeSignalReport.h"
@@ -23,7 +25,7 @@ int decodiumBridgeReplyTxPeriodForClickedDecode(const QString&, const QString&, 
 #define bridgeLog decodiumBridgeDecodeFlowLog
 #define inferPartnerFromDirectedMessage decodiumBridgeInferPartnerForAutolog
 #define kQsoCooldownWindowMs (decodiumBridgeQsoCooldownWindowMs())
-static constexpr int kFt2AsyncAutoSeqDedupeSeconds = 9;
+static constexpr int kFt2AsyncAutoSeqDedupeSeconds = decodium::ft2::dedupeSeconds;
 static constexpr int kFt2AsyncAutoSeqDedupeMs = kFt2AsyncAutoSeqDedupeSeconds * 1000;
 static int autoSeqTxRank(int txNum)
 {
@@ -185,8 +187,11 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
         bool isFt2Async = (m_mode == "FT2" && m_asyncTxEnabled);
         QString dedupeKey = isFt2Async ? f[4] : (f[0] + "|" + f[4]);
         int dedupeWindowMs = isFt2Async ? kFt2AsyncAutoSeqDedupeMs : 4000;
-        qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (m_lastAutoSeqKey == dedupeKey && (now - m_lastAutoSeqMs) < dedupeWindowMs) {
+        // UTC corrections must neither extend nor shorten the deduplication window.
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (m_lastAutoSeqKey == dedupeKey && m_lastAutoSeqMs != 0
+            && (now - m_lastAutoSeqMs) < dedupeWindowMs) {
             bridgeLog("autoSequenceStep: dedupe skip: " + f[4]);
             return;
         }

@@ -287,6 +287,19 @@ int main (int argc, char** argv)
                                  &r.cw[static_cast<size_t> (w) * kN], &r.ntype[w], &r.nhard[w], &r.dmin[w]);
             }
             ms[t] = now_ms () - t0;
+            // Compare partial groups to the same words in a full batch. Exercise
+            // both SIMD widths, including the first word of the next group.
+            if (c.batch) {
+                for (int n : {1, 5, 7, 8, 9, 15, 17, 31, 33}) {
+                    if (n > words) continue;
+                    Result partial;
+                    partial.resize (n);
+                    tier.batch (n, llr.data (), apm, 91, c.maxosd, c.norder,
+                                partial.msg.data (), partial.cw.data (), partial.ntype.data (),
+                                partial.nhard.data (), partial.dmin.data ());
+                    if (!same (partial, r, c.name, tier.name, "full batch")) ++failures;
+                }
+            }
         }
         int ok_words = 0, correct = 0;
         for (int w = 0; w < words; ++w) {
