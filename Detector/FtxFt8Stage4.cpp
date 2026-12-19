@@ -31,6 +31,7 @@ extern "C" int ftx_ft8_ap_msg_successi_c ();
 #include <fftw3.h>
 
 #include "Detector/FftCompat.hpp"
+#include "Detector/FtxFt8Coherent.hpp"
 
 #include "lib/superfox/qpc/np_qpc.h"
 
@@ -5092,9 +5093,11 @@ bool try_ft8sd_known_message (FixedChars<kFt8DecodedChars> const& hint_message,
                                    expected_codeword.data (), llra, llrb,
                                    llrc, llrd, &hint_pow, &hint_dmin,
                                    &hint_nhard);
+    // Strong Costas sync can belong to a different CQ on the same bin.
+    // Require closer agreement with the previous payload in that case.
     int const hard_limit = hard_limit_override >= 0
         ? hard_limit_override
-        : (nsync >= 5 ? 80 : 84);
+        : (lcq && nsync >= 16 ? 48 : (nsync >= 5 ? 80 : 84));
     float const dmin_limit = dmin_limit_override >= 0.0f
         ? dmin_limit_override
         : (nsync >= 5 ? 185.0f : 205.0f);
@@ -7349,6 +7352,33 @@ bool ft8_trellis_enabled (Ft8TrellisConfig const& config, Ft8Request const& requ
       && !request.lft8subpass && request.nft8cycles < 3;
 }
 
+bool joint_ft8_enabled (Ft8Request const& request)
+{
+  static bool const enabled = [] {
+    char const* raw = std::getenv ("DECODIUM_FT8_JOINT");
+    return !raw || raw[0] != '0';
+  } ();
+  return enabled && request.nzhsym == 50 && request.ndepth >= 3
+      && !stage4_should_cancel () && stage4_remaining_ms () >= 120;
+}
+
+bool check_ft8_message (Ft8Request const& request, signed char const* bits, int ap_type,
+                        FixedChars<kFt8DecodedChars>& message)
+{
+  int const n3 = 4 * int (bits[71]) + 2 * int (bits[72]) + int (bits[73]);
+  int const i3 = 4 * int (bits[74]) + 2 * int (bits[75]) + int (bits[76]);
+  int const hashed = message[0] == '<' ? 1 : 0;
+  auto checked = message;
+  int rejected = 0;
+  std::array<char, 4> grid {};
+  std::copy_n (request.hisgrid.begin (), grid.size (), grid.begin ());
+  ftx_ft8var_chkfalse8_c (checked.data (), &i3, &n3, &rejected, &ap_type, &hashed,
+                          request.mycall.data (), request.hiscall.data (), grid.data ());
+  if (rejected) return false;
+  message = normalize_resolved_hash_call_tokens (fixed_from_chars<kFt8DecodedChars> (checked.data ()));
+  return true;
+}
+
 bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& request,
                                 int decode_pass, bool use_var_downsample,
                                 bool equalized_pipeline, int imetric, int lsubtract,
@@ -8315,6 +8345,10 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
               continue;
             }
 
+      // A type-2 AP result with negative reported quality is too uncertain
+      // to feed subsequent cancellation and message history.
+      if (pass_iaptype == 2 && static_cast<float> (pass_nharderrors) + pass_dmin > 60.0f)
+        continue;
       std::copy_n (message91.begin (), kFt8Bits, message77.begin ());
 
       FixedChars<kFt8DecodedChars> candidate_msg = blank_fixed<kFt8DecodedChars> ();
@@ -8370,41 +8404,24 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                 }
 	          continue;
 	        }
-      int const candidate_n3 = 4 * int (message77[71]) + 2 * int (message77[72]) + int (message77[73]);
-      int const candidate_i3 = 4 * int (message77[74]) + 2 * int (message77[75]) + int (message77[76]);
       bool const candidate_risky =
           pass_iaptype > 0
           || (static_cast<float> (pass_nharderrors) + pass_dmin) > 36.6f;
-      if (candidate_risky)
+      if (candidate_risky && !check_ft8_message (request, message77.data (), pass_iaptype, candidate_msg))
         {
-          std::array<char, kFt8DecodedChars> checked_msg {};
-          std::copy_n (candidate_msg.begin (), kFt8DecodedChars, checked_msg.begin ());
-          int checked_badcrc = 0;
-          int const lcall1hash = !checked_msg.empty () && checked_msg[0] == '<' ? 1 : 0;
-          std::array<char, 4> hisgrid4 {};
-          std::copy_n (request.hisgrid.begin (), hisgrid4.size (), hisgrid4.begin ());
-          ftx_ft8var_chkfalse8_c (checked_msg.data (), &candidate_i3, &candidate_n3,
-                                  &checked_badcrc, &pass_iaptype, &lcall1hash,
-                                  request.mycall.data (), request.hiscall.data (),
-                                  hisgrid4.data ());
-	          if (checked_badcrc != 0)
-	            {
-                  if (trace_target)
-                    {
-                      trace_ft8_expected_target (*trace_target, "post-ldpc-reject",
-                                                 [&] (std::ostream& out) {
-                        out << " decode_pass=" << decode_pass
-                            << " metric_attempt=" << metric_attempt
-                            << " pass_index=" << pass_index
-                            << " reason=false8"
-                            << " iaptype=" << pass_iaptype
-                            << " msg=\"" << trim_fixed (candidate_msg) << '"';
-                      });
-                    }
-	              continue;
-	            }
-          candidate_msg = fixed_from_chars<kFt8DecodedChars> (checked_msg.data ());
-          candidate_msg = normalize_resolved_hash_call_tokens (candidate_msg);
+          if (trace_target)
+            {
+              trace_ft8_expected_target (*trace_target, "post-ldpc-reject",
+                                         [&] (std::ostream& out) {
+                out << " decode_pass=" << decode_pass
+                    << " metric_attempt=" << metric_attempt
+                    << " pass_index=" << pass_index
+                    << " reason=false8"
+                    << " iaptype=" << pass_iaptype
+                    << " msg=\"" << trim_fixed (candidate_msg) << '"';
+              });
+            }
+          continue;
         }
 	      // Il nominativo malformato si scarta sempre, quale che sia il numero
 	      // di bit ribaltati: e' una forma impossibile, non un segnale debole.
@@ -8459,21 +8476,6 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
           continue;
         }
 
-	      if (lsubtract != 0)
-	        {
-	          // 1.0.298 (Quick-win A — parita' FT8 vs JTDX) — su decode profondo
-	          // (ndepth>=4, stesso gate opt-in di fix #1/#2 "Deep Search") raffina il DT
-	          // del segnale forte PRIMA di sottrarlo: ftx_subtract_ft8_c con lrefinedt=1
-	          // fa un fit parabolico (idt -90/0/+90) per allineare il riferimento al
-	          // sub-campione, lasciando un residuo piu' pulito. Cosi' i segnali
-	          // SOVRAPPOSTI deboli (cluster a pochi Hz) emergono meglio nelle passate di
-	          // subtract-research successive — e' la radice del gap su banda affollata,
-	          // come JTDX. Costo: 3x subtract-eval solo sui forti in deep (trascurabile,
-	          // protetto dal deadline per-candidato). Vedi NOTA_UPSTREAM_FT8_PARITA_JTDX.md.
-	          int const refine_dt = (request.ndepth >= 3) ? 1 : 0;
-	          ftx_subtract_ft8_c (dd0, candidate_itone.data (), f1, xdt, refine_dt);
-	        }
-
 	      float pass_xsnr = 0.0f;
 	      if (ftx_ft8_compute_snr_c (s8.data (), 8, kFt8Nn, candidate_itone.data (),
 	                                 xbase, request.nagain, nsync, &pass_xsnr) == 0)
@@ -8510,6 +8512,30 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
             }
           continue;
         }
+
+      // Never subtract a rejected word. If an unusually uncertain blind
+      // decode conflicts with a much more likely CRC-valid word on the same
+      // carrier, leave the signal intact for the final search.
+      if (pass_iaptype == 0 && static_cast<float> (pass_nharderrors) + pass_dmin > 60.0f
+          && joint_ft8_enabled (request)
+          && decodium::ft8_coherent::contradicted (
+              cd0.data (), kFt8NMax / 60, {f1, xdt, sync}, candidate_itone, stage4_should_cancel))
+        continue;
+
+	      if (lsubtract != 0)
+	        {
+	          // 1.0.298 (Quick-win A — parita' FT8 vs JTDX) — su decode profondo
+	          // (ndepth>=4, stesso gate opt-in di fix #1/#2 "Deep Search") raffina il DT
+	          // del segnale forte PRIMA di sottrarlo: ftx_subtract_ft8_c con lrefinedt=1
+	          // fa un fit parabolico (idt -90/0/+90) per allineare il riferimento al
+	          // sub-campione, lasciando un residuo piu' pulito. Cosi' i segnali
+	          // SOVRAPPOSTI deboli (cluster a pochi Hz) emergono meglio nelle passate di
+	          // subtract-research successive — e' la radice del gap su banda affollata,
+	          // come JTDX. Costo: 3x subtract-eval solo sui forti in deep (trascurabile,
+	          // protetto dal deadline per-candidato). Vedi NOTA_UPSTREAM_FT8_PARITA_JTDX.md.
+	          int const refine_dt = (request.ndepth >= 3) ? 1 : 0;
+	          ftx_subtract_ft8_c (dd0, candidate_itone.data (), f1, xdt, refine_dt);
+	        }
 
       if (trace_target)
         {
@@ -9928,6 +9954,65 @@ void run_ap_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq,
   seed_pack77_hashes_from_message (msg37);
 }
 
+// Final full-slot pass on the residual. This search is blind and does not
+// subtract from the audio used by any other decoder. Keep early passes and
+// fast profiles unchanged, and leave time to deliver the results.
+void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
+                           int jseq, int low, int high, AsyncCollector& collector)
+{
+  if (!joint_ft8_enabled (request)) return;
+  auto const stop = [] { return stage4_should_cancel () || stage4_remaining_ms () < 30; };
+  auto const peaks = decodium::ft8_coherent::search (
+      state.dd.data (), kFt8NMax, low, high, stop);
+  int newdat = 1;
+  std::array<std::complex<float>, kFt8A7DownsampleSize> baseband {};
+  set_pack77_calls (request.mycall, request.hiscall);
+  for (auto const& peak : peaks)
+    {
+      if (stop () || collector.count >= kFt8MaxLines) break;
+      ftx_ft8_downsample_c (state.dd.data (), &newdat, peak.frequency,
+                            reinterpret_cast<fftwf_complex*> (baseband.data ()));
+      decodium::ft8_coherent::Decode hit;
+      if (!decodium::ft8_coherent::decode (baseband.data (), kFt8NMax / 60, peak, hit, stop)
+          || hit.frequency < low || hit.frequency > high || stop ()) continue;
+
+      FixedChars<kFt8DecodedChars> message = blank_fixed<kFt8DecodedChars> ();
+      int quirky = 0;
+      int const unpacked = legacy_pack77_unpack77bits_c (hit.word.data (), 1, message.data (), &quirky);
+      message = normalize_resolved_hash_call_tokens (message);
+      if (!ftx_ft8_validate_candidate_meta_c (hit.word.data (), hit.word.data (), hit.hard_errors,
+                                              unpacked, quirky, request.ncontest)
+          || has_malformed_call_word (message) || !is_plausible_ft8_message_for_emit (message))
+        continue;
+
+      // For a standard exchange, require direct evidence in both data
+      // blocks (checked by decode) even if the calls appear in a directory.
+      // Keep the customary extra checks for other message formats.
+      int const type = 4 * hit.word[74] + 2 * hit.word[75] + hit.word[76];
+      if (!((type == 1 || type == 2) && is_strict_standard_ft8_message (message))
+          && !check_ft8_message (request, hit.word.data (), 0, message))
+        continue;
+
+      std::array<int, kFt8Nn> tones {};
+      float xsnr = 0.0f;
+      if (!ftx_ft8_message77_to_itone_c (hit.word.data (), tones.data ())
+          || !ftx_ft8_compute_snr_c (hit.magnitudes.data (), 8, kFt8Nn, tones.data (),
+                                      0.0f, request.nagain, hit.sync_hits, &xsnr)) continue;
+
+      int snr = 0;
+      float dt = 0.0f;
+      float quality = 0.0f;
+      ftx_ft8_finalize_main_result_c (xsnr, hit.start - 0.5f, request.emedelay,
+                                      hit.hard_errors, hit.distance, &snr, &dt, &quality);
+      int const previous = collector.count;
+      collector.append (peak.score, snr, dt, hit.frequency, message, 0, quality, hit.word.data ());
+      if (collector.count == previous) continue;
+      save_a7_entry (state.a7, jseq, dt, hit.frequency, message);
+      save_call_grid_history (call_grid_history (), request, jseq, dt, hit.frequency, message);
+      seed_pack77_hashes_from_message (message);
+    }
+}
+
 void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& request,
                                  int jseq,
                                  std::array<float, kFt8Nh1> const& sbase,
@@ -9938,6 +10023,8 @@ void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& reques
 {
   constexpr float kSyncAp = 10.0f;
   constexpr int kMaxFastA7Attempts = 8;
+  int coherentAttempts = 0;
+  std::unique_ptr<std::array<float, kFt8NMax>> originalAudio;
 
   if (debug_ft8_focus_replay ())
     {
@@ -10123,9 +10210,13 @@ void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& reques
                                      : ((recent_supported_direct
                                          || recent_unsupported_direct_report)
                                             ? 1 : 6);
+      bool const stationaryCq = cq_replay && previous.age == 0 && previous.hits > 0
+          && request.nzhsym >= 50 && request.ndepth >= 3 && request.iwave
+          && trim_fixed (request.hiscall).empty () && previous.freq >= ifa && previous.freq <= ifb
+          && std::isfinite (previous.dt) && std::fabs (previous.dt) <= 1.0f && coherentAttempts < 4;
       if (previous.freq < static_cast<float> (ifa) - 4.0f
           || previous.freq > static_cast<float> (ifb) + 4.0f
-          || previous.hits < min_hits
+          || (previous.hits < min_hits && !stationaryCq)
           || pair_only
           || !strict_message
           || !ft8_hint_matches_context (previous, request))
@@ -10137,7 +10228,7 @@ void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& reques
       float xdt = 0.0f;
       float xsnr = 0.0f;
       FixedChars<kFt8DecodedChars> msg37 = blank_fixed<kFt8DecodedChars> ();
-      ++attempts;
+      if (previous.hits >= min_hits) ++attempts;
       std::array<int, kFt8Nn> fast_itone {};
       std::array<signed char, kFt8Bits> fast_message77 {};
       bool replay_ok =
@@ -10169,6 +10260,59 @@ void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& reques
               if (replay_ok)
                 {
                   break;
+                }
+            }
+        }
+      if (!replay_ok && stationaryCq && !stage4_should_cancel ())
+        {
+          ++coherentAttempts;
+          std::array<int, kFt8Nn> tones {};
+          FixedChars<kFt8DecodedChars> sent {};
+          std::array<signed char, 174> code {};
+          int const start = static_cast<int> (std::lround ((previous.dt + 0.5f) * kFt8A7Fs2));
+          if (start >= 0 && start + kFt8A8Nwave <= kFt8A7Np2
+              && ftx_encode_ft8_candidate_c (hint_message.data (), sent.data (), tones.data (), code.data ()))
+            {
+              std::array<std::complex<float>, kFt8A8Nwave> wave {};
+              generate_ft8_a8_waveform (tones.data (), 0.0f, wave);
+              std::array<std::complex<float>, kFt8A7DownsampleSize> raw {};
+              if (!originalAudio)
+                {
+                  originalAudio = std::make_unique<std::array<float, kFt8NMax>> ();
+                  copy_audio_to_float (request.iwave, *originalAudio);
+                }
+              int fresh = 1;
+              ftx_ft8_downsample_c (originalAudio->data (), &fresh, previous.freq,
+                                    reinterpret_cast<fftwf_complex*> (raw.data ()));
+              newdat_a7 = 1;
+              // Require coherent evidence in both data blocks, excluding the shared Costas tones.
+              std::complex<float> dot[2] {};
+              float energy[2] {};
+              for (int n = 0; n < kFt8A8Nwave; ++n)
+                {
+                  if ((n / kFt8A8Nsps) % 36 < 7) continue;
+                  int const block = n / (36 * kFt8A8Nsps);
+                  dot[block] += raw[start + n] * std::conj (wave[n]);
+                  energy[block] += std::norm (raw[start + n]);
+                }
+              if (std::norm (dot[0]) > 16 * energy[0] && std::norm (dot[1]) > 16 * energy[1]
+                  && std::norm (dot[0] + dot[1]) > 64 * (energy[0] + energy[1]))
+                {
+                  std::array<float, 8 * kFt8Nn> power {};
+                  std::array<float, 174> a {}, b {}, c {}, d {}, e {};
+                  int nsync = 0;
+                  ftx_ft8_bitmetrics_scaled_c (raw.data (), kFt8A7Np2, start, 1,
+                                               kFt8BitMetricScale, power.data (), &nsync,
+                                               a.data (), b.data (), c.data (), d.data (), e.data ());
+                  float base = 0;
+                  FixedChars<12> first {}, second {};
+                  FixedChars<4> grid {};
+                  if (ftx_ft8_prepare_a7_request_c (previous.freq, previous.dt, previous.message.data (),
+                                                    sbase.data (), kFt8Nh1, &f1, &xdt, &base,
+                                                    first.data (), second.data (), grid.data ()) == 1)
+                    replay_ok = try_ft8sd_known_message (hint_message, request, power.data (), nsync, base,
+                                                         msg37, xsnr, fast_itone, fast_message77,
+                                                         a.data (), b.data (), c.data (), d.data ());
                 }
             }
         }
@@ -11271,9 +11415,10 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
       state.early_sbase_valid = true;
     }
 
-	  run_ap_passes (state, primary_request, jseq, sbase, collector);
-	  collector.resolve_hash_placeholders (request.mycall, request.hiscall);
-	}
+  run_ap_passes (state, primary_request, jseq, sbase, collector);
+  run_joint_ft8_rescue (state, primary_request, jseq, ifa, ifb, collector);
+  collector.resolve_hash_placeholders (request.mycall, request.hiscall);
+}
 
 extern "C" void ftx_ft8_emit_results_c (int* nutc, int* ncontest, int* nagain,
                                         int* b_superfox, char const* mycall,
@@ -11745,7 +11890,7 @@ extern "C" void ftx_ft8_decode_and_emit_params_c (short const* iwave,
   float emedelay = params->emedelay;
   int nagain = params->nagain ? 1 : 0;
   int lft8apon = params->lft8apon ? 1 : 0;
-  int ltry_a8 = (params->nzhsym == 41 || params->lmultift8) ? 1 : 0;
+  int ltry_a8 = (params->nzhsym == 50 || params->lmultift8) ? 1 : 0;
   int lapcqonly = params->lapcqonly ? 1 : 0;
   int napwid = params->napwid;
   int ldiskdat = params->ndiskdat ? 1 : 0;

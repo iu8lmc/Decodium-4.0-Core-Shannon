@@ -9,6 +9,7 @@
 #include <fftw3.h>
 
 #include "Detector/FftCompat.hpp"
+#include "Detector/FtxFt8Coherent.hpp"
 
 extern "C" void ftx_baseline_fit_c (float const* spectrum, int size, int ia, int ib,
                                     float offset_db, int linear_output, float* baseline);
@@ -936,6 +937,115 @@ extern "C" void ftx_sync8_search_stage4_c (float const* dd, int npts, float nfa,
       candidate[i * 4 + 3] = var_candidate[4 * i + 3];
     }
   *ncand = out_count;
+}
+
+// A 40 ms FFT hop is adequate for finding power, but up to 20 ms of
+// timing error rotates tone 6 by 270 degrees. Rephase the seven known
+// tones for each fractional start and residual frequency before summing.
+// The three blocks can have different carrier phases at this stage.
+std::vector<decodium::ft8_coherent::Peak>
+decodium::ft8_coherent::search (float const* audio, int count, int low, int high, Cancel cancel)
+{
+  using C = std::complex<float>;
+  constexpr float bin_hz = kSampleRate / kNFFT1;
+  if (!audio || count < 79 * kNSPS || low > high || (cancel && cancel ())) return {};
+  // All 21 pilots must fit inside the available part of the 15 s slot.
+  int const last = (std::min (count, 15 * 12000) - 79 * kNSPS) / kNSTEP;
+  int const first_bin = std::max (1, static_cast<int> (std::lround (low / bin_hz)));
+  int const last_bin = std::min (kNH1 - 14, static_cast<int> (std::lround (high / bin_hz)));
+  if (first_bin > last_bin) return {};
+  auto& fft = fft_buffers ();
+  if (!fft.valid ()) return {};
+
+  constexpr int nfreq = 9;
+  constexpr int ntime = 4;
+  static auto const templates = [] {
+    std::array<std::array<C, 7>, nfreq * ntime> bank {};
+    for (int t = 0; t < ntime; ++t)
+      for (int f = 0; f < nfreq; ++f)
+        for (int k = 0; k < 7; ++k)
+          {
+            float const cycles = (costas[k] * (t - 1.5f) - k * (f - 4)) / 16.0f;
+            bank[t * nfreq + f][k] = std::polar (1.0f, 2.0f * kPi * cycles);
+          }
+    return bank;
+  }();
+
+  // Only form spectra intersecting the three pilot groups. The workspace
+  // is local to this search; the FFT plan is shared with the power search.
+  int const width = last_bin - first_bin + 15;
+  int const rows = last + 25;
+  std::vector<C> grid (3 * rows * width);
+  for (int g = 0; g < 3; ++g)
+    for (int j = 0; j < rows; ++j)
+      {
+        if (cancel && cancel ()) return {};
+        std::copy_n (audio + g * 36 * kNSPS + j * kNSTEP, kNSPS, fft.in);
+        std::fill_n (fft.in + kNSPS, kNFFT1 - kNSPS, 0.0f);
+        fftwf_execute (fft.plan);
+        C* row = grid.data () + (g * rows + j) * width;
+        for (int i = 0; i < width; ++i)
+          row[i] = {fft.out[first_bin + i][0], fft.out[first_bin + i][1]};
+      }
+
+  std::vector<Peak> peaks;
+  for (int j = 0; j <= last; ++j)
+    {
+      if (cancel && cancel ()) return {};
+      for (int bin = first_bin; bin <= last_bin; ++bin)
+        {
+          C pilot[3][7];
+          float power = 0.0f;
+          float off = 0.0f;
+          for (int g = 0; g < 3; ++g)
+            for (int k = 0; k < 7; ++k)
+              {
+                auto p = grid.data () + (g * rows + j + k * 4) * width + (bin - first_bin);
+                C const z = p[2 * costas[k]];
+                // A half-tone FFT bin advances by pi at every symbol.
+                pilot[g][k] = (bin & 1) && (k & 1) ? -z : z;
+                power += std::norm (z);
+                for (int t = 0; t < 8; ++t) off += std::norm (p[2 * t]);
+              }
+          off = (off - power) / 7.0f;
+          if (!(off > 0.0f && power > 1.35f * off)) continue;
+
+          float best = 0.0f;
+          int index = 0;
+          for (int h = 0; h < nfreq * ntime; ++h)
+            {
+              float sum = 0.0f;
+              for (auto const& group : pilot)
+                {
+                  C z {};
+                  for (int k = 0; k < 7; ++k) z += group[k] * templates[h][k];
+                  sum += std::norm (z);
+                }
+              if (sum > best) { best = sum; index = h; }
+            }
+          // Under independent white noise each block contributes one unit.
+          float const score = 3.0f * best / off;
+          if (score < 17.0f || best < 2.4f * power) continue;
+          float const f = bin_hz * (bin + (index % nfreq - 4) * 0.125f);
+          float const start = j * 0.04f + (index / nfreq - 1.5f) * 0.01f;
+          if (f >= low && f <= high) peaks.push_back ({f, start, score});
+        }
+    }
+
+  std::sort (peaks.begin (), peaks.end (), [] (Peak const& a, Peak const& b) {
+    return a.score > b.score;
+  });
+  std::vector<Peak> selected;
+  for (auto const& peak : peaks)
+    {
+      if (std::none_of (selected.begin (), selected.end (), [&] (Peak const& other) {
+            return std::abs (other.frequency - peak.frequency) < 2.0f
+                && std::abs (other.start - peak.start) < 0.08f;
+          }))
+        selected.push_back (peak);
+      if (selected.size () == 48) break;
+    }
+  return selected;
 }
 
 extern "C" void sync8_ (float* dd, int* npts, int* nfa, int* nfb,

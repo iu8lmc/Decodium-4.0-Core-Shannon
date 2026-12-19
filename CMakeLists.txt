@@ -407,6 +407,7 @@ set (wsjt_qt_CXXSRCS
   widgets/SplashScreen.cpp
   src/ui/EqualizationToolsDialog.cpp
   Detector/FtxFt8Stage4.cpp
+  Detector/FtxFt8Coherent.cpp
   Detector/FST4DecodeWorker.cpp
   widgets/DoubleClickablePushButton.cpp
   widgets/DoubleClickableRadioButton.cpp
@@ -530,6 +531,10 @@ elseif (DECODIUM_SUPERLDPC_X86_TARGET)
   endif ()
 endif ()
 
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT MSVC)
+  set_property (SOURCE Detector/FtxFt8Coherent.cpp APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<NOT:$<CONFIG:Debug>>:-O3>")
+endif ()
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties (Detector/LegacyDspIoHelpers.cpp PROPERTIES COMPILE_FLAGS "-Wno-error=stringop-overflow -Wno-error=stringop-overread")
 # MinGW GCC with -fdata-sections puts zero-initialised globals in .data instead of .bss,
@@ -545,6 +550,7 @@ endif ()
 # 4-multiply formula: same results on finite data, no call, loops can inline.
 set_property (SOURCE
   Detector/FtxSync.cpp Detector/FtxBitmetrics.cpp Detector/FtxFt2Stage7.cpp Detector/FtxSubtract.cpp
+  Detector/FtxFt8Coherent.cpp Detector/FtxFt8Search.cpp
   Detector/FtxDownsample.cpp Detector/FtxSharedDsp.cpp Detector/FtxTweak.cpp Detector/FtxCandidates.cpp
   APPEND PROPERTY COMPILE_OPTIONS "-fcx-limited-range")
 # ftx_expf (FtxFastMath.hpp) is written without branches so that the loops using it can be vectorised,

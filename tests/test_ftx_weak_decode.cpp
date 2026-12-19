@@ -223,7 +223,7 @@ namespace
       case Mode::Ft8:
         return decodium::txwave::generateFt8Wave (encoded.tones.constData (), encoded.tones.size (),
                                                   nsps, 2.0f, static_cast<float> (kSampleRate),
-                                                  kCarrierHz);
+                                                  carrier);
       case Mode::Ft4:
         return decodium::txwave::generateFt4Wave (encoded.tones.constData (), encoded.tones.size (),
                                                   nsps, static_cast<float> (kSampleRate),
@@ -415,6 +415,10 @@ namespace
     QVector<float> wave = make_wave (config.mode, message, config.nsps, kCarrierHz + step + offsetHz);
     if (config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
       ft2test::apply_linear_drift (wave, qgetenv ("FT2_BENCH_INTRA_DRIFT_HZ").toFloat (), kSampleRate);
+    QVector<float> interferer;
+    if (config.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_INTERFERER_HZ"))
+      interferer = make_wave (config.mode, QStringLiteral ("CQ W9XYZ EN50"), config.nsps,
+                              kCarrierHz + qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_INTERFERER_HZ"));
     if (wave.isEmpty ())
       {
         return {};
@@ -422,14 +426,14 @@ namespace
 
     std::vector<short> pcm (static_cast<size_t> (config.frameSamples), 0);
     float const bandwidthRatio = 2500.0f / (static_cast<float> (kSampleRate) / 2.0f);
-    bool const noiseOnly = config.mode == Mode::Ft2
+    bool const noiseOnly = (config.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NOISE_ONLY")) || (config.mode == Mode::Ft2
         && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
-        && qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY") == 1;
+        && qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY") == 1);
     float const signalScale = (silent || noiseOnly) ? 0.0f : std::sqrt (2.0f * bandwidthRatio)
         * std::pow (10.0f, 0.05f * snrDb);
     unsigned const seedOffset = config.mode == Mode::Ft2
         && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
-        ? qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET") : 0;
+        ? qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET") : (config.mode == Mode::Ft8 ? qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_SEED_OFFSET") : 0);
     std::mt19937 rng {config.seed + (static_cast<unsigned> (trial) + seedOffset) * 2654435761u};
     std::normal_distribution<float> noise {0.0f, 1.0f};
     // Shift the waveform independently of the carrier and the noise seed.
@@ -444,6 +448,8 @@ namespace
     constexpr int period = kSampleRate / 4;
     int const phase = int (((trial + seedOffset) * 997u) % period);
 
+    float const interfererScale = std::sqrt (2.0f * bandwidthRatio) * std::pow (10.0f, 0.05f * qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_INTERFERER_SNR"));
+
     for (int i = 0; i < config.frameSamples; ++i)
       {
         float signal = 0.0f;
@@ -454,7 +460,8 @@ namespace
           }
         float const scale = !variableNoise ? 1.f :
             ((i + phase) % period < period/4 ? std::sqrt (2.5f) : std::sqrt (0.5f));
-        float const sample = 100.0f * (signalScale * signal + scale * noise (rng));
+        float const other = waveIndex >= 0 && waveIndex < interferer.size () ? interferer[waveIndex] : 0.0f;
+        float const sample = 100.0f * (signalScale * signal + interfererScale * other + scale * noise (rng));
         float const clipped = std::max (-32767.0f, std::min (32767.0f, sample));
         pcm[static_cast<size_t> (i)] = static_cast<short> (std::lround (clipped));
       }
@@ -763,8 +770,8 @@ namespace
       float emedelay = 0.0f;
       int ncontest = 0;
       int nagain = 0;
-      int lft8apon = 1;
-      int ltry_a8 = nzhsymValue == 41 ? 1 : 0;
+      int lft8apon = qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_BLIND") ? 0 : 1;
+      int ltry_a8 = nzhsymValue == 50 ? 1 : 0;
       int lapcqonly = 1;
       int napwid = 50;
       int ldiskdat = 1;
@@ -1255,6 +1262,27 @@ int main (int argc, char* argv[])
         {
           continue;
         }
+      if (mode.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NO_STALE_CQ"))
+        {
+          for (int trial = 0; trial < trials; ++trial)
+            {
+              auto prior = synthesize_weak_frame (mode, message, -16.f, trial + 1000);
+              auto current = synthesize_weak_frame (mode, QStringLiteral ("CQ W9XYZ EN50"),
+                                                    -18.f, trial, trial % 2 == 0);
+              if (prior.empty () || current.empty ()) return 1;
+              auto const seedRows = decode_ft8 (prior, 0, true, false);
+              if (std::none_of (seedRows.begin (), seedRows.end (),
+                                [&] (auto const& row) { return canonical (row.text) == want; }))
+                return 1;
+              for (auto const& row : decode_ft8 (current, 30, false, true))
+                if (trial % 2 == 0 || canonical (row.text) != canonical (QStringLiteral ("CQ W9XYZ EN50")))
+                  {
+                    out << "Unexpected FT8 replay on trial " << trial << " " << row.text << "\n";
+                    return 1;
+                  }
+            }
+          continue;
+        }
       float const snrDb = mode.mode == Mode::Ft2 ? ft2SnrDb : commonSnrDb;
       bool recovered = false;
       int recoveredSnr = 99;
@@ -1355,7 +1383,10 @@ int main (int argc, char* argv[])
                       })) { out << "recovered_slot=" << i + 1 << "\n"; break; }
                 }
             }
-          else if (mode.mode == Mode::Ft8 && snrDb <= -23.0f)
+          else if (mode.mode == Mode::Ft8 && snrDb <= -23.0f
+                   && !qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_BLIND")
+                   && !qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NO_HISTORY")
+                   && !qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NOISE_ONLY"))
             {
               std::vector<short> const preseed = synthesize_weak_frame (mode, message, -16.0f, trial + 1000);
               if (!preseed.empty ())
@@ -1411,6 +1442,13 @@ int main (int argc, char* argv[])
                   ++unexpected;
                   ok = false;
                 }
+              if (mode.mode == Mode::Ft8 && canonical (row.text) != want
+                  && !(qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_INTERFERER_HZ")
+                       && canonical (row.text) == canonical (QStringLiteral ("CQ W9XYZ EN50"))))
+                {
+                  ++unexpected;
+                  ok = false;
+                }
               if (canonical (row.text) == want)
                 {
                   recovered = true;
@@ -1431,6 +1469,16 @@ int main (int argc, char* argv[])
             }
         }
       if (benchmark) out << mode.name << " hits=" << hits << "/" << trials << "\n";
+      if (mode.mode == Mode::Ft8)
+        {
+          if (benchmark) out << "unexpected_rows=" << unexpected << "\n";
+          if (qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NOISE_ONLY"))
+            {
+              out << "FT8 noise-only rows=" << totalRows << "\n";
+              if (!synthesized || totalRows != 0) ok = false;
+              continue;
+            }
+        }
       if (benchmark && mode.mode == Mode::Ft2)
         {
           out << "unexpected_rows=" << unexpected << "\n";

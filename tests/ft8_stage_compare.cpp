@@ -972,7 +972,7 @@ namespace
       int step_ncontest = ncontest;
       int step_nagain = nagain;
       int step_lft8apon = lft8apon;
-      int step_ltry_a8 = nzhsym_step == 41 ? 1 : 0;
+      int step_ltry_a8 = (nzhsym_step == 50) ? 1 : 0;
       int step_lapcqonly = lapcqonly;
       int step_napwid = napwid;
       int step_ldiskdat = ldiskdat;

@@ -347,6 +347,10 @@ if (MINGW)
 endif ()
 add_test (NAME test_ft8_mycall_ap COMMAND $<TARGET_FILE:test_ft8_mycall_ap>)
 
+add_executable (test_ft8_coherent test_ft8_coherent.cpp)
+target_link_libraries (test_ft8_coherent wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_test (NAME test_ft8_coherent COMMAND $<TARGET_FILE:test_ft8_coherent>)
+
 add_executable (test_qso_sequencer_rules
   test_qso_sequencer_rules.cpp
   ../Sequencer/QsoSequencerRules.cpp
@@ -944,9 +948,18 @@ set_tests_properties (test_ft8_bicm_generic_fallback PROPERTIES
 add_test (NAME test_ft8_bicm_runtime_dispatch COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 set_tests_properties (test_ft8_bicm_runtime_dispatch PROPERTIES
   ENVIRONMENT "DECODIUM_WEAK_TEST_MODE=FT8;DECODIUM_WEAK_TEST_SNR=-15;DECODIUM_WEAK_TEST_TRIALS=1;DECODIUM_FT8_BICM=1;DECODIUM_FT2_DISABLE_SUPERLDPC=0")
+add_test (NAME test_ft8_no_stale_cq COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft8_no_stale_cq PROPERTIES ENVIRONMENT
+  "DECODIUM_WEAK_TEST_MODE=FT8;DECODIUM_FT8_TEST_NO_STALE_CQ=1;DECODIUM_WEAK_TEST_TRIALS=8")
 add_test (NAME test_ft8_weak_decode_deep COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 set_tests_properties (test_ft8_weak_decode_deep PROPERTIES
   ENVIRONMENT "DECODIUM_WEAK_TEST_MODE=FT8;DECODIUM_WEAK_TEST_SNR=-26;DECODIUM_WEAK_TEST_TRIALS=1")
+add_test (NAME test_ft8_blind_deep COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft8_blind_deep PROPERTIES ENVIRONMENT
+  "DECODIUM_WEAK_TEST_MODE=FT8;DECODIUM_WEAK_TEST_SNR=-23;DECODIUM_WEAK_TEST_TRIALS=6;DECODIUM_FT8_TEST_BLIND=1;DECODIUM_FT8_JOINT=1")
+add_test (NAME test_ft8_noise_only COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft8_noise_only PROPERTIES ENVIRONMENT
+  "DECODIUM_WEAK_TEST_MODE=FT8;DECODIUM_FT8_TEST_NOISE_ONLY=1;DECODIUM_WEAK_TEST_TRIALS=6;DECODIUM_FT8_JOINT=1")
 add_test (NAME test_ft8_hinted_decode_very_deep COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 set_tests_properties (test_ft8_hinted_decode_very_deep PROPERTIES
   ENVIRONMENT "DECODIUM_WEAK_TEST_MODE=FT8;DECODIUM_WEAK_TEST_SNR=-27;DECODIUM_WEAK_TEST_TRIALS=1;DECODIUM_WEAK_TEST_ACCEPT_MISS=1"
@@ -1271,6 +1284,7 @@ set (_decodium_regression_test_targets
   test_decolink_link
   test_udp_client_id
   test_ftx_weak_decode
+  test_ft8_coherent
   test_q65_doppler
   test_q65_decoder_continuity
   test_ft2_qso_sim

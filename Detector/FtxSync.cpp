@@ -3,10 +3,10 @@
 #include <cmath>
 #include <complex>
 #include <numeric>
-#if defined(__linux__) && defined(__x86_64__) && defined(__SSE2__) \
+#if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__) && defined(__SSE2__) \
     && !defined(__FMA__) && !defined(__FAST_MATH__)
 #include <emmintrin.h>
-#define DECODIUM_FT2_SYNC_SSE2 1
+#define DECODIUM_FT2_FT4_SYNC_SSE2 1
 #define DECODIUM_FT8_SYNC_SSE2 1
 #endif
 
@@ -571,7 +571,7 @@ extern "C" void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ib
   float best = -1.0e30f;
   int best_i = -1;
   int i0 = ibmin;
-#if defined(DECODIUM_FT2_SYNC_SSE2)
+#if defined(DECODIUM_FT2_FT4_SYNC_SSE2)
   // Four independent start offsets share each template. Each SIMD lane keeps
   // the original accumulation order; unusual/nonfinite values use scalar.
   auto fourPowers = [&] (int start, std::array<Complex, 64> const& pattern, float* output) {
