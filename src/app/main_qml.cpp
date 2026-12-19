@@ -167,6 +167,8 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "RemoteRadioLink.h"
 #include "JttyController.h"
 #include "CwController.h"
+#include "MultiCwController.h"
+#include "PacketController.h"
 #include "SsbController.h"
 #include "VoiceKeyer.h"
 #include "SpeechToText.h"
@@ -175,6 +177,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "RotorModule.h"
 #include "DecodiumDiagnostics.h"
 #include "DecodiumDxCluster.h"
+#include "SotaSpotTracker.h"
 #include "DecodiumLogging.hpp"
 #include "DecodiumStorageMigration.hpp"
 #include "DecodiumLabStorage.hpp"
@@ -3595,6 +3598,20 @@ int main(int argc, char* argv[])
     QElapsedTimer bridgeConstructionTimer;
     bridgeConstructionTimer.start();
     DecodiumBridge bridge;
+    SotaSpotTracker sotaTracker;
+    if (bridge.dxCluster()) {
+        QObject::connect(bridge.dxCluster(), &DecodiumDxCluster::spotsChanged,
+                         &sotaTracker, [&bridge, &sotaTracker] {
+            if (sotaTracker.enabled()) sotaTracker.setSpots(bridge.dxCluster()->spots());
+        });
+        QObject::connect(&sotaTracker, &SotaSpotTracker::enabledChanged,
+                         &sotaTracker, [&bridge, &sotaTracker] {
+            if (sotaTracker.enabled()) sotaTracker.setSpots(bridge.dxCluster()->spots());
+        });
+    }
+    QObject::connect(&bridge, &DecodiumBridge::offlineModeChanged, &sotaTracker,
+                     [&bridge, &sotaTracker] { sotaTracker.setOffline(bridge.offlineMode()); });
+    sotaTracker.setOffline(bridge.offlineMode());
     profileCheckpoint("bridge_ready");
     qInfo() << "[STARTUP-TIMING] bridge_constructor_ms=" << bridgeConstructionTimer.elapsed();
     if (parser.isSet(testOption)
@@ -3697,6 +3714,8 @@ int main(int argc, char* argv[])
     decodium::jtty::JttyController jtty;
     // CW: decodificatore, manipolatori e macro (vengono da DecoDXLog).
     decodium::cw::CwController cwModule;
+    decodium::cw::MultiCwController multiCwModule;
+    decodium::packet::PacketController packetModule;
     decodium::ssb::SsbController ssbModule;
 #ifdef Q_OS_LINUX
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &bridge,
@@ -5958,6 +5977,7 @@ int main(int argc, char* argv[])
     }
 
     engine.rootContext()->setContextProperty("bridge", &bridge);
+    engine.rootContext()->setContextProperty("sotaTracker", &sotaTracker);
     engine.rootContext()->setContextProperty("dxCalendarCache", &dxCalendarCache);
     engine.rootContext()->setContextProperty("appEngine", &bridge);
     engine.rootContext()->setContextProperty("ft2Link", &ft2Link);
@@ -6214,18 +6234,33 @@ int main(int argc, char* argv[])
         // L'audio della radio, gia' a 12 kHz, dallo stesso rubinetto di RTTY e
         // JTTY: vale anche con la radio remota.
         QObject::connect (&bridge, &DecodiumBridge::campioniRxCw,
-                          &cwModule, [&cwModule] (QVector<short> const& campioni) {
-            if (cwModule.started ())
+                          &cwModule, [&bridge, &cwModule] (QVector<short> const& campioni) {
+            if (cwModule.started () && bridge.cwInAscolto())
                 cwModule.feedRxAudio (campioni, 12000);
         });
+        QObject::connect (&packetModule, &decodium::packet::PacketController::activeChanged,
+                          &bridge, [&bridge, &packetModule] {
+            bridge.setProperty("packetRxActive", packetModule.active());
+        });
+        QObject::connect (&bridge, &DecodiumBridge::campioniRxCw,
+                          &packetModule, [&packetModule] (QVector<short> const& samples) {
+            packetModule.feed(samples, 12000);
+        });
+        QObject::connect (&bridge, &DecodiumBridge::campioniRxCw,
+                          &multiCwModule, [&bridge, &multiCwModule] (QVector<short> const& samples) {
+            if (bridge.cwInAscolto()) multiCwModule.feed(samples, 12000);
+        });
+        engine.rootContext()->setContextProperty("packetModule", &packetModule);
+        engine.rootContext()->setContextProperty("multiCwModule", &multiCwModule);
         // Cambiando la banda il decodificatore dimentica quello che ha letto:
         // il testo di un'altra banda non e' il seguito del nuovo.
         QObject::connect (&bridge, &DecodiumBridge::frequencyChanged,
-                          &cwModule, [&bridge, &cwModule] {
+                          &cwModule, [&bridge, &cwModule, &multiCwModule] {
             static double last = 0.0;
             if (std::abs (bridge.frequency () - last) > 100000.0) {
                 last = bridge.frequency ();
                 cwModule.clearDecoder ();
+                if (multiCwModule.active()) multiCwModule.clear();
             }
         });
         QObject::connect (&bridge, &DecodiumBridge::cwModeLeaving,

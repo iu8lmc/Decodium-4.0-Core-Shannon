@@ -268,12 +268,15 @@ Rectangle {
             // modelData gia' indefinito: si legge da qui, mai indefinito.
             readonly property var spot: modelData || ({})
             // Il filtro per modo nasconde la riga invece di ricostruire la lista.
-            readonly property bool shown: root.modeFilter === "" || spot["mode"] === root.modeFilter
+            readonly property bool shown: (root.modeFilter === "" || spot["mode"] === root.modeFilter)
+                                          && (!root.sotaOnly || !!spot["sotaRef"])
             visible: shown
             height: shown ? 22 : 0
             color: {
                 if (rowMouse.containsMouse)
                     return Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.18)
+                if (spot["sotaRef"])
+                    return Qt.rgba(1, 0.65, 0.15, 0.14)
                 var md = spot["mode"] || ""
                 if (md === "FT8" || md === "FT4" || md === "FT2")
                     return Qt.rgba(0, 0.9, 0.5, 0.07)
@@ -372,7 +375,8 @@ Rectangle {
                     var c = (modelData && spot["dxCall"]) ? spot["dxCall"] : ""
                     var f = (modelData && spot["frequency"]) ? spot["frequency"] : 0
                     var sp = (modelData && spot["spotter"]) ? spot["spotter"] : ""
-                    return c + " - " + f.toFixed(1) + " kHz\nSpotter: " + sp +
+                    var summit = spot["sotaRef"] ? "\nSOTA: " + spot["sotaRef"] : ""
+                    return c + " - " + f.toFixed(1) + " kHz\nSpotter: " + sp + summit +
                            "\nClick: set DX call\nDouble-click: QSY"
                 }
                 contentItem: Text {
@@ -430,6 +434,13 @@ Rectangle {
                     }
                     Text { anchors.centerIn: parent; text: modelData; color: textPrimary; font.pixelSize: 9 }
                 }
+            }
+
+            CheckBox {
+                text: "SOTA"
+                checked: root.sotaOnly
+                onToggled: root.sotaOnly = checked
+                font.pixelSize: 10
             }
 
             Item { Layout.fillWidth: true }
@@ -497,4 +508,5 @@ Rectangle {
     }
 
     property string modeFilter: ""
+    property bool sotaOnly: false
 }

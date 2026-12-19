@@ -19,12 +19,14 @@ with tempfile.TemporaryDirectory(prefix='decodium-flow-ab-') as t:
   out.append(run(str(d/'test'),stdout=subprocess.PIPE).stdout)
  if out[0]!=out[1]:raise RuntimeError('decode flow outputs differ')
  print(out[1],end='')
+ # Ordinary RX-heavy traffic must remain identical. TX-heavy traffic now has
+ # an intentional bound and is covered by bridge_decodeflow_txcap.py.
  h=(ROOT/'tests/bridge_refactor_decodeflow_harness.cpp').read_text().split('int main(',1)[0]+r'''
  int main(int argc,char**argv){QCoreApplication app(argc,argv);DecodiumBridge b;
  for(int i=0;i<2000;++i){
   if(i==730){b.m_rxDecodeList.clear();b.m_rxTrimCount=-1;b.m_rxTrimCountedSize=0;}
   if(i==1200){b.m_rxDecodeList={row(100),row(101,true)};b.m_rxTrimCount=-1;b.m_rxTrimCountedSize=0;}
-  b.m_rxDecodeList.append(row(i,(i%7)!=0));b.trimDecodeListsIfNeeded();
+  b.m_rxDecodeList.append(row(i,(i%7)==0));b.trimDecodeListsIfNeeded();
   std::cout<<i<<":";for(auto const&v:b.m_rxDecodeList){auto x=v.toMap();std::cout<<x.value("message").toString().toStdString()<<","<<x.value("isTx").toBool()<<";";}std::cout<<"\n";
  }}
  '''

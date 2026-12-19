@@ -12,6 +12,8 @@ MapLayerModel::MapLayerModel(QObject* parent)
           {QStringLiteral("missing"), QStringLiteral("MISSING GRIDS"), QStringLiteral("#ff8c42"), true, 0},
           {QStringLiteral("psk"), QStringLiteral("PSK REPORTER"), QStringLiteral("#ba7cff"), true, 0},
           {QStringLiteral("pota"), QStringLiteral("POTA"), QStringLiteral("#74d66a"), false, 0},
+          {QStringLiteral("sota"), QStringLiteral("SOTA"), QStringLiteral("#ffb65c"), false, 0},
+          {QStringLiteral("aprs"), QStringLiteral("APRS"), QStringLiteral("#ffb65c"), false, 0},
           {QStringLiteral("states"), QStringLiteral("STATES"), QStringLiteral("#58b8d6"), false, 0},
           {QStringLiteral("counties"), QStringLiteral("COUNTIES"), QStringLiteral("#7c91a8"), false, 0},
           {QStringLiteral("iota"), QStringLiteral("IOTA"), QStringLiteral("#44d7e8"), false, 0},

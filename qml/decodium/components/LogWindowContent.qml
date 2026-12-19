@@ -46,8 +46,22 @@ Rectangle {
         exportSelection = copy
     }
 
+    function selectFilteredForExport() {
+        if (!qsoList || !bridge) return
+        var rows = bridge.exportSelectionForQsoListModel(qsoList)
+        var selected = ({})
+        for (var i = 0; i < rows.length; ++i)
+            selected[String(rows[i].exportIndex)] = rows[i]
+        exportSelection = selected
+    }
+
     Menu {
         id: exportScopeMenu
+        MenuItem {
+            text: qsTr("Select all filtered QSOs")
+            enabled: logContent.qsoList !== null
+            onTriggered: logContent.selectFilteredForExport()
+        }
         MenuItem {
             text: qsTr("Export selected QSOs (%1)").arg(logContent.exportSelectionCount)
             enabled: logContent.exportSelectionCount > 0

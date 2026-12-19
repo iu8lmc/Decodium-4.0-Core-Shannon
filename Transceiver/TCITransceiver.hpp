@@ -256,6 +256,10 @@ private:
   QThread * socket_thread_ {nullptr};
   QObject * socket_worker_ {nullptr};
   QTimer * parse_queue_timer_ {nullptr};
+  QTimer * reconnect_timer_ {nullptr};
+  bool stopping_ {false};
+  bool ptt_off_pending_ {false};
+  int ptt_off_retries_ {0};
   QQueue<QString> pending_text_frames_;
   QQueue<QByteArray> pending_binary_frames_;
   QLocale locale_;

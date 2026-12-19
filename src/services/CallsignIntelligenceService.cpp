@@ -55,6 +55,19 @@ QString fieldFrom(const QStringList& headers,
     return {};
 }
 
+bool truthy(const QString& value);
+
+bool eqslAuthenticity(const QStringList& headers, const QStringList& row)
+{
+    for (int i = 0; i < headers.size(); ++i) {
+        if (normHeader(headers.at(i)) == QStringLiteral("ag"))
+            return truthy(row.value(i));
+    }
+    // Headerless AG lists and existing manually imported files contain only
+    // members; retain their established meaning.
+    return true;
+}
+
 QStringList splitLine(const QString& line, QChar delimiter)
 {
     QStringList result;
@@ -334,6 +347,7 @@ QVariantMap importProviderPayloadInBackground(const QString& provider,
                     const auto importRow = [&](const QStringList& row, const QStringList& effectiveHeaders) {
                         QString call = fieldFrom(effectiveHeaders, row, {QStringLiteral("call"), QStringLiteral("callsign"), QStringLiteral("matchedcallsign"), QStringLiteral("username")});
                         if (call.isEmpty() && !row.isEmpty()) call = row.first();
+                        if (provider == QStringLiteral("eqsl") && row.size() == 1 && call.trimmed() == QStringLiteral("ZZZZZZ")) return;
                         QVariantMap record;
                         record.insert(QStringLiteral("call"), call);
                         record.insert(QStringLiteral("grid"), fieldFrom(effectiveHeaders, row, {QStringLiteral("grid"), QStringLiteral("gridsquare"), QStringLiteral("locator"), QStringLiteral("qra")}));
@@ -345,7 +359,7 @@ QVariantMap importProviderPayloadInBackground(const QString& provider,
                             record.insert(QStringLiteral("lotw"), true);
                             if (row.size() > 1) record.insert(QStringLiteral("lastUpload"), row.at(1));
                         } else if (provider == QStringLiteral("eqsl")) {
-                            record.insert(QStringLiteral("eqsl"), true);
+                            record.insert(QStringLiteral("eqsl"), eqslAuthenticity(effectiveHeaders, row));
                         }
                         importRecord(record);
                     };
@@ -358,6 +372,11 @@ QVariantMap importProviderPayloadInBackground(const QString& provider,
                         while (!stream.atEnd()) importRow(splitLine(stream.readLine(), delimiter), headers);
                     }
                 }
+            }
+            if (error.isEmpty() && provider == QStringLiteral("eqsl") && imported > 0) {
+                QSqlQuery clearCache(database);
+                if (!clearCache.exec(QStringLiteral("DELETE FROM callsign_cache")))
+                    error = clearCache.lastError().text();
             }
             if (!error.isEmpty()) {
                 database.rollback();
@@ -1030,6 +1049,7 @@ bool CallsignIntelligenceService::importDelimited(const QString& provider, const
     auto importRow = [this, &imported, &provider](const QStringList& row, const QStringList& effectiveHeaders) {
         QString call = fieldFrom(effectiveHeaders, row, {QStringLiteral("call"), QStringLiteral("callsign"), QStringLiteral("matchedcallsign"), QStringLiteral("username")});
         if (call.isEmpty() && !row.isEmpty()) call = row.first();
+        if (provider == QStringLiteral("eqsl") && row.size() == 1 && call.trimmed() == QStringLiteral("ZZZZZZ")) return;
         QVariantMap record;
         record.insert(QStringLiteral("call"), call);
         record.insert(QStringLiteral("grid"), fieldFrom(effectiveHeaders, row, {QStringLiteral("grid"), QStringLiteral("gridsquare"), QStringLiteral("locator"), QStringLiteral("qra")}));
@@ -1041,7 +1061,7 @@ bool CallsignIntelligenceService::importDelimited(const QString& provider, const
             record.insert(QStringLiteral("lotw"), true);
             if (row.size() > 1) record.insert(QStringLiteral("lastUpload"), row.at(1));
         } else if (provider == QStringLiteral("eqsl")) {
-            record.insert(QStringLiteral("eqsl"), true);
+            record.insert(QStringLiteral("eqsl"), eqslAuthenticity(effectiveHeaders, row));
         }
         if (upsertRecord(provider, record)) ++imported;
     };
@@ -1057,7 +1077,12 @@ bool CallsignIntelligenceService::importDelimited(const QString& provider, const
         importRow(splitLine(first, delimiter), headers);
         while (!stream.atEnd()) importRow(splitLine(stream.readLine(), delimiter), headers);
     }
-    const bool committed = db.commit();
+    bool cacheCleared = true;
+    if (provider == QStringLiteral("eqsl") && imported > 0) {
+        QSqlQuery clearCache(db);
+        cacheCleared = clearCache.exec(QStringLiteral("DELETE FROM callsign_cache"));
+    }
+    const bool committed = cacheCleared && db.commit();
     if (!committed) db.rollback();
     if (committed) refreshDatabaseState(provider, QDateTime::currentMSecsSinceEpoch(), imported, tr("Updated"));
     return committed && imported > 0;

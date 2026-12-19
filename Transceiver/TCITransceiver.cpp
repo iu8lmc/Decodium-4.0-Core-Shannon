@@ -708,6 +708,13 @@ void TCITransceiver::onConnected()
 {
   inConnected = true;
   error_.clear ();
+  if (reconnect_timer_) reconnect_timer_->stop ();
+  if (ptt_off_pending_)
+    {
+      sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + QStringLiteral ("false")
+                       + (tci_audio_ ? SmCM + QStringLiteral ("tci") : QString {}) + SmTZ);
+      ++ptt_off_retries_;
+    }
   CAT_TRACE ("TCITransceiver entered TCI onConnected and inConnected==true\n");
 
   sendTextMessage (CmdIqStop + SmDP + QStringLiteral ("0") + SmTZ);
@@ -730,6 +737,13 @@ void TCITransceiver::onConnected()
 void TCITransceiver::onDisconnected()
 {
   inConnected = false;
+  ptt_off_pending_ = ptt_off_pending_ || requested_PTT_;
+  requested_PTT_ = false;
+  PTT_ = false;
+  tci_Ready = false;
+  update_PTT (false);
+  if (!stopping_ && reconnect_timer_ && !reconnect_timer_->isActive ())
+    reconnect_timer_->start ();
   CAT_TRACE ("TCITransceiver entered TCI onDisonnected and inConnected==false\n");
 }
 
@@ -743,6 +757,12 @@ void TCITransceiver::onError(QAbstractSocket::SocketError err)
       ? errortable.at (index)
       : tr ("UnknownSocket");
   error_ = tr ("TCI websocket error: %1").arg (error_name);
+  if (!stopping_ && reconnect_timer_)
+    {
+      qWarning () << error_ << "- reconnecting TCI";
+      error_.clear ();
+      if (!reconnect_timer_->isActive ()) reconnect_timer_->start ();
+    }
 }
 
 void TCITransceiver::onSocketTextFrame(QString const& text)
@@ -799,6 +819,16 @@ void TCITransceiver::process_pending_tci_frames()
 
 int TCITransceiver::do_start ()
 {
+  stopping_ = false;
+  if (!reconnect_timer_)
+    {
+      reconnect_timer_ = new QTimer {this};
+      reconnect_timer_->setInterval (5000);
+      connect (reconnect_timer_, &QTimer::timeout, this, [this] {
+        if (!stopping_ && !inConnected)
+          Q_EMIT request_socket_open (url_);
+      });
+    }
   // 1.0.326 B3: removed QThread::HighPriority - on Windows it preempts the main thread (audio watchdog restart)
   CAT_TRACE ("TCITransceiver entered TCI do_start and tci_Ready is " + QString::number(tci_Ready) + '\n');
   qDebug () << "qDebug says do_start tci_Ready is: " << tci_Ready;
@@ -936,6 +966,11 @@ int TCITransceiver::do_start ()
 
 void TCITransceiver::do_stop ()
 {
+  stopping_ = true;
+  if (reconnect_timer_) reconnect_timer_->stop ();
+  if (inConnected && (requested_PTT_ || ptt_off_pending_))
+    sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + QStringLiteral ("false")
+                       + (tci_audio_ ? SmCM + QStringLiteral ("tci") : QString {}) + SmTZ);
   CAT_TRACE ("TCITransceiver TCI close\n");
   //TCI_VERBOSE_PRINTF("TCI close\n");
   if (stream_audio_ && tci_Ready && inConnected && _power_) {
@@ -1171,6 +1206,14 @@ void TCITransceiver::onMessageReceived(const QString &str)
         if(arg (0) == rx_) {
           if (arg (1).compare (QStringLiteral ("false"), Qt::CaseInsensitive) == 0) PTT_ = false;
           else if (arg (1).compare (QStringLiteral ("true"), Qt::CaseInsensitive) == 0) PTT_ = true;
+          if (!PTT_) {
+            ptt_off_pending_ = false;
+            ptt_off_retries_ = 0;
+          } else if (ptt_off_pending_ && !requested_PTT_ && inConnected && ptt_off_retries_ < 3) {
+            sendTextMessage (CmdTrx + SmDP + rx_ + SmCM + QStringLiteral ("false")
+                       + (tci_audio_ ? SmCM + QStringLiteral ("tci") : QString {}) + SmTZ);
+            ++ptt_off_retries_;
+          }
           if (tci_Ready && requested_PTT_ == PTT_) tci_done3();
           else if (tci_Ready && !PTT_) {
             requested_PTT_ = PTT_;
@@ -1833,6 +1876,7 @@ void TCITransceiver::do_ptt (bool on)
 {
   TRACE_CAT ("TCITransceiver", on << state ());
   if (use_for_ptt_) {
+    if (on && (!inConnected || ptt_off_pending_)) return;
     bool const force_off = !on && (PTT_ || requested_PTT_ || busy_PTT_);
     if (on != PTT_ || force_off) {
       if (!inConnected && !error_.isEmpty()) throw error {error_};
@@ -1850,6 +1894,10 @@ void TCITransceiver::do_ptt (bool on)
       if (busy_PTT_ && on) return;
       busy_PTT_ = true;
       requested_PTT_ = on;
+      if (!on) {
+        ptt_off_pending_ = true;
+        ptt_off_retries_ = 1;
+      }
       if (tci_audio_ && on && !stream_audio_ && inConnected) {
         stream_audio (true);
       }

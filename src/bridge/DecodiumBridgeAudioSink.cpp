@@ -102,11 +102,12 @@ void DecodiumBridge::ensureAudioSink()
             // scope updates keeps CPU/GPU work alive invisibly (and used to
             // aggravate Linux/XFCE scene-graph shutdown). An open CW window
             // may still listen while another application mode is selected.
-            const bool cwTap = m_cwInAscolto && !m_transmitting && !m_tuning;
+            const bool cwTap = (m_cwInAscolto || property("packetRxActive").toBool())
+                && !m_transmitting && !m_tuning;
             if (cwTap) {
                 m_cwAudioTapSamples += static_cast<quint64>(samples.size());
                 const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-                if (nowMs - m_lastCwAudioTapLogMs >= 2000) {
+                if (m_cwInAscolto && nowMs - m_lastCwAudioTapLogMs >= 2000) {
                     m_lastCwAudioTapLogMs = nowMs;
                     bridgeLog(QStringLiteral("[CW-RX] audio tap active samples=%1 total=%2 mode=%3 window=%4 tx=%5 tune=%6")
                                   .arg(samples.size())

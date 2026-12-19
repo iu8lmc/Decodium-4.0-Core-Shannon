@@ -24,6 +24,7 @@ GlassWindow {
 
     readonly property var eng: (typeof appEngine !== 'undefined' ? appEngine : null)
     readonly property var cw: (typeof cwModule !== 'undefined' ? cwModule : null)
+    readonly property var multiCw: (typeof multiCwModule !== 'undefined' ? multiCwModule : null)
     // Aprire la finestra e' la sola cosa che avvia il modulo CW.
     Component.onCompleted: {
         restoreTrafficSplitRatio()
@@ -92,9 +93,13 @@ GlassWindow {
     Material.background: cContentSurface
 
     // Il decodificatore riceve l'audio solo mentre la finestra e' aperta.
-    onVisibleChanged: if (eng) eng.cwInAscolto = visible
+    onVisibleChanged: {
+        if (eng) eng.cwInAscolto = visible
+        if (!visible && multiCw) multiCw.active = false
+    }
     onClosing: function(close) {
         if (eng) eng.cwInAscolto = false
+        if (multiCw) multiCw.active = false
         // Closing a window during a macro is also an explicit emergency stop.
         // Do not close an idle serial keyer merely because the UI is hidden.
         if (cw && cw.sending) cw.stop()
@@ -102,6 +107,7 @@ GlassWindow {
     }
     Component.onDestruction: {
         if (eng) eng.cwInAscolto = false
+        if (multiCw) multiCw.active = false
     }
 
     function clampTrafficSplitRatio(value, availableWidth) {
@@ -821,6 +827,12 @@ GlassWindow {
                 checked: win.cw ? win.cw.decoderOn : true
                 onToggled: win.cw.decoderOn = checked
             }
+            Switch {
+                text: qsTr("Multi-signal CW (experimental)")
+                font.pixelSize: win.width < 820 ? 11 : 14
+                checked: !!win.multiCw && win.multiCw.active
+                onToggled: if (win.multiCw) win.multiCw.active = checked
+            }
             Lbl { text: "VFO" }
             Field {
                 id: cwVfo
@@ -966,6 +978,40 @@ GlassWindow {
             color: win.cDim
             font.pixelSize: 11
             text: qsTr("Center target does not read or change the radio's CW pitch/sidetone. Set it to match the radio (e.g. 600 Hz).")
+        }
+
+        ListView {
+            id: multiCwList
+            Layout.fillWidth: true
+            Layout.preferredHeight: 125
+            visible: !!win.multiCw && win.multiCw.active
+            clip: true
+            model: win.multiCw ? win.multiCw.channels : []
+            ScrollBar.vertical: ScrollBar { }
+            delegate: Rectangle {
+                required property var modelData
+                width: multiCwList.width
+                implicitHeight: channelText.implicitHeight + 8
+                color: win.cReadSurface
+                border.color: win.cBorder
+                Text {
+                    id: channelText
+                    textFormat: Text.PlainText
+                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 4 }
+                    text: Math.round(modelData.frequency) + " Hz  " + modelData.text
+                    color: win.cText
+                    font.family: win.mono
+                    wrapMode: Text.WrapAnywhere
+                }
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: !!win.multiCw && win.multiCw.active
+            text: qsTr("Weak signals can produce incorrect text; verify the callsign before using it.")
+            color: win.cWarn
+            font.pixelSize: 10
+            wrapMode: Text.Wrap
         }
 
         // Il grafico come quello di ggmorse: sopra i segni come li sta

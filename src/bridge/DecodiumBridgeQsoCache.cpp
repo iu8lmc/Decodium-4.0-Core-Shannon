@@ -258,6 +258,21 @@ public:
         return source.at(i).toMap(path);
     }
 
+    QVariantList exportSelection() const
+    {
+        QVariantList result;
+        result.reserve(rowCount());
+        for (int i = 0; i < rowCount(); ++i) {
+            auto const& row = source.at(filtered ? offsets.at(i) : i);
+            result.append(QVariantMap {
+                {QStringLiteral("exportIndex"), row.exportIndex},
+                {QStringLiteral("exportLogPath"), path},
+                {QStringLiteral("exportFingerprint"), QString::fromLatin1(row.fingerprint.toHex())}
+            });
+        }
+        return result;
+    }
+
     QVariantMap refresh(QString const& file, QList<QsoLogRow> const& rows,
                         QVariantMap const& allStats, QsoFilter const& filter)
     {
@@ -293,6 +308,12 @@ private:
 QAbstractItemModel* DecodiumBridge::createQsoListModel(QObject* owner)
 {
     return owner ? new QsoListModel(owner) : nullptr;
+}
+
+QVariantList DecodiumBridge::exportSelectionForQsoListModel(QAbstractItemModel* model) const
+{
+    auto const* list = dynamic_cast<QsoListModel const*>(model);
+    return list ? list->exportSelection() : QVariantList{};
 }
 
 QVariantMap DecodiumBridge::refreshQsoListModel(QAbstractItemModel* model, const QString& search,

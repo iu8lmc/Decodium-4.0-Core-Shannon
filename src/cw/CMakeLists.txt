@@ -21,6 +21,11 @@ set_target_properties (decodium_ggmorse PROPERTIES
 
 add_library (decodium_cw STATIC
   CwDecoder.cpp       CwDecoder.h
+  MultiCwDecoder.cpp  MultiCwDecoder.h
+  MultiCwController.cpp MultiCwController.h
+  vendor/third_party/cwdecoder.c
+  vendor/third_party/kissfft/kiss_fft.c
+  vendor/third_party/kissfft/kiss_fftr.c
   CwKeyer.cpp         CwKeyer.h
   WinKeyer.cpp        WinKeyer.h
   CwSerialPorts.cpp   CwSerialPorts.h
@@ -32,6 +37,8 @@ add_library (decodium_cw STATIC
   ../net/DecodiumSerialPortRegistry.cpp
   ../net/DecodiumSerialPortRegistry.h
   )
+set_source_files_properties(vendor/third_party/kissfft/kiss_fft.c
+  PROPERTIES COMPILE_DEFINITIONS DECODIUM_KISSFFT_SERIAL)
 target_include_directories (decodium_cw PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries (decodium_cw PUBLIC Qt6::Core Qt6::SerialPort Qt6::Multimedia PRIVATE decodium_ggmorse)
 set_target_properties (decodium_cw PROPERTIES
@@ -39,6 +46,11 @@ set_target_properties (decodium_cw PROPERTIES
   CXX_STANDARD_REQUIRED ON)
 
 if (BUILD_TESTING)
+  add_executable (test_multicw_decoder ../../tests/test_multicw_decoder.cpp)
+  target_link_libraries (test_multicw_decoder PRIVATE decodium_cw Qt6::Test)
+  target_compile_definitions (test_multicw_decoder PRIVATE DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  set_target_properties (test_multicw_decoder PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+  add_test (NAME test_multicw_decoder COMMAND test_multicw_decoder)
   foreach (name test_cw_decoder test_cw_keyer test_winkeyer test_cw_macros test_cw_timing test_cw_controller test_cw_cat_text test_serial_port_registry)
     add_executable (${name} tests/${name}.cpp)
     target_link_libraries (${name} PRIVATE decodium_cw Qt6::Test)

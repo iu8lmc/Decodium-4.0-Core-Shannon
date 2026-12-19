@@ -1,0 +1,1 @@
+The synthetic PCM fixtures are mono signed 16-bit little-endian. The APRS and slower satellite samples use 12 kHz; the 9600-baud samples use 48 kHz. Third-party licence information is in `src/packet/vendor/third_party/LICENSE` and `THIRD_PARTY_NOTICES.md`.
