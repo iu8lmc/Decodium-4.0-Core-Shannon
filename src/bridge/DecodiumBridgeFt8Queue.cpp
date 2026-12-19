@@ -1,6 +1,8 @@
 #include "DecodiumBridge.h"
+#include "Ft8RxDuringTx.h"
 #include "Detector/FT8DecodeWorker.hpp"
 #include <QDateTime>
+#include <QDebug>
 #include <QMutexLocker>
 #include <QStandardPaths>
 #include <limits>
@@ -31,7 +33,12 @@ void DecodiumBridge::queueFt8DecodeRequest(const QVector<short>& audioSnapshot, 
     req.nfa = m_nfa;
     req.nfb = m_nfb;
     req.nzhsym = qBound(41, nzhsym, 50);
-    bool const txAudioActive = m_transmitting || m_tuning;
+    // Only the saved, budgeted RX window may retain its normal profile
+    // while transmitting. Live samples, tune and harvest remain restricted.
+    bool const savedRx = m_transmitting && decodium::ft8::RxDuringTx::allowDeep(
+        m_ft8DeepDecodeInTx, m_tuning, listOnlyRows, subpassRequested, nzhsym,
+        maxDecodeMsOverride, slotIndexForUtc, correctedUtcEpochMs());
+    bool const txAudioActive = m_tuning || (m_transmitting && !savedRx);
     req.ndepth = txAudioActive ? qMin(decodeDepth, 2) : decodeDepth;
     int const normalThreadCount = effectiveFtThreadLimit();
     req.threadCount = threadCountOverride > 0
@@ -44,7 +51,8 @@ void DecodiumBridge::queueFt8DecodeRequest(const QVector<short>& audioSnapshot, 
     req.emedelay = 0.0f;
     req.nagain = 0;
     req.lft8apon = (ft8ApEnabled && !txAudioActive) ? 1 : 0;
-    req.apMyCallEnabled = decodium::ft8::allowMyCallAp(
+    // The new TX cannot be evidence for our own call in an earlier slot.
+    req.apMyCallEnabled = !(listOnlyRows && m_transmitting) && decodium::ft8::allowMyCallAp(
         false, m_transmitting && !m_tuning && m_mode == QStringLiteral("FT8"),
         m_lastFt8MessageTxMs, QDateTime::currentMSecsSinceEpoch());
     qint64 const monitoringAgeMs =
@@ -217,6 +225,10 @@ void DecodiumBridge::queueFt8DecodeRequest(const QVector<short>& audioSnapshot, 
     }
     if (listOnlyRows) {
         m_ft8DeepInTxSerials.insert(serial);
+        qInfo().noquote() << "[FT8DISPATCH] listOnly=1 serial=" << serial
+                          << "rxSlot=" << slotIndexForUtc << "tx=" << m_transmitting
+                          << "depth=" << req.ndepth << "ap=" << req.lft8apon
+                          << "maxMs=" << req.maxDecodeMs;
         bridgeLog("FT8 list-only follow-up: serial=" + QString::number(serial) +
                   " nzhsym=" + QString::number(req.nzhsym) +
                   " samples=" + QString::number(audioSnapshot.size()) +

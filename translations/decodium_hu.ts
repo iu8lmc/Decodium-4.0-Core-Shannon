@@ -29053,12 +29053,12 @@ A súlyosak (≥1100ms vagy 4+ rövid elakadás csomója) a legerősebb jel: ha 
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Miközben FT8-ban dolgozik/QSO-ban van, EMELLETT elindítja a mély dekódolás depth-4-et (csak a dekódolási listához) a gyors depth-2 mellett, amely a TX-et vezérli.
 
 Helyreállítja a harmadik felek állomásait, amelyeket a gyors pass kihagyna működés közben, ANÉLKÜL hogy érintené az időzítést vagy a QSO zárást (tisztán dekódolási lista, nem auto-seq).
 
-Extra CPU-ba kerül QSO-k alatt. Alapértelmezett: KI.</translation>
+Extra CPU-ba kerül QSO-k alatt. Alapértelmezett: BE.</translation>
     </message>
 </context>
 <context>

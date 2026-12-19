@@ -416,7 +416,7 @@ SettingsPageScroll {
             hoverEnabled: true
             DecoTemplates.ToolTip.visible: hovered
             DecoTemplates.ToolTip.delay: 400
-            DecoTemplates.ToolTip.text: qsTr("While operating/in QSO in FT8, ALSO launch the deep decode depth-4 (decode-list only) in addition to the fast depth-2 that drives TX.\n\nRecovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it's pure decode-list, not auto-seq).\n\nCosts extra CPU during QSOs. Default: OFF.")
+            DecoTemplates.ToolTip.text: qsTr("While operating/in QSO in FT8, ALSO launch the deep decode depth-4 (decode-list only) in addition to the fast depth-2 that drives TX.\n\nRecovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it's pure decode-list, not auto-seq).\n\nCosts extra CPU during QSOs. Default: ON.")
         }
     }
 }

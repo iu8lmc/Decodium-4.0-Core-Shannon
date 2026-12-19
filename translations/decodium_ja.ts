@@ -29181,12 +29181,12 @@ Severe ones (≥1100ms or burst of 4+ short stalls) are the strongest signal: if
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>FT8 で運用中/QSO 中に、TX を駆動する高速 depth-2 に加えて、ディープデコード depth-4 (デコードリストのみ) も起動します。
 
 タイミングや QSO クロージャーに触れることなく (純粋なデコードリストで auto-seq ではない)、運用中に高速パスが見逃すサードパーティ局を回復します。
 
-QSO 中に余分な CPU を消費します。デフォルト: OFF。</translation>
+QSO 中に余分な CPU を消費します。デフォルト: ON。</translation>
     </message>
 </context>
 <context>

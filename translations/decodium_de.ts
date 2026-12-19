@@ -29192,12 +29192,12 @@ Schwere (≥1100 ms oder ein Stoß von 4+ kurzen Stalls) sind das stärkste Sign
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Startet während des Betriebs/im QSO in FT8 ZUSÄTZLICH zum schnellen Depth-2, das das TX steuert, auch das Deep Decode mit Depth-4 (nur Decode-Liste).
 
 Holt Drittstationen zurück, die der schnelle Durchlauf während des Betriebs verpassen würde, OHNE Timing oder QSO-Abschluss zu beeinflussen (reine Decode-Liste, kein Auto-Seq).
 
-Verursacht zusätzliche CPU-Last während QSOs. Standard: AUS.</translation>
+Verursacht zusätzliche CPU-Last während QSOs. Standard: EIN.</translation>
     </message>
 </context>
 <context>

@@ -29179,12 +29179,12 @@ Severe ones (≥1100ms or burst of 4+ short stalls) are the strongest signal: if
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>在 FT8 操作中／QSO 中時，除了驅動 TX 的快速 depth-2 之外，「也」啟動 depth-4 深度解碼（僅限解碼清單）。
 
 可救回快速 pass 在操作期間會漏掉的第三方 station，而「不」影響時序或 QSO 結束（純為解碼清單，非 auto-seq）。
 
-QSO 期間耗用額外 CPU。預設：OFF。</translation>
+QSO 期間耗用額外 CPU。預設：ON。</translation>
     </message>
 </context>
 <context>

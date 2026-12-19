@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "Ft8RxDuringTx.h"
 #include "DecodiumBridgeTraceScope.h"
 #include "DecodeUserFilterConfig.h"
 #include "DecodeValidationRules.h"
@@ -53,6 +54,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         m_decodeUtcTokenBySerial.remove(serial);
         m_decodeSessionBySerial.remove(serial);
         m_ft8PendingDeepFollowups.remove(serial);
+        m_ft8DeepInTxSerials.remove(serial);
         m_ft8EarlyDecodeSerials.remove(serial);
         if (m_decoding) {
             m_decoding = false;
@@ -98,6 +100,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         m_decodeUtcTokenBySerial.remove(serial);
         m_decodeSessionBySerial.remove(serial);
         m_ft8PendingDeepFollowups.remove(serial);
+        m_ft8DeepInTxSerials.remove(serial);
     };
     auto forgetDecodeSerialGuard = qScopeGuard([&forgetDecodeSerial] {
         forgetDecodeSerial();
@@ -169,6 +172,14 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                       .arg(rows.size()));
     }
 
+    // A drained serial has lost its list-only marker too. Reject it before
+    // any observer can arm a reply or change the current target.
+    if (serialMode.isEmpty() && isTimeSyncDecodeMode(m_mode)) {
+        bridgeLog("onFt8DecodeReady: ignored stale time-sync callback serial=" + QString::number(serial) +
+                  " currentMode=" + m_mode);
+        return;
+    }
+
     // 1.0.304 (#9) — resume-on-reply: se in Halt con partner armato e quello ri-risponde,
     // riprende il QSO (re-ingaggio via processDecodeDoubleClick). Se ha ripreso, salta
     // l'auto-seq su QUESTA batch (più sotto) per evitare doppio advance sullo stesso decode.
@@ -176,15 +187,6 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     // DX-watch armato: se il target compare on-air, ARMED -> CALLING. Inerte se non armato.
     if (!resumedQso && !ft8DeepInTxListOnly) tryArmedWatchSeesTarget(rows);
     if (!ft8DeepInTxListOnly) observeTargetCallDecodeRows(rows, serialMode.isEmpty() ? m_mode : serialMode);
-
-    if (isTimeSyncDecodeMode(m_mode)) {
-        if (serialMode.isEmpty()) {
-            bridgeLog("onFt8DecodeReady: ignored stale time-sync callback serial=" + QString::number(serial) +
-                      " currentMode=" + m_mode);
-            forgetDecodeSerial();
-            return;
-        }
-    }
 
     if (rows.isEmpty() && serialMode == QStringLiteral("FT2")) {
         bridgeLog("onFt2DecodeReady: slot senza decode serial=" + QString::number(serial));
@@ -719,17 +721,24 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         // motivo; qui si confronta con una tolleranza di pochi hertz.
         bool nearDuplicate = false;
         if (!legacyUiMirrorActive && !dedupKey.isEmpty()) {
+            // The worker flags a low-quality AP hypothesis in column 37.
+            // A later uncertain copy must not duplicate a clean fast result.
+            // Keep the original marker on any new row, including free text.
+            bool const markedAp = decodeMode == QStringLiteral("FT8") && !f[5].isEmpty()
+                && msg.size() == 37 && msg.endsWith(QStringLiteral("  ?"));
+            QString const cleanMsg = markedAp ? msg.left(36).trimmed() : QString();
             bool freqOk = false;
             int const freqHz = f[7].trimmed().toInt(&freqOk);
             if (freqOk) {
                 for (int delta = -kNativeDecodeDedupFreqToleranceHz;
                      delta <= kNativeDecodeDedupFreqToleranceHz && !nearDuplicate;
                      ++delta) {
-                    if (delta == 0) {
-                        continue;
-                    }
-                    nearDuplicate = isRecentNativeDuplicate(
-                        decodeDedupKey(entryTime, QString::number(freqHz + delta), msg));
+                    if (delta == 0 && !markedAp) continue;
+                    QString const freq = QString::number(freqHz + delta);
+                    nearDuplicate = (delta != 0 && isRecentNativeDuplicate(
+                                         decodeDedupKey(entryTime, freq, msg)))
+                        || (markedAp && isRecentNativeDuplicate(
+                                decodeDedupKey(entryTime, freq, cleanMsg)));
                 }
             }
         }
@@ -770,6 +779,11 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             }
             rowEnrichMs += sectionTimer.elapsed();
         }
+        // Enrichment may have copied a row from a different decode pass.
+        if (ft8DeepInTxListOnly)
+            entry.insert(QStringLiteral("ft8ListOnly"), true);
+        else
+            entry.remove(QStringLiteral("ft8ListOnly"));
         isMyCall = entry.value(QStringLiteral("isMyCall")).toBool();
         if (m_hideGhostDecodes && looksLikeGhostDecode(entry)) {
             bridgeLog(QStringLiteral("ghost decode filter: mode=%1 msg='%2'")
@@ -966,7 +980,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                         .arg(uiFiltered)
                         .arg(duplicatesSkipped)
                         .arg(changed ? 1 : 0));
-    if (rows.isEmpty()) {
+    if (!ft8DeepInTxListOnly && rows.isEmpty()) {
         ++m_zeroRawDecodeStreak;
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         const bool recentAudioHealth = m_lastAudioHealthMs > 0 && now - m_lastAudioHealthMs <= 3000;
@@ -986,7 +1000,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             emit statusMessage(QStringLiteral("Nessuna decodifica: audio RX saturo/clippato"));
             m_lastZeroDecodeAudioWarningMs = now;
         }
-    } else {
+    } else if (!ft8DeepInTxListOnly) {
         m_zeroRawDecodeStreak = 0;
     }
     // 1.0.179 — Smooth Decode Flow: se la queue smooth ha entry, arma il
@@ -1007,7 +1021,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     if (legacyUiMirrorActive) {
         syncLegacyBackendDecodeList();
     }
-    finalizeTimeSyncDecodeCycle(serial, decodeMode, dtSamples);
+    if (!ft8DeepInTxListOnly)
+        finalizeTimeSyncDecodeCycle(serial, decodeMode, dtSamples);
     m_decoding = false;
     emit decodingChanged();
     bool ft8AutoTxDecodeSettled = false;
@@ -1115,7 +1130,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     }
     Ft8PendingDeepFollowup pendingDeep = m_ft8PendingDeepFollowups.take(serial);
     if (!pendingDeep.audio.isEmpty()) {
-        static constexpr int kFt8DeepDispatchSafetyMs = 250;
+        using RxDuringTx = decodium::ft8::RxDuringTx;
+        static constexpr int kFt8DeepDispatchSafetyMs = RxDuringTx::dispatchMarginMs;
         static constexpr int kFt8DeepMaxLiveBudgetMs = 10500;
         // La fase profonda di FT8 e' ACCESA: la soglia e' 2500 ms, che il
         // budget reale raggiunge (osservato fra 5500 e 6150 ms sul campo).
@@ -1175,8 +1191,14 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             && pendingDeep.decodeDepth == 3;
         bool const labLowCpuFollowup = labPendingLowCpuFollowup
             && m_lowCpuModeEnabled && m_deepSearchEnabled;
-        bool const busyForTx = m_transmitting || m_tuning
-            || (labPendingLowCpuFollowup && (m_txEnabled || m_autoCqRepeat));
+        // checkAndStartPeriodicTx() above may already have keyed the radio.
+        // Do not lose the saved RX window, and never let this second pass
+        // drive an exchange whose TX decision has already been made.
+        pendingDeep.inTx = pendingDeep.inTx || m_transmitting || m_txEnabled || m_autoCqRepeat;
+        bool const busyForTx = m_tuning || (pendingDeep.inTx
+            && (labPendingLowCpuFollowup || effectiveFtThreadLimit() < RxDuringTx::minThreads
+                || !RxDuringTx::allowDeep(m_ft8DeepDecodeInTx, m_tuning, pendingDeep.inTx,
+                                          false, 50, budgetMs, pendingDeep.slotIndex, correctedNowMs)));
         bool const pressure = (labPendingLowCpuFollowup && !labLowCpuFollowup)
             || (m_lowCpuModeEnabled && !labLowCpuFollowup) || cpuPressureActive();
         if (stalePending || busyForTx || pressure || budgetMs < kFt8DeepMinUsefulBudgetMs) {
@@ -1230,7 +1252,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                                   pendingDeep.decodeQsoProgress, pendingDeep.cqHint,
                                   50, pendingDeep.ft8ApEnabled, false, pendingDeep.inTx,
                                   budgetMs, false, deepThreadCount);
-            if (m_ft8SubpassHarvest && !labLowCpuFollowup) {
+            if (m_ft8SubpassHarvest && !pendingDeep.inTx && !labLowCpuFollowup) {
                 // F1: prepara l'harvest subpass (terzo decode nel gap dopo il deep).
                 Ft8PendingDeepFollowup harvest = pendingDeep;
                 harvest.sessionId = m_decodeSessionId;

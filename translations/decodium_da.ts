@@ -29190,12 +29190,12 @@ De alvorlige (≥1100ms eller burst af 4+ korte stalls) er det stærkeste signal
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Mens du opererer/er i QSO i FT8, lanceres OGSÅ deep decode dybde-4 (kun decode-list) udover det hurtige dybde-2, der driver TX.
 
 Genvinder tredjepartsstationer, som det hurtige pas ville misse under operation, UDEN at røre timing eller QSO-lukning (det er ren decode-list, ikke auto-seq).
 
-Koster ekstra CPU under QSO&apos;er. Standard: OFF.</translation>
+Koster ekstra CPU under QSO&apos;er. Standard: ON.</translation>
     </message>
 </context>
 <context>

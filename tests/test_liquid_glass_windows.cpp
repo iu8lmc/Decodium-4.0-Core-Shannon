@@ -30,6 +30,7 @@ private slots:
     void jttyWindowKeepsOperationalContrast();
     void restoredPopoutsWaitForStartupPresentation();
     void linuxUsesSafeOpaqueGlassFallback();
+    void windowsMainWindowCloseExitsEvenWithTrayEnabled();
     void closedCwAndSsbPopoutsReleaseTheirSceneGraphs();
 };
 
@@ -403,6 +404,26 @@ void TestLiquidGlassWindows::linuxUsesSafeOpaqueGlassFallback()
     QVERIFY(modeHandler.contains(QStringLiteral("!mainWindow.startupPresentationFinished")));
     QVERIFY(!main.contains(QStringLiteral(
         "Component.onCompleted: if (bridge && bridge.mode === \"SSB\") active = true")));
+}
+
+void TestLiquidGlassWindows::windowsMainWindowCloseExitsEvenWithTrayEnabled()
+{
+    const QString main = readSource(QStringLiteral("qml/decodium/Main.qml"));
+    const int policy = main.indexOf(QStringLiteral("readonly property bool closesToTray:"));
+    QVERIFY(policy >= 0);
+    const int policyEnd = main.indexOf(QStringLiteral("Connections {"), policy);
+    QVERIFY(policyEnd > policy);
+    const QString binding = main.mid(policy, policyEnd - policy).simplified();
+    QVERIFY(binding.contains(QStringLiteral("Qt.platform.os !== \"windows\" &&")));
+    QVERIFY(binding.contains(QStringLiteral("!trayQuitting && tray.available && tray.closeToTray")));
+
+    const int start = main.indexOf(QStringLiteral("onClosing: function(close)"));
+    const int end = main.indexOf(QStringLiteral("onXChanged:"), start);
+    QVERIFY(start >= 0 && end > start);
+    const QString close = main.mid(start, end - start);
+    QVERIFY(close.contains(QStringLiteral("if (mainWindow.closesToTray)")));
+    QVERIFY(close.contains(QStringLiteral("bridge.shutdown()")));
+    QVERIFY(close.contains(QStringLiteral("applicationQuitTimer.restart()")));
 }
 
 void TestLiquidGlassWindows::closedCwAndSsbPopoutsReleaseTheirSceneGraphs()

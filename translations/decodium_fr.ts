@@ -29192,12 +29192,12 @@ Les sévères (≥1100ms ou rafale de 4+ courts ralentissements) sont le signal 
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Pendant le trafic/un QSO en FT8, lance AUSSI le décodage profond en profondeur-4 (liste de décodage uniquement) en plus de la profondeur-2 rapide qui pilote la TX.
 
 Récupère les stations tierces que la passe rapide manquerait pendant le trafic, SANS toucher au timing ni à la clôture du QSO (c&apos;est purement de la liste de décodage, pas de l&apos;auto-séq).
 
-Coûte du CPU supplémentaire pendant les QSO. Par défaut : OFF.</translation>
+Coûte du CPU supplémentaire pendant les QSO. Par défaut : ON.</translation>
     </message>
 </context>
 <context>

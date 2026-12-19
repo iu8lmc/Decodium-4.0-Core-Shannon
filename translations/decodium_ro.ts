@@ -29183,12 +29183,12 @@ Cele grave (peste 1100 ms sau o rafală de cel puțin patru blocaje scurte) sunt
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>În timpul lucrului sau al unui QSO în FT8, pornește ȘI decodificarea profundă de adâncime 4 (doar pentru lista de decodificări), pe lângă cea rapidă de adâncime 2 care conduce emisia.
 
 Recuperează stațiile terțe pe care trecerea rapidă le-ar pierde în timpul lucrului, FĂRĂ a atinge sincronizarea sau încheierea QSO-ului (ține doar de lista de decodificări, nu de secvențierea automată).
 
-Costă procesor în plus în timpul QSO-urilor. Implicit: oprit.</translation>
+Costă procesor în plus în timpul QSO-urilor. Implicit: pornit.</translation>
     </message>
 </context>
 <context>

@@ -321,7 +321,7 @@ void DecodiumBridge::setFt2AsyncSkipRedundantSyncDecode(bool v)
 // 1.0.299 — Deep decode anche in TX (decode-list-only). Quando ON, il deep depth-4
 // follow-up gira anche durante l'operazione TX/QSO (txStartPending) per recuperare le
 // stazioni di terzi che il fast pass depth-2 perde, SENZA toccare il timing/decisione TX
-// (il suo serial e' marcato list-only -> niente auto-seq). Default OFF (opt-in).
+// (il suo serial e' marcato list-only -> niente auto-seq). Default ON.
 void DecodiumBridge::setFt8DeepDecodeInTx(bool v)
 {
     if (m_ft8DeepDecodeInTx == v) return;

@@ -2,6 +2,7 @@
 #include "DecodeUtcTime.h"
 #include "DecodiumBridgeWavIO.h"
 #include "Ft2LinkPcmStats.h"
+#include "Ft8RxDuringTx.h"
 #include "Detector/FT8DecodeWorker.hpp"
 #include "Detector/FT2DecodeWorker.hpp"
 #include "Detector/FT4DecodeWorker.hpp"
@@ -315,7 +316,12 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
     }
 
     if (modeSnapshot == "FT8") {
-        m_ft8AutoTxFinalDecodeSerial = serial;
+        using RxDuringTx = decodium::ft8::RxDuringTx;
+        bool const savedDuringTx = usedForcedAudioSnapshot && m_transmitting && !m_tuning
+            && RxDuringTx::canSaveWindow(completedUtcSlot, correctedUtcEpochMs(),
+                                         audioSnapshot.size(), minSamples);
+        if (!savedDuringTx)
+            m_ft8AutoTxFinalDecodeSerial = serial;
         if (m_ft8Worker) {
             m_ft8Worker->markLatestDecodeSerial(serial);
             m_ft8Worker->cancelCurrentDecode();
@@ -323,19 +329,15 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
                           .arg(serial));
         }
         int const fastDepth = qMin(decodeDepth, 2);
-        // 1.0.299 — opt-in: il deep follow-up depth-4 gira anche durante l'operazione TX
-        // (txStartPending) per recuperare le stazioni di terzi che il fast depth-2 perde.
-        // SOLO come decode-list (il serial e' marcato list-only -> niente auto-seq, niente
-        // doppio advanceQsoState/checkAndStartPeriodicTx). Mai sotto txAudioActive reale
-        // (li' il clamp di queueFt8DecodeRequest forza depth 2 e l'audio TX gira).
-        bool const deepFollowupInTx = txStartPending && !txAudioActive && m_ft8DeepDecodeInTx;
+        // The fast pass decides TX. A second pass on its immutable RX snapshot
+        // may finish during the transmission, with no sequencer side effects.
+        bool const deepFollowupInTx = txStartPending && m_ft8DeepDecodeInTx;
         bool const explicitDeepFollowup = m_deepSearchEnabled || m_avgDecodeEnabled;
         // P0 (1.0.403): guardie deep follow-up. Sui PC veloci resta il path
         // fast + deep/AP. Sui PC sotto soglia thread, pero', fast-only depth-2
         // lasciava l'FT8 quasi cieco: in quel caso usiamo un solo pass finale
         // pieno, cappato, invece di due pass accodati.
-        static constexpr int kFt8DeepFollowupMinThreads = 3;
-        static constexpr int kFt8ConservativeFullPassSafetyMs = 250;
+        static constexpr int kFt8ConservativeFullPassSafetyMs = RxDuringTx::dispatchMarginMs;
         static constexpr int kFt8ConservativeFullPassMaxMs = 6500;
         static constexpr int kFt8ConservativeFullPassMinMs = 2400;
         bool const deepCooldownActive = m_ft8DeepFollowupCooldownSlots > 0;
@@ -344,13 +346,12 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
         }
         int const ftThreadLimit = effectiveFtThreadLimit();
         int const interactiveThreadLimit = adaptiveInteractiveFtThreadCount(ftThreadLimit);
-        bool const deepThreadsOk = ftThreadLimit >= kFt8DeepFollowupMinThreads;
+        bool const deepThreadsOk = ftThreadLimit >= RxDuringTx::minThreads;
         qint64 deepFollowupLatestCompleteMs = 0;
         if (modeSnapshot == QStringLiteral("FT8") && decodePeriodMs > 0 && slotIndexForUtc >= 0) {
-            static constexpr int kFt8DeepLatestOverrunMs = 6800;
             deepFollowupLatestCompleteMs =
                 (slotIndexForUtc + 1) * static_cast<qint64>(decodePeriodMs)
-                + kFt8DeepLatestOverrunMs;
+                + RxDuringTx::maxOverrunMs;
         }
         qint64 const ft8DispatchNowMs = correctedUtcEpochMs();
         bool const ft8StartupDecodeGuard =
@@ -423,7 +424,18 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
                    .arg(interactiveThreadLimit)
                    .arg(ftThreadLimit)
                    .arg(qMax(1, QThread::idealThreadCount()));
-        if (runSignoffFullPass) {
+        if (savedDuringTx) {
+            // TX already committed. A single pass is sufficient here, even
+            // when the user has disabled deeper background processing.
+            bool const deep = m_ft8DeepDecodeInTx && explicitDeepFollowup && deepThreadsOk
+                && !m_lowCpuModeEnabled && !ft8StartupDecodeGuard && !ft8CpuPressure
+                && !ft8RuntimeBacklog && !deepCooldownActive
+                && conservativeFullPassBudgetMs >= kFt8ConservativeFullPassMinMs;
+            queueFt8DecodeRequest(audioSnapshot, serial, nutc, slotIndexForUtc,
+                                  deep ? decodeDepth : fastDepth, decodeQsoProgress,
+                                  cqHint, 50, deep && m_ft8ApEnabled, false, true,
+                                  conservativeFullPassBudgetMs, false, interactiveThreadLimit);
+        } else if (runSignoffFullPass) {
             int const signoffDepth = qMax(decodeDepth, 4);
             bridgeLog("FT8 final signoff-watch full pass: serial=" + QString::number(serial) +
                       " depth=" + QString::number(signoffDepth) +

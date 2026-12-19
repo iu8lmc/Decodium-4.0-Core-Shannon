@@ -52,9 +52,30 @@ private slots:
         QVERIFY(!work.playAlert);
         QVERIFY(!work.publishPsk);
         QVERIFY(!work.sendUdp);
+        QVERIFY(!work.reportDecodeTiming);
         QVERIFY(work.updateWorldMap);
         work.route(false, true);
         QVERIFY(!work.hasWork());
+    }
+    void storedListOnlyFlagSurvivesReplay() {
+        using Work = decodium::NativeDecodeSecondaryWork;
+        Work work;
+        work.entry = {{"message", "CQ K0TT EN34"}, {"isCQ", true}, {"ft8ListOnly", true}};
+        QVERIFY(Work::isListOnly(work.entry));
+        work.route(true, false); // The worker serial is no longer available.
+        QVERIFY(work.updateWorldMap);
+        QVERIFY(!work.publishPsk);
+        QVERIFY(!work.sendUdp);
+        QVERIFY(!work.playAlert);
+        QVERIFY(!work.updateActiveStation);
+        QVERIFY(!work.reportDecodeTiming);
+
+        work.entry.remove(QStringLiteral("ft8ListOnly"));
+        QVERIFY(!Work::isListOnly(work.entry));
+        work.route(true, false);
+        QVERIFY(work.publishPsk);
+        QVERIFY(work.sendUdp);
+        QVERIFY(work.reportDecodeTiming);
     }
     void unresolvedPeerNeverSpotted() {
         decodium::NativeDecodeSecondaryWork work;

@@ -29193,12 +29193,12 @@ Els greus (≥1100ms o ràfega de 4+ bloquejos curts) són el senyal més fort: 
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Mentre opereu/esteu en QSO a FT8, llança TAMBÉ el deep decode de profunditat 4 (només llista de descodificació) a més del depth-2 ràpid que condueix la TX.
 
 Recupera estacions de tercers que el pas ràpid es perdria durant l&apos;operació, SENSE tocar el timing ni el tancament del QSO (és pura llista de descodificació, no auto-seq).
 
-Costa CPU extra durant els QSO. Per defecte: OFF.</translation>
+Costa CPU extra durant els QSO. Per defecte: ON.</translation>
     </message>
 </context>
 <context>

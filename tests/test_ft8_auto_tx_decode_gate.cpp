@@ -2,6 +2,7 @@
 #include <QFile>
 
 #include "src/bridge/Ft8AutoTxDecodeGate.h"
+#include "src/bridge/Ft8RxDuringTx.h"
 
 using Gate = decodium::Ft8AutoTxDecodeGate;
 using Decision = Gate::Decision;
@@ -10,6 +11,39 @@ class TestFt8AutoTxDecodeGate : public QObject
 {
     Q_OBJECT
 private slots:
+    void previousRxSurvivesOnlyTheTxBoundary()
+    {
+        using Rx = decodium::ft8::RxDuringTx;
+        // FT8 06:01:00 RX, then 06:01:15 TX. No new TX audio is usable.
+        constexpr int slot = (6 * 3600 + 60) / 15;
+        constexpr auto boundary = (slot + 1) * Gate::periodMs;
+        QVERIFY(Rx::canSaveWindow(slot, boundary, 180000, 144000));
+        QVERIFY(Rx::canSaveWindow(slot, boundary + 650, 144000, 144000));
+        QVERIFY(!Rx::canSaveWindow(slot, boundary + 650, 143999, 144000));
+        QVERIFY(!Rx::canSaveWindow(slot, boundary - 1, 180000, 144000));
+        QVERIFY(!Rx::canSaveWindow(slot, boundary + Gate::audioDeadlineMs + 1, 180000, 144000));
+        QVERIFY(!Rx::canSaveWindow(slot - 2, boundary, 180000, 144000));
+        QVERIFY(!Rx::canSaveWindow(-1, 100, 180000, 144000));
+    }
+
+    void onlyBudgetedListResultsMayKeepDeepDuringTx()
+    {
+        using Rx = decodium::ft8::RxDuringTx;
+        constexpr int slot = 5759; // last period before midnight
+        constexpr auto boundary = (slot + 1) * Gate::periodMs;
+        constexpr auto now = boundary + 750;
+        QVERIFY(Rx::allowDeep(true, false, true, false, 50, 5800, slot, now));
+        QVERIFY(!Rx::allowDeep(false, false, true, false, 50, 5800, slot, now));
+        QVERIFY(!Rx::allowDeep(true, true, true, false, 50, 5800, slot, now));
+        QVERIFY(!Rx::allowDeep(true, false, false, false, 50, 5800, slot, now));
+        QVERIFY(!Rx::allowDeep(true, false, true, true, 50, 5800, slot, now));
+        QVERIFY(!Rx::allowDeep(true, false, true, false, 41, 5800, slot, now));
+        QVERIFY(!Rx::allowDeep(true, false, true, false, 50, 0, slot, now));
+        QVERIFY(!Rx::allowDeep(true, false, true, false, 50, 5800, slot + 1, now));
+        QVERIFY(!Rx::allowDeep(true, false, true, false, 50, 5800, slot - 1, now));
+        QVERIFY(!Rx::allowDeep(true, false, true, false, 50, 1, slot, boundary + 6550));
+    }
+
     void diagnosticReplay_data()
     {
         QTest::addColumn<int>("oldCommitMs");

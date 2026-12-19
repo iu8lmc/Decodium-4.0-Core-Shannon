@@ -29211,12 +29211,12 @@ Severe ones (≥1100ms or burst of 4+ short stalls) are the strongest signal: if
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Во время работы/в QSO на FT8 ТАКЖЕ запускать deep decode глубины 4 (только для списка декодирования) в дополнение к быстрому глубины 2, управляющему TX.
 
 Восстанавливает сторонние станции, которые быстрый проход пропустил бы во время работы, БЕЗ влияния на тайминг или закрытие QSO (это чистый список декодирования, а не auto-seq).
 
-Требует дополнительного CPU во время QSO. По умолчанию: OFF.</translation>
+Требует дополнительного CPU во время QSO. По умолчанию: ON.</translation>
     </message>
 </context>
 <context>

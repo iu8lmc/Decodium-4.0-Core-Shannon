@@ -209,8 +209,8 @@ void DecodiumBridge::loadSettings()
     m_mamMaxStreams  = qBound(1, decodium::profiledSettingsValue(QString(), QStringLiteral("MamMaxStreams"), 3).toInt(), 10);
     m_mamCqSlots     = decodium::profiledSettingsValue(QString(), QStringLiteral("MamCqSlots"), true).toBool();
     m_mamQueueLimit  = qBound(1, decodium::profiledSettingsValue(QString(), QStringLiteral("MamQueueLimit"), 20).toInt(), 50);
-    // 1.0.299 — Deep decode anche in TX (decode-list-only), opt-in default OFF
-    m_ft8DeepDecodeInTx     = s.value(QStringLiteral("Ft8DeepDecodeInTx"),     false).toBool();
+    // Keep an explicit opt-out, including on existing profiles.
+    m_ft8DeepDecodeInTx     = s.value(QStringLiteral("Ft8DeepDecodeInTx"), true).toBool();
     m_ft8SubpassHarvest     = decodium::profiledSettingsValue(QString(), QStringLiteral("Ft8SubpassHarvest"),     false).toBool();
     // 1.0.304 (#9) — resume-on-reply, opt-in default OFF
     m_resumeQsoOnReply      = s.value(QStringLiteral("ResumeQsoOnReply"),      false).toBool();

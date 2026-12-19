@@ -272,7 +272,8 @@ void DecodiumBridge::replayPskReporterRecentEntries(const QVariantList& entries,
     int const start = qMax(0, entries.size() - 80);
     for (int i = start; i < entries.size(); ++i) {
         QVariantMap const entry = entries.at(i).toMap();
-        if (entry.value(QStringLiteral("isTx")).toBool()) {
+        if (entry.value(QStringLiteral("isTx")).toBool()
+            || NativeDecodeSecondaryWork::isListOnly(entry)) {
             continue;
         }
         lastTimeToken = entry.value(QStringLiteral("time")).toString();

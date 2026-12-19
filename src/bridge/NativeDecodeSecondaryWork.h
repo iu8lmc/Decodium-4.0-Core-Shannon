@@ -19,15 +19,23 @@ struct NativeDecodeSecondaryWork {
     bool playAlert {false};
     bool reportDecodeTiming {false};
 
+    // PSK Reporter and UDP can replay a stored row after its worker serial
+    // has been retired, so the restriction must travel with the row.
+    static bool isListOnly(const QVariantMap& entry)
+    {
+        return entry.value(QStringLiteral("ft8ListOnly")).toBool();
+    }
+
     void route(bool visible, bool deepInTxListOnly)
     {
+        bool const listOnly = deepInTxListOnly || isListOnly(entry);
         bool const resolved = !entry.value(QStringLiteral("hasUnresolvedPeer")).toBool();
-        publishPsk = !deepInTxListOnly && resolved;
+        publishPsk = !listOnly && resolved;
         updateActiveStation = visible && publishPsk && entry.value(QStringLiteral("isCQ")).toBool();
         updateWorldMap = visible;
-        sendUdp = visible && !deepInTxListOnly;
-        playAlert = !deepInTxListOnly;
-        reportDecodeTiming = visible;
+        sendUdp = visible && !listOnly;
+        playAlert = !listOnly;
+        reportDecodeTiming = visible && !listOnly;
     }
 
     bool hasWork() const

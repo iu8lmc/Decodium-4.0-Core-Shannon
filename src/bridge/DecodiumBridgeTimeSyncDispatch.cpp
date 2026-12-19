@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "Ft8RxDuringTx.h"
 #include <QDateTime>
 #include <QDebug>
 #include <QMutexLocker>
@@ -60,6 +61,23 @@ void DecodiumBridge::dispatchTimeSyncDecodeWhenReady(qint64 completedUtcSlot,
     }
 
     if (m_rxAudioSuspendedForTx || m_transmitting || m_tuning) {
+        // A TX may have started while waiting for the last sound-card block.
+        // Never borrow samples from the TX period or process the live buffer.
+        if (m_transmitting && !m_tuning && modeSnapshot == QStringLiteral("FT8")
+            && m_pendingTimeSyncDecodeActive && m_pendingTimeSyncDecodeMode == modeSnapshot
+            && m_pendingTimeSyncDecodeSlot == completedUtcSlot
+            && decodium::ft8::RxDuringTx::canSaveWindow(
+                completedUtcSlot, correctedUtcEpochMs(), m_pendingTimeSyncDecodeAudio.size(),
+                minimumDecodeSamplesForMode(modeSnapshot))) {
+            m_forcedDecodeAudioSnapshot = m_pendingTimeSyncDecodeAudio;
+            m_forcedDecodeAudioSnapshotActive = true;
+            m_pendingTimeSyncDecodeAudio.clear();
+            m_pendingTimeSyncDecodeSlot = -1;
+            m_pendingTimeSyncDecodeMode.clear();
+            m_pendingTimeSyncDecodeActive = false;
+            feedAudioToDecoder(completedUtcSlot);
+            return;
+        }
         int bufferedSamples = 0;
         {
             QMutexLocker locker(&m_audioBufferMutex);

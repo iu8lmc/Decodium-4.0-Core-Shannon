@@ -29212,12 +29212,12 @@ Nopietnie (≥1100ms vai 4+ īsu aizķeršanos uzliesmojums) ir spēcīgākais s
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Darbojoties/QSO laikā FT8, ARĪ palaiž dziļo dekodēšanu ar dziļumu 4 (tikai dekodēšanas saraksts) papildus ātrajai dziļuma 2 dekodēšanai, kas vada TX.
 
 Atgūst trešo pušu stacijas, ko ātrais piegājiens darbības laikā nepamanītu, NESKAROT laika kontroli vai QSO noslēgšanu (tas ir tīrs dekodēšanas saraksts, nevis auto-seq).
 
-QSO laikā tērē papildu CPU. Noklusējums: IZSL.</translation>
+QSO laikā tērē papildu CPU. Noklusējums: IESL.</translation>
     </message>
 </context>
 <context>

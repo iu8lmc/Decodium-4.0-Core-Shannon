@@ -3324,7 +3324,7 @@ private:
     bool m_ft2ApHashCache {false};         // 1.0.293/294: AP hash cache; cache-rescued decodes are display/audit only for AutoSeq/TX
     bool m_ft2AsyncSkipRedundantSyncDecode {false};  // 1.0.355: salta decode sync fine-slot se async ha gia' coperto lo slot
     qint64 m_ft2AsyncDecodeProducedSlotMs {0};       // 1.0.355: indice slot corrected-UTC dell'ultimo decode async accettato
-    bool m_ft8DeepDecodeInTx {false};      // 1.0.299: deep depth-4 follow-up (decode-list-only) anche durante TX/QSO. Opt-in.
+    bool m_ft8DeepDecodeInTx {true};       // Previous RX slot only, never advances the QSO.
     bool m_ft8SubpassHarvest {false};       // F0: abilita engine subpass ft8b (lft8subpass). Opt-in, default OFF.
     // 1.0.293 — cache band-wide degli hash28 dei call visti in banda (single-thread, GUI-confined).
     HashedCallsignCache m_hashedCallsignCache;

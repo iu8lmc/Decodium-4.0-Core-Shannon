@@ -197,6 +197,9 @@ void DecodiumBridge::initUdpMessageClient(bool forceForBridgeCommittedQso)
             auto replayList = [this, &seen, &sent](QVariantList const& entries) {
                 for (QVariant const& value : entries) {
                     QVariantMap const entry = value.toMap();
+                    if (NativeDecodeSecondaryWork::isListOnly(entry)) {
+                        continue;
+                    }
                     QString const message = entry.value(QStringLiteral("message")).toString().trimmed();
                     if (message.isEmpty()) {
                         continue;

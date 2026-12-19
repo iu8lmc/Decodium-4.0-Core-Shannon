@@ -1912,8 +1912,10 @@ GlassApplicationWindow {
     property bool applicationClosing: false
     // Uscita vera dal menu del tray: non si nasconde piu'.
     property bool trayQuitting: false
-    // Vero se la X nasconde l'app nel tray invece di chiuderla (letto anche da BootLoader).
-    readonly property bool closesToTray: Qt.platform.os !== "osx" && !trayQuitting && tray.available && tray.closeToTray
+    // On Windows and macOS the main window's X always runs the full shutdown,
+    // even if an older profile has Tray/CloseToTray enabled.
+    readonly property bool closesToTray: Qt.platform.os !== "windows" && Qt.platform.os !== "osx"
+                                         && !trayQuitting && tray.available && tray.closeToTray
     Connections {
         target: tray
         function onShowRequested() {

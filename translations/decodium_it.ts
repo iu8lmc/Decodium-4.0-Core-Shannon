@@ -29300,12 +29300,12 @@ Severi (≥1100ms o burst 4+ short stall) sono il segnale più forte: se vedi �
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Mentre operi/in QSO in FT8, lancia ANCHE il deep decode depth-4 (solo per la lista decode) oltre al fast depth-2 che decide il TX.
 
 Recupera le stazioni di terzi che il fast pass perde durante l&apos;operazione, SENZA toccare il timing né la chiusura del QSO (è puramente decode-list, non auto-seq).
 
-Costa CPU extra durante i QSO. Default: OFF.</translation>
+Costa CPU extra durante i QSO. Default: ON.</translation>
     </message>
 </context>
 <context>

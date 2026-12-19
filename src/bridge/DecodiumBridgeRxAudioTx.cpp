@@ -1,6 +1,7 @@
 #include "DecodiumBridge.h"
 #include "Audio/soundin.h"
 #include "DecodiumAudioSink.h"
+#include "Ft8RxDuringTx.h"
 #include <QDateTime>
 #include <QMutexLocker>
 #include <QTimer>
@@ -12,6 +13,27 @@ void DecodiumBridge::pauseRxAudioForTx(const QString& context)
 {
     if (!m_soundInput) {
         return;
+    }
+
+    // A scheduled manual TX can beat the period timer. Preserve only the
+    // previous RX window before WASAPI clears the ring (or capture stops).
+    // The usual period timer consumes it, never the audio callback.
+    if (m_monitoring && m_transmitting && !m_tuning && m_mode == QStringLiteral("FT8")
+        && !usingLegacyBackendForRx() && !m_pendingTimeSyncDecodeActive) {
+        using RxDuringTx = decodium::ft8::RxDuringTx;
+        qint64 const nowMs = correctedUtcEpochMs();
+        int const target = targetDecodeSamplesForMode(m_mode);
+        int const minimum = minimumDecodeSamplesForMode(m_mode);
+        QMutexLocker locker(&m_audioBufferMutex);
+        int const elapsedSamples = int(((nowMs % RxDuringTx::periodMs) * SAMPLE_RATE + 999) / 1000);
+        int const end = int(m_audioBuffer.size()) - elapsedSamples;
+        if (RxDuringTx::canSaveWindow(m_lastPeriodSlot, nowMs, end, minimum)) {
+            int const start = qMax(0, end - target);
+            m_pendingTimeSyncDecodeAudio = m_audioBuffer.mid(start, end - start);
+            m_pendingTimeSyncDecodeSlot = m_lastPeriodSlot;
+            m_pendingTimeSyncDecodeMode = m_mode;
+            m_pendingTimeSyncDecodeActive = true;
+        }
     }
 
 #if defined(Q_OS_WIN)

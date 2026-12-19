@@ -29202,12 +29202,12 @@ De ernstige (≥1100ms of burst van 4+ korte haperingen) zijn het sterkste signa
 
 Recovers third-party stations that the fast pass would miss during operation, WITHOUT touching timing or QSO closure (it&apos;s pure decode-list, not auto-seq).
 
-Costs extra CPU during QSOs. Default: OFF.</source>
+Costs extra CPU during QSOs. Default: ON.</source>
         <translation>Tijdens het bedienen/in QSO in FT8 wordt OOK de diepe decode diepte-4 (alleen decodeerlijst) gestart, naast de snelle diepte-2 die de TX aanstuurt.
 
 Herstelt stations van derden die de snelle passage tijdens het bedienen zou missen, ZONDER de timing of QSO-afsluiting aan te raken (het is pure decodeerlijst, geen auto-seq).
 
-Kost extra CPU tijdens QSO&apos;s. Standaard: UIT.</translation>
+Kost extra CPU tijdens QSO&apos;s. Standaard: AAN.</translation>
     </message>
 </context>
 <context>
