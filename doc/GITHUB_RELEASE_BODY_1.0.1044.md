@@ -10,7 +10,7 @@
 - A decode received during manual hold no longer consumes the duplicate-detection window before the sequencer can process it on resume. Partner-frequency tracking occurs after the admission and conflicting-report checks.
 - Tightens resume-on-reply safeguards: FT2 requires a valid positive frequency, a recent armed reply and an acceptable directed decode; an uncertain rescued decode alone cannot restart a suspended contact. Stale or future-dated partner memory is rejected.
 
-The FT2 period remains 3.75 seconds. Regression tests cover timer, collision, delayed-reply, duplicate and resume rules. Benefits on the air have not been independently measured.
+The FT2 period remains 3.75 seconds. Regression tests cover timer, collision, delayed-reply, duplicate and resume rules. The asynchronous ring test explicitly requests C++17 so full macOS builds can compile it. Benefits on the air have not been independently measured.
 
 ## Italiano
 
@@ -24,4 +24,4 @@ The FT2 period remains 3.75 seconds. Regression tests cover timer, collision, de
 - Una decodifica ricevuta durante la pausa manuale non consuma più la finestra di rilevamento dei duplicati prima che il sequencer possa elaborarla alla ripresa. Il tracciamento della frequenza del corrispondente avviene dopo i controlli di ammissione e dei report contrastanti.
 - Rafforza le condizioni per riprendere un QSO alla risposta: in FT2 servono una frequenza positiva valida, una richiesta armata recente e una decodifica diretta accettabile; una sola decodifica recuperata incerta non può riavviare un contatto sospeso. I dati del corrispondente scaduti o con data futura vengono scartati.
 
-Il periodo FT2 rimane di 3,75 secondi. I test di regressione coprono timer, collisioni, risposte differite, duplicati e regole di ripresa. I benefici in aria non sono stati misurati indipendentemente.
+Il periodo FT2 rimane di 3,75 secondi. I test di regressione coprono timer, collisioni, risposte differite, duplicati e regole di ripresa. Il test del buffer asincrono richiede esplicitamente C++17 per consentire le build complete macOS. I benefici in aria non sono stati misurati indipendentemente.

@@ -447,6 +447,7 @@ endif ()
 # F1: il ring del decode asincrono deve essere una copia contigua dell'audio.
 add_executable (ft2_async_ring_test ft2_async_ring_test.cpp)
 target_include_directories (ft2_async_ring_test PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (ft2_async_ring_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test (NAME ft2_async_ring_test COMMAND ft2_async_ring_test)
 
 # Raccolta dati per il riaddestramento del gate appreso di superldpc
