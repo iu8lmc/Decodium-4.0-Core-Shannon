@@ -19,6 +19,9 @@ void DecodiumBridge::setDxCall(const QString& v) {
     }
     if (m_dxCall != next) {
         m_qsoPartnerFreqHz = 0;
+        m_ft2AsyncPartnerSlotMs = 0;
+        m_ft2AsyncPartnerSlotSetMs = 0;
+        m_ft2ParityDeferUntilMs = 0;
         QString const previousDx = m_dxCall.trimmed();
         QString const previousBase = Radio::base_callsign(previousDx).trimmed().toUpper();
         QString const nextBase = Radio::base_callsign(next).trimmed().toUpper();

@@ -1,3 +1,4 @@
+#include "Sequencer/Ft2TimerRules.hpp"
 #include "DecodiumBridge.h"
 #include "Sequencer/MessageTokenRules.hpp"
 #include <QDateTime>
@@ -32,7 +33,7 @@ bool DecodiumBridge::tryResumeQsoOnReply(const QStringList& rows)
     if (!m_resumeQsoOnReply || !m_manualTxHold || m_resumeTargetCall.isEmpty())
         return false;
     qint64 const nowMs = QDateTime::currentMSecsSinceEpoch();
-    if (m_resumeArmedMs <= 0 || nowMs - m_resumeArmedMs > 120000) {  // 2 min
+    if (m_resumeArmedMs <= 0 || nowMs < m_resumeArmedMs || nowMs - m_resumeArmedMs > 120000) {  // 2 min
         clearResumeQsoOnReplyArm(QStringLiteral("timeout 2 min"));
         return false;
     }
@@ -63,6 +64,11 @@ bool DecodiumBridge::tryResumeQsoOnReply(const QStringList& rows)
         // Deve contenere SIA il partner sospeso SIA il mio call → mi sta rispondendo.
         if (!messageContainsCallToken(msg, targetBase, targetBase)) continue;
         if (!messageContainsCallToken(msg, myCallUpper, myBaseUpper)) continue;
+        if (modeUpper == QStringLiteral("FT2")
+            && (!ft2CanResume(m_resumeArmedMs, nowMs, f.value(5).trimmed() == QLatin1String("7"),
+                              f[3].toInt())
+                || shouldSuppressConflictingDirectedReportDecode(f, QStringLiteral("resume-on-reply"))))
+            continue;
         QString echoReason;
         if (shouldSuppressRecentLocalTxEchoDecode(msg, QStringLiteral("resume-on-reply"), &echoReason))
             continue;

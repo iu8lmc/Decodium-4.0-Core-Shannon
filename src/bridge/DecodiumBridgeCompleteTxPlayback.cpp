@@ -208,8 +208,12 @@ void DecodiumBridge::completeTxPlayback(const QString& reason, bool error)
         return;
     }
 
+    bool const failedFt2Tx = error && m_mode == QStringLiteral("FT2");
+    if (failedFt2Tx) {
+        clearPendingAutoSeqTx(QStringLiteral("FT2 playback failed"));
+    }
     bool const appliedDeferredAutoSeqAfterActiveTx =
-        wasTransmitting && applyPendingAutoSeqTxAfterCompletedTx(finishedTx);
+        wasTransmitting && !failedFt2Tx && applyPendingAutoSeqTxAfterCompletedTx(finishedTx);
 
     // FT2 async manual QSO is edge-triggered by a double-click/map/cluster
     // selection. Keeping txEnabled latched after the audio ends makes the timer

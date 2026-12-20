@@ -1,3 +1,4 @@
+#include "Sequencer/Ft2TimerRules.hpp"
 #include "DecodiumBridge.h"
 #include <QTimer>
 #include <QAudioFormat>
@@ -253,21 +254,16 @@ void DecodiumBridge::scheduleFt2AsyncTxAtNextSafeSlot(const QString& reason,
         return;
     }
 
-    // FIX 1.0.364 — rilevatore di fase-bloccata + sfasamento automatico (anti same-slot
-    // lock FT2). In FT2 half-duplex due stazioni devono ALTERNARE la trasmissione: se
-    // entrambe trasmettono nella stessa fase non si sentono (deadlock, confermato dai
-    // log a 2 lati ZL1BW/ZL3DMH). Se stiamo ritrasmettendo lo stesso TX (m_txRetryCount
-    // >= 3, QSO bloccato) e lo slot in cui trasmetteremmo ha la STESSA parita' dello
-    // slot del partner (m_ft2AsyncPartnerSlotMs, vedi Fix A v2) -> aggiungo un periodo
-    // cosi' ci spostiamo nella fase OPPOSTA (trasmettiamo quando il partner ascolta).
-    // Auto-stabilizzante: una volta in fase opposta la parita' e' diversa e non sfasa
-    // piu'. Rompe il lock anche se l'altra stazione gira una versione vecchia.
-    if (m_ft2AsyncPartnerSlotMs > 0 && m_txRetryCount >= 3) {
+    // Same collision policy as the periodic path, evaluated at the target slot.
+    if (decodium::seq::ft2CheckCollision(m_ft2AsyncPartnerSlotMs, m_ft2AsyncPartnerSlotSetMs,
+                QDateTime::currentMSecsSinceEpoch(), m_txRetryCount, m_currentTx,
+                m_currentPartnerSnrDb, m_ft2AdaptiveTxGates)
+        && decodium::seq::ft2YieldSlot(m_currentTx, m_callsign, m_dxCall)) {
         int const ft2LockPeriodMs = periodMsForMode(QStringLiteral("FT2"));
         if (ft2LockPeriodMs > 0) {
             qint64 const lockNowMs = correctedUtcEpochMs();
             qint64 const ourSlot = (lockNowMs + delayMs) / static_cast<qint64>(ft2LockPeriodMs);
-            qint64 const partnerSlot = m_ft2AsyncPartnerSlotMs / static_cast<qint64>(ft2LockPeriodMs);
+            qint64 const partnerSlot = decodium::seq::ft2PartnerSlot(m_ft2AsyncPartnerSlotMs, ft2LockPeriodMs);
             qint64 const parity = (((ourSlot - partnerSlot) % 2) + 2) % 2;
             if (parity == 0) {
                 delayMs += ft2LockPeriodMs;
@@ -293,13 +289,12 @@ void DecodiumBridge::scheduleFt2AsyncTxAtNextSafeSlot(const QString& reason,
     int const scheduledTx = m_currentTx;
     QString const scheduledPayload = buildCurrentTxMessage().trimmed();
     m_periodicTxCheckScheduled = true;
-    QTimer::singleShot(delayMs, this, [this, reason, scheduleSerial, requestGeneration, scheduledTx, scheduledPayload]() {
+    QTimer::singleShot(delayMs, this, [this, reason, scheduleSerial, requestGeneration, scheduledTx, scheduledPayload, partner = m_dxCall]() {
         m_periodicTxCheckScheduled = false;
         if (scheduleSerial != m_ft2AsyncSmartTxSerial
             || requestGeneration != m_txRequestGeneration
-            || scheduledTx != m_currentTx
-            || (!scheduledPayload.isEmpty()
-                && scheduledPayload != buildCurrentTxMessage().trimmed())) {
+            || !decodium::seq::ft2SameTx(partner, scheduledTx, scheduledPayload,
+                                         m_dxCall, m_currentTx, buildCurrentTxMessage().trimmed())) {
             decodiumBridgeAudioLevelLog(QStringLiteral("FT2 async late TX guard: stale retry skipped (%1) scheduledTX=%2 currentTX=%3")
                           .arg(reason)
                           .arg(scheduledTx)

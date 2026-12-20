@@ -119,21 +119,6 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
         && shouldSuppressDirectedGhostDecode(f, QStringLiteral("auto-seq"))) {
         return;
     }
-    // FT2: l'AP e la ricerca della risposta attesa devono puntare sul segnale del
-    // corrispondente, che in AutoCQ risponde a una frequenza diversa dalla
-    // nostra ricezione. Si tiene la frequenza dell'ultimo suo messaggio per noi.
-    if (m_mode == QStringLiteral("FT2") && directedToMe && parts.size() > 1
-        && !m_dxCall.trimmed().isEmpty()) {
-        QString const dxUpper = m_dxCall.trimmed().toUpper();
-        bool dfOk = false;
-        int const df = f.value(3).toInt(&dfOk);
-        if (dfOk && df > 0
-            && tokenMatchesCall(parts.at(1), dxUpper, normalizedBaseCall(dxUpper))) {
-            m_qsoPartnerFreqHz = df;
-            m_qsoPartnerFreqMs = QDateTime::currentMSecsSinceEpoch();
-        }
-    }
-
     // Gate self-echo. Con nominativi speciali/non standard la forma corretta
     // puo' mantenere lo stesso ordine dei primi due token tra TX e RX
     // (es. "<II9MESC> KF9UG -05" seguito da "<II9MESC> KF9UG EN71").
@@ -190,13 +175,13 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
         // UTC corrections must neither extend nor shorten the deduplication window.
         const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        if (m_lastAutoSeqKey == dedupeKey && m_lastAutoSeqMs != 0
-            && (now - m_lastAutoSeqMs) < dedupeWindowMs) {
+        auto const admission = decodium::seq::admitAutoSequenceDecode(
+            m_manualTxHold, dedupeKey, now, dedupeWindowMs, m_lastAutoSeqKey, m_lastAutoSeqMs);
+        if (admission == decodium::seq::DecodeAdmission::ManualHold) return;
+        if (admission == decodium::seq::DecodeAdmission::Duplicate) {
             bridgeLog("autoSequenceStep: dedupe skip: " + f[4]);
             return;
         }
-        m_lastAutoSeqKey = dedupeKey;
-        m_lastAutoSeqMs = now;
     }
     QString reportConflictReason;
     if (shouldSuppressConflictingDirectedReportDecode(f,
@@ -204,7 +189,21 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
                                                       &reportConflictReason)) {
         return;
     }
-    if (m_manualTxHold) return;
+
+    // FT2: l'AP e la ricerca della risposta attesa devono puntare sul segnale del
+    // corrispondente, che in AutoCQ risponde a una frequenza diversa dalla
+    // nostra ricezione. Si tiene la frequenza dell'ultimo suo messaggio per noi.
+    if (m_mode == QStringLiteral("FT2") && directedToMe && parts.size() > 1
+        && !m_dxCall.trimmed().isEmpty()) {
+        QString const dxUpper = m_dxCall.trimmed().toUpper();
+        bool dfOk = false;
+        int const df = f.value(3).toInt(&dfOk);
+        if (dfOk && df > 0
+            && tokenMatchesCall(parts.at(1), dxUpper, normalizedBaseCall(dxUpper))) {
+            m_qsoPartnerFreqHz = df;
+            m_qsoPartnerFreqMs = QDateTime::currentMSecsSinceEpoch();
+        }
+    }
 
     auto finishAutoSequenceQso = [&](QString const& reason) {
         if (releaseCourtesySignoffIfActive(reason)) {
@@ -1321,7 +1320,7 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
             quint64 const autoSeqSerial = m_ft2AsyncSmartTxSerial;
             quint64 const requestGeneration = m_txRequestGeneration;
             int const autoSeqTx = nextTx;
-            QTimer::singleShot(0, this, [this, autoSeqSerial, requestGeneration, autoSeqTx]() {
+            QTimer::singleShot(0, this, [this, autoSeqSerial, requestGeneration, autoSeqTx, partner = m_dxCall]() {
                 if (autoSeqSerial != m_ft2AsyncSmartTxSerial
                     || requestGeneration != m_txRequestGeneration
                     || m_mode != QStringLiteral("FT2")
@@ -1329,6 +1328,7 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
                     || !m_txEnabled
                     || m_transmitting
                     || m_tuning
+                    || !decodium::seq::ft2ReplyStillCurrent(partner, m_dxCall, m_manualTxHold)
                     || m_currentTx != autoSeqTx) {
                     return;
                 }

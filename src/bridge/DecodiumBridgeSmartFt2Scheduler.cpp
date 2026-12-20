@@ -1,3 +1,4 @@
+#include "Sequencer/Ft2TimerRules.hpp"
 #include "DecodiumBridge.h"
 #include "DecodiumBridgeTxPolicy.h"
 #include <QDateTime>
@@ -32,7 +33,7 @@ void DecodiumBridge::scheduleSmartFt2AsyncTx(const QString& reason)
         decodiumBridgeSmartFt2Log(QStringLiteral("smartFt2Tx [%1]: coalesced with pending timer").arg(reason));
         return;
     }
-    if (!retry || m_ft2AsyncSmartTxDeadlineMs <= nowMs) {
+    if (!retry) {
         ++m_ft2AsyncSmartTxSerial;
         m_ft2AsyncSmartTxDeadlineMs = nowMs + kSmartFt2AsyncTxMaxWaitMs;
         m_ft2AsyncSmartTxRetries = 0;
@@ -124,7 +125,7 @@ void DecodiumBridge::scheduleSmartFt2AsyncTx(const QString& reason)
         finalDelay = slotDelay;
         strategy = QStringLiteral("S1-slot-est");
     } else if (!rmsQuiet || !decodeQuiet) {
-        finalDelay = 100;  // poll
+        finalDelay = decodium::seq::ft2GatePollMs(m_ft2AdaptiveTxGates, rmsQuiet, decodeQuietMs, m_callsign);
         strategy = QStringLiteral("S2-S3-poll");
     } else {
         // Tutti i gate OK → aggiungi jitter (S4) e go
@@ -164,12 +165,18 @@ void DecodiumBridge::scheduleSmartFt2AsyncTx(const QString& reason)
     quint64 const serial = m_ft2AsyncSmartTxSerial;
     quint64 const requestGeneration = m_txRequestGeneration;
     m_ft2AsyncSmartTxPending = true;
-    QTimer::singleShot((int)finalDelay, this, [this, serial, requestGeneration]() {
+    QTimer::singleShot((int)finalDelay, this, [this, serial, requestGeneration,
+        partner = m_dxCall, step = m_currentTx, payload = buildCurrentTxMessage().trimmed()]() {
         if (serial != m_ft2AsyncSmartTxSerial
             || requestGeneration != m_txRequestGeneration) return;
         m_ft2AsyncSmartTxPending = false;
         if (m_mode != QStringLiteral("FT2") || !m_asyncTxEnabled
             || m_manualTxHold || !m_monitoring || m_transmitting || m_tuning || !m_txEnabled) {
+            return;
+        }
+        if (!decodium::seq::ft2SameTx(partner, step, payload, m_dxCall, m_currentTx,
+                                     buildCurrentTxMessage().trimmed())) {
+            decodiumBridgeSmartFt2Log(QStringLiteral("smartFt2Tx: stale reply discarded"));
             return;
         }
         if (QDateTime::currentMSecsSinceEpoch() >= m_ft2AsyncSmartTxDeadlineMs

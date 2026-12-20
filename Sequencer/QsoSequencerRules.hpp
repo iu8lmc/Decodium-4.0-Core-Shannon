@@ -13,6 +13,20 @@ namespace decodium
 namespace seq
 {
 
+inline bool ft2ReplyStillCurrent (const QString& requestedPartner, const QString& currentPartner,
+                                  bool manualHold)
+{
+  return !manualHold && requestedPartner == currentPartner;
+}
+
+enum class DecodeAdmission { Accepted, Duplicate, ManualHold };
+
+// A decode seen during a manual hold was not processed and must not consume
+// the duplicate window when the operator resumes the sequencer.
+DecodeAdmission admitAutoSequenceDecode (bool manualHold, const QString& key,
+                                         qint64 nowMs, int windowMs,
+                                         QString& lastKey, qint64& lastMs);
+
 // Cap ripetizioni 73/RR73 per modo (FT2/FT4/FT8: valore utente assoluto;
 // altri modi: legacy modeCap + extra QSB/conservative). Estratta verbatim
 // da DecodiumBridge.cpp (era static, 1.0.311/315/437).

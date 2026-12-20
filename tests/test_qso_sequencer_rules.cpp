@@ -4,6 +4,7 @@
 // give-up, 1.0.174 QSB fallback): se un refactor le cambia, il test deve
 // fallire PRIMA che la regressione arrivi in release.
 #include <QtTest>
+#include "Sequencer/Ft2TimerRules.hpp"
 
 #include "Sequencer/QsoSequencerRules.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -43,6 +44,116 @@ class TestQsoSequencerRules final : public QObject
   Q_OBJECT
 
 private slots:
+  void ft2QueuedReplyRequiresSamePartnerAndNoHold ()
+  {
+    using decodium::seq::ft2ReplyStillCurrent;
+    QString const dx = QStringLiteral("W1AW");
+    QVERIFY (ft2ReplyStillCurrent (dx, dx, false));
+    QVERIFY (!ft2ReplyStillCurrent (dx, QStringLiteral("K1ABC"), false));
+    QVERIFY (!ft2ReplyStillCurrent (dx, QString (), false));
+    QVERIFY (!ft2ReplyStillCurrent (dx, dx, true));
+  }
+
+  void ft2CollisionAndRecovery ()
+  {
+    using namespace decodium::seq;
+    for (int dt = -800; dt <= 800; ++dt) {
+      QCOMPARE (ft2PartnerSlot(37500 + dt, 3750), qint64(10));
+      QCOMPARE (ft2PartnerSlot(41250 + dt, 3750), qint64(11));
+    }
+    QVERIFY (ft2CheckCollision(37500, 38000, 45500, 1, 2, 4, true));
+    QVERIFY (!ft2CheckCollision(37500, 38000, 45501, 1, 2, 4, true));
+    QVERIFY (!ft2CheckCollision(37500, 38000, 40000, 1, 2, 4, false));
+    QVERIFY (!ft2CheckCollision(37500, 38000, 40000, 1, 3, 4, true));
+    for (int snr : {-18, 0, 127}) {
+      QVERIFY (!ft2CheckCollision(37500, 38000, 40000, 1, 1, snr, true));
+      QVERIFY (ft2CheckCollision(37500, 38000, 40000, 2, 1, snr, true));
+    }
+    QVERIFY (!ft2CheckCollision(37500, 38000, 98001, 3, 2, 4, true));
+    QVERIFY (!ft2CheckCollision(37500, 38000, 37999, 3, 2, 4, true));
+    QString const a = QStringLiteral("IU8LMC"), b = QStringLiteral("W1AW");
+    QVERIFY (ft2YieldSlot(3, a, b));
+    QVERIFY (!ft2YieldSlot(3, b, a));
+    QVERIFY (ft2YieldSlot(1, b, a));
+    QVERIFY (ft2CanResume(1000, 121000, false, 1500));
+    QVERIFY (!ft2CanResume(1000, 121001, false, 1500));
+    QVERIFY (!ft2CanResume(1000, 999, false, 1500));
+    QVERIFY (!ft2CanResume(1000, 2000, true, 1500));
+    QVERIFY (!ft2CanResume(1000, 2000, false, 0));
+  }
+
+  void ft2TimerGuards ()
+  {
+    using namespace decodium::seq;
+    QString const dx = QStringLiteral("W1AW"), msg = QStringLiteral("W1AW IU8LMC -08");
+    QVERIFY (ft2SameTx(dx, 2, msg, dx, 2, msg));
+    QVERIFY (!ft2SameTx(dx, 2, msg, QStringLiteral("K1ABC"), 2, msg));
+    QVERIFY (!ft2SameTx(dx, 2, msg, dx, 3, msg));
+    QVERIFY (!ft2SameTx(dx, 2, msg, dx, 2, msg + QStringLiteral("1")));
+    QCOMPARE (ft2GatePollMs(false, true, 0, dx), 100);
+    QCOMPARE (ft2GatePollMs(true, false, 0, dx), 100);
+    QCOMPARE (ft2GatePollMs(true, true, -1, dx), 100);
+    QString const call = QStringLiteral("IU8LMC");
+    int const wake = ft2GatePollMs(true, true, 0, call);
+    QCOMPARE (wake, 415);
+    // New decode 100 ms before wake restarts the quiet interval.
+    QCOMPARE (ft2GatePollMs(true, true, 100, call), 315);
+    QCOMPARE (ft2GatePollMs(true, false, wake, call), 100);
+    for (int gap = 0; gap <= 400; ++gap) {
+      int const wake = gap + ft2GatePollMs(true, true, gap, dx);
+      QVERIFY (wake > 400 && wake <= 450);
+    }
+  }
+
+  void ft2ReplayAfterHold ()
+  {
+    using namespace decodium::seq;
+    QString const reply = QStringLiteral("IU8LMC W1AW -08");
+    int previousAccepted = 0, currentAccepted = 0;
+    for (int delay : {100, 3750, 4999, 5000, 7500}) {
+      QString oldKey, newKey;
+      qint64 oldMs = 0, newMs = 0;
+      // Previous order recorded the key before testing the manual hold.
+      auto previous = [&](bool held, qint64 now) {
+        return admitAutoSequenceDecode (false, reply, now, 5000, oldKey, oldMs)
+                 == DecodeAdmission::Accepted && !held;
+      };
+      auto current = [&](bool held, qint64 now) {
+        return admitAutoSequenceDecode (held, reply, now, 5000, newKey, newMs)
+                 == DecodeAdmission::Accepted;
+      };
+      QVERIFY (!previous (true, 1000));
+      QVERIFY (!current (true, 1000));
+      previousAccepted += previous (false, 1000 + delay);
+      currentAccepted += current (false, 1000 + delay);
+      QVERIFY (!current (false, 1010 + delay));
+    }
+    QCOMPARE (previousAccepted, 2);
+    QCOMPARE (currentAccepted, 5);
+  }
+
+  void manualHoldDoesNotConsumeFt2Reply ()
+  {
+    using decodium::seq::admitAutoSequenceDecode;
+    using decodium::seq::DecodeAdmission;
+    QString lastKey;
+    qint64 lastMs = 0;
+    QString const reply = QStringLiteral("IU8LMC K1ABC -12");
+    QCOMPARE (admitAutoSequenceDecode (true, reply, 1000, 5000, lastKey, lastMs),
+              DecodeAdmission::ManualHold);
+    QVERIFY (lastKey.isEmpty ());
+    QCOMPARE (lastMs, qint64 (0));
+    QCOMPARE (admitAutoSequenceDecode (false, reply, 1100, 5000, lastKey, lastMs),
+              DecodeAdmission::Accepted);
+    QCOMPARE (admitAutoSequenceDecode (false, reply, 1200, 5000, lastKey, lastMs),
+              DecodeAdmission::Duplicate);
+    QCOMPARE (admitAutoSequenceDecode (true, QStringLiteral("IU8LMC W1AW -08"),
+                                      1300, 5000, lastKey, lastMs), DecodeAdmission::ManualHold);
+    QCOMPARE (lastKey, reply);
+    QCOMPARE (lastMs, qint64 (1100));
+    QCOMPARE (admitAutoSequenceDecode (false, reply, 6100, 5000, lastKey, lastMs),
+              DecodeAdmission::Accepted);
+  }
     void ft4FinalSignoffTakesAtLeastTwoRr73 ();
     void rescuedDecodeNeverClosesTheQso ();
     void ourRr73CountsAsSomethingSentToThePartner ();

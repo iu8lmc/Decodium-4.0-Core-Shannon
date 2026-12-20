@@ -115,7 +115,7 @@ bool DecodiumBridge::tryResumeFromPartnerMemoryV2(QString const& newDxCall)
 
     qint64 const now = QDateTime::currentMSecsSinceEpoch();
     qint64 const ageMs = now - it->lastSeenMs;
-    if (ageMs > kPartnerMemoryWindowMs) {
+    if (ageMs < 0 || ageMs > kPartnerMemoryWindowMs) {
         m_partnerMemory.remove(dx);
         decodiumBridgePartnerMemoryLog(QStringLiteral("[FT2WS-F] resume skipped (entry stale age=%1s) candidate=%2")
                       .arg(ageMs / 1000).arg(dx));

@@ -131,6 +131,7 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         // FIX A: DT (secondi) del decode partner diretto, per ancorare lo slot.
         double partnerDtSec = 0.0;
         bool partnerDtValid = false;
+        QString timingPeer;
         QString const myCallUpper = m_callsign.trimmed().toUpper();
         QString const myBaseUpper = normalizedBaseCall(myCallUpper);
         QStringList const feedRows = scoredCallerRowOrder(rows);
@@ -200,7 +201,14 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
                                   .arg(localHashPartner, f[4]));
                 }
                 autoSequenceStep(f);
+                QString const peer = normalizedBaseCall(directedToLocalHash ? localHashPartner
+                    : directedPeerTokenFromMessage(f[4], myCallUpper, myBaseUpper));
+                if (peer.isEmpty() || peer != normalizedBaseCall(m_dxCall.trimmed().toUpper()))
+                    continue;
                 gotResponse = true;
+                if (apCacheRescuedDecode) continue;
+                if (timingPeer != peer) partnerDtValid = false;
+                timingPeer = peer;
                 // FIX A: cattura il DT del partner diretto (f[2] = secondi).
                 if (f.size() >= 3) {
                     bool dtOk = false;
@@ -235,7 +243,8 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
             // breaker. Ora si rinfresca anche ad ogni decode DIRETTO a noi
             // (partnerDtValid), stessa base stabile: la parita' e' quella vera
             // dell'ultimo frame, non quella di minuti fa.
-            if (newBurst || partnerDtValid) {
+            if ((!timingPeer.isEmpty() && timingPeer == normalizedBaseCall(m_dxCall.trimmed().toUpper()))
+                || (newBurst && m_dxCall.trimmed().isEmpty())) {
                 int const ft2PeriodMs = periodMsForMode(QStringLiteral("FT2"));
                 if (ft2PeriodMs > 0 && m_ft2AsyncDispatchSlotStartMs > 0) {
                     qint64 slotStartMs = m_ft2AsyncDispatchSlotStartMs;

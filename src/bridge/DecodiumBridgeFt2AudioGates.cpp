@@ -1,3 +1,4 @@
+#include "Sequencer/Ft2TimerRules.hpp"
 #include "DecodiumBridge.h"
 
 void DecodiumBridge::onAudioLevelForFt2Gate()
@@ -25,13 +26,13 @@ void DecodiumBridge::onAudioLevelForFt2Gate()
 void DecodiumBridge::ft2AsyncGateRequirements(qint64 nowMs, int& rmsRunsReq, int& decodeQuietReq,
                                               int& jitterBase, int& jitterSpan) const
 {
-    rmsRunsReq = 3; decodeQuietReq = 400; jitterBase = 50; jitterSpan = 200;
+    rmsRunsReq = 3; decodeQuietReq = decodium::seq::ft2NormalQuietMs; jitterBase = 50; jitterSpan = 200;
     if (!m_ft2AdaptiveTxGates || m_mode != QStringLiteral("FT2") || !m_asyncTxEnabled) return;
     qint64 const decodeGapMs = m_ft2AsyncLastDecodeMs > 0 ? (nowMs - m_ft2AsyncLastDecodeMs) : 999999;
     int const quiet = m_ft2AsyncAudioQuietRuns;
     if (quiet >= 6 && decodeGapMs > 1500) {        // canale CHIARO -> anticipa entro la finestra safe
         rmsRunsReq = 2; decodeQuietReq = 250; jitterBase = 20; jitterSpan = 80;
-    } else if (quiet <= 1 || decodeGapMs < 400) {  // canale AFFOLLATO -> piu' margine anti-collisione
+    } else if (quiet <= 1 || decodeGapMs < decodium::seq::ft2NormalQuietMs) {  // canale AFFOLLATO -> piu' margine anti-collisione
         rmsRunsReq = 5; decodeQuietReq = 600; jitterBase = 80; jitterSpan = 300;
     }
 }

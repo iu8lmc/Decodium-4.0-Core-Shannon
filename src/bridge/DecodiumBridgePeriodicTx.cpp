@@ -1,3 +1,4 @@
+#include "Sequencer/Ft2TimerRules.hpp"
 #include "DecodiumBridge.h"
 #include "DecodiumLegacyBackend.h"
 #include "Radio.hpp"
@@ -485,18 +486,14 @@ void DecodiumBridge::checkAndStartPeriodicTx()
         // CQer (TX6) cede solo da call minore (caso simmetrico CQ-vs-CQ, dove
         // entrambi decodificano il CQ altrui e hanno l'anchor).
         if (m_mode == QStringLiteral("FT2") && m_asyncTxEnabled
-            && m_ft2AsyncPartnerSlotMs > 0 && m_ft2AsyncPartnerSlotSetMs > 0
-            && m_txRetryCount >= 2
-            && (QDateTime::currentMSecsSinceEpoch() - m_ft2AsyncPartnerSlotSetMs) <= 60000) {
-            qint64 const pgPartnerSlot = m_ft2AsyncPartnerSlotMs / static_cast<qint64>(pMs);
+            && decodium::seq::ft2CheckCollision(m_ft2AsyncPartnerSlotMs, m_ft2AsyncPartnerSlotSetMs,
+                QDateTime::currentMSecsSinceEpoch(), m_txRetryCount, m_currentTx,
+                m_currentPartnerSnrDb, m_ft2AdaptiveTxGates)) {
+            qint64 const pgPartnerSlot = decodium::seq::ft2PartnerSlot(m_ft2AsyncPartnerSlotMs, pMs);
             qint64 const pgOurSlot = correctedUtcEpochMs() / static_cast<qint64>(pMs);
             bool const pgSameParity = ((((pgOurSlot - pgPartnerSlot) % 2) + 2) % 2) == 0;
             if (pgSameParity) {
-                QString const pgMyCall = m_callsign.trimmed().toUpper();
-                QString const pgDxCall = m_dxCall.trimmed().toUpper();
-                bool const pgYield = (m_currentTx == 1)
-                    || pgDxCall.isEmpty()
-                    || pgMyCall < pgDxCall;
+                bool const pgYield = decodium::seq::ft2YieldSlot(m_currentTx, m_callsign, m_dxCall);
                 if (pgYield) {
                     int const pgNewPeriod = (m_txPeriod != 0) ? 0 : 1;
                     bridgeLog(QStringLiteral("FT2 phase-lock breaker (period-gated): stessa fase del partner per %1 retry su TX%2 -> flip txPeriod %3->%4 (ourSlot=%5 partnerSlot=%6)")
@@ -665,14 +662,14 @@ void DecodiumBridge::checkAndStartPeriodicTx()
         // collisione organica, BRAVO ha mollato esattamente al 3o tentativo).
         // A >=2 il breaker scatta al 3o TX, PRIMA del give-up; falso positivo
         // = 1 periodo perso, accettabile.
-        if (m_ft2AsyncPartnerSlotMs > 0 && m_txRetryCount >= 2
-            && m_ft2AsyncPartnerSlotSetMs > 0
-            && (msNow - m_ft2AsyncPartnerSlotSetMs) <= 60000) {
+        if (decodium::seq::ft2CheckCollision(m_ft2AsyncPartnerSlotMs, m_ft2AsyncPartnerSlotSetMs,
+                msNow, m_txRetryCount, m_currentTx,
+                m_currentPartnerSnrDb, m_ft2AdaptiveTxGates)) {
             int const ft2LockPeriodMs = periodMsForMode(QStringLiteral("FT2"));
             if (ft2LockPeriodMs > 0) {
                 qint64 const lockNowMs = correctedUtcEpochMs();
                 qint64 const ourSlot = lockNowMs / static_cast<qint64>(ft2LockPeriodMs);
-                qint64 const partnerSlot = m_ft2AsyncPartnerSlotMs / static_cast<qint64>(ft2LockPeriodMs);
+                qint64 const partnerSlot = decodium::seq::ft2PartnerSlot(m_ft2AsyncPartnerSlotMs, ft2LockPeriodMs);
                 qint64 const parity = (((ourSlot - partnerSlot) % 2) + 2) % 2;
                 if (parity == 0) {
                     // Tie-break anti-danza (loopback 2026-06-11 round 2): se ENTRAMBE
@@ -684,17 +681,7 @@ void DecodiumBridge::checkAndStartPeriodicTx()
                     // :16:45-48 BRAVO shiftato DENTRO lo slot di ALPHA). Contro
                     // versioni vecchie senza breaker: se siamo il maggiore il
                     // deadlock resta come pre-fix (non peggioriamo nulla).
-                    QString const tieMyCall = m_callsign.trimmed().toUpper();
-                    QString const tieDxCall = m_dxCall.trimmed().toUpper();
-                    // P0-3 (log ZL 2026-06-11): a TX<=2 siamo ancora in aggancio -
-                    // il partner non ha mai risposto a noi (se avesse risposto
-                    // saremmo a TX3+). In collisione e' LUI a non sentirci: il
-                    // CQer non ha anchor e non puo' cedere -> cediamo noi SEMPRE,
-                    // anche da call maggiore (deadlock#1: ZL3DMH "teneva" 3 volte
-                    // contro un CQer sordo). Call-order resta per TX3-5 simmetrico.
-                    bool const iYield = tieDxCall.isEmpty()
-                        || tieMyCall < tieDxCall
-                        || m_currentTx <= 2;
+                    bool const iYield = decodium::seq::ft2YieldSlot(m_currentTx, m_callsign, m_dxCall);
                     if (!iYield) {
                         bridgeLog(QStringLiteral("FT2 phase-lock breaker: stessa fase ma tengo la parita' (tie-break call maggiore, retry=%1)")
                                       .arg(m_txRetryCount));

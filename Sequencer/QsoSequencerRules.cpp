@@ -11,6 +11,19 @@ namespace decodium
 namespace seq
 {
 
+DecodeAdmission admitAutoSequenceDecode (bool manualHold, const QString& key,
+                                         qint64 nowMs, int windowMs,
+                                         QString& lastKey, qint64& lastMs)
+{
+    if (manualHold) return DecodeAdmission::ManualHold;
+    if (lastKey == key && lastMs != 0 && nowMs >= lastMs
+        && nowMs - lastMs < windowMs)
+        return DecodeAdmission::Duplicate;
+    lastKey = key;
+    lastMs = nowMs;
+    return DecodeAdmission::Accepted;
+}
+
 int deferredSignoffRetryCapForMode (const QString& mode, int configuredMaxRetries,
                                     int partnerSnrDb, bool conservative,
                                     bool quickGiveUpStrong,
