@@ -43,11 +43,13 @@ private slots:
 
     void jsonRoundTrip()
     {
-        QList<Macro> m {{"F1 CQ", "CQ {MYCALL}"}, {"F2 ?", "?"}};
+        QList<Macro> m {{"F1 CQ", "CQ {MYCALL}", "Ctrl+K"}, {"F2 ?", "?", {}}};
         const QList<Macro> back = macrosFromJson(macrosToJson(m));
         QCOMPARE(back.size(), 2);
         QCOMPARE(back[0].label, QString("F1 CQ"));
         QCOMPARE(back[1].text, QString("?"));
+        QCOMPARE(back[0].shortcut, QString("Ctrl+K"));
+        QVERIFY(back[1].shortcut.isEmpty());
     }
 
     void emptyOrBrokenJsonGivesTheDefaults()
@@ -60,7 +62,7 @@ private slots:
     void neverMoreThanTheMaximum()
     {
         QList<Macro> many;
-        for (int i = 0; i < 40; ++i) many.append({QString("F%1").arg(i), "X"});
+        for (int i = 0; i < 40; ++i) many.append({QString("F%1").arg(i), "X", {}});
         QCOMPARE(macrosFromJson(macrosToJson(many)).size(), kMaxMacros);
     }
 };
