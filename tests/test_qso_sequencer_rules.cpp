@@ -44,6 +44,23 @@ class TestQsoSequencerRules final : public QObject
   Q_OBJECT
 
 private slots:
+  void ft2DirectedTuClick ()
+  {
+    using namespace decodium::seq;
+    auto click = [](QString payload, bool active = true) {
+      return ft2TuClick((QStringLiteral("T77RN IW8XOU ") + payload).split(QLatin1Char(' ')), active);
+    };
+    QVERIFY(click(QStringLiteral("R-09 TU")) == Ft2TuClick::ReplyRR73);
+    QVERIFY(click(QStringLiteral("R+20 TU")) == Ft2TuClick::ReplyRR73);
+    QVERIFY(click(QStringLiteral("R-09 TU"), false) == Ft2TuClick::Ignore);
+    QVERIFY(click(QStringLiteral("R-09 TU ? a8")) == Ft2TuClick::Ignore);
+    QVERIFY(click(QStringLiteral("R-09 TU ?")) == Ft2TuClick::Ignore);
+    QVERIFY(click(QStringLiteral("R-09 TU?")) == Ft2TuClick::Ignore);
+    QVERIFY(click(QStringLiteral("R-XX TU")) == Ft2TuClick::Ignore);
+    QVERIFY(click(QStringLiteral("R-09")) == Ft2TuClick::Other);
+    QVERIFY(!mayFeedRescuedDecodeToSequencer(QStringLiteral("T77RN IW8XOU R-09 TU ?")));
+  }
+
   void ft2QueuedReplyRequiresSamePartnerAndNoHold ()
   {
     using decodium::seq::ft2ReplyStillCurrent;

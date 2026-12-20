@@ -860,6 +860,20 @@ QString directedPeerTokenFromMessage(QString const& message,
 
 }
 
+Ft2TuClick ft2TuClick(QStringList const& parts, bool activePartner)
+{
+    if (parts.size() < 4 || (parts.at(3).compare(QStringLiteral("TU"), Qt::CaseInsensitive) != 0
+        && parts.at(3).compare(QStringLiteral("TU?"), Qt::CaseInsensitive) != 0))
+        return Ft2TuClick::Other;
+
+    // Reject uncertainty markers and any extra payload, including "? a8".
+    static const QRegularExpression roger(QStringLiteral("^[Rr][+-][0-9]{2}$"));
+    if (!activePartner || parts.size() != 4 || parts.at(3).endsWith(QLatin1Char('?'))
+        || !roger.match(parts.at(2)).hasMatch())
+        return Ft2TuClick::Ignore;
+    return Ft2TuClick::ReplyRR73;
+}
+
 QString signalReportFromMessage(QString const& message)
 {
     static const QRegularExpression reportPattern {

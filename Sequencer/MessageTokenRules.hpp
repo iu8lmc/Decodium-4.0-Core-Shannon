@@ -91,6 +91,10 @@ QString directedPeerTokenFromMessage(QString const& message,
 
 QString signalReportFromMessage(QString const& message);
 
+// Only for directed FT2 clicks. A rejected TU must never fall back to TX1.
+enum class Ft2TuClick { Other, Ignore, ReplyRR73 };
+Ft2TuClick ft2TuClick(QStringList const& parts, bool activePartner);
+
 bool messageCarries73Payload(QString const& message);
 
 bool isInferredLocalSignoff(QString const& original, QString const& resolved, QString const& localCall);

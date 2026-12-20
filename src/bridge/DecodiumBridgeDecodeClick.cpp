@@ -7,6 +7,7 @@
 #include "DecodiumLegacyBackend.h"
 #include "FtxMessageHelpers.h"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/QsoSequencerRules.hpp"
 #include "Radio.hpp"
 #include <QDateTime>
 #include <QCoreApplication>
@@ -122,22 +123,6 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
 #endif
     if (message.isEmpty()) return;
 
-    // A manual double-click is an explicit operator takeover. The automatic
-    // candidate path sets m_autoCallStartingCandidate while calling this same
-    // routine, so it remains armed for the next CQ only in that case.
-    if (m_autoCallEnabled && !m_autoCallStartingCandidate) {
-        setAutoCallEnabled(false);
-    }
-
-    // Aggiorna il report che invieremo in TX2 basandoci sull'SNR del segnale decodificato
-    if (!db.isEmpty()) {
-        bool ok = false;
-        int snr = db.trimmed().toInt(&ok);
-        if (ok) {
-            setReportSent(formatSignalReport(snr));
-        }
-    }
-
     QStringList parts = message.simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     if (parts.isEmpty()) return;
 
@@ -171,6 +156,38 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
     };
     bool const incomingDirectedToMe = tokenIsMine(0);
     bool const outgoingFromMe = tokenIsMine(1);
+    if (m_mode == QStringLiteral("FT2") && incomingDirectedToMe) {
+        bool const activePartner = !activeDxBaseBeforeClick.isEmpty()
+            && normalizedBaseCall(callAt(1)) == activeDxBaseBeforeClick
+            && txArmedOrActiveBeforeClick && !m_qsoLogged
+            && m_qsoProgress > 1 && m_qsoProgress < 5;
+        auto const action = ft2TuClick(parts, activePartner);
+        if (action == Ft2TuClick::Ignore) {
+            decodiumBridgeDecodeFlowLog(QStringLiteral("FT2 TU click ignored: uncertain, malformed or inactive QSO"));
+            emit statusMessage(tr("FT2 TU ignored: check decode quality and active QSO"));
+            return;
+        }
+        // Reuse the R+NN/R-NN path for TX4 and the received report.
+        if (action == Ft2TuClick::ReplyRR73) parts.removeLast();
+    }
+
+    // A manual double-click is an explicit operator takeover. The automatic
+    // candidate path sets m_autoCallStartingCandidate while calling this same
+    // routine, so it remains armed for the next CQ only in that case.
+    if (m_autoCallEnabled && !m_autoCallStartingCandidate) {
+        setAutoCallEnabled(false);
+    }
+
+    // Aggiorna il report che invieremo in TX2 basandoci sull'SNR del segnale decodificato
+    if (!db.isEmpty()) {
+        bool ok = false;
+        int snr = db.trimmed().toInt(&ok);
+        if (ok) {
+            setReportSent(formatSignalReport(snr));
+        }
+    }
+
+
 
     if (parts[0].compare("CQ", Qt::CaseInsensitive) == 0) {
         // CQ [modifier] CALL GRID
@@ -351,6 +368,12 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
     genStdMsgs(hisCall, hisGrid);
     // advanceQsoState imposta currentTx + qsoProgress + resetta watchdog
     if (!advanceQsoState(newCurrentTx)) {
+        return;
+    }
+    // Quick QSO and disabled TX1 can select TX2 during the transition.
+    newCurrentTx = remapRequestedTxStep(newCurrentTx, m_quickQsoEnabled, m_txDisabledMask).txNum;
+    if (newCurrentTx != m_currentTx) {
+        decodiumBridgeDecodeFlowLog(QStringLiteral("Decode selection superseded during QSO transition"));
         return;
     }
     armExplicitManualTxRequest(newCurrentTx, QStringLiteral("decode double-click"));
