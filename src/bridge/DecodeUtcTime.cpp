@@ -1,4 +1,5 @@
 #include <QDateTime>
+#include <QTimeZone>
 #include <QString>
 #include <utility>
 
@@ -175,7 +176,7 @@ int utcTokenForSlotStart(qint64 slotIndex, int periodMs)
     }
 
     qint64 const slotStartMs = slotIndex * static_cast<qint64>(periodMs);
-    QTime const slotTime = QDateTime::fromMSecsSinceEpoch(slotStartMs, Qt::UTC).time();
+    QTime const slotTime = QDateTime::fromMSecsSinceEpoch(slotStartMs, QTimeZone::UTC).time();
     if (periodMs < 60000) {
         return slotTime.hour() * 10000 + slotTime.minute() * 100 + slotTime.second();
     }
@@ -189,7 +190,7 @@ QString utcDisplayTokenForSlotStart(qint64 slotIndex, int periodMs)
     }
 
     qint64 const slotStartMs = slotIndex * static_cast<qint64>(periodMs);
-    QTime const slotTime = QDateTime::fromMSecsSinceEpoch(slotStartMs, Qt::UTC).time();
+    QTime const slotTime = QDateTime::fromMSecsSinceEpoch(slotStartMs, QTimeZone::UTC).time();
     QString const fmt = periodMs < 60000 ? QStringLiteral("HHmmss")
                                          : QStringLiteral("HHmm");
     return slotTime.toString(fmt);
