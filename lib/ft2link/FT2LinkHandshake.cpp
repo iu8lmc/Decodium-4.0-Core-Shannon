@@ -21,7 +21,8 @@ enum CapabilityFlags : std::uint8_t
   CapW500 = 0x01,
   CapW2300 = 0x02,
   CapW2300Fast = 0x04,
-  CapW2300Robust = 0x08
+  CapW2300Robust = 0x08,
+  CapCoherentW2300 = 0x10
 };
 
 enum HandshakeStatus : std::uint8_t
@@ -48,7 +49,7 @@ std::uint8_t capabilityFlags (LinkCapabilities const& capabilities)
     }
   if (capabilities.supportsW2300)
     {
-      flags = static_cast<std::uint8_t> (flags | CapW2300);
+      flags = static_cast<std::uint8_t> (flags | CapW2300 | CapCoherentW2300);
     }
   if (capabilities.supportsW2300Fast)
     {
@@ -67,7 +68,9 @@ LinkCapabilities capabilitiesFromFlags (std::uint8_t flags,
 {
   LinkCapabilities capabilities;
   capabilities.supportsW500 = (flags & CapW500) != 0;
-  capabilities.supportsW2300 = (flags & CapW2300) != 0;
+  // An older peer can still offer W500. Never negotiate incompatible
+  // W2300 modems simply because both peers advertise the same rate name.
+  capabilities.supportsW2300 = (flags & CapW2300) && (flags & CapCoherentW2300);
   capabilities.supportsW2300Fast = (flags & CapW2300Fast) != 0;
   capabilities.supportsW2300Robust = (flags & CapW2300Robust) != 0;
   capabilities.preferredProfile = preferredProfile;
@@ -205,6 +208,12 @@ bool parsePayload (std::vector<std::uint8_t> const& payload,
 
   Profile const profile = static_cast<Profile> (payload[3]);
   W2300RateMode const rateMode = static_cast<W2300RateMode> (payload[4]);
+  if (payload[5] == StatusAccepted && profile == Profile::Wide2300
+      && (!(payload[2] & CapW2300) || !(payload[2] & CapCoherentW2300)))
+    {
+      setError (error, "incompatible W2300 waveform");
+      return false;
+    }
   if (capabilities)
     {
       *capabilities = capabilitiesFromFlags (payload[2], profile, rateMode);

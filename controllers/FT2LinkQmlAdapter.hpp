@@ -56,7 +56,9 @@ public:
                      QString const& remoteCall,
                      quint64 nowMs,
                      bool wideSessionActive,
-                     bool opportunisticWideDecode = false);
+                     bool opportunisticWideDecode = false,
+                     bool w2300SessionActive = false,
+                     bool deepSearch = false);
 
 signals:
   void energyObserved (double rms, double peak, quint64 nowMs);
@@ -86,6 +88,7 @@ private:
   quint64 m_busyUntilMs {0};
   quint64 m_lastDecodeMs {0};
   quint64 m_lastWideDecodeMs {0};
+  std::chrono::steady_clock::time_point m_nextW2300Probe {};
   quint64 m_lastBusyLogMs {0};
   quint64 m_lastWorkerIngestLogMs {0};
   quint64 m_lastRxFailLogMs {0};
@@ -1404,6 +1407,7 @@ private:
   std::map<std::uint16_t, HelloRetry> m_helloRetries;
   std::map<std::uint16_t, decodium::ft2link::W2300RateController> m_liveW2300RateControllers;
   std::map<std::uint16_t, decodium::ft2link::W2300DecodeMetrics> m_lastLiveW2300Metrics;
+  std::map<std::uint16_t, decodium::ft2link::W2300RateMode> m_lastW2300DataMode;
   std::vector<BroadcastMessage> m_broadcasts;
   std::vector<AlertEvent> m_alerts;
   std::vector<MailboxMessage> m_mailbox;

@@ -238,11 +238,11 @@ SettingsPageScroll {
             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
         }
 
-        // ── Telemetria stazione+meteo (FT8/FT4 tipo 0.5, opt-in) ──
+        // ── Telemetria stazione+meteo (FT8/FT4/FT2 tipo 0.5, opt-in) ──
         Text { text: qsTr("STATION + WEATHER TELEMETRY"); color: secondaryCyan; font.pixelSize: 12; font.bold: true; Layout.columnSpan: pageColumns; Layout.topMargin: 10 }
         Rectangle { Layout.fillWidth: true; Layout.columnSpan: pageColumns; height: 1; color: Qt.rgba(secondaryCyan.r,secondaryCyan.g,secondaryCyan.b,0.3) }
         Text {
-            text: qsTr("Sends one extra FT8/FT4 message right after a QSO is logged, with your radio, antenna, power, locator and current weather packed into a compact code (no free text, no callsign field in this message type). Off by default.")
+            text: qsTr("Sends one extra FT8/FT4/FT2 message right after a QSO is logged, with your radio, antenna, power, locator and current weather packed into a compact code (no free text, no callsign field in this message type). Off by default.")
             color: textSecondary; font.pixelSize: 11; wrapMode: Text.WordWrap
             Layout.columnSpan: pageColumns; Layout.fillWidth: true; Layout.bottomMargin: 4
         }

@@ -11,6 +11,15 @@ if (TARGET Qt6::qmltestrunner)
   endforeach ()
 endif ()
 
+add_executable (test_freedv_rade_live test_freedv_rade_live.cpp)
+target_include_directories (test_freedv_rade_live PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_freedv_rade_live PRIVATE decodium_freedv Qt6::Test)
+set_target_properties (test_freedv_rade_live PROPERTIES
+  AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test (NAME test_freedv_rade_live COMMAND $<TARGET_FILE:test_freedv_rade_live>)
+set_tests_properties (test_freedv_rade_live PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+
 add_executable (test_dxcalendar_cache test_dxcalendar_cache.cpp
   ../src/services/DxCalendarCache.cpp ../src/services/DxCalendarCache.h)
 target_include_directories (test_dxcalendar_cache PRIVATE ${CMAKE_SOURCE_DIR})
@@ -1209,6 +1218,9 @@ target_compile_definitions (test_ft2link_qml_adapter
     DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     DECODIUM_FT2LINK_QML_ADAPTER_STANDALONE=1)
 add_test (NAME test_ft2link_qml_adapter COMMAND $<TARGET_FILE:test_ft2link_qml_adapter>)
+
+add_executable (ft2link_bench EXCLUDE_FROM_ALL ft2link_bench.cpp)
+target_link_libraries (ft2link_bench PRIVATE ft2link_core)
 
 add_executable (ft2link_rflab_corpus
   ft2link_rflab_corpus.cpp

@@ -8719,8 +8719,9 @@ QVariantMap FT2LinkQmlAdapter::replayRfLabWav (
                     &nowMs,
                     &remoteCall,
                     replaySampleRate,
-                    wideActive](QVector<short> const& chunk) {
-    worker.processChunk (chunk, remoteCall, nowMs, wideActive, !wideActive);
+                    wideActive, deep = m_deepRateEnabled](QVector<short> const& chunk) {
+    worker.processChunk (chunk, remoteCall, nowMs, wideActive, !wideActive,
+                         false, deep);
     ++chunkCount;
     quint64 const advance = qMax<quint64> (
         1u, static_cast<quint64> (
@@ -9303,6 +9304,7 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
   // test) la chiamata e' diretta e la semantica storica e' preservata.
   LinkCapabilities const localCapabilities = m_model.localCapabilities ();
   bool wideSessionActive = false;
+  bool w2300SessionActive = false;
   bool callingSessionActive = false;
   std::vector<AppSession> const sessions = m_model.sessions ();
   for (AppSession const& session : sessions)
@@ -9312,7 +9314,11 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
               || session.negotiated.profile == Profile::Wide2300))
         {
           wideSessionActive = true;
-          break;
+          if (session.negotiated.profile == Profile::Wide2300)
+            {
+              w2300SessionActive = true;
+              break;
+            }
         }
       if (session.state == AppSessionState::Calling)
         {
@@ -9334,10 +9340,10 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
       QMetaObject::invokeMethod (
           worker,
           [worker, samples, remoteCall, nowMs, foregroundWideDecode,
-           opportunisticWideDecode] {
+           opportunisticWideDecode, w2300SessionActive, deep = m_deepRateEnabled] {
             worker->processChunk (samples, remoteCall, nowMs,
                                   foregroundWideDecode,
-                                  opportunisticWideDecode);
+                                  opportunisticWideDecode, w2300SessionActive, deep);
           },
           Qt::QueuedConnection);
     }
@@ -9345,7 +9351,7 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
     {
       result = m_decodeWorker->processChunk (
           samples, remoteCall, nowMs, foregroundWideDecode,
-          opportunisticWideDecode);
+          opportunisticWideDecode, w2300SessionActive, m_deepRateEnabled);
     }
   recordIngestTiming (_ingestStart);
   return result;
@@ -9468,7 +9474,9 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
                                         QString const& remoteCall,
                                         quint64 nowMs,
                                         bool wideSessionActive,
-                                        bool opportunisticWideDecode)
+                                        bool opportunisticWideDecode,
+                                        bool w2300SessionActive,
+                                        bool deepSearch)
 {
   if (samples.isEmpty () || stopRequested ())
     {
@@ -9674,9 +9682,8 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
       ? (m_lastRms >= 0.010 || m_lastPeak >= 0.060)
       : (m_lastRms >= kFt2LinkBusyRmsThreshold
          || m_lastPeak >= kFt2LinkBusyPeakThreshold);
-  // Wide waveform acquisition can be much more expensive than NARROW control
-  // acquisition.  Keep it out of the live busy window so HELLO/ACK/retry
-  // controls are not starved while a W2300 session is already active.
+  // Keep the full wide scan out of the busy window. NARROW controls still
+  // get first refusal before the bounded W2300 probe below.
   bool const wideDecodeWindow = finalDecodeWindow;
   bool const runWideDecode =
       wideDecodeWindow
@@ -9842,6 +9849,7 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
     }
 
   m_w500Rx.append (chunk);
+  m_w2300Rx.setDeepSearch (deepSearch && (w2300SessionActive || m_hasReplayProfileHint));
   m_w2300Rx.append (chunk);
 
   constexpr std::size_t kIdleWideWindow = 160000u;     // keep one recent RF burst
@@ -9852,7 +9860,7 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
   // The waveform decoder already rejects incomplete packets after reading the
   // header length, so the adapter must not wait past the complete burst window.
   constexpr std::size_t kMinLiveW2300DecodeSamples = 12000u;
-  constexpr std::size_t kMinFinalW2300DecodeSamples = 4800u;
+  constexpr std::size_t kMinFinalW2300DecodeSamples = 1500u;
   m_w500Rx.dropToLastSamples (kMaxBufferedRxSamples);
   m_w2300Rx.dropToLastSamples (
       opportunisticWideDecode ? kOpportunisticW2300Window
@@ -9880,12 +9888,26 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
           }
         return;
       }
-    for (int attempt = 0; runWideDecode && !stopRequested () && attempt < 4; ++attempt)
+    // On continuous HF noise there may never be a falling busy edge. Try
+    // just the recent preamble + CRC, at most once per 400 ms of wall time
+    // even when catching up on queued audio. A miss preserves the full
+    // buffer for the normal end-of-burst scan.
+    bool const probe = w2300SessionActive && wideSessionActive
+        && !opportunisticWideDecode && !m_hasReplayProfileHint
+        && channelBusy && wasChannelBusy && wideDecodeDue
+        && std::chrono::steady_clock::now () >= m_nextW2300Probe;
+    int const attempts = runWideDecode ? 4 : (probe ? 1 : 0);
+    for (int attempt = 0; attempt < attempts && !stopRequested (); ++attempt)
       {
         Frame decoded;
         decodium::ft2link::W2300DecodeMetrics metrics;
         std::string decodeError;
         auto const scanStart = std::chrono::steady_clock::now ();
+        if (probe)
+          {
+            m_nextW2300Probe = scanStart + std::chrono::milliseconds {400};
+            m_lastWideDecodeMs = nowMs;
+          }
         if (logWideScan && attempt == 0)
           {
             logFt2LinkDiagnostic (
@@ -9899,7 +9921,10 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
                     .arg (m_lastRms, 0, 'f', 4)
                     .arg (m_lastPeak, 0, 'f', 4));
           }
-        if (!m_w2300Rx.decodeNext (&decoded, &metrics, &decodeError))
+        bool const ok = probe
+            ? m_w2300Rx.decodeReadyFrame (&decoded, &metrics, &decodeError)
+            : m_w2300Rx.decodeNext (&decoded, &metrics, &decodeError);
+        if (!ok)
           {
             qint64 const elapsedMs = static_cast<qint64> (
                 std::chrono::duration_cast<std::chrono::milliseconds> (
@@ -11283,6 +11308,7 @@ bool FT2LinkQmlAdapter::closeSession (quint16 sessionId, quint64 nowMs)
   m_helloRetries.erase (sessionId);
   m_liveW2300RateControllers.erase (sessionId);
   m_lastLiveW2300Metrics.erase (sessionId);
+  m_lastW2300DataMode.erase (sessionId);
   m_lastCallIdQueuedAtMs.erase (sessionId);
   emit sessionsChanged ();
   recordQsoSession (sessionId, nowMs, QStringLiteral ("Closed"));
@@ -21191,6 +21217,8 @@ void FT2LinkQmlAdapter::observeLiveW2300Metrics (
       inserted.first->second.reset (nextRateMode);
     }
   m_lastLiveW2300Metrics[frame.sessionId] = metrics;
+  if (frame.type == decodium::ft2link::FrameType::Data)
+    m_lastW2300DataMode[frame.sessionId] = metrics.rateMode;
   m_lastTransportMetrics = w2300LiveMetricsMap (
       frame.sessionId, metrics, nextRateMode, nowMs);
   emit transportMetricsChanged ();
@@ -21329,10 +21357,16 @@ bool FT2LinkQmlAdapter::requestAckRadioTx (Frame const& ack,
   QVector<float> samples;
   QVariantMap plan;
   QString error;
-  W2300RateMode const ackRateMode =
-      ack.profile == Profile::Wide2300
-      ? W2300RateMode::Robust
-      : session.negotiated.w2300RateMode;
+  W2300RateMode ackRateMode = session.negotiated.w2300RateMode;
+  if (ack.profile == Profile::Wide2300)
+    {
+      // An ACK that is weaker than the DATA it confirms can cause the
+      // entire transfer to fail even after successful delivery.
+      auto const last = m_lastW2300DataMode.find (session.sessionId);
+      ackRateMode = last == m_lastW2300DataMode.end ()
+          ? W2300RateMode::Robust
+          : effectiveW2300RateMode (std::max (W2300RateMode::Robust, last->second));
+    }
   if (!buildAckAudio (ack, ackRateMode, &samples, &plan, &error))
     {
       setLastError (error);

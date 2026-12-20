@@ -910,6 +910,7 @@ void CwController::finishRemoteKey(bool immediate)
 
 void CwController::stop()
 {
+    emit stopRequested();
     // This button is an emergency release, not merely a UI-state transition.
     // Always send both stop_morse and PTT OFF: some radios keep draining an
     // internal CW memory after our duration estimate, while others do not
@@ -984,7 +985,9 @@ QVariantList CwController::macros() const
 {
     QVariantList out;
     for (const Macro& m : m_macros)
-        out << QVariantMap{{QStringLiteral("label"), m.label}, {QStringLiteral("text"), m.text}};
+        out << QVariantMap{{QStringLiteral("label"), m.label},
+                           {QStringLiteral("text"), m.text},
+                           {QStringLiteral("shortcut"), m.shortcut}};
     return out;
 }
 
@@ -992,7 +995,20 @@ void CwController::setMacro(int index, const QString& label, const QString& text
 {
     if (index < 0 || index >= m_macros.size())
         return;
-    m_macros[index] = {label, text};
+    m_macros[index].label = label;
+    m_macros[index].text = text;
+    save();
+    emit macrosChanged();
+}
+
+void CwController::setMacroShortcut(int index, const QString& shortcut)
+{
+    if (index < 0 || index >= m_macros.size())
+        return;
+    const QString normalized = shortcut.trimmed();
+    if (m_macros[index].shortcut == normalized)
+        return;
+    m_macros[index].shortcut = normalized;
     save();
     emit macrosChanged();
 }
@@ -1001,7 +1017,8 @@ void CwController::addMacro()
 {
     if (m_macros.size() >= kMaxMacros)
         return;
-    m_macros.append({QStringLiteral("F%1").arg(m_macros.size() + 1), QString()});
+    const QString key = QStringLiteral("F%1").arg(m_macros.size() + 1);
+    m_macros.append({key, QString(), key});
     save();
     emit macrosChanged();
 }

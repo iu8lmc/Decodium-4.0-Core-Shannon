@@ -108,6 +108,11 @@ void DecodiumBridge::ssbSetControl(const QString& key,double value)
 
 void DecodiumBridge::ssbMonitorAudio(const QVector<short>& samples)
 {
+    // RADE is an opt-in decoder. Keep the 12 kHz receive tap quiet unless its
+    // panel has enabled RX, then queue one immutable PCM block to its worker.
+    if (m_ssbRadeRxActive && m_mode == QStringLiteral("SSB") && m_monitoring
+            && !m_ssbTxActive && !m_transmitting && !m_tuning && !samples.isEmpty())
+        emit ssbRadeRxAudioReady(samples);
     if (!m_ssbTxActive && m_decoPortMonitor && m_decoPortMonitorOut && m_decoPortMonitorRate > 0) {
         // Se la scheda non accetta i 12 kHz si va a 48 ripetendo ogni campione
         // quattro volte: per un ascolto di controllo e' un compromesso onesto,

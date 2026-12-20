@@ -26,6 +26,7 @@ GlassApplicationWindow {
     palette.base: "#182632"
     palette.highlight: "#17a6bb"
     property var voice: ssbModule
+    property var rade: typeof freeDvRade !== "undefined" ? freeDvRade : null
     property var controls: bridge.ssbControls
     property bool ready: bridge.mode === "SSB" && bridge.catConnected
     readonly property bool directCatPowerOnAvailable: !!(bridge.hamlibCat
@@ -70,6 +71,10 @@ GlassApplicationWindow {
     }
     function stopWindowActivity() {
         stopVoice("window closed/destroyed")
+        if (rade) {
+            rade.stopTransmit()
+            rade.stopReceive()
+        }
         voiceKeyer.stop()
         if (speech.working) speech.stopListening()
         if (assistant.busy) assistant.cancel()
@@ -78,12 +83,21 @@ GlassApplicationWindow {
         stopWindowActivity()
         releaseRequested()
     }
-    onActiveChanged: if (!active) stopVoice("window deactivated")
+    onActiveChanged: if (!active) {
+        stopVoice("window deactivated")
+        if (rade) rade.stopTransmit()
+    }
     Component.onDestruction: stopWindowActivity()
-    onVisibleChanged: if (visible) {
-        syncRadioModeFromCat()
-        bridge.ssbRefreshControls()
-        if (bridge.hamlibCat) bridge.hamlibCat.requestAtuState()
+    onVisibleChanged: {
+        if (!visible && rade) {
+            rade.stopTransmit()
+            rade.stopReceive()
+        }
+        if (visible) {
+            syncRadioModeFromCat()
+            bridge.ssbRefreshControls()
+            if (bridge.hamlibCat) bridge.hamlibCat.requestAtuState()
+        }
     }
     Component.onCompleted: {
         syncRadioModeFromCat()
@@ -198,8 +212,17 @@ GlassApplicationWindow {
             }
         }
         function onCatModeChanged() { syncRadioModeFromCat() }
-        function onModeChanged() { if (bridge.mode !== "SSB") win.stopVoice("application mode changed") }
-        function onDecoPortUseRemoteChanged() { win.stopVoice("radio routing changed"); bridge.ssbRefreshControls() }
+        function onModeChanged() {
+            if (bridge.mode !== "SSB") {
+                win.stopVoice("application mode changed")
+                if (win.rade) { win.rade.stopTransmit(); win.rade.stopReceive() }
+            }
+        }
+        function onDecoPortUseRemoteChanged() {
+            win.stopVoice("radio routing changed")
+            if (win.rade) win.rade.stopTransmit()
+            bridge.ssbRefreshControls()
+        }
     }
     Connections {
         target: bridge.hamlibCat
@@ -280,6 +303,59 @@ GlassApplicationWindow {
         Label {
             text: qsTr("TX uses the radio audio output selected in Settings. USB/LSB requires the radio to accept PC audio; use data input when needed.")
             Layout.fillWidth: true; elide: Text.ElideRight; color: "#6f8294"; font.pixelSize: 11
+        }
+        GroupBox {
+            visible: !!win.rade && win.rade.available
+            Layout.fillWidth: true
+            title: qsTr("FreeDV RADE • experimental digital voice")
+            background: Rectangle { radius: 8; color: "#1b2430"; border.color: "#40576a" }
+            RowLayout {
+                anchors.fill: parent
+                ComboBox {
+                    id: radeMode
+                    objectName: "radeMode"
+                    model: ["V1", "V2"]
+                    currentIndex: win.rade && win.rade.mode === "V2" ? 1 : 0
+                    enabled: win.rade && !win.rade.receiving && !win.rade.transmitting
+                    onActivated: if (win.rade) win.rade.mode = currentText
+                    Layout.preferredWidth: 90
+                }
+                Button {
+                    objectName: "radeReceiveButton"
+                    text: win.rade && win.rade.receiving ? qsTr("Stop RX") : qsTr("Start RX")
+                    enabled: win.rade && (win.rade.receiving || (win.ready && controls.busy !== true && !voice.transmitting))
+                    onClicked: {
+                        if (!win.rade) return
+                        if (win.rade.receiving) win.rade.stopReceive()
+                        else win.rade.startReceive()
+                    }
+                }
+                CheckBox {
+                    text: qsTr("Monitor decoded audio")
+                    checked: win.rade ? win.rade.audioMonitoring : false
+                    enabled: !!win.rade
+                    onToggled: if (win.rade) win.rade.audioMonitoring = checked
+                }
+                Button {
+                    objectName: "radeHoldPttButton"
+                    text: win.rade && win.rade.transmitting ? qsTr("RADE TX • release to finish") : qsTr("Hold to talk RADE")
+                    enabled: win.rade && (win.rade.transmitting
+                        || (win.ready && controls.busy !== true && mic.currentIndex >= 0 && !voice.transmitting))
+                    onPressed: if (win.rade) win.rade.startTransmit()
+                    onReleased: if (win.rade) win.rade.stopTransmit()
+                    onCanceled: if (win.rade) win.rade.stopTransmit()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: !win.rade ? "" : win.rade.status
+                          + (win.rade.synced ? qsTr(" • SNR %1 dB • offset %2 Hz")
+                              .arg(win.rade.snr.toFixed(1)).arg(win.rade.frequencyOffset.toFixed(1)) : "")
+                          + (win.rade.decodedSpeechFrames > 0
+                              ? qsTr(" • speech frames %1").arg(win.rade.decodedSpeechFrames) : "")
+                    color: win.rade && win.rade.synced ? "#77e7a9" : "#a9bac9"
+                    elide: Text.ElideRight
+                }
+            }
         }
         SplitView {
             id: split

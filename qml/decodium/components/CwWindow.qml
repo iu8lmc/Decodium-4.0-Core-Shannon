@@ -227,6 +227,7 @@ GlassWindow {
     Timer { id: statusTimer; interval: 7000; onTriggered: statusText.text = "" }
     Connections {
         target: win.cw
+        function onStopRequested() { win.queuedTypedText = "" }
         function onSendingChanged() {
             if (!win.flushingTypedInput && win.transmitWhileTyping && win.cw && !win.cw.sending && win.queuedTypedText.length > 0)
                 Qt.callLater(win.flushTypedInput)
@@ -311,7 +312,7 @@ GlassWindow {
                 wrapMode: Text.Wrap
                 color: win.cDim
                 font.pixelSize: 11
-                text: qsTr("Holes filled when sent: {MYCALL} {CALL} {RST} {NR} {EXCH} {NAME}. Anything left empty is dropped.")
+                text: qsTr("Set a shortcut for each macro (for example F13 or Ctrl+K). A modifier by itself is not a shortcut; Esc is reserved for Stop. Holes filled when sent: {MYCALL} {CALL} {RST} {NR} {EXCH} {NAME}. Anything left empty is dropped.")
             }
             ListView {
                 id: macroList
@@ -326,9 +327,15 @@ GlassWindow {
                     width: macroList.width - 12
                     spacing: 6
                     Field {
-                        Layout.preferredWidth: 130
+                        Layout.preferredWidth: 110
                         text: modelData.label
                         onEditingFinished: win.cw.setMacro(index, text, modelData.text)
+                    }
+                    Field {
+                        Layout.preferredWidth: 100
+                        placeholderText: qsTr("No shortcut")
+                        text: modelData.shortcut || ""
+                        onEditingFinished: win.cw.setMacroShortcut(index, text)
                     }
                     Field {
                         Layout.fillWidth: true
@@ -345,7 +352,7 @@ GlassWindow {
             }
             RowLayout {
                 spacing: 8
-                Btn { label: qsTr("Add a key"); onClicked: win.cw.addMacro() }
+                Btn { label: qsTr("Add macro"); onClicked: win.cw.addMacro() }
                 Btn { label: qsTr("Restore the defaults"); danger: true; onClicked: win.cw.resetMacros() }
                 Item { Layout.fillWidth: true }
                 Btn { label: qsTr("Close"); onClicked: macroEditor.close() }
@@ -1382,18 +1389,19 @@ GlassWindow {
         }
     }
 
-    // I tasti funzione, quando la finestra ha il fuoco; Esc ferma tutto.
+    // Shortcut configurabili delle macro, quando la finestra ha il fuoco.
     Repeater {
-        model: Math.min(12, win.cw ? win.cw.macros.length : 0)
+        model: win.cw ? win.cw.macros : []
             Item {
             required property int index
+            required property var modelData
             Shortcut {
-                sequence: "F" + (index + 1)
+                sequence: modelData.shortcut || ""
                 // The main dashboard also has global F1/F2/F3/F4/F11
                 // shortcuts.  This window-local scope is what makes the
                 // CW macro win whenever the operator is working in CW.
                 context: Qt.WindowShortcut
-                enabled: win.active && win.canSend && !macroEditor.visible && !setup.visible
+                enabled: !!modelData.shortcut && win.active && win.canSend && !macroEditor.visible && !setup.visible
                 onActivated: win.cw.sendMacro(index, win.ctx())
             }
         }

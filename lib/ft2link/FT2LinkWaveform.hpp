@@ -56,6 +56,8 @@ struct NarrowDecodeMetrics
   double payloadBitRate {0.0};
 };
 
+// FAST uses coherent QPSK and a punctured K=7 code. payloadBitRate
+// reports the nominal coded data rate, excluding framing and pilots.
 enum class W2300RateMode : std::uint8_t
 {
   Fast = 0,
@@ -76,6 +78,8 @@ struct W2300WaveformConfig
   // 0 means unlimited. Live RX sets a small budget so a false W2300
   // acquisition cannot hold the decode worker during shutdown.
   int maxDecodeMillis {0};
+  // Optional coherent preamble search and pilot recovery on failed CRC.
+  bool deepSearch {false};
 };
 
 struct W2300DecodeMetrics

@@ -1456,6 +1456,7 @@ public:
     void   cwStopRigMorse();
     void   cwRigPtt(bool on);
     void ssbMonitorAudio(const QVector<short>& samples);
+    void setSsbRadeRxActive(bool active) { m_ssbRadeRxActive = active; }
     bool ssbTxActive() const { return m_ssbTxActive; }
     QVariantMap ssbControls() const { return m_ssbControls; }
     QString ssbRadioMode() const { return m_ssbRadioMode; }
@@ -1473,6 +1474,7 @@ public:
     Q_INVOKABLE void ssbRefreshControls();
     Q_INVOKABLE void ssbSetControl(const QString& key, double value);
     Q_SIGNAL void ssbStateChanged();
+    Q_SIGNAL void ssbRadeRxAudioReady(QVector<short> samples);
     Q_INVOKABLE bool cwTuneFrequency(double hz);
     bool   cwSendAudio(const QString& text, int wpm);
     void   cwAbortAudio();
@@ -3578,6 +3580,7 @@ private:
     qint64 m_lastCwAudioTapLogMs {0};
     quint64 m_cwAudioTapSamples {0};
     bool m_ssbTxActive {false};
+    bool m_ssbRadeRxActive {false};
     bool m_ssbRemoteTx {false};
     bool m_ssbRestoreMonitor {false};
     decodium::ssb::RxAgc m_ssbRxAgc;

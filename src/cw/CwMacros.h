@@ -16,6 +16,7 @@ namespace decodium::cw {
 struct Macro {
     QString label;   // la scritta del tasto, "F1 CQ" compreso
     QString text;    // il testo con i buchi: {MYCALL} {CALL} {RST} {NR} {EXCH} {NAME}
+    QString shortcut; // scorciatoia Qt, per esempio "F1" o "Ctrl+K"
 };
 
 // Con chi si sta parlando e con che numeri.

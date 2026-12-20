@@ -700,6 +700,9 @@ GlassApplicationWindow {
     Component.onCompleted: {
         startupCompletedStartedMs = Date.now()
         startupLog("Component.onCompleted begin")
+        ft2LinkDecoderSettingsReady = true
+        if (ft2LinkModeActive && bridge && bridge.ft2LinkAccessUnlocked)
+            applyFt2LinkDecoderSettings()
         syncSpectrumVisibility()
         callerQueuePanelVisible = settingBool("uiCallerQueuePanelVisible", !!(bridge && bridge.foxMode))
         startupLog("fox/caller queue state restored")
@@ -1272,6 +1275,7 @@ GlassApplicationWindow {
         windowStateSaveTimer.stop()
         normalWindowGeometryTimer.stop()
         applicationClosing = true
+        restoreFt2LinkDecoderSettings()
         // Keep the last position even when the user closes immediately after
         // dragging, before the normal settings debounce can run.
         persistWorldClockPos()
@@ -2469,6 +2473,7 @@ GlassApplicationWindow {
             }
             applyFt2LinkModeLayout()
         } else {
+            restoreFt2LinkDecoderSettings()
             dockFt2LinkPanel()
             restoreFt2LinkModeLayout()
         }
@@ -2478,6 +2483,10 @@ GlassApplicationWindow {
     property bool timeSyncPanelVisible:       settingBool("uiTimeSyncPanelVisible", false)
     property bool activeStationsPanelVisible: settingBool("uiActiveStationsPanelVisible", false)
     readonly property bool ft2LinkModeActive: bridge && String(bridge.mode || "").toUpperCase() === "FT2-LINK"
+    property bool ft2LinkDecoderSettingsReady: false
+    property bool ft2LinkDecoderSettingsSaved: false
+    property bool ft2LinkPreviousDeepSearch: false
+    property bool ft2LinkPreviousLowCpu: false
     property bool ft2LinkAccessPromptActive: false
     property string ft2LinkAccessError: ""
     property bool ft2LinkAccessPendingMode: false
@@ -2515,11 +2524,30 @@ GlassApplicationWindow {
     readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","cat","flex","sep1","sep2"]
 
     function applyFt2LinkModeLayout() {
+        applyFt2LinkDecoderSettings()
         if (typeof period1FloatingWindow !== "undefined" && period1FloatingWindow)
             period1FloatingWindow.hide()
         if (typeof rxFreqFloatingWindow !== "undefined" && rxFreqFloatingWindow)
             rxFreqFloatingWindow.hide()
         Qt.callLater(restoreDecodePanelWidths)
+    }
+
+    function applyFt2LinkDecoderSettings() {
+        if (!ft2LinkDecoderSettingsReady || !bridge || ft2LinkDecoderSettingsSaved)
+            return
+        ft2LinkPreviousDeepSearch = bridge.deepSearchEnabled
+        ft2LinkPreviousLowCpu = bridge.lowCpuModeEnabled
+        ft2LinkDecoderSettingsSaved = true
+        bridge.lowCpuModeEnabled = false
+        bridge.deepSearchEnabled = true
+    }
+
+    function restoreFt2LinkDecoderSettings() {
+        if (!bridge || !ft2LinkDecoderSettingsSaved)
+            return
+        ft2LinkDecoderSettingsSaved = false
+        bridge.deepSearchEnabled = ft2LinkPreviousDeepSearch
+        bridge.lowCpuModeEnabled = ft2LinkPreviousLowCpu
     }
 
     function restoreFt2LinkModeLayout() {
@@ -13049,7 +13077,24 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        onActivated: { if (bridge) bridge.halt() }
+        onActivated: {
+            if (!bridge)
+                return
+            // CW can transmit through its own CAT/serial/WinKeyer controller,
+            // outside the bridge TX state. Route the application-wide stop
+            // to that owner too, so Escape still works when the CW window does
+            // not have keyboard focus.
+            if (bridge.mode === "CW" && typeof cwModule !== "undefined" && cwModule) {
+                cwModule.stop()
+            } else if (bridge.mode === "RTTY" && typeof rtty !== "undefined" && rtty) {
+                rtty.abortTransmit()
+            } else if (bridge.mode === "JTTY" && typeof jtty !== "undefined" && jtty) {
+                jtty.abort()
+            } else {
+                // Digital modes and SSTV are owned by the bridge halt path.
+                bridge.halt()
+            }
+        }
     }
     Shortcut {
         sequence: "Ctrl+S"

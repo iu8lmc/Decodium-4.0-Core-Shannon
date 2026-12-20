@@ -589,6 +589,26 @@ private Q_SLOTS:
     QVERIFY (metrics.quality > 0.40);
   }
 
+  void incompatibleW2300DoesNotStartADataSession ()
+  {
+    using namespace decodium::ft2link;
+    LinkCapabilities caps;
+    Frame hello = makeHelloFrame (7, caps);
+    Frame ack;
+    NegotiatedLink link;
+    std::string error;
+    QVERIFY (answerHelloFrame (hello, caps, &ack, &link, &error));
+    QVERIFY (link.profile == Profile::Wide2300);
+    ack.payload[2] &= ~0x10u;
+    QVERIFY (!parseHelloAckFrame (ack, &caps, &link, &error));
+    hello.payload[2] &= ~0x10u;
+    QVERIFY (answerHelloFrame (hello, caps, &ack, &link, &error));
+    QVERIFY (link.profile == Profile::Wide500);
+    hello.payload[2] &= ~0x01u;
+    QVERIFY (!answerHelloFrame (hello, caps, &ack, &link, &error));
+    QVERIFY (!link.accepted);
+  }
+
   void handshakeNegotiatesW2300FastBeforeData ()
   {
     using decodium::ft2link::Frame;
@@ -1013,6 +1033,27 @@ private Q_SLOTS:
     QVERIFY (parsed == packet);
   }
 
+  void w2300FastConvolutionalCodeCorrectsBurstDamage ()
+  {
+    std::vector<std::uint8_t> const packet = bytesFromString (
+        "Fast W2300 convolutional coding protects this packet");
+    std::string error;
+    std::vector<std::uint8_t> symbols = decodium::ft2link::w2300PacketToSymbols (
+        packet, decodium::ft2link::W2300RateMode::Fast, &error);
+    QVERIFY2 (!symbols.empty (), error.c_str ());
+
+    // 24 sync, 12 protected header symbols and a pilot before the payload.
+    std::size_t const payloadOffset = 37u;
+    QVERIFY (symbols.size () > payloadOffset + 5u);
+    symbols[26] ^= 0x30u; // header damage
+    symbols[payloadOffset + 5u] ^= 0xc0u; // two adjacent coded-bit errors
+
+    std::vector<std::uint8_t> decoded;
+    QVERIFY2 (decodium::ft2link::w2300SymbolsToPacket (
+                  symbols, &decoded, &error), error.c_str ());
+    QVERIFY (decoded == packet);
+  }
+
   void w2300WaveformRoundTripsFrame ()
   {
     using decodium::ft2link::Frame;
@@ -1049,7 +1090,7 @@ private Q_SLOTS:
     QCOMPARE (static_cast<int> (metrics.rateMode), static_cast<int> (decodium::ft2link::W2300RateMode::Fast));
     QCOMPARE (metrics.repetitionFactor, 1);
     QCOMPARE (metrics.rawBitRate, 4800.0);
-    QCOMPARE (metrics.payloadBitRate, 4800.0);
+    QCOMPARE (metrics.payloadBitRate, 3200.0);
     QVERIFY (metrics.packetBytes > 0u);
     QVERIFY (metrics.symbolCount > 0u);
     QVERIFY (metrics.quality > 0.55);
@@ -1081,112 +1122,78 @@ private Q_SLOTS:
     QCOMPARE (parsed.sessionId, frame.sessionId);
     QCOMPARE (parsed.sequence, frame.sequence);
     QVERIFY (parsed.payload == frame.payload);
-    QCOMPARE (metrics.sampleOffset, static_cast<std::size_t> (47));
+    QCOMPARE (metrics.sampleOffset, std::size_t (47u));
     QVERIFY (metrics.quality > 0.55);
   }
 
-  void w2300RobustSymbolMappingInterleavesAndCorrectsBurstDamage ()
+  void w2300CodedBurstsCorrectContiguousDamage ()
   {
-    std::vector<std::uint8_t> packet = bytesFromString ("robust interleaved W2300 byte symbols");
-    std::string error;
-    std::vector<std::uint8_t> symbols = decodium::ft2link::w2300PacketToSymbols (
-        packet, decodium::ft2link::W2300RateMode::Robust, &error);
-    QVERIFY2 (!symbols.empty (), error.c_str ());
-    QCOMPARE (decodium::ft2link::w2300RateModeRepetitionFactor (
-                  decodium::ft2link::W2300RateMode::Robust), 3);
-
-    std::size_t const robustPayloadOffset = symbols.size () - packet.size () * 3u;
-    QVERIFY (symbols.size () >= robustPayloadOffset + packet.size () * 3u);
-    for (std::size_t i = 0; i < packet.size (); ++i)
+    using namespace decodium::ft2link;
+    for (auto mode : {W2300RateMode::Robust, W2300RateMode::Weak,
+                      W2300RateMode::Deep, W2300RateMode::Ultra})
       {
-        symbols[robustPayloadOffset + i] =
-            static_cast<std::uint8_t> (symbols[robustPayloadOffset + i] ^ 0xffu);
+        std::vector<std::uint8_t> packet (227);
+        for (std::size_t i = 0; i < packet.size (); ++i)
+          packet[i] = static_cast<std::uint8_t> (i * 73u);
+        auto symbols = w2300PacketToSymbols (packet, mode);
+        std::size_t const copies = w2300RateModeRepetitionFactor (mode);
+        std::size_t const first = 24u + (std::size_t (mode) + 1u) * 13u;
+        std::size_t const block = 456u + 29u;
+        QCOMPARE (symbols.size (), first + copies * block);
+        // Corrupt up to just under half the coded passes and a 5 ms
+        // contiguous interval in the next pass.
+        std::size_t const damaged = (copies - 1u) / 2u * block + 3u;
+        for (std::size_t n = 0; n < damaged; ++n)
+          symbols[first + n] ^= 0xffu;
+        std::vector<std::uint8_t> parsed;
+        QVERIFY (w2300SymbolsToPacket (symbols, &parsed));
+        QVERIFY (parsed == packet);
       }
-
-    std::vector<std::uint8_t> parsed;
-    QVERIFY2 (decodium::ft2link::w2300SymbolsToPacket (symbols, &parsed, &error), error.c_str ());
-    QVERIFY (parsed == packet);
   }
 
-  void w2300WeakSymbolMappingInterleavesAndCorrectsBurstDamage ()
+  void w2300CodedLengthsAndTruncation ()
   {
-    using decodium::ft2link::W2300RateMode;
-
-    std::vector<std::uint8_t> packet = bytesFromString ("weak interleaved W2300 byte symbols survive bursts");
-    std::string error;
-    std::vector<std::uint8_t> symbols = decodium::ft2link::w2300PacketToSymbols (
-        packet, W2300RateMode::Weak, &error);
-    QVERIFY2 (!symbols.empty (), error.c_str ());
-    QCOMPARE (decodium::ft2link::w2300RateModeRepetitionFactor (W2300RateMode::Weak), 5);
-
-    std::size_t const weakPayloadOffset = symbols.size () - packet.size () * 5u;
-    QVERIFY (symbols.size () >= weakPayloadOffset + packet.size () * 5u);
-    for (std::size_t pass = 0; pass < 2u; ++pass)
-      {
-        for (std::size_t i = 0; i < packet.size (); ++i)
-          {
-            std::size_t const offset = weakPayloadOffset + pass * packet.size () + i;
-            symbols[offset] = static_cast<std::uint8_t> (symbols[offset] ^ 0xffu);
-          }
-      }
-
-    std::vector<std::uint8_t> parsed;
-    QVERIFY2 (decodium::ft2link::w2300SymbolsToPacket (symbols, &parsed, &error), error.c_str ());
-    QVERIFY (parsed == packet);
+    using namespace decodium::ft2link;
+    for (auto mode : {W2300RateMode::Fast, W2300RateMode::Robust, W2300RateMode::Weak,
+                      W2300RateMode::Deep, W2300RateMode::Ultra})
+      for (std::size_t len : {1u, 2u, 9u, 15u, 16u, 27u, 48u, 226u, 227u, 251u, 256u})
+        {
+          std::vector<std::uint8_t> packet (len, 0x59u);
+          auto symbols = w2300PacketToSymbols (packet, mode);
+          std::vector<std::uint8_t> parsed;
+          QVERIFY (w2300SymbolsToPacket (symbols, &parsed));
+          QVERIFY (parsed == packet);
+          symbols.pop_back ();
+          QVERIFY (!w2300SymbolsToPacket (symbols, &parsed));
+        }
   }
 
-  void w2300DeepSymbolMappingInterleavesAndCorrectsBurstDamage ()
+  void w2300NoFalseFramesAndNoPrematureConsumption ()
   {
-    using decodium::ft2link::W2300RateMode;
-
-    std::vector<std::uint8_t> packet = bytesFromString ("deep interleaved W2300 byte symbols");
-    std::string error;
-    std::vector<std::uint8_t> symbols = decodium::ft2link::w2300PacketToSymbols (
-        packet, W2300RateMode::Deep, &error);
-    QVERIFY2 (!symbols.empty (), error.c_str ());
-    QCOMPARE (decodium::ft2link::w2300RateModeRepetitionFactor (W2300RateMode::Deep), 17);
-
-    std::size_t const deepPayloadOffset = symbols.size () - packet.size () * 17u;
-    QVERIFY (symbols.size () >= deepPayloadOffset + packet.size () * 17u);
-    for (std::size_t pass = 0; pass < 8u; ++pass)
-      {
-        for (std::size_t i = 0; i < packet.size (); ++i)
-          {
-            std::size_t const offset = deepPayloadOffset + pass * packet.size () + i;
-            symbols[offset] = static_cast<std::uint8_t> (symbols[offset] ^ 0xffu);
-          }
-      }
-
-    std::vector<std::uint8_t> parsed;
-    QVERIFY2 (decodium::ft2link::w2300SymbolsToPacket (symbols, &parsed, &error), error.c_str ());
-    QVERIFY (parsed == packet);
-  }
-
-  void w2300UltraSymbolMappingInterleavesAndCorrectsBurstDamage ()
-  {
-    using decodium::ft2link::W2300RateMode;
-
-    std::vector<std::uint8_t> packet = bytesFromString ("ultra interleaved W2300 byte symbols");
-    std::string error;
-    std::vector<std::uint8_t> symbols = decodium::ft2link::w2300PacketToSymbols (
-        packet, W2300RateMode::Ultra, &error);
-    QVERIFY2 (!symbols.empty (), error.c_str ());
-    QCOMPARE (decodium::ft2link::w2300RateModeRepetitionFactor (W2300RateMode::Ultra), 25);
-
-    std::size_t const ultraPayloadOffset = symbols.size () - packet.size () * 25u;
-    QVERIFY (symbols.size () >= ultraPayloadOffset + packet.size () * 25u);
-    for (std::size_t pass = 0; pass < 12u; ++pass)
-      {
-        for (std::size_t i = 0; i < packet.size (); ++i)
-          {
-            std::size_t const offset = ultraPayloadOffset + pass * packet.size () + i;
-            symbols[offset] = static_cast<std::uint8_t> (symbols[offset] ^ 0xffu);
-          }
-      }
-
-    std::vector<std::uint8_t> parsed;
-    QVERIFY2 (decodium::ft2link::w2300SymbolsToPacket (symbols, &parsed, &error), error.c_str ());
-    QVERIFY (parsed == packet);
+    using namespace decodium::ft2link;
+    Frame source;
+    source.profile = Profile::Wide2300;
+    source.payload.assign (224u, 0x45);
+    Frame decoded;
+    W2300DecodeMetrics metrics;
+    W2300RxAudioBuffer rx;
+    std::vector<float> noise (12000, 0.0f);
+    addDeterministicNoise (noise, 0.14f);
+    rx.append (noise);
+    QVERIFY (!rx.decodeReadyFrame (&decoded, &metrics));
+    auto wave = generateW2300FrameWaveform (source);
+    rx.append ({wave.begin (), wave.end () - 200});
+    auto const buffered = rx.bufferedSamples ();
+    QVERIFY (!rx.decodeReadyFrame (&decoded, &metrics));
+    QCOMPARE (rx.bufferedSamples (), buffered);
+    rx.append ({wave.end () - 200, wave.end ()});
+    QVERIFY (rx.decodeReadyFrame (&decoded, &metrics));
+    QVERIFY (decoded.payload == source.payload);
+    QVERIFY (!rx.decodeNext (&decoded, &metrics));
+    auto invalidPacket = encodePhysicalPacket (source);
+    invalidPacket[invalidPacket.size () / 2u] ^= 0xff;
+    auto invalid = generateW2300Waveform (invalidPacket);
+    QVERIFY (!decodeW2300FrameWaveform (invalid, &decoded));
   }
 
   void w2300RobustWaveformRoundTripsAndReportsMode ()
@@ -1223,9 +1230,9 @@ private Q_SLOTS:
     QCOMPARE (parsed.sequence, frame.sequence);
     QVERIFY (parsed.payload == frame.payload);
     QCOMPARE (static_cast<int> (metrics.rateMode), static_cast<int> (W2300RateMode::Robust));
-    QCOMPARE (metrics.repetitionFactor, 3);
+    QCOMPARE (metrics.repetitionFactor, 1);
     QCOMPARE (metrics.rawBitRate, 4800.0);
-    QCOMPARE (metrics.payloadBitRate, 1600.0);
+    QCOMPARE (metrics.payloadBitRate, 2400.0);
     QVERIFY (metrics.quality > 0.45);
   }
 
@@ -1266,9 +1273,9 @@ private Q_SLOTS:
     QCOMPARE (parsed.sequence, frame.sequence);
     QVERIFY (parsed.payload == frame.payload);
     QCOMPARE (static_cast<int> (metrics.rateMode), static_cast<int> (W2300RateMode::Weak));
-    QCOMPARE (metrics.repetitionFactor, 5);
+    QCOMPARE (metrics.repetitionFactor, 2);
     QCOMPARE (metrics.rawBitRate, 4800.0);
-    QCOMPARE (metrics.payloadBitRate, 960.0);
+    QCOMPARE (metrics.payloadBitRate, 1200.0);
     QVERIFY (metrics.quality > 0.45);
   }
 
@@ -1309,9 +1316,9 @@ private Q_SLOTS:
     QCOMPARE (parsed.sequence, frame.sequence);
     QVERIFY (parsed.payload == frame.payload);
     QCOMPARE (static_cast<int> (metrics.rateMode), static_cast<int> (W2300RateMode::Deep));
-    QCOMPARE (metrics.repetitionFactor, 17);
+    QCOMPARE (metrics.repetitionFactor, 4);
     QCOMPARE (metrics.rawBitRate, 4800.0);
-    QCOMPARE (metrics.payloadBitRate, 4800.0 / 17.0);
+    QCOMPARE (metrics.payloadBitRate, 600.0);
     QVERIFY (metrics.quality > 0.40);
   }
 
@@ -1352,10 +1359,49 @@ private Q_SLOTS:
     QCOMPARE (parsed.sequence, frame.sequence);
     QVERIFY (parsed.payload == frame.payload);
     QCOMPARE (static_cast<int> (metrics.rateMode), static_cast<int> (W2300RateMode::Ultra));
-    QCOMPARE (metrics.repetitionFactor, 25);
+    QCOMPARE (metrics.repetitionFactor, 8);
     QCOMPARE (metrics.rawBitRate, 4800.0);
-    QCOMPARE (metrics.payloadBitRate, 4800.0 / 25.0);
+    QCOMPARE (metrics.payloadBitRate, 300.0);
     QVERIFY (metrics.quality > 0.35);
+  }
+
+  void w2300DeepSearchRecoversWeakAudio ()
+  {
+    using namespace decodium::ft2link;
+    Frame frame;
+    frame.type = FrameType::Data;
+    frame.profile = Profile::Wide2300;
+    frame.sessionId = 0x2300u;
+    frame.payload.assign (200u, 'A');
+    W2300WaveformConfig tx;
+    tx.rateMode = W2300RateMode::Ultra;
+    int extra = 0;
+    for (int i = 0; i < 12; ++i)
+      {
+        frame.sequence = i;
+        tx.centerFrequencyHz = 1483.0 + 3.0 * i;
+        auto const wave = generateW2300FrameWaveform (frame, tx);
+        QVERIFY (!wave.empty ());
+        auto stream = paddedWave (wave, 641u + i * 211u, 1200u);
+        addDeterministicNoise (stream, 0.88f);
+        W2300WaveformConfig rx;
+        Frame parsed;
+        bool const first = decodeW2300FrameWaveform (stream, &parsed, rx);
+        rx.deepSearch = true;
+        bool const second = decodeW2300FrameWaveform (stream, &parsed, rx);
+        QVERIFY (!first || second);
+        if (second)
+          {
+            QVERIFY (serializeFrame (parsed) == serializeFrame (frame));
+            extra += !first;
+          }
+      }
+    QVERIFY (extra > 0);
+    W2300WaveformConfig rx;
+    rx.deepSearch = true;
+    std::vector<float> noise (108000u);
+    addDeterministicNoise (noise, 0.88f);
+    QVERIFY (!decodeW2300FrameWaveform (noise, &frame, rx));
   }
 
   void w2300WaveformToleratesNoiseAndSmallFrequencyOffset ()
@@ -1618,7 +1664,8 @@ private Q_SLOTS:
           {
             sawRobustRetrySequenceOne = burst.rateMode == W2300RateMode::Robust
                 && burst.metrics.rateMode == W2300RateMode::Robust
-                && burst.metrics.repetitionFactor == 3;
+                && burst.metrics.repetitionFactor == 1
+                && burst.metrics.payloadBitRate == 2400.0;
           }
       }
     QVERIFY (sawDroppedSequenceOne);
@@ -1731,7 +1778,8 @@ private Q_SLOTS:
           {
             sawRobustRetrySequenceOne = burst.rateMode == W2300RateMode::Robust
                 && burst.metrics.rateMode == W2300RateMode::Robust
-                && burst.metrics.repetitionFactor == 3;
+                && burst.metrics.repetitionFactor == 1
+                && burst.metrics.payloadBitRate == 2400.0;
           }
       }
     QVERIFY (sawDroppedSequenceOne);

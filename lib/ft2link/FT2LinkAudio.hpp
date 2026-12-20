@@ -203,18 +203,29 @@ public:
   explicit W2300RxAudioBuffer (
       W2300WaveformConfig const& config = W2300WaveformConfig {});
 
+  void setDeepSearch (bool enabled) { m_config.deepSearch = enabled; }
   void append (std::vector<float> const& samples);
   bool decodeNext (Frame* frame,
                    W2300DecodeMetrics* metrics,
                    std::string* error = nullptr);
+  // Live acquisition on recent audio only. A miss leaves all samples intact
+  // for decodeNext, including earlier bursts that require a deeper search.
+  bool decodeReadyFrame (Frame* frame,
+                         W2300DecodeMetrics* metrics,
+                         std::string* error = nullptr);
   std::size_t bufferedSamples () const;
   void clear ();
   // 1.0.452 iu8lmc: trim finestra scorrevole PRE-decode (fix freeze FT2-Link wide).
   void dropToLastSamples (std::size_t maxSamples);
 
 private:
+  bool decodeFrame (Frame* frame,
+                    W2300DecodeMetrics* metrics,
+                    std::string* error,
+                    bool probe);
   W2300WaveformConfig m_config;
   std::vector<float> m_buffer;
+  std::size_t m_probeStart {0};
 };
 
 struct W2300AudioPipelineResult

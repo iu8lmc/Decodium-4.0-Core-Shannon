@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.7.2 FATAL_ERROR)
+cmake_minimum_required (VERSION 3.16 FATAL_ERROR)
 
 if (APPLE)
   #
@@ -230,6 +230,25 @@ if (DECODIUM_ENABLE_HAMDRM AND NOT DECODIUM_ENABLE_SSTV)
     "DECODIUM_ENABLE_HAMDRM requires DECODIUM_ENABLE_SSTV=ON; "
     "the analog target remains independent when HAMDRM is disabled")
 endif ()
+# RADE is part of every Decodium build. Fetch its pinned source and link it
+# statically so the installed application has no separate RADE runtime file.
+include (FetchContent)
+FetchContent_Declare (decodium_rade_c
+  GIT_REPOSITORY https://github.com/freedv/rade_c.git
+  GIT_TAG v2.0.0
+  GIT_SHALLOW TRUE
+  GIT_PROGRESS TRUE)
+if (DEFINED DECODIUM_ENABLE_FREEDV)
+  message (STATUS
+    "FreeDV/RADE is built into Decodium; DECODIUM_ENABLE_FREEDV is obsolete and ignored")
+  unset (DECODIUM_ENABLE_FREEDV CACHE)
+endif ()
+foreach (_legacy_rade_var IN ITEMS DECODIUM_RADE_INCLUDE_DIR DECODIUM_RADE_LIBRARY)
+  if (DEFINED ${_legacy_rade_var})
+    message (STATUS "Ignoring obsolete ${_legacy_rade_var}; RADE is compiled from source")
+    unset (${_legacy_rade_var} CACHE)
+  endif ()
+endforeach ()
 # DecoRTTY innestato: RTTY sulla radio di Decodium. Vedi
 # doc/PIANO_INTEGRAZIONE_DECORTTY.md.
 #
@@ -1933,6 +1952,28 @@ endif ()
 add_subdirectory (src/jtty)
 add_subdirectory (src/cw)
 add_subdirectory (src/packet)
+FetchContent_MakeAvailable (decodium_rade_c)
+if (NOT TARGET rade_internal)
+  message (FATAL_ERROR "The pinned RADE source did not define rade_internal")
+endif ()
+add_library (Decodium::RADE ALIAS rade_internal)
+target_include_directories (rade_internal INTERFACE
+  "${decodium_rade_c_SOURCE_DIR}/src")
+# RADE is an embedded static dependency. Keep its command-line tools and
+# standalone shared library out of Decodium builds and installation bundles;
+# CMake will still build its static objects and Opus dependency when the app
+# links against it.
+set_property (DIRECTORY "${decodium_rade_c_SOURCE_DIR}"
+  PROPERTY EXCLUDE_FROM_ALL TRUE)
+target_compile_definitions (rade_internal INTERFACE IS_BUILDING_RADE_API=1)
+# RADE's standalone checks target its shared-library/tools build. Decodium
+# links the static library and has its own live-stream test instead.
+if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+  set_property (TEST rade_exports rade_speech_test
+    DIRECTORY "${decodium_rade_c_BINARY_DIR}/src"
+    PROPERTY DISABLED TRUE)
+endif ()
+add_subdirectory (src/freedv)
 add_subdirectory (src/ssb)
 add_subdirectory (src/voicekeyer)
 add_subdirectory (src/rotor)
@@ -3393,7 +3434,7 @@ endif ()
 
 
 target_link_libraries (decodium_qml decodium_jtty)
-target_link_libraries (decodium_qml decodium_cw decodium_ssb decodium_voicekeyer decodium_packet)
+target_link_libraries (decodium_qml decodium_cw decodium_ssb decodium_voicekeyer decodium_packet decodium_freedv)
 target_link_libraries (decodium_qml decodium_rotor)
 
 # DecoRTTY: la libreria di aggancio porta con se' tutte le altre.

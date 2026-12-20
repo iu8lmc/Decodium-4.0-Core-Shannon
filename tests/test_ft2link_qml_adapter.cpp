@@ -12,6 +12,7 @@
 #include <QVariantMap>
 
 #include <limits>
+#include <random>
 
 #include "controllers/FT2LinkQmlAdapter.hpp"
 #include "controllers/FT2LinkAccessGate.hpp"
@@ -4354,6 +4355,254 @@ private Q_SLOTS:
               QStringLiteral ("ROBUST"));
   }
 
+  void w2300AckFollowsDataProtection_data ()
+  {
+    QTest::addColumn<int> ("mode");
+    QTest::addColumn<bool> ("deep");
+    QTest::addColumn<int> ("expected");
+    QTest::newRow ("FAST") << 0 << true << 1;
+    QTest::newRow ("ROBUST") << 1 << true << 1;
+    QTest::newRow ("WEAK") << 2 << false << 2;
+    QTest::newRow ("DEEP") << 3 << true << 3;
+    QTest::newRow ("ULTRA") << 4 << true << 4;
+    QTest::newRow ("limited") << 4 << false << 2;
+  }
+
+  void w2300AckFollowsDataProtection ()
+  {
+    using namespace decodium::ft2link;
+    QFETCH (int, mode);
+    QFETCH (bool, deep);
+    QFETCH (int, expected);
+    FT2LinkQmlAdapter caller;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
+    auto const id = connectWideSession (caller, "K1ABC", "FN42", 1000);
+    QVERIFY (id != 0u);
+    caller.setDeepRateEnabled (deep);
+    caller.setRadioTxArmed (true);
+    QSignalSpy spy {&caller, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    Frame data;
+    data.type = FrameType::Data;
+    data.profile = Profile::Wide2300;
+    data.sessionId = id;
+    data.flags = FlagEndOfMessage;
+    data.payload.assign (24u, 'A');
+    W2300WaveformConfig config;
+    config.sampleRate = 48000;
+    config.rateMode = static_cast<W2300RateMode> (mode);
+    std::string err;
+    auto const wave = generateW2300FrameWaveform (data, config, &err);
+    QVERIFY2 (!wave.empty (), err.c_str ());
+    QVERIFY (ingestWideWave (caller, wave, "K1ABC", 2500));
+    QVector<float> samples;
+    QVariantMap plan;
+    QVERIFY (takeRadioRequest (spy, &samples, &plan));
+    QCOMPARE (plan.value ("w2300RateMode").toInt (), expected);
+    QCOMPARE (plan.value ("ackRepeatCount").toInt (), 3);
+    Frame ack;
+    W2300DecodeMetrics metrics;
+    auto const pcm = pcmFromSamples (samples, 4);
+    std::vector<float> audio (pcm.begin (), pcm.end ());
+    QVERIFY2 (decodeW2300FrameWaveformWithMetrics (audio, &ack, &metrics, {}, &err), err.c_str ());
+    QVERIFY (ack.type == FrameType::Ack);
+    QCOMPARE (ack.sessionId, id);
+    QCOMPARE (ack.ackBase, std::uint16_t (1u));
+    QCOMPARE (static_cast<int> (metrics.rateMode), expected);
+  }
+
+  void liveW2300DeepSearchOnContinuousAudio ()
+  {
+    using namespace decodium::ft2link;
+    for (bool const deep : {false, true})
+      {
+        FT2LinkQmlAdapter caller;
+        caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
+        auto const start = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+        auto const id = connectWideSession (caller, "K1ABC", "FN42", start);
+        QVERIFY (id != 0u);
+        caller.setDeepRateEnabled (deep);
+        caller.setRadioTxArmed (true);
+        QSignalSpy spy {&caller, &FT2LinkQmlAdapter::radioTxAudioRequested};
+        QSignalSpy metricsSpy {&caller, &FT2LinkQmlAdapter::transportMetricsChanged};
+        Frame data;
+        data.type = FrameType::Data;
+        data.profile = Profile::Wide2300;
+        data.sessionId = id;
+        data.flags = FlagEndOfMessage;
+        data.payload.assign (200u, 'A');
+        W2300WaveformConfig config;
+        config.rateMode = W2300RateMode::Ultra;
+        config.centerFrequencyHz = 1511.0;
+        auto const wave = generateW2300FrameWaveform (data, config);
+        QVERIFY (!wave.empty ());
+
+        // Fixed weak-signal fixture with 100 ms of noise on either side.
+        constexpr int lead = 1200;
+        QVector<short> pcm (lead + wave.size () + lead);
+        std::uint32_t state = 3u;
+        for (std::size_t i = 0; i < static_cast<std::size_t> (pcm.size ()); ++i)
+          {
+            state = state * 1664525u + 1013904223u;
+            double sample = (double ((state >> 8) & 0xffffu) / 32767.5 - 1.0) * 0.92;
+            if (i >= lead && i < lead + wave.size ())
+              sample += wave[i - lead];
+            pcm[i] = static_cast<short> (qRound (sample * 2048.0));
+          }
+        caller.ingestRxSamples (pcm.mid (0, lead), "K1ABC", start + 100u);
+        caller.ingestRxSamples (pcm.mid (lead), "K1ABC", start + 6900u);
+        QVERIFY (caller.liveChannelBusy ());
+        QCOMPARE (metricsSpy.size (), deep ? 1 : 0);
+        QCOMPARE (containsMessage (caller, id, QStringLiteral ("Incoming"),
+                                   QString (200, QLatin1Char ('A')),
+                                   QStringLiteral ("Received")), deep);
+        caller.ingestRxSamples (QVector<short> (12000, 0), "K1ABC", start + 7900u);
+        QCOMPARE (metricsSpy.size (), deep ? 1 : 0);
+        if (deep)
+          {
+            QVector<float> samples;
+            QVariantMap plan;
+            QVERIFY (takeRadioRequest (spy, &samples, &plan));
+            QCOMPARE (plan.value ("w2300RateMode").toInt (),
+                      static_cast<int> (W2300RateMode::Ultra));
+          }
+        else
+          QVERIFY (spy.isEmpty ());
+      }
+  }
+
+  void liveW2300DecodesThroughContinuousNoiseOnce ()
+  {
+    FT2LinkQmlAdapter caller;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
+    quint64 const start = static_cast<quint64> (
+        QDateTime::currentMSecsSinceEpoch ());
+    quint16 const sessionId =
+        connectWideSession (caller, "K1ABC", "FN42", start);
+    QVERIFY (sessionId != 0u);
+
+    decodium::ft2link::Frame data;
+    data.type = decodium::ft2link::FrameType::Data;
+    data.profile = decodium::ft2link::Profile::Wide2300;
+    data.sessionId = sessionId;
+    data.sequence = 0u;
+    data.flags = decodium::ft2link::FlagEndOfMessage;
+    QByteArray const payload = QByteArrayLiteral ("continuous background");
+    data.payload.assign (payload.begin (), payload.end ());
+    decodium::ft2link::W2300WaveformConfig config;
+    config.rateMode = decodium::ft2link::W2300RateMode::Fast;
+    std::string error;
+    auto const wave = decodium::ft2link::generateW2300FrameWaveform (
+        data, config, &error);
+    QVERIFY2 (!wave.empty (), error.c_str ());
+
+    // At 12 kHz each 100 ms chunk remains above the RX busy threshold,
+    // including the noise-only chunks before and after the full frame.
+    constexpr int chunkSize = 1200;
+    constexpr int offset = 2 * chunkSize;
+    QVERIFY (offset + wave.size () <= 12000u);
+    QVector<short> pcm (12 * chunkSize);
+    std::minstd_rand rng {2300u};
+    for (short& sample : pcm)
+      {
+        sample = static_cast<short> (static_cast<int> (rng () % 1201u) - 600);
+      }
+    for (std::size_t i = 0; i < wave.size (); ++i)
+      {
+        pcm[offset + i] += static_cast<short> (qRound (wave[i] * 30000.0f));
+      }
+
+    QSignalSpy metricsSpy {&caller, &FT2LinkQmlAdapter::transportMetricsChanged};
+    for (int i = 0; i < 12; ++i)
+      {
+        caller.ingestRxSamples (pcm.mid (i * chunkSize, chunkSize),
+                                "K1ABC", start + 100u + i * 100u);
+      }
+    QVERIFY (caller.liveChannelBusy ());
+    QCOMPARE (metricsSpy.size (), 1);
+    QCOMPARE (caller.lastTransportMetrics ().value ("w2300RateModeName").toString (),
+              QStringLiteral ("FAST"));
+    QVERIFY (containsMessage (caller, sessionId, QStringLiteral ("Incoming"),
+                              QString::fromLatin1 (payload),
+                              QStringLiteral ("Received")));
+
+    // Count RF decodes before ARQ deduplication, including the final scan.
+    caller.ingestRxSamples (QVector<short> (12000, 0), "K1ABC", start + 2200u);
+    QVERIFY (!caller.liveChannelBusy ());
+    QCOMPARE (metricsSpy.size (), 1);
+  }
+
+  void w2300LiveProbeIncludesWholeUltraBurst ()
+  {
+    using namespace decodium::ft2link;
+    Frame data;
+    data.type = FrameType::Data;
+    data.profile = Profile::Wide2300;
+    data.sessionId = 0x2300u;
+    data.payload.assign (224u, 0x47u);
+    W2300WaveformConfig config;
+    config.rateMode = W2300RateMode::Ultra;
+    std::string error;
+    auto const wave = generateW2300FrameWaveform (data, config, &error);
+    QVERIFY2 (!wave.empty (), error.c_str ());
+    W2300RxAudioBuffer rx {config};
+    rx.append (std::vector<float> (36047u, 0.0f));
+    rx.append (wave);
+    rx.append (std::vector<float> (6000u, 0.0f));
+    Frame decoded;
+    W2300DecodeMetrics metrics;
+    QVERIFY2 (rx.decodeReadyFrame (&decoded, &metrics, &error), error.c_str ());
+    QVERIFY (decoded.payload == data.payload);
+    QVERIFY (metrics.rateMode == W2300RateMode::Ultra);
+    QCOMPARE (metrics.sampleOffset, std::size_t (36047u));
+    QVERIFY (!rx.decodeReadyFrame (&decoded, &metrics, &error));
+    QVERIFY (!rx.decodeNext (&decoded, &metrics, &error));
+  }
+
+  void w2300LiveProbePreservesEarlierAudioForFinalScan ()
+  {
+    using namespace decodium::ft2link;
+    Frame data;
+    data.type = FrameType::Data;
+    data.profile = Profile::Wide2300;
+    data.sessionId = 0x2300u;
+    data.sequence = 0u;
+    data.payload.assign (24u, 0x46u);
+    W2300WaveformConfig config;
+    config.rateMode = W2300RateMode::Robust;
+    std::string error;
+    auto const first = generateW2300FrameWaveform (data, config, &error);
+    QVERIFY2 (!first.empty (), error.c_str ());
+    data.sequence = 1u;
+    data.flags = FlagEndOfMessage;
+    data.payload.assign (24u, 0x47u);
+    config.rateMode = W2300RateMode::Fast;
+    auto const second = generateW2300FrameWaveform (data, config, &error);
+    QVERIFY2 (!second.empty (), error.c_str ());
+
+    config.maxDecodeMillis = 2500;
+    W2300RxAudioBuffer rx {config};
+    rx.append (first);
+    // Keep the earlier frame outside the nine-second live search.
+    rx.append (std::vector<float> (108000u, 0.0f));
+    std::size_t const before = rx.bufferedSamples ();
+    Frame decoded;
+    W2300DecodeMetrics metrics;
+    QVERIFY (!rx.decodeReadyFrame (&decoded, &metrics, &error));
+    QCOMPARE (rx.bufferedSamples (), before);
+
+    rx.append (second);
+    rx.append (std::vector<float> (1200u, 0.0f));
+    QVERIFY2 (rx.decodeReadyFrame (&decoded, &metrics, &error), error.c_str ());
+    QCOMPARE (decoded.sequence, std::uint16_t (1u));
+    QVERIFY (decoded.payload == data.payload);
+    QVERIFY (metrics.rateMode == W2300RateMode::Fast);
+    QVERIFY (!rx.decodeReadyFrame (&decoded, &metrics, &error));
+    QVERIFY2 (rx.decodeNext (&decoded, &metrics, &error), error.c_str ());
+    QCOMPARE (decoded.sequence, std::uint16_t (0u));
+    QVERIFY (metrics.rateMode == W2300RateMode::Robust);
+    QVERIFY (!rx.decodeNext (&decoded, &metrics, &error));
+  }
+
   void liveW2300RxMetricsAdaptNextPreparedRate ()
   {
     qRegisterMetaType<QVector<float>> ("QVector<float>");
@@ -5412,16 +5661,6 @@ private Q_SLOTS:
   {
     QTemporaryDir dir;
     QVERIFY (dir.isValid ());
-
-    qputenv ("DECODIUM_FT2LINK_W2300_SEARCH_THREADS", "8");
-    // The ultra-low-SNR search is intentionally bounded, but 2.5 seconds is
-    // below the repeatable completion time of the hosted macOS, Windows and
-    // Linux runners.  Keep the test finite while allowing the full search.
-    // Ten seconds was still a wall-clock race: on a slower hosted runner the
-    // first phase search ran past it (11.5 and 12.9 s seen) and the replay
-    // decoded nothing.  The full search finishes in about 14 s on a slow
-    // 4-core host, so leave a wide margin; a passing run does not wait for it.
-    qputenv ("DECODIUM_FT2LINK_W2300_MAX_DECODE_MS", "45000");
 
     FT2LinkQmlAdapter adapter;
     QVariantMap options;
