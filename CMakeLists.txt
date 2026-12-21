@@ -1969,9 +1969,13 @@ target_compile_definitions (rade_internal INTERFACE IS_BUILDING_RADE_API=1)
 # RADE's standalone checks target its shared-library/tools build. Decodium
 # links the static library and has its own live-stream test instead.
 if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
-  set_property (TEST rade_exports rade_speech_test
-    DIRECTORY "${decodium_rade_c_BINARY_DIR}/src"
-    PROPERTY DISABLED TRUE)
+  get_property (_decodium_rade_tests DIRECTORY "${decodium_rade_c_BINARY_DIR}/src" PROPERTY TESTS)
+  foreach (_decodium_rade_test IN ITEMS rade_exports rade_speech_test)
+    if (_decodium_rade_test IN_LIST _decodium_rade_tests)
+      set_property (TEST "${_decodium_rade_test}"
+        DIRECTORY "${decodium_rade_c_BINARY_DIR}/src" PROPERTY DISABLED TRUE)
+    endif ()
+  endforeach ()
 endif ()
 add_subdirectory (src/freedv)
 add_subdirectory (src/ssb)
