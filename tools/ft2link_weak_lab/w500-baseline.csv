@@ -1,0 +1,11 @@
+# FT2-Link banco soglia-dB (AWGN, SNR in banda 2500 Hz)
+# trials/punto=30 seed=302164 profile=W500 snr=-18..-23 step=1 budget_ms=900 w2300_bytes=24 vary_payload=1 deep=1
+profilo,snr_db,successi,prove,rate,errati,p50_ms,p95_ms
+W500,60,1,1,1.0000,0,16.566,16.566
+W500,-18,0,30,0.0000,0,154.067,156.777
+W500,-19,0,30,0.0000,0,161.677,167.394
+W500,-20,0,30,0.0000,0,164.401,168.135
+W500,-21,0,30,0.0000,0,165.098,170.180
+W500,-22,0,30,0.0000,0,158.180,167.451
+W500,-23,0,30,0.0000,0,158.469,179.497
+## W500: soglia non stimata, sempre sotto il 50% nei punti misurati (-18..-23 dB)
