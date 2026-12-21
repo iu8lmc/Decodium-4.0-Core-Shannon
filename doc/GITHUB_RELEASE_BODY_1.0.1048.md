@@ -49,7 +49,7 @@ This release brings together the changes from 1.0.1046 through 1.0.1048.
 - Let DecoSync feed trusted NTP samples held by the weak-sync display deadband into its drift estimator without changing the displayed/global offset.
 - Calculate measurement uncertainty by source: HTTPS includes the one-second `Date` header quantisation uncertainty independently of response time.
 - Fixed Windows CMake configuration when optional RADE tests are unavailable and corrected CW test fixtures for macOS builds.
-- Fixed strict Linux compiler warnings in the FT2-Link acknowledgement and burst receiver, and patched RADE's Opus build command so Ninja can generate the Windows release build.
+- Fixed strict Linux compiler warnings across FT2-Link acknowledgement, burst, FEC, audio and modem sources, and patched RADE's Opus build command so Ninja can generate the Windows release build.
 
 ## Italiano
 
@@ -102,4 +102,4 @@ Questa release raccoglie le modifiche dalla versione 1.0.1046 alla 1.0.1048.
 - DecoSync usa i campioni NTP attendibili trattenuti dalla soglia di stabilità della visualizzazione per aggiornare la stima della deriva, senza modificare l’offset globale mostrato.
 - L’incertezza della misura viene calcolata in base alla sorgente: HTTPS include l’incertezza di quantizzazione di un secondo dell’intestazione `Date`, indipendentemente dal tempo di risposta.
 - Corretta la configurazione CMake di Windows quando i test RADE opzionali non sono disponibili e sistemati i fixture CW per le compilazioni macOS.
-- Corretti gli avvisi del compilatore Linux trattati come errori nei componenti ACK e burst di FT2-Link; sistemato il comando di compilazione Opus di RADE per la generazione Ninja della release Windows.
+- Corretti gli avvisi del compilatore Linux trattati come errori nei componenti ACK, burst, FEC, audio e modem di FT2-Link; sistemato il comando di compilazione Opus di RADE per la generazione Ninja della release Windows.

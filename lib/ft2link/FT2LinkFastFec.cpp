@@ -19,7 +19,8 @@ bool unpack(std::vector<unsigned char> const& hard,int words,std::vector<std::ui
 int fastFecWords(std::size_t n){if(n>4098)throw std::invalid_argument("FEC payload exceeds 4098 bytes");return n+6<=228?1:n+6<=1140?5:18;}
 std::vector<std::uint8_t> fastFecEncode(std::vector<std::uint8_t> const& payload){
  auto words=fastFecWords(payload.size());std::vector<std::uint8_t> raw(words*bytes,0);raw[0]=payload.size()>>8;raw[1]=payload.size()&255;std::copy(payload.begin(),payload.end(),raw.begin()+2);auto c=crc(raw.data(),raw.size()-4);for(int i=0;i<4;++i)raw[raw.size()-4+i]=(c>>(24-i*8))&255;
- for(std::size_t i=0;i<raw.size();++i)raw[i]^=fastMask[i];std::vector<std::uint8_t> unpermuted(words*coded,0);
+ for(std::size_t i=0;i<raw.size();++i)raw[i]^=fastMask[i];
+ std::vector<std::uint8_t> unpermuted(words*coded,0);
  for(int w=0;w<words;++w){auto* dest=unpermuted.data()+w*coded;for(int b=0;b<info;++b)dest[b]=(raw[w*bytes+b/8]>>(7-b%8))&1;unsigned parity=0;for(int r=0;r<lift;++r){auto e=edges(r);for(int i=0;i<12;++i)parity^=dest[e[i]];dest[info+r]=parity;}}
  auto perm=permutation(words);std::vector<std::uint8_t> out(unpermuted.size());for(std::size_t i=0;i<out.size();++i)out[i]=unpermuted[perm[i]];return out;
 }
@@ -50,9 +51,12 @@ bool fastFecDecode(std::vector<float> const& llr,std::vector<std::uint8_t>* payl
    }
    std::array<float,coded+1> belief{};std::copy(ch,ch+coded+1,belief.begin());for(int r=0;r<lift;++r){auto e=edges(r);for(int j=0;j<14;++j)if(e[j]!=coded)belief[e[j]]+=outgoing[r][j];}
    bool valid=true;for(int r=0;r<lift;++r){auto e=edges(r);bool parity=false;for(int j=0;j<14;++j)parity^=belief[e[j]]<0;if(parity)valid=false;for(int j=0;j<14;++j)incoming[r][j]=belief[e[j]]-outgoing[r][j];}
-   for(int b=0;b<info;++b)hard[w*info+b]=belief[b]<0;if(valid)break;
+   for(int b=0;b<info;++b)hard[w*info+b]=belief[b]<0;
+   if(valid)break;
   }
  }
- if(!unpack(hard,words,&candidate))return false;*payload=std::move(candidate);return true;
+ if(!unpack(hard,words,&candidate))return false;
+ *payload=std::move(candidate);
+ return true;
 }
 }}

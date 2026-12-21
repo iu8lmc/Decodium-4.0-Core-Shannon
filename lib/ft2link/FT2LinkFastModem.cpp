@@ -87,7 +87,8 @@ bool fastAcquire(std::vector<std::complex<double>> const& samples,std::size_t ma
  auto evaluate=[&](std::size_t lag,int bits,int words,double hz){
   auto seq=phases(bits,words);std::complex<double> sum{},rot(1.,0.);auto step=std::polar(1.,-2*pi*hz/400.);double power=0.;
   for(int k=0;k<192;++k){auto v=matched[lag+k*3];power+=std::norm(v);sum+=v*std::conj(phase(seq[k]))*rot;rot*=step;}
-  if(!(power>0.) || !std::isfinite(power))return;auto score=std::norm(sum)/power;
+  if(!(power>0.) || !std::isfinite(power))return;
+  auto score=std::norm(sum)/power;
   if(score>bestScore){bestScore=score;best={lag,bits,words,hz,score};}
  };
  detail::PreambleSearch<192> search(matched,maxStart);

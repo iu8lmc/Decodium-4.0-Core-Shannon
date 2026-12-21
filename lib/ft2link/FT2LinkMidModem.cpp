@@ -23,7 +23,8 @@ std::vector<std::complex<double>> midModulate(std::vector<std::uint8_t> const& p
  std::vector<std::uint8_t> labels;labels.reserve(nwords*80);for(int w=0;w<nwords;++w){Fec64Payload p{};std::copy_n(data.begin()+w*30,30,p.begin());auto coded=fec64Encode(p);labels.insert(labels.end(),coded.begin(),coded.end());}
  std::vector<double> axes;axes.reserve(nwords*keep*dimensions);for(int i=0;i<nwords*keep;++i){auto symbol=labels[l.order[i]];for(int j=0;j<dimensions;++j)axes.push_back(alpha[symbol*dimensions+j]);}
  std::size_t count=level<2?axes.size():axes.size()/2;std::vector<std::complex<double>> symbols;symbols.reserve(144+count+(count+15)/16);
- for(int i=0;i<144;++i)symbols.push_back(phase(l.phase[i]));std::size_t dataPos=0;for(std::size_t i=0;dataPos<count;++i){auto rotation=phase(l.phase[144+i]);if(i%17==0)symbols.push_back(rotation);else {std::complex<double> v=level<2?std::complex<double>(axes[dataPos],0):std::complex<double>(axes[2*dataPos],axes[2*dataPos+1]);symbols.push_back(rotation*v);++dataPos;}}
+ for(int i=0;i<144;++i)symbols.push_back(phase(l.phase[i]));
+ std::size_t dataPos=0;for(std::size_t i=0;dataPos<count;++i){auto rotation=phase(l.phase[144+i]);if(i%17==0)symbols.push_back(rotation);else {std::complex<double> v=level<2?std::complex<double>(axes[dataPos],0):std::complex<double>(axes[2*dataPos],axes[2*dataPos+1]);symbols.push_back(rotation*v);++dataPos;}}
  auto h=filter();std::vector<std::complex<double>> out(symbols.size()*3+48);for(std::size_t i=0;i<symbols.size();++i)for(std::size_t j=0;j<h.size();++j)out[i*3+j]+=symbols[i]*h[j];return out;
 }
 namespace {
@@ -100,7 +101,8 @@ std::size_t midFrameSampleCount(std::size_t length,int level){
  int words=(length+33)/30;int keep=level<4?80:62;int dim=level==0?10:level<3?6:level==3?4:level==4?3:2;auto axes=static_cast<std::size_t>(words*keep*dim);auto data=level<2?axes:axes/2;auto body=data+(data+15)/16;return (144+body)*3+48;
 }
 bool midAcquire(std::vector<std::complex<double>> const& samples,std::size_t maxStart,MidAcquisition* acquisition){
- if(!acquisition || samples.size()<480)return false;auto h=filter();auto available=samples.size()-48;maxStart=std::min(maxStart,available-432);
+ if(!acquisition || samples.size()<480)return false;
+ auto h=filter();auto available=samples.size()-48;maxStart=std::min(maxStart,available-432);
  std::vector<std::complex<double>> matched(std::min(available,maxStart+432));for(std::size_t i=0;i<matched.size();++i)for(int j=0;j<49;++j)matched[i]+=samples[i+j]*h[j];
  constexpr double pi=3.14159265358979323846;MidAcquisition best{};double bestScore=0.;
  auto evaluate=[&](std::size_t lag,std::size_t length,int level,double hz){auto l=layout(length,level);std::complex<double> sum{},rot(1.,0.);auto step=std::polar(1.,-2*pi*hz/400.);double power=0.;for(int k=0;k<144;++k){auto v=matched[lag+k*3];power+=std::norm(v);sum+=v*std::conj(phase(l.phase[k]))*rot;rot*=step;}if(!(power>0.) || !std::isfinite(power))return;auto score=std::norm(sum)/power;if(score>bestScore){bestScore=score;best={lag,length,level,hz,score};}};
@@ -110,7 +112,8 @@ bool midAcquire(std::vector<std::complex<double>> const& samples,std::size_t max
    if(score>bestScore){bestScore=score;best={lag,static_cast<std::size_t>(n),level,hz,score};}
   });
  }
- if(bestScore<18.)return false;auto coarse=best;auto first=coarse.start>2?coarse.start-2:0;auto last=std::min(maxStart,coarse.start+2);for(std::size_t lag=first;lag<=last;++lag)for(int f=-25;f<=25;++f)evaluate(lag,coarse.length,coarse.level,coarse.frequencyHz+f*.01);
+ if(bestScore<18.)return false;
+ auto coarse=best;auto first=coarse.start>2?coarse.start-2:0;auto last=std::min(maxStart,coarse.start+2);for(std::size_t lag=first;lag<=last;++lag)for(int f=-25;f<=25;++f)evaluate(lag,coarse.length,coarse.level,coarse.frequencyHz+f*.01);
  *acquisition=best;return true;
 }
 bool midReceive(std::vector<std::complex<double>> const& samples,std::size_t maxStart,std::vector<std::uint8_t>* payload,MidAcquisition* acquisition){
@@ -120,7 +123,8 @@ bool midReceiveAcquired(std::vector<std::complex<double>> const& samples,MidAcqu
  auto needed=midFrameSampleCount(initial.length,initial.level);if(!payload || !needed || initial.start>samples.size() || !std::isfinite(initial.frequencyHz))return false;
  auto best=initial;auto h=filter();constexpr double pi=3.14159265358979323846;
  auto l=layout(best.length,best.level);auto body=(needed-48)/3-144;
- if(samples.size()-best.start<needed)return false;std::vector<std::complex<double>> corrected(samples.size()-best.start);auto rot=std::complex<double>(1.,0.),step=std::polar(1.,-2*pi*best.frequencyHz/1200.);for(std::size_t i=0;i<corrected.size();++i){corrected[i]=samples[best.start+i]*rot;rot*=step;}
+ if(samples.size()-best.start<needed)return false;
+ std::vector<std::complex<double>> corrected(samples.size()-best.start);auto rot=std::complex<double>(1.,0.),step=std::polar(1.,-2*pi*best.frequencyHz/1200.);for(std::size_t i=0;i<corrected.size();++i){corrected[i]=samples[best.start+i]*rot;rot*=step;}
  std::vector<std::complex<double>> anchors;for(std::size_t k=0;k<body;k+=17){std::complex<double> value{};auto at=(144+k)*3;for(int j=0;j<49;++j)value+=corrected[at+j]*h[j];anchors.push_back(value*std::conj(phase(l.phase[144+k])));}
  auto pilotPower=[&](double hz){
   auto rotation=std::complex<double>(1.,0.),increment=std::polar(1.,-2*pi*hz*17./400.);
@@ -145,7 +149,10 @@ bool midReceiveAcquired(std::vector<std::complex<double>> const& samples,MidAcqu
 
 std::vector<float> midAudioEncode(std::vector<std::uint8_t> const& payload,int level,int sampleRate){return complexEnvelopeToAudio(midModulate(payload,level),false,sampleRate);}
 bool midAudioReceive(std::vector<float> const& audio,std::size_t maxStartSamples,std::vector<std::uint8_t>* payload,MidAcquisition* acquisition){
- if(!payload)return false;std::vector<std::complex<double>> base;if(!complexAudioBaseband(audio,false,&base))return false;return midReceive(base,maxStartSamples/10,payload,acquisition);
+ if(!payload)return false;
+ std::vector<std::complex<double>> base;
+ if(!complexAudioBaseband(audio,false,&base))return false;
+ return midReceive(base,maxStartSamples/10,payload,acquisition);
 }
 
 }}

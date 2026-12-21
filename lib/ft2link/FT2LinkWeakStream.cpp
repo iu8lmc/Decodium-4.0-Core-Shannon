@@ -8,7 +8,8 @@ bool WeakAudioStream::push(std::vector<float> const& input,std::vector<std::uint
  return pushContexts(input,{context},decoded);
 }
 bool WeakAudioStream::pushContexts(std::vector<float> const& input,std::vector<std::vector<std::uint8_t>> const& contexts,std::vector<WeakStreamPacket>* decoded){
- if(!decoded)return false;for(float x:input)if(!std::isfinite(x))return false;
+ if(!decoded)return false;
+ for(float x:input)if(!std::isfinite(x))return false;
  if(input.size()>std::numeric_limits<std::uint64_t>::max()-base_-samples_.size())return false;
  samples_.insert(samples_.end(),input.begin(),input.end());
  constexpr std::uint64_t step=12000;

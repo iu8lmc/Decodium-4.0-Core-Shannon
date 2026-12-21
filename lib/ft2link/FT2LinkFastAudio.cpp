@@ -91,7 +91,10 @@ bool complexAudioBaseband(std::vector<float> const& audio,bool wide,std::vector<
  *output=std::move(out);return true;
 }
 bool fastAudioReceive(std::vector<float> const& audio,std::size_t maxStartSamples,bool wide,std::vector<std::uint8_t>* payload,FastAcquisition* acquisition){
- if(!payload)return false;std::vector<std::complex<double>> out;if(!complexAudioBaseband(audio,wide,&out))return false;int base=wide?5400:1200;auto count=out.size();
+ if(!payload)return false;
+ std::vector<std::complex<double>> out;
+ if(!complexAudioBaseband(audio,wide,&out))return false;
+ int base=wide?5400:1200;auto count=out.size();
  FastAcquisition info{};auto maxStart=std::min(count,static_cast<std::size_t>(std::ceil(static_cast<double>(maxStartSamples)*base/12000)));
  // The receiver's preamble scanner covers one second, in 1200-sample slices.
  for(std::size_t offset=0;offset<=maxStart;offset+=1100){std::vector<std::complex<double>> slice(out.begin()+offset,out.end());if(fastReceive(slice,std::min<std::size_t>(1200,maxStart-offset),payload,&info)){info.start+=offset;info.frequencyHz*=static_cast<double>(base)/1200.;if(acquisition)*acquisition=info;return true;}}
@@ -99,11 +102,14 @@ bool fastAudioReceive(std::vector<float> const& audio,std::size_t maxStartSample
 }
 bool fastAudioReceiveGroup(std::vector<float> const& audio,std::size_t maxStartSamples,bool wide,
                            std::vector<std::vector<std::uint8_t>>* payloads,FastAcquisition* acquisition){
- if(!payloads)return false;std::vector<std::complex<double>> out;if(!complexAudioBaseband(audio,wide,&out))return false;
+ if(!payloads)return false;
+ std::vector<std::complex<double>> out;
+ if(!complexAudioBaseband(audio,wide,&out))return false;
  int base=wide?5400:1200;auto maxStart=std::min(out.size(),static_cast<std::size_t>(std::ceil(static_cast<double>(maxStartSamples)*base/12000)));
  FastAcquisition info{};std::vector<std::uint8_t> first;bool found=false;
  for(std::size_t offset=0;offset<=maxStart;offset+=1100){std::vector<std::complex<double>> slice(out.begin()+offset,out.end());if(fastReceive(slice,std::min<std::size_t>(1200,maxStart-offset),&first,&info)){info.start+=offset;found=true;break;}}
- if(!found || first.size()<10)return false;int mode=first[8],count=first[9];int expected=(wide?14:12)+(info.bits-6)/2;int limit=wide?5:info.bits==8?2:1;
+ if(!found || first.size()<10)return false;
+ int mode=first[8],count=first[9];int expected=(wide?14:12)+(info.bits-6)/2;int limit=wide?5:info.bits==8?2:1;
  if((!wide && info.bits==10) || mode!=expected || count<1 || count>limit)return false;
  auto const initial=info;std::vector<std::vector<std::uint8_t>> received;received.push_back(first);
  auto next=info.start+fastFrameSampleCount(info.bits,info.words);

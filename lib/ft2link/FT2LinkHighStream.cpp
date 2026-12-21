@@ -6,7 +6,8 @@
 namespace decodium { namespace ft2link {
 void HighAudioStream::clear(){samples_.clear();candidates_.clear();base_=0;narrowScan_=0;wideScan_=0;nextMid_=nextNarrow_=nextWide_=0;}
 bool HighAudioStream::push(std::vector<float> const& input,bool wideEnabled,std::vector<HighStreamPacket>* output){
- if(!output)return false;for(float x:input)if(!std::isfinite(x))return false;
+ if(!output)return false;
+ for(float x:input)if(!std::isfinite(x))return false;
  auto const initialOutputSize=output->size();
  if(input.size()>std::numeric_limits<std::uint64_t>::max()-base_-samples_.size())return false;
  samples_.insert(samples_.end(),input.begin(),input.end());
