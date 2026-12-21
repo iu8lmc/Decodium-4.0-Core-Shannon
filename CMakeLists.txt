@@ -233,11 +233,19 @@ endif ()
 # RADE is part of every Decodium build. Fetch its pinned source and link it
 # statically so the installed application has no separate RADE runtime file.
 include (FetchContent)
+set (_decodium_rade_patch_command)
+if (CMAKE_GENERATOR MATCHES "Ninja")
+  list (APPEND _decodium_rade_patch_command
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci/patch-rade-opus-ninja.cmake")
+endif ()
 FetchContent_Declare (decodium_rade_c
   GIT_REPOSITORY https://github.com/freedv/rade_c.git
   GIT_TAG v2.0.0
   GIT_SHALLOW TRUE
-  GIT_PROGRESS TRUE)
+  GIT_PROGRESS TRUE
+  ${_decodium_rade_patch_command})
+unset (_decodium_rade_patch_command)
 if (DEFINED DECODIUM_ENABLE_FREEDV)
   message (STATUS
     "FreeDV/RADE is built into Decodium; DECODIUM_ENABLE_FREEDV is obsolete and ignored")
@@ -1965,6 +1973,8 @@ endif ()
 add_subdirectory (src/jtty)
 add_subdirectory (src/cw)
 add_subdirectory (src/packet)
+# RADE v2.0.0 builds Opus with the literal "$(MAKE)". The Ninja-only
+# FetchContent patch above replaces it with the make executable from PATH.
 FetchContent_MakeAvailable (decodium_rade_c)
 if (NOT TARGET rade_internal)
   message (FATAL_ERROR "The pinned RADE source did not define rade_internal")
