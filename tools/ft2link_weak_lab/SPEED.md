@@ -1,4 +1,8 @@
-# FT2-Link speed experiments
+# FT2-Link speed experiments in Python
+
+For the integrated C++ modem and the current application tests, see
+[native goodput measurements](NATIVE_GOODPUT.md). The figures below
+describe the earlier Python experiment.
 
 This is a local, offline prototype. It runs between two simulated endpoints.
 The new modem has no connection to Decodium's live audio, UI or PTT. It needs

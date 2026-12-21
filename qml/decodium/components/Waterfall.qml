@@ -1322,13 +1322,12 @@ Item {
                                      Math.min(waterfallPanel.spectrumHeight,
                                               Math.max(waterfallPanel.spectrumMinHeight,
                                                        waterfallDisplay.height - waterfallPanel.waterfallMinHeight)))
-            // In FT2-Link evitiamo il render loop pieno, ma 500 ms rende il
-            // panadapter visibilmente scattoso. Manteniamo un refresh fluido in
-            // profilo normale e lasciamo il taglio piu' forte solo a Low CPU.
-            throttleActive: bridge.lowCpuModeEnabled || waterfallPanel.ft2LinkMode
-            throttleIntervalMs: waterfallPanel.ft2LinkMode
-                                ? (bridge.lowCpuModeEnabled ? 200 : 80)
-                                : (bridge.lowCpuModeEnabled ? 250 : 100)
+            // Il bridge limita gia' il ritmo dei frame in base al profilo e
+            // alla pressione CPU. Un secondo limite a 80 ms in FT2-Link
+            // scartava aggiornamenti utili: applica il throttle QML solo in
+            // Low CPU, mantenendo qui il suo intervallo piu' prudente.
+            throttleActive: bridge.lowCpuModeEnabled
+            throttleIntervalMs: waterfallPanel.ft2LinkMode ? 200 : 250
             // Carica valori da Settings al primo avvio.
             paletteIndex:   3
             contrastLevel:  contrastSlider.value

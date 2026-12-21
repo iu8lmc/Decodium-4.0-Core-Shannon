@@ -93,8 +93,11 @@ Q_SIGNALS:
     void errorOccurred(QString const& errorMsg);
 
 private:
+    friend class DecoSyncTimeMeasurementTest;
+
     void recomputeCombinedOffset(QString const& reason);
     void ingestKalmanSample(double offsetMs, double rttMs, char const* source);
+    static double measurementVarianceMs2(double rttMs, char const* source);
     void onKalmanTick();
 
     NtpClient*       m_ntp {nullptr};

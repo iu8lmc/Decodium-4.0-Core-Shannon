@@ -11,8 +11,6 @@ Rectangle {
     signal closeRequested()
     signal popDockRequested()
 
-    property var dragTarget: null
-    property bool toolTabsExternal: false
     property bool poppedOut: false
     readonly property var ft2LinkAdapter: ft2Link
     property var stations: []
@@ -79,6 +77,11 @@ Rectangle {
     readonly property bool deepRateEnabled: !!(bridge && bridge.deepSearchEnabled && !bridge.lowCpuModeEnabled)
     property int beaconIntervalSeconds: settingInt("uiFt2LinkBeaconIntervalSeconds", 180, 180, 600)
     property int toolPageIndex: 0
+    onToolPageIndexChanged: {
+        showDirectory = false
+        if (toolPageIndex === 0 || toolPageIndex === 4)
+            Qt.callLater(scrollChatToEnd)
+    }
     property int qsySlotIndex: settingInt("uiFt2LinkQsySlotIndex", 0, 0, 9)
     property int cqSlotIndex: settingInt("uiFt2LinkCqSlotIndex", 0, 0, 9)
     property int cqSlotWaitSeconds: settingInt("uiFt2LinkCqSlotWaitSeconds", 120, 60, 3600)
@@ -93,8 +96,8 @@ Rectangle {
     property int cqTypeIndex: settingInt("uiFt2LinkCqTypeIndex", 0, 0, 5)
     property string cqLocator: settingString("uiFt2LinkCqLocator", "")
     property int qsyCallingFrequencyHz: settingInt("uiFt2LinkCallingFrequencyHz", 0, 0, 999999999)
-    property int stationPaneWidth: settingInt("uiFt2LinkStationPaneWidth", 220, 160, 420)
-    property int sessionPaneWidth: settingInt("uiFt2LinkSessionPaneWidth", 170, 130, 340)
+    property int stationPaneWidth: settingInt("uiFt2LinkStationPaneWidth", 350, 300, 420)
+    property int sessionPaneWidth: settingInt("uiFt2LinkSessionPaneWidth", 230, 186, 340)
     property string selectedContactCall: ""
     property string pathFilterCall: ""
     property string pathFilterGrid: ""
@@ -127,6 +130,9 @@ Rectangle {
     property bool chatScrollPinned: true
     property bool chatUnreadBelow: false
     property bool chatUnreadPulse: false
+    property int chatZoom: settingInt("uiFt2LinkChatZoom", 0, -2, 8)
+    readonly property int chatFontSize: (roomy ? 18 : 15) + chatZoom
+    onChatZoomChanged: persistSetting("uiFt2LinkChatZoom", chatZoom)
     property bool stationHistoryMode: false
     property bool skipCqSlot: settingBool("uiFt2LinkSkipCqSlot", false)
     property double cqSlotWaitUntilMs: 0
@@ -186,17 +192,17 @@ Rectangle {
         ? Qt.rgba(bridge.themeManager.panelColor.r,
                   bridge.themeManager.panelColor.g,
                   bridge.themeManager.panelColor.b, 0.42)
-        : Qt.rgba(0.025, 0.035, 0.045, 0.94)
+        : "#080f19"
     readonly property color railBg: Qt.rgba(0.055, 0.070, 0.085, 0.96)
     readonly property color rowHover: Qt.rgba(0.18, 0.62, 0.72, 0.16)
     readonly property color rowSelect: Qt.rgba(0.10, 0.42, 0.50, 0.36)
     readonly property color borderSoft: Qt.rgba(0.42, 0.58, 0.64, 0.30)
-    readonly property color cyan: "#49d7e8"
-    readonly property color green: "#78d77c"
-    readonly property color amber: "#e7b85c"
-    readonly property color red: "#ef6f6c"
+    readonly property color cyan: "#52dcf4"
+    readonly property color green: "#58e2ad"
+    readonly property color amber: "#ffbe65"
+    readonly property color red: "#ff827d"
     readonly property color textPrimary: "#e8eef2"
-    readonly property color textSecondary: "#93a7b0"
+    readonly property color textSecondary: "#a2b6cb"
     readonly property string mono: decodiumMonoFontFamily
 
     color: panelBg
@@ -556,47 +562,47 @@ Rectangle {
         }
     }
 
-    function refreshMessages() {
-        var previousCount = selectedMessages.length
-        var wasAtEnd = messageListAtEnd()
-        if (ft2Link && selectedSessionId > 0) {
-            selectedMessages = typeof ft2Link.chatLog === "function"
-                               ? ft2Link.chatLog(selectedSessionId)
-                               : ft2Link.messages(selectedSessionId)
-        } else {
-            selectedMessages = []
-        }
-        refreshQsyPlan()
-        processQsyReplies()
-        if (selectedMessages.length === 0) {
-            chatUnreadBelow = false
-            chatScrollPinned = true
+    // Both timelines share a single view. A poll of the hidden one must
+    // never move the reader or clear the visible timeline's unread marker.
+    function replaceTimeline(rows, broadcast) {
+        const active = broadcast === (toolPageIndex === 4)
+        const previous = broadcast ? broadcasts : selectedMessages
+        const count = previous.length
+        const reading = active && !chatScrollPinned && count > 0 && rows.length >= count
+            && (broadcast || rows[0].sessionId === previous[0].sessionId)
+        const offset = reading ? messageList.contentY - messageList.originY : 0
+        const unread = chatUnreadBelow || rows.length > count
+        if (broadcast)
+            broadcasts = rows
+        else
+            selectedMessages = rows
+        if (!active)
             return
-        }
-        if (wasAtEnd || selectedMessages.length <= previousCount) {
+        if (reading) {
+            // A QVariantList replacement can reset the ListView's origin.
+            messageList.forceLayout()
+            messageList.contentY = messageList.originY + offset
+            chatScrollPinned = false
+            chatUnreadBelow = unread
+        } else {
             chatUnreadBelow = false
             chatScrollPinned = true
-            Qt.callLater(scrollChatToEnd)
-        } else if (selectedMessages.length > previousCount) {
-            chatUnreadBelow = true
-            chatScrollPinned = false
+            Qt.callLater(messageList.followLastMessage)
         }
     }
 
+    function refreshMessages() {
+        const rows = ft2Link && selectedSessionId > 0
+            ? (typeof ft2Link.chatLog === "function" ? ft2Link.chatLog(selectedSessionId)
+                                                    : ft2Link.messages(selectedSessionId))
+            : []
+        replaceTimeline(rows, false)
+        refreshQsyPlan()
+        processQsyReplies()
+    }
+
     function refreshBroadcasts() {
-        var previousCount = broadcasts.length
-        var wasAtEnd = messageListAtEnd()
-        broadcasts = ft2Link ? ft2Link.broadcasts() : []
-        if (toolPageIndex !== 4 || broadcasts.length === 0)
-            return
-        if (wasAtEnd || broadcasts.length <= previousCount) {
-            chatUnreadBelow = false
-            chatScrollPinned = true
-            Qt.callLater(scrollChatToEnd)
-        } else if (broadcasts.length > previousCount) {
-            chatUnreadBelow = true
-            chatScrollPinned = false
-        }
+        replaceTimeline(ft2Link ? ft2Link.broadcasts() : [], true)
     }
 
     function refreshAlerts() {
@@ -1100,7 +1106,9 @@ Rectangle {
     function toolStackPreferredHeight() {
         switch (toolPageIndex) {
         case 0:
-            return selectedSessionId > 0 ? 112 : 44
+            if (selectedSessionId <= 0)
+                return roomy ? 58 : 46
+            return roomy ? 132 : (height < 410 && !qsyPlanValid() ? 80 : 114)
         case 1:
             return 68
         case 2:
@@ -1147,6 +1155,7 @@ Rectangle {
     }
 
     function openToolPage(page) {
+        showDirectory = false
         var target = Number(page)
         switch (target) {
         case 3:
@@ -2613,6 +2622,8 @@ Rectangle {
         if (!accepted)
             return false
         pendingConnectCall = wanted
+        if (singlePane)
+            showDirectory = false
         if (!ft2Link.radioTxArmed)
             ft2Link.setRadioTxArmed(true)
         databaseActionText = "CONNECT queued: " + wanted
@@ -2654,8 +2665,7 @@ Rectangle {
             return
         syncLocalStation()
         applyCapabilities()
-        if (!ft2Link.configureAutoBeacon(enabled, beaconIntervalSeconds, true, nowMs()))
-            autoBeaconCheck.checked = false
+        ft2Link.configureAutoBeacon(enabled, beaconIntervalSeconds, true, nowMs())
     }
 
     function toggleAutoBeacon(enabled) {
@@ -2695,11 +2705,11 @@ Rectangle {
     }
 
     function resizeStationPane(width) {
-        stationPaneWidth = clampValue(width, 160, 420)
+        stationPaneWidth = clampValue(width, 300, 420)
     }
 
     function resizeSessionPane(width) {
-        sessionPaneWidth = clampValue(width, 130, 340)
+        sessionPaneWidth = clampValue(width, 186, 340)
     }
 
     function messageListAtEnd() {
@@ -2707,8 +2717,8 @@ Rectangle {
             return true
         if (messageList.contentHeight <= messageList.height + 4)
             return true
-        return messageList.atYEnd
-               || messageList.contentY >= messageList.contentHeight - messageList.height - 10
+        return messageList.atYEnd || messageList.contentY - messageList.originY
+               >= messageList.contentHeight - messageList.height - 10
     }
 
     function scrollChatToEnd() {
@@ -5153,6 +5163,380 @@ Rectangle {
         function onSplitModeChanged() { root.tryAutoImportSatelliteRigPair() }
     }
 
+    // The host moves this same instance between the dashboard and its window.
+    signal showWindowRequested()
+    signal fullScreenRequested()
+    signal haltRequested()
+    property bool fullScreenActive: false
+    readonly property bool popupOpen: navigation.popupOpen || addPopup.visible || cqPopup.visible
+                                     || radioPopup.visible || diagnostics.visible
+    readonly property bool roomy: width >= 1220 && height >= 690
+    readonly property bool compact: width < 960
+    readonly property bool wideEditor: toolPageIndex !== 0 && toolPageIndex !== 1
+    readonly property bool singlePane: width < (wideEditor ? 1280 : 825)
+    readonly property bool separateSessions: width >= (wideEditor ? 1550 : 1190)
+    property bool showSessions: false
+    property bool showDirectory: false
+    readonly property bool directoryVisible: !singlePane || showDirectory
+    readonly property bool chatVisible: !singlePane || !showDirectory
+    readonly property int bodySize: roomy ? 15 : 13
+    readonly property int captionSize: roomy ? 13 : 12
+    readonly property bool txArmed: !!ft2Link && ft2Link.radioTxArmed
+    readonly property bool txActive: !!bridge && !!bridge.transmitting
+    readonly property bool stopAvailable: txActive || txArmed || slotSnifferActive()
+                                          || (!!ft2Link && ft2Link.autoBeaconEnabled)
+    readonly property bool channelBusy: !!ft2Link && ft2Link.liveChannelLbtBusy
+    readonly property string localCall: bridge && bridge.callsign ? String(bridge.callsign) : "—"
+    readonly property string rfState: txActive ? "TX" : (ft2Link ? ft2Link.transportState : qsTr("Offline"))
+    readonly property color stateColor: !ft2Link || txActive || rfState === "Failed" ? red
+        : (channelBusy || ft2Link.transportBusy ? amber : green)
+
+    function haltRadio() {
+        if (slotSnifferActive())
+            clearSlotSniffer("")
+        pendingConnectCall = ""
+        if (ft2Link) {
+            if (ft2Link.autoBeaconEnabled)
+                ft2Link.configureAutoBeacon(false, beaconIntervalSeconds, true, nowMs())
+            ft2Link.setRadioTxArmed(false)
+        }
+        haltRequested()
+    }
+
+    onPoppedOutChanged: {
+        addPopup.close()
+        cqPopup.close()
+        radioPopup.close()
+        diagnostics.close()
+    }
+
+    component ActionButton: DecoTemplates.Button {
+        id: action
+        property string glyph: ""
+        property string tip: text
+        property color accent: root.textPrimary
+        property bool solid: false
+        property bool flatStyle: false
+        implicitWidth: Math.max(34, contentItem.implicitWidth + 20)
+        implicitHeight: root.roomy ? 36 : 32
+        hoverEnabled: true
+        horizontalPadding: 8
+        Accessible.name: tip
+        ToolTip.visible: hovered && tip.length > 0
+        ToolTip.delay: 450
+        ToolTip.text: tip
+        background: Rectangle {
+            radius: 6
+            color: action.solid && action.enabled ? (action.down ? Qt.darker(action.accent, 1.18)
+                    : (action.hovered ? Qt.lighter(action.accent, 1.12) : action.accent))
+                : action.checked || action.down ? Qt.alpha(action.accent, 0.19)
+                : action.hovered ? Qt.alpha(action.accent, 0.12)
+                : action.flatStyle ? "transparent" : "#142334"
+            border.color: action.visualFocus ? "white" : (action.checked || action.hovered
+                ? action.accent : action.flatStyle ? "transparent" : "#30445a")
+        }
+        contentItem: Item {
+            implicitWidth: face.implicitWidth
+            implicitHeight: face.implicitHeight
+            Row {
+                id: face
+                anchors.centerIn: parent
+                spacing: 6
+                readonly property color ink: !action.enabled ? "#8297ac"
+                    : (action.solid ? "#061521" : action.accent)
+                FT2LinkIcon {
+                    visible: name.length > 0
+                    name: action.glyph
+                    ink: face.ink
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: text.length > 0
+                    text: action.text
+                    color: face.ink
+                    font.pixelSize: root.roomy ? 14 : 13
+                    font.weight: Font.DemiBold
+                }
+            }
+        }
+    }
+
+    // A compact fixed-height input must not float a label into its value.
+    component Field: DecoTemplates.TextField {
+        id: field
+        implicitWidth: 100
+        implicitHeight: 34
+        verticalAlignment: TextInput.AlignVCenter
+        selectionColor: "#235676"
+        selectedTextColor: "white"
+        activeFocusOnTab: true
+        Accessible.name: placeholderText
+        Text {
+            visible: !field.text && !field.preeditText
+            anchors.fill: parent
+            anchors.leftMargin: field.leftPadding
+            anchors.rightMargin: field.rightPadding
+            text: field.placeholderText
+            textFormat: Text.PlainText
+            verticalAlignment: Text.AlignVCenter
+            color: field.placeholderTextColor
+            font: field.font
+            elide: Text.ElideRight
+        }
+        color: root.textPrimary
+        selectByMouse: true
+        placeholderTextColor: "#90a4bc"
+        font.pixelSize: root.bodySize
+        leftPadding: 12; rightPadding: 12
+        topPadding: 4; bottomPadding: 4
+        topInset: 0
+        bottomInset: 0
+        Layout.preferredHeight: 38
+        Layout.minimumWidth: 0
+        background: Rectangle {
+            color: "#081420"
+            radius: 6
+            border.color: parent.activeFocus ? root.cyan : "#374e65"
+        }
+    }
+
+    component ToolField: Field {
+        leftPadding: 5
+        rightPadding: 5
+        Layout.preferredHeight: 30
+    }
+
+    component SectionTitle: Text {
+        color: root.textPrimary
+        font.pixelSize: root.roomy ? 17 : 15
+        font.weight: Font.DemiBold
+        elide: Text.ElideRight
+    }
+
+    component ChatZoom: RowLayout {
+        spacing: 4
+        ActionButton {
+            objectName: "ft2Smaller"
+            text: "A−"
+            tip: qsTr("Smaller chat text")
+            enabled: root.chatZoom > -2
+            onClicked: root.chatZoom = Math.max(-2, root.chatZoom - 2)
+        }
+        ActionButton {
+            objectName: "ft2Larger"
+            text: "A+"
+            tip: qsTr("Larger chat text")
+            enabled: root.chatZoom < 8
+            onClicked: root.chatZoom = Math.min(8, root.chatZoom + 2)
+        }
+    }
+
+    component Sheet: Popup {
+        id: sheet
+        required property string title
+        default property alias entries: body.data
+        parent: root.Overlay.overlay
+        Overlay.modal: Rectangle { color: "#99040910" }
+        anchors.centerIn: parent
+        width: Math.min(484, parent ? parent.width - 16 : 484)
+        height: Math.min(body.implicitHeight + 36, parent ? parent.height - 16 : 450)
+        padding: 18
+        focus: true
+        modal: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 10; color: "#101e2d"; border.color: "#415c72" }
+        contentItem: Flickable {
+            contentWidth: width
+            contentHeight: body.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            ColumnLayout {
+                id: body
+                width: parent.width
+                spacing: 12
+                RowLayout {
+                    Layout.fillWidth: true
+                    SectionTitle { text: sheet.title; Layout.fillWidth: true }
+                    ActionButton {
+                        visible: root.stopAvailable
+                        glyph: "stop"
+                        text: qsTr("HALT")
+                        accent: root.red
+                        solid: true
+                        onClicked: {
+                            root.haltRadio()
+                            sheet.close()
+                        }
+                    }
+                    ActionButton { glyph: "close"; tip: qsTr("Close"); flatStyle: true; onClicked: sheet.close() }
+                }
+            }
+        }
+    }
+
+    component Detail: Text {
+        Layout.fillWidth: true
+        font.pixelSize: root.bodySize
+        color: root.textSecondary
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+    }
+
+    Sheet {
+        id: addPopup
+        title: qsTr("Add station")
+        onOpened: manualCall.forceActiveFocus()
+        function submit() {
+            if (manualCall.text.trim().length && ft2Link) {
+                root.addManualStation()
+                root.stationHistoryMode = false
+                root.showSessions = false
+                root.showDirectory = root.singlePane
+                close()
+            }
+        }
+        RowLayout {
+            Field { id: manualCall; Layout.fillWidth: true; placeholderText: qsTr("Callsign"); onAccepted: addPopup.submit() }
+            Field { id: manualGrid; Layout.preferredWidth: 128; placeholderText: qsTr("Grid"); onAccepted: addPopup.submit() }
+        }
+        RowLayout {
+            Field { id: manualName; Layout.fillWidth: true; placeholderText: qsTr("Name"); onAccepted: addPopup.submit() }
+            Field { id: manualTag; Layout.preferredWidth: 128; placeholderText: qsTr("Tag"); maximumLength: 16; onAccepted: addPopup.submit() }
+        }
+        RowLayout {
+            CompactCheck {
+                id: manualCq
+                checked: true
+                text: qsTr("CQ capable")
+                onToggled: function(value) { manualCq.checked = value }
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                text: qsTr("Add station")
+                glyph: "add"
+                accent: root.cyan
+                solid: true
+                enabled: !!ft2Link && manualCall.text.trim().length > 0
+                onClicked: addPopup.submit()
+            }
+        }
+    }
+
+    Sheet {
+        id: cqPopup
+        title: qsTr("CQ settings")
+        RowLayout {
+            Detail { text: qsTr("Auto CQ interval") }
+            ActionButton { text: root.beaconIntervalText(); onClicked: root.cycleBeaconInterval() }
+        }
+        RowLayout {
+            Detail { text: qsTr("Listen before transmitting") }
+            ActionButton { text: root.slotSnifferText(); onClicked: root.cycleSlotSnifferSeconds() }
+        }
+        RowLayout {
+            Detail { text: qsTr("CQ type") + "   ·   " + root.currentCqLocator() }
+            ActionButton { text: root.currentCqType(); onClicked: root.cycleCqType() }
+        }
+        RowLayout {
+            CompactCheck {
+                text: qsTr("Advertise slot")
+                checked: !root.skipCqSlot
+                onToggled: function(value) { root.skipCqSlot = !value }
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                text: root.currentCqSlotLabel()
+                enabled: !root.skipCqSlot && root.qsySlots.length > 0
+                tip: root.currentCqSlotTip()
+                onClicked: root.cycleCqSlot()
+            }
+            Detail {
+                text: root.cqSlotStatusText()
+                color: root.cqSlotWaitRemainingSeconds() > 0 ? root.amber : (root.cqSlotBusy() ? root.red : root.green)
+                visible: !root.skipCqSlot
+            }
+            ActionButton {
+                text: root.cqSlotWaitText()
+                enabled: !root.skipCqSlot
+                tip: qsTr("CQ slot wait time")
+                onClicked: root.cycleCqSlotWait()
+            }
+        }
+    }
+
+    Sheet {
+        id: diagnostics
+        title: qsTr("Radio tools")
+        RowLayout {
+            visible: !chatZoomControls.visible
+            Detail { text: qsTr("Chat text size") }
+            ChatZoom {}
+        }
+        Detail { text: root.transportLine() }
+        Detail { text: root.radioLine() }
+        RowLayout {
+            ActionButton {
+                text: qsTr("Prepare")
+                enabled: root.selectedSessionConnected && composeText.text.trim().length > 0
+                tip: qsTr("Prepare RF audio")
+                onClicked: root.prepareRadioTx()
+            }
+            ActionButton {
+                text: "RF TX"
+                accent: root.red
+                enabled: root.selectedSessionConnected && composeText.text.trim().length > 0 && root.txArmed
+                tip: qsTr("Transmit prepared RF audio")
+                onClicked: { diagnostics.close(); root.transmitRadioTx() }
+            }
+            ActionButton {
+                text: "QSL"
+                enabled: root.selectedSessionId > 0
+                tip: qsTr("Insert QSL card text")
+                onClicked: { diagnostics.close(); root.insertQslCard() }
+            }
+            ActionButton {
+                text: "ADIF"
+                enabled: root.selectedSessionId > 0
+                tip: qsTr("Copy ADIF record")
+                onClicked: root.copyAdifRecord()
+            }
+        }
+    }
+
+    Sheet {
+        id: radioPopup
+        title: qsTr("Link status")
+        Detail { text: root.localCall + "    " + root.currentCqLocator() + "    " + root.frequencyHzText(root.currentDialFrequencyHz()) }
+        Detail { text: root.rfStatusLine(); color: root.stateColor }
+        Detail { text: root.queueStatusLine(); color: root.queueStatusColor() }
+        Detail { text: root.transportLine() }
+        Detail { text: root.radioLine() }
+        Detail { text: root.globalErrorLine(); visible: text.length > 0; color: root.red }
+        SectionTitle { text: qsTr("Activity") }
+        Repeater {
+            model: radioPopup.visible ? [root.latestBroadcastLine(), root.latestMailboxLine(), root.latestFormLine(),
+                                         root.latestFileLine(), root.latestBulletinLine(), root.latestQsoLine(),
+                                         root.latestContactLine(), root.latestPingLine()].filter(Boolean) : []
+            Detail {
+                required property string modelData
+                text: modelData
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+        }
+        Detail {
+            text: ft2Link ? qsTr("Stations %1   ·   Sessions %2   ·   Broadcasts %3   ·   Alerts %4")
+                            .arg(ft2Link.stationCount).arg(ft2Link.sessionCount).arg(ft2Link.broadcastCount).arg(ft2Link.alertCount)
+                          + "\n" + qsTr("Mail %1   ·   Relays %2   ·   Forms %3   ·   Files %4   ·   BBS %5")
+                            .arg(ft2Link.mailboxCount).arg(ft2Link.relayQueueCount).arg(ft2Link.formCount).arg(ft2Link.fileTransferCount).arg(ft2Link.bulletinCount)
+                          + "\n" + qsTr("QSOs %1   ·   Outbox %2   ·   Contacts %3   ·   Pings %4")
+                            .arg(ft2Link.qsoLogCount).arg(ft2Link.logbookOutboxCount).arg(ft2Link.contactCount).arg(ft2Link.pingCount)
+                          : ""
+        }
+    }
+
     component SmallButton: Rectangle {
         id: smallButton
         signal clicked(var mouse)
@@ -5165,7 +5549,15 @@ Rectangle {
         property bool pressed: false
         property bool checked: false
         property bool interactive: true
-        property int labelSize: 10
+        activeFocusOnTab: enabled && interactive
+        Accessible.role: Accessible.Button
+        Accessible.name: tip || text
+        Accessible.onPressAction: if (enabled && interactive) clicked(null)
+        Keys.onSpacePressed: function(event) {
+            if (enabled && interactive && !event.isAutoRepeat)
+                clicked(null)
+        }
+        property int labelSize: root.roomy ? 12 : 11
         implicitHeight: 24
         implicitWidth: 64
         radius: 4
@@ -5174,7 +5566,7 @@ Rectangle {
                         : (pressed ? Qt.rgba(accent.r, accent.g, accent.b, 0.24)
                                    : (hovered ? Qt.rgba(accent.r, accent.g, accent.b, 0.14)
                                               : Qt.rgba(1, 1, 1, 0.035))))
-        border.color: checked ? accent
+        border.color: activeFocus ? "white" : checked ? accent
                               : (enabled ? Qt.rgba(accent.r, accent.g, accent.b, 0.58)
                               : Qt.rgba(root.textSecondary.r, root.textSecondary.g, root.textSecondary.b, 0.18)
                                 )
@@ -5188,8 +5580,9 @@ Rectangle {
             text: smallButton.text
             color: smallButton.enabled ? smallButton.accent
                                        : Qt.rgba(root.textSecondary.r, root.textSecondary.g, root.textSecondary.b, 0.52)
-            font.family: root.mono
             font.pixelSize: smallButton.labelSize
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.min(font.pixelSize, 10)
             font.bold: true
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -5220,6 +5613,15 @@ Rectangle {
     component CompactCheck: Item {
         id: compactCheck
         signal toggled(bool checked)
+        activeFocusOnTab: enabled
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: text
+        Accessible.checked: checked
+        Accessible.onPressAction: if (enabled) toggled(!checked)
+        Keys.onSpacePressed: function(event) {
+            if (enabled && !event.isAutoRepeat)
+                toggled(!checked)
+        }
 
         property bool checked: false
         property string text: ""
@@ -5239,7 +5641,7 @@ Rectangle {
             color: compactCheck.checked ? compactCheck.accent
                                         : Qt.rgba(1, 1, 1, 0.03)
             border.width: 1
-            border.color: compactCheck.checked
+            border.color: compactCheck.activeFocus ? "white" : compactCheck.checked
                           ? compactCheck.accent
                           : Qt.rgba(root.textSecondary.r,
                                     root.textSecondary.g,
@@ -5264,8 +5666,7 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             text: compactCheck.text
             color: compactCheck.checked ? root.textPrimary : root.textSecondary
-            font.family: root.mono
-            font.pixelSize: 10
+            font.pixelSize: root.captionSize
             elide: Text.ElideRight
         }
 
@@ -5290,7 +5691,7 @@ Rectangle {
         property bool hovered: false
         property bool pressed: false
 
-        Layout.preferredWidth: 12
+        Layout.preferredWidth: 18
         Layout.fillHeight: true
         radius: 4
         color: pressed ? Qt.rgba(root.cyan.r, root.cyan.g, root.cyan.b, 0.16)
@@ -5300,6 +5701,12 @@ Rectangle {
                                           : root.borderSoft
         border.width: hovered || pressed ? 1 : 0
 
+        Rectangle {
+            anchors.centerIn: parent
+            width: 1
+            height: parent.height
+            color: root.borderSoft
+        }
         Column {
             anchors.centerIn: parent
             spacing: 3
@@ -5330,15 +5737,14 @@ Rectangle {
             }
             onPressed: function(mouse) {
                 resizeHandle.pressed = true
-                pressX = mouse.x
+                pressX = mapToItem(root, mouse.x, 0).x
                 pressWidth = resizeHandle.targetPane === "session"
-                             ? root.sessionPaneWidth
-                             : root.stationPaneWidth
+                             ? sessionSlot.width : directory.width
             }
             onPositionChanged: function(mouse) {
                 if (!resizeHandle.pressed)
                     return
-                var width = pressWidth + (mouse.x - pressX)
+                var width = pressWidth + mapToItem(root, mouse.x, 0).x - pressX
                 if (resizeHandle.targetPane === "session")
                     root.resizeSessionPane(width)
                 else
@@ -5354,9 +5760,9 @@ Rectangle {
             }
             onDoubleClicked: {
                 if (resizeHandle.targetPane === "session")
-                    root.resizeSessionPane(170)
+                    root.resizeSessionPane(230)
                 else
-                    root.resizeStationPane(220)
+                    root.resizeStationPane(350)
             }
         }
 
@@ -5365,25 +5771,11 @@ Rectangle {
         DecoTemplates.ToolTip.delay: 450
     }
 
-    // 1.0.457 iu8lmc fix ("finestra troppo alta, comandi in basso tagliati"):
-    // il root ha clip:true, quindi su layout bassi il contenuto oltre l'altezza
-    // disponibile veniva TAGLIATO (composer/strumenti irraggiungibili). Wrapper
-    // Flickable verticale: se lo spazio basta (>= minContentHeight) il layout
-    // riempie come prima e il flick e' disattivato (zero cambi); se manca, il
-    // contenuto tiene l'altezza minima usabile e il pannello SCORRE.
     Flickable {
         id: rootFlick
-        // 1.0.467 iu8lmc: minContentHeight = altezza REALE del contenuto
-        // (contentCol.implicitHeight) invece di un valore fisso. Cosi il
-        // Flickable scorre ESATTAMENTE quanto serve: se la finestra e' alta
-        // abbastanza il contenuto riempie senza scroll; se e' bassa/larga
-        // (area centrale schiacciata) si scorre e NIENTE viene tagliato —
-        // tutte le opzioni restano raggiungibili. Il fisso 414 forzava scroll
-        // sui monitor normali; Math.min(414,h) invece uccideva lo scroll e
-        // NASCONDEVA le opzioni in eccesso: entrambi sbagliati.
         readonly property int minContentHeight: contentCol.implicitHeight
         anchors.fill: parent
-        anchors.margins: 8
+        anchors.margins: root.roomy ? 15 : 8
         contentWidth: width
         contentHeight: Math.max(height, minContentHeight)
         interactive: contentHeight > height
@@ -5399,1006 +5791,638 @@ Rectangle {
         id: contentCol
         width: rootFlick.contentWidth
         height: rootFlick.contentHeight
-        spacing: 8
-
+        spacing: root.roomy ? 10 : 6
         RowLayout {
             id: headerRow
             Layout.fillWidth: true
-            Layout.preferredHeight: 28
-            spacing: 8
+            Layout.preferredHeight: root.roomy ? 56 : 40
+            spacing: root.compact ? 5 : 10
 
-            MouseArea {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 28
-                cursorShape: root.dragTarget ? Qt.SizeAllCursor : Qt.ArrowCursor
-                drag.target: root.dragTarget
-                drag.axis: Drag.XAndYAxis
-                drag.minimumX: 0
-                drag.minimumY: 0
-                drag.maximumX: root.dragTarget && root.dragTarget.parent
-                               ? Math.max(0, root.dragTarget.parent.width - root.dragTarget.width)
-                               : 0
-                drag.maximumY: root.dragTarget && root.dragTarget.parent
-                               ? Math.max(0, root.dragTarget.parent.height - root.dragTarget.height)
-                               : 0
-                onReleased: {
-                    if (root.dragTarget && root.dragTarget.savePosition)
-                        root.dragTarget.savePosition()
+            FT2LinkIcon {
+                name: "wave"
+                ink: root.cyan
+                implicitWidth: root.roomy ? 34 : 26
+                visible: root.width >= 660
+            }
+            Text {
+                text: qsTr("FT2-Link")
+                font.pixelSize: root.roomy ? 25 : 19
+                font.bold: true
+                color: root.textPrimary
+            }
+            Rectangle {
+                visible: root.width >= 1050
+                Layout.leftMargin: 8
+                Layout.rightMargin: 8
+                implicitWidth: 1
+                implicitHeight: 28
+                color: root.borderSoft
+            }
+            Column {
+                visible: root.width >= 1050
+                Text { text: root.localCall; font.family: root.mono; font.bold: true; color: root.cyan; font.pixelSize: root.bodySize }
+                Text { text: root.currentCqLocator(); font.family: root.mono; color: root.textSecondary; font.pixelSize: root.captionSize }
+            }
+            Text {
+                Layout.leftMargin: root.roomy ? 18 : 6
+                text: root.frequencyHzText(root.currentDialFrequencyHz())
+                font.family: root.mono
+                font.pixelSize: root.roomy ? 21 : 16
+                font.bold: true
+                color: root.green
+                visible: root.width >= 835
+            }
+            Item { Layout.fillWidth: true }
+            Column {
+                id: levelMeter
+                visible: root.width >= 1200
+                spacing: 5
+                Layout.rightMargin: 8
+                readonly property real rms: ft2Link ? ft2Link.liveChannelRms : 0
+                readonly property int db: rms > 0 ? Math.round(20 * Math.log10(rms)) : -100
+                Row {
+                    spacing: 14
+                    Text { text: qsTr("RX AUDIO"); color: root.textSecondary; font.pixelSize: 11; font.weight: Font.DemiBold }
+                    Text { text: levelMeter.rms > 0 ? levelMeter.db + " dBFS" : "— dBFS"; color: root.textPrimary; font.family: root.mono; font.pixelSize: 11 }
                 }
-
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 8
-
-                    Text {
-                        text: qsTr("FT2-LINK")
-                        font.family: root.mono
-                        font.pixelSize: 14
-                        font.bold: true
-                        color: root.cyan
-                        Layout.alignment: Qt.AlignVCenter
-                    }
-
-                    Rectangle {
-                        Layout.preferredWidth: 62
-                        Layout.preferredHeight: 20
-                        radius: 4
-                        color: Qt.rgba(root.green.r, root.green.g, root.green.b, 0.12)
-                        border.color: Qt.rgba(root.green.r, root.green.g, root.green.b, 0.46)
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: root.preferW2300 ? "2300" : "500"
-                            font.family: root.mono
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: root.green
+                Row {
+                    id: meter
+                    spacing: 2
+                    readonly property int level: Math.round(Math.max(0, Math.min(1, (levelMeter.db + 60) / 60)) * 22)
+                    Repeater {
+                        model: 22
+                        Rectangle {
+                            required property int index
+                            width: 4
+                            height: 7
+                            radius: 1
+                            color: index >= meter.level ? "#243b50" : index >= 20 ? root.red : index >= 17 ? root.amber : root.green
                         }
-                    }
-
-                    Text {
-                        text: ft2Link ? (ft2Link.stationCount + " stn / "
-                                         + ft2Link.sessionCount + " sess / "
-                                         + ft2Link.broadcastCount + " bc / "
-                                         + ft2Link.alertCount + " alert / "
-                                         + ft2Link.mailboxCount + " mail"
-                                         + (ft2Link.mailboxUnreadCount > 0 ? "+" + ft2Link.mailboxUnreadCount : "")
-                                         + " / "
-                                         + ft2Link.relayQueueCount + " rly / "
-                                         + ft2Link.formCount + " form / "
-                                         + ft2Link.fileTransferCount + " file / "
-                                         + ft2Link.bulletinCount + " bbs / "
-                                         + ft2Link.qsoLogCount + " qso / "
-                                         + ft2Link.logbookOutboxCount + " lbq / "
-                                         + ft2Link.contactCount + " call / "
-                                         + ft2Link.pingCount + " ping / "
-                                         + ft2Link.transportState) : "offline"
-                        font.family: root.mono
-                        font.pixelSize: 10
-                        color: ft2Link && ft2Link.alertCount > 0 ? root.red
-                              : (ft2Link && ft2Link.transportState === "Failed" ? root.red
-                              : (ft2Link && ft2Link.transportBusy ? root.amber : root.textSecondary)
-                                )
-                        Layout.alignment: Qt.AlignVCenter
                     }
                 }
             }
-
-            SmallButton {
-                text: root.preferW2300 ? "W2300" : "W500"
-                implicitWidth: 76
-                accent: root.green
-                tip: "Switch 500/2300 Hz profile"
+            ActionButton {
+                objectName: "ft2Radio"
+                text: root.width >= 690 ? (root.channelBusy && !root.txActive ? qsTr("Busy") : root.rfState) : ""
+                glyph: "broadcast"
+                tip: qsTr("Link status") + " • " + root.rfStatusLine()
+                accent: root.stateColor
+                onClicked: radioPopup.open()
+            }
+            ActionButton {
+                text: (root.preferW2300 ? "2300" : "500") + (root.compact ? "" : " Hz")
+                accent: root.cyan
+                tip: qsTr("Switch 500 / 2300 Hz bandwidth")
                 onClicked: {
                     root.preferW2300 = !root.preferW2300
                     root.applyCapabilities()
                 }
             }
-
-            SmallButton {
-                text: root.robustMode ? "ROB" : "FAST"
-                implicitWidth: 58
+            ActionButton {
+                text: root.robustMode ? qsTr("Robust") : qsTr("Fast")
                 accent: root.amber
-                tip: root.deepRateEnabled
-                     ? "Switch fast/robust rate. DEEP and ULTRA retries are enabled by Deep Search."
-                     : "Switch fast/robust rate. Enable Deep Search and disable Low CPU to allow DEEP/ULTRA retry."
+                tip: root.deepRateEnabled ? qsTr("Switch fast / robust rate. Deep retries enabled.")
+                                           : qsTr("Switch fast / robust rate. Enable Deep Search and disable Low CPU for deep retries.")
                 onClicked: {
                     root.robustMode = !root.robustMode
                     root.applyCapabilities()
                 }
             }
-
-            SmallButton {
-                text: root.poppedOut ? "DOCK" : "POP"
-                implicitWidth: root.poppedOut ? 56 : 44
-                accent: root.cyan
-                tip: root.poppedOut ? "Dock FT2-Link panel" : "Pop out FT2-Link panel"
+            ActionButton {
+                objectName: "ft2Stop"
+                glyph: "stop"
+                text: root.width >= 715 ? qsTr("HALT") : ""
+                tip: qsTr("Stop TX, cancel pending calls and switch off Auto CQ")
+                visible: root.poppedOut
+                solid: root.stopAvailable
+                accent: root.red
+                onClicked: root.haltRadio()
+            }
+            ActionButton {
+                objectName: "ft2Pop"
+                text: root.compact ? "" : (root.poppedOut ? qsTr("Dock") : qsTr("Pop out"))
+                glyph: root.poppedOut ? "dock" : "pop"
+                tip: root.poppedOut ? qsTr("Dock FT2-Link") : qsTr("Open FT2-Link in a separate window")
+                Layout.leftMargin: root.compact ? 2 : 8
                 onClicked: root.popDockRequested()
             }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: root.borderSoft
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.height < 360 ? 20 : 26
-            radius: 4
-            color: Qt.rgba(1, 1, 1, 0.025)
-            border.color: Qt.rgba(root.textSecondary.r, root.textSecondary.g, root.textSecondary.b, 0.16)
-            border.width: 1
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 8
-                anchors.rightMargin: 8
-                spacing: 12
-
-                Text {
-                    Layout.preferredWidth: 190
-                    text: root.rfStatusLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    font.bold: ft2Link && ft2Link.transportBusy
-                    color: ft2Link && ft2Link.transportBusy ? root.amber : root.textSecondary
-                }
-
-                Text {
-                    id: queueStatusText
-                    Layout.preferredWidth: 230
-                    text: root.queueStatusLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    font.bold: root.queueStatusActive()
-                    color: root.queueStatusColor()
-
-                    MouseArea {
-                        id: queueStatusMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: root.queueStatusClickable()
-                                     ? Qt.PointingHandCursor
-                                     : Qt.ArrowCursor
-                        onClicked: root.openQueueStatus()
-                    }
-
-                    DecoTemplates.ToolTip.visible: queueStatusMouse.containsMouse
-                                     && root.queueStatusClickable()
-                    DecoTemplates.ToolTip.text: root.queueStatusTip()
-                    DecoTemplates.ToolTip.delay: 450
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.globalErrorLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.red
-                }
+            ActionButton {
+                objectName: "ft2Full"
+                text: root.width < 1020 ? "" : (root.fullScreenActive ? qsTr("Restore") : qsTr("Full screen"))
+                glyph: root.fullScreenActive ? "restore" : "full"
+                accent: root.cyan
+                solid: true
+                tip: (root.fullScreenActive ? qsTr("Restore") : qsTr("Full screen")) + "  F11"
+                onClicked: root.fullScreenRequested()
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
+            spacing: root.compact ? 5 : 9
+            ActionButton {
+                visible: root.singlePane
+                text: root.width >= 720 ? (root.showDirectory ? qsTr("Back") : qsTr("Stations")) : ""
+                glyph: root.showDirectory ? "chat" : "station"
+                tip: root.showDirectory ? qsTr("Back to conversation") : qsTr("Stations and sessions")
+                accent: root.cyan
+                checked: root.showDirectory
+                onClicked: root.showDirectory = !root.showDirectory
+            }
+            FT2LinkTabBar {
+                id: navigation
+                panel: root
+                Layout.fillWidth: true
+                Layout.minimumWidth: 240
+            }
+            CompactCheck {
+                id: cqArmCheck
+                text: qsTr("ARM")
+                checked: root.txArmed
+                accent: root.amber
+                tip: qsTr("Arm FT2-Link RF transmit")
+                onToggled: function(value) { if (ft2Link) ft2Link.setRadioTxArmed(value) }
+            }
+            ActionButton {
+                text: root.cqTxButtonText()
+                glyph: root.compact ? "" : "broadcast"
+                accent: root.amber
+                solid: enabled
+                enabled: root.txArmed
+                tip: qsTr("Transmit one CQ beacon")
+                onClicked: root.transmitBeacon(true)
+            }
+            CompactCheck {
+                id: autoBeaconCheck
+                text: qsTr("Auto CQ")
+                checked: ft2Link ? ft2Link.autoBeaconEnabled : false
+                accent: root.amber
+                tip: qsTr("Arm RF and enable periodic CQ") + " • " + root.beaconIntervalText()
+                onToggled: function(value) { root.toggleAutoBeacon(value) }
+            }
+            ActionButton {
+                objectName: "ft2Settings"
+                glyph: "controls"
+                tip: qsTr("CQ settings")
+                onClicked: cqPopup.open()
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 1
+            color: root.borderSoft
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            id: panes
             Layout.fillHeight: true
-            spacing: 10
+            spacing: 2
 
             ColumnLayout {
-                Layout.preferredWidth: root.stationPaneWidth
-                Layout.minimumWidth: 160
-                Layout.maximumWidth: 420
+                id: directory
+                visible: root.directoryVisible
+                Layout.fillWidth: root.singlePane
+                Layout.preferredWidth: Math.max(300, root.stationPaneWidth)
+                Layout.minimumWidth: 300
+                Layout.maximumWidth: root.singlePane ? root.width : Math.max(300, Math.min(420,
+                    root.width - (root.separateSessions ? 840 : 535)))
                 Layout.fillHeight: true
-                spacing: 6
-
-                ColumnLayout {
+                spacing: root.roomy ? 12 : 7
+                RowLayout {
                     Layout.fillWidth: true
                     spacing: 4
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-                        Text {
-                            text: root.stationHistoryMode ? "CQ/BEACON" : "STATIONS"
-                            font.family: root.mono
-                            font.pixelSize: 11
-                            font.bold: true
-                            color: root.textPrimary
-                        }
-                        Item { Layout.fillWidth: true }
-                        SmallButton {
-                            text: "HIST"
-                            implicitWidth: 46
-                            checked: root.stationHistoryMode
-                            accent: root.amber
-                            tip: "Toggle CQ/beacon history"
-                            onClicked: root.stationHistoryMode = !root.stationHistoryMode
-                        }
-                        CompactCheck {
-                            id: cqOnlyCheck
-                            visible: !root.stationHistoryMode
-                            text: qsTr("CQ only")
-                            checked: root.cqOnly
-                            accent: root.green
-                            tip: "Show CQ-capable stations only"
-                            onToggled: function(nextChecked) {
-                                root.cqOnly = nextChecked
-                                root.refreshStations()
-                            }
-                        }
+                    ActionButton {
+                        text: qsTr("Stations") + "  " + stationList.count
+                        checked: !root.showSessions || root.separateSessions
+                        flatStyle: true
+                        accent: checked ? root.cyan : root.textSecondary
+                        onClicked: root.showSessions = false
                     }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 26
-                        spacing: 6
-
-                        CompactCheck {
-                            id: cqArmCheck
-                            text: "ARM"
-                            checked: ft2Link ? ft2Link.radioTxArmed : false
-                            accent: root.green
-                            tip: "Arm FT2-Link RF transmit"
-                            onToggled: function(nextChecked) {
-                                if (ft2Link)
-                                    ft2Link.setRadioTxArmed(nextChecked)
-                            }
-                        }
-
-                        SmallButton {
-                            text: root.cqTxButtonText()
-                            implicitWidth: 64
-                            accent: root.amber
-                            enabled: !!ft2Link && ft2Link.radioTxArmed
-                            tip: "Transmit one CQ beacon"
-                            onClicked: root.transmitBeacon(true)
-                        }
-
-                        CompactCheck {
-                            id: autoBeaconCheck
-                            text: qsTr("AUTO CQ")
-                            checked: ft2Link ? ft2Link.autoBeaconEnabled : false
-                            accent: root.green
-                            tip: "Enable periodic CQ"
-                            onToggled: function(nextChecked) {
-                                root.toggleAutoBeacon(nextChecked)
-                            }
-                        }
-
-                        SmallButton {
-                            text: root.beaconIntervalText()
-                            implicitWidth: 54
-                            accent: root.textSecondary
-                            tip: "Auto CQ interval"
-                            onClicked: root.cycleBeaconInterval()
-                        }
-
-                        SmallButton {
-                            text: "SNIFF " + root.slotSnifferText()
-                            implicitWidth: 72
-                            accent: root.cyan
-                            tip: "Listen-before-transmit window"
-                            onClicked: root.cycleSlotSnifferSeconds()
-                        }
+                    ActionButton {
+                        visible: !root.separateSessions
+                        text: qsTr("Sessions") + "  " + sessionList.count
+                        checked: root.showSessions
+                        flatStyle: true
+                        accent: checked ? root.cyan : root.textSecondary
+                        onClicked: root.showSessions = true
                     }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 26
-                        spacing: 4
-
-                        SmallButton {
-                            text: root.currentCqType()
-                            implicitWidth: 70
-                            accent: root.green
-                            tip: "Special CQ type"
-                            onClicked: root.cycleCqType()
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: root.currentCqLocator().length > 0
-                                  ? "LOC " + root.currentCqLocator()
-                                  : "LOC --"
-                            elide: Text.ElideRight
-                            font.family: root.mono
-                            font.pixelSize: 10
-                            color: root.textSecondary
-                        }
+                    Item { Layout.fillWidth: true }
+                    ActionButton {
+                        objectName: "ft2Add"
+                        text: root.separateSessions ? qsTr("Add station") : ""
+                        glyph: "add"
+                        tip: qsTr("Add station")
+                        accent: root.cyan
+                        onClicked: addPopup.open()
                     }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 26
-                        spacing: 4
-
-                        CompactCheck {
-                            text: "SLOT"
-                            checked: !root.skipCqSlot
-                            accent: root.green
-                            tip: "Advertise CQ slot offset"
-                            onToggled: function(nextChecked) {
-                                root.skipCqSlot = !nextChecked
-                            }
-                        }
-
-                        SmallButton {
-                            text: root.currentCqSlotLabel()
-                            implicitWidth: 42
-                            accent: root.amber
-                            enabled: !root.skipCqSlot && root.qsySlots.length > 0
-                            tip: root.currentCqSlotTip()
-                            onClicked: root.cycleCqSlot()
-                        }
-
-                        SmallButton {
-                            text: root.cqSlotStatusText()
-                            implicitWidth: 62
-                            accent: root.cqSlotWaitRemainingSeconds() > 0
-                                    ? root.amber
-                                    : (root.cqSlotBusy() ? root.red : root.green)
-                            enabled: !root.skipCqSlot
-                            interactive: false
-                            tip: root.currentCqSlotOffsetLabel()
-                        }
-
-                        SmallButton {
-                            text: root.cqSlotWaitText()
-                            implicitWidth: 44
-                            accent: root.textSecondary
-                            enabled: !root.skipCqSlot
-                            tip: "CQ slot wait time"
-                            onClicked: root.cycleCqSlotWait()
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: stationList.visible
+                    spacing: 8
+                    ActionButton {
+                        glyph: "time"
+                        text: qsTr("History")
+                        checked: root.stationHistoryMode
+                        accent: checked ? root.amber : root.textSecondary
+                        tip: qsTr("CQ and beacon history")
+                        onClicked: root.stationHistoryMode = !root.stationHistoryMode
+                    }
+                    Item { Layout.fillWidth: true }
+                    CompactCheck {
+                        text: qsTr("CQ only")
+                        visible: !root.stationHistoryMode
+                        checked: root.cqOnly
+                        onToggled: function(value) {
+                            root.cqOnly = value
+                            root.refreshStations()
                         }
                     }
                 }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 58
-                    Layout.minimumHeight: 58
-                    Layout.maximumHeight: 58
-                    spacing: 4
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 26
-                        spacing: 4
-
-                        TextField {
-                            id: manualCall
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 24
-                            placeholderText: "CALL"
-                            font.family: root.mono
-                            font.pixelSize: 10
-                            selectByMouse: true
-                            onAccepted: root.addManualStation()
-                        }
-
-                        TextField {
-                            id: manualGrid
-                            Layout.preferredWidth: 58
-                            Layout.preferredHeight: 24
-                            placeholderText: "GRID"
-                            font.family: root.mono
-                            font.pixelSize: 10
-                            selectByMouse: true
-                            onAccepted: root.addManualStation()
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 26
-                        spacing: 4
-
-                        TextField {
-                            id: manualName
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 24
-                            placeholderText: "NAME"
-                            font.family: root.mono
-                            font.pixelSize: 10
-                            selectByMouse: true
-                            onAccepted: root.addManualStation()
-                        }
-
-                        TextField {
-                            id: manualTag
-                            Layout.preferredWidth: 54
-                            Layout.preferredHeight: 24
-                            placeholderText: "TAG"
-                            font.family: root.mono
-                            font.pixelSize: 10
-                            maximumLength: 16
-                            selectByMouse: true
-                            onAccepted: root.addManualStation()
-                        }
-
-                        CompactCheck {
-                            id: manualCq
-                            checked: true
-                            text: "CQ"
-                            accent: root.green
-                            tip: "Mark manual station as CQ-capable"
-                            onToggled: function(nextChecked) {
-                                manualCq.checked = nextChecked
-                            }
-                        }
-
-                        SmallButton {
-                            text: "ADD"
-                            implicitWidth: 46
-                            implicitHeight: 24
-                            accent: root.green
-                            tip: "Add manual station"
-                            onClicked: root.addManualStation()
-                        }
-                    }
-                }
-
                 ListView {
                     id: stationList
+                    visible: root.separateSessions || !root.showSessions
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.topMargin: 6
-                    // 1.0.462 iu8lmc: floor esplicito (~4 righe da 50px) cosi la
-                    // lista resta visibile e cliccabile anche su finestre basse
-                    // (monitor ~775px): la ColumnLayout le riserva questo spazio
-                    // togliendolo alle altre sezioni fillHeight (sessioni/chat).
-                    // 1.0.478: su pannelli bassi questa soglia tagliava il composer
-                    // manuale; ora la lista si comprime e i campi CALL/GRID restano
-                    // sempre raggiungibili.
-                    Layout.minimumHeight: Math.max(64, Math.min(124, root.height * 0.16))
+                    Layout.minimumHeight: 80
+                    spacing: 6
                     clip: true
                     model: root.stationHistoryMode ? root.beaconHistory : root.stations
                     boundsBehavior: Flickable.StopAtBounds
-                    ScrollBar.vertical: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     delegate: Rectangle {
                         id: stationCard
-                        // 1.0.462 iu8lmc: modelData come REQUIRED PROPERTY.
-                        // Per un modello ad array JS il 'modelData' nudo e' un
-                        // context property: funziona nelle binding ma NON nei
-                        // signal handler (onClicked) -> il click su una stazione
-                        // non connetteva. Dichiararlo required lo rende una
-                        // property vera del delegato, in scope ovunque.
                         required property var modelData
                         width: stationList.width
-                        height: Math.max(62, stationCardContent.implicitHeight + 16)
-                        clip: true
-                        color: stationMouse.containsMouse
-                               ? root.rowHover
-                               : Qt.rgba(root.cyan.r, root.cyan.g, root.cyan.b, 0.06)
-                        border.color: Qt.rgba(root.cyan.r, root.cyan.g, root.cyan.b, 0.40)
-                        border.width: 1
-                        radius: 4
-
-                        RowLayout {
+                        height: stationCardContent.implicitHeight + 20
+                        radius: 7
+                        color: stationMouse.containsMouse ? root.rowHover : "#101e2d"
+                        border.color: modelData.call === root.selectedRemoteCall ? "#367a8d" : "#1d3143"
+                        ColumnLayout {
                             id: stationCardContent
                             anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 8
-
-                            ColumnLayout {
+                            anchors.margins: 10
+                            spacing: 4
+                            RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 2
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    Text {
-                                        text: String(modelData.call || "")
-                                        font.family: root.mono
-                                        font.pixelSize: 20
-                                        font.bold: true
-                                        color: root.cyan
-                                    }
-	                                    Text {
-	                                        text: modelData.cq ? String(modelData.cqType || "CQ") : "BCN"
-	                                        font.family: root.mono
-	                                        font.pixelSize: 11
-	                                        font.bold: true
-	                                        color: modelData.cq ? root.green : root.textSecondary
-	                                    }
-	                                }
-
+                                spacing: 6
                                 Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.capabilities
-                                          ? String(modelData.capabilities.beaconSummary
-                                                   || modelData.capabilities.preferredProfileName
-                                                   || "")
-                                          : ""
+                                    text: String(stationCard.modelData.call || "")
                                     font.family: root.mono
-                                    font.pixelSize: 10
-                                    color: root.amber
-                                    visible: text.length > 0
-                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                                    maximumLineCount: 2
+                                    font.pixelSize: root.roomy ? 20 : 17
+                                    font.bold: true
+                                    color: root.textPrimary
                                     elide: Text.ElideRight
+                                    Layout.fillWidth: true
                                 }
-
                                 Text {
-                                    Layout.fillWidth: true
-                                    text: root.stationSubtitle(modelData)
-                                    elide: Text.ElideRight
-                                    font.family: root.mono
-                                    font.pixelSize: 10
-                                    color: root.stationSubtitleColor(modelData)
+                                    text: stationCard.modelData.cq ? String(stationCard.modelData.cqType || "CQ") : "BCN"
+                                    font.weight: Font.DemiBold
+                                    font.pixelSize: 12
+                                    color: stationCard.modelData.cq ? root.green : root.textSecondary
+                                }
+                                SmallButton {
+                                    text: root.stationConnectText(stationCard.modelData.call)
+                                    implicitWidth: 104
+                                    implicitHeight: 30
+                                    labelSize: 12
+                                    accent: root.isStationConnecting(stationCard.modelData.call) ? root.amber : root.green
+                                    visible: !root.stationHistoryMode
+                                    interactive: root.stationConnectEnabled(stationCard.modelData.call)
+                                    tip: root.stationConnectTip(stationCard.modelData.call)
+                                    onClicked: root.connectStationRadio(stationCard.modelData.call)
                                 }
                             }
-
-                            SmallButton {
-                                id: stationRelayButton
-                                readonly property var workflow: root.stationRelayWorkflow(modelData)
-                                text: "FWD"
-                                implicitWidth: 42
-                                implicitHeight: 26
-                                labelSize: 9
-                                accent: !workflow ? root.amber
-                                        : (String(workflow.priority || "") === "EMCOMM" ? root.red : root.amber)
-                                visible: !root.stationHistoryMode && workflow !== null
-                                enabled: visible
-                                tip: "Call relay and prepare parked mail forwarding"
-                                onClicked: root.useStationRelayWorkflow(modelData)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.stationSubtitle(stationCard.modelData)
+                                    elide: Text.ElideRight
+                                    font.pixelSize: root.bodySize
+                                    color: root.stationSubtitleColor(stationCard.modelData)
+                                }
+                                SmallButton {
+                                    readonly property var workflow: root.stationRelayWorkflow(stationCard.modelData)
+                                    text: "FWD"
+                                    implicitWidth: 50
+                                    accent: workflow && String(workflow.priority || "") === "EMCOMM" ? root.red : root.amber
+                                    visible: !root.stationHistoryMode && workflow !== null
+                                    tip: qsTr("Call relay and prepare parked mail forwarding")
+                                    onClicked: root.useStationRelayWorkflow(stationCard.modelData)
+                                }
                             }
-
-                            SmallButton {
-                                text: root.stationConnectText(modelData.call)
-                                implicitWidth: 112
-                                implicitHeight: 36
-                                labelSize: 12
-                                accent: root.isStationConnecting(modelData.call) ? root.amber : root.green
-                                visible: !root.stationHistoryMode
-                                enabled: visible
-                                interactive: root.stationConnectEnabled(modelData.call)
-                                tip: root.stationConnectTip(modelData.call)
-                                onClicked: root.connectStationRadio(modelData.call)
+                            Text {
+                                Layout.fillWidth: true
+                                text: stationCard.modelData.capabilities
+                                    ? String(stationCard.modelData.capabilities.beaconSummary
+                                          || stationCard.modelData.capabilities.preferredProfileName || "") : ""
+                                visible: text.length > 0
+                                elide: Text.ElideRight
+                                font.family: root.mono
+                                font.pixelSize: root.captionSize
+                                color: root.textSecondary
                             }
                         }
-
                         MouseArea {
                             id: stationMouse
                             anchors.fill: parent
                             z: -1
                             hoverEnabled: true
-                            cursorShape: root.stationConnectEnabled(modelData.call)
+                            cursorShape: root.stationConnectEnabled(stationCard.modelData.call)
                                          ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: {
-                                if (root.stationConnectEnabled(modelData.call))
-                                    root.connectStationRadio(modelData.call)
+                                if (root.stationConnectEnabled(stationCard.modelData.call))
+                                    root.connectStationRadio(stationCard.modelData.call)
                             }
                         }
                     }
 
-                    Text {
+                    Column {
                         anchors.centerIn: parent
-                        visible: stationList.count === 0
-                        text: root.stationHistoryMode ? "No CQ/beacon history"
-                                                      : "No FT2-Link stations"
-                        font.family: root.mono
-                        font.pixelSize: 11
-                        color: root.textSecondary
+                        spacing: 8
+                        visible: !stationList.count
+                        FT2LinkIcon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: stationList.height >= 115
+                            name: "station"
+                            implicitWidth: 32
+                            ink: "#5784a5"
+                        }
+                        Text {
+                            text: root.stationHistoryMode ? qsTr("No beacons in history")
+                                : (root.cqOnly ? qsTr("No CQ stations") : qsTr("No stations heard yet"))
+                            font.pixelSize: root.bodySize
+                            color: root.textSecondary
+                        }
                     }
                 }
+                Item {
+                    id: compactSessions
+                    visible: !root.separateSessions && root.showSessions
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 75
+                }
+            }
 
-	            }
+            PaneResizeHandle { targetPane: "station"; visible: !root.singlePane }
 
-            PaneResizeHandle {
-                targetPane: "station"
+            Item {
+                id: sessionSlot
+                visible: root.separateSessions
+                Layout.preferredWidth: root.sessionPaneWidth
+                Layout.minimumWidth: 186
+                Layout.maximumWidth: Math.min(340, Math.max(186, root.width - directory.width - 560))
+                Layout.fillHeight: true
             }
 
             ColumnLayout {
-                Layout.preferredWidth: root.sessionPaneWidth
-                Layout.minimumWidth: 130
-                Layout.maximumWidth: 340
-                Layout.fillHeight: true
-                spacing: 6
-
+                parent: root.separateSessions ? sessionSlot : compactSessions
+                anchors.fill: parent
+                spacing: root.roomy ? 12 : 7
                 RowLayout {
                     Layout.fillWidth: true
-                    Text {
-                        text: "SESSIONS"
-                        font.family: root.mono
-                        font.pixelSize: 11
-                        font.bold: true
-                        color: root.textPrimary
+                    visible: root.separateSessions || !!root.lastHelloBytes
+                    spacing: 4
+                    SectionTitle {
+                        text: qsTr("Sessions") + "  " + sessionList.count
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 6
+                        Layout.preferredHeight: root.roomy ? 36 : 32
+                        verticalAlignment: Text.AlignVCenter
                     }
-                    Item { Layout.fillWidth: true }
                     SmallButton {
+                        id: loopAck
                         text: qsTr("LOOP ACK")
                         implicitWidth: 72
                         accent: root.amber
-                        visible: root.lastHelloBytes && root.selectedRemoteCall.length > 0
-                        enabled: root.lastHelloBytes && root.selectedRemoteCall.length > 0
-                        tip: "Complete local loopback handshake"
+                        visible: !!root.lastHelloBytes && root.selectedRemoteCall.length > 0
+                        tip: qsTr("Complete local loopback handshake")
                         onClicked: root.completeLoopbackAck()
                     }
                 }
-
                 ListView {
                     id: sessionList
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    Layout.minimumHeight: 66
+                    spacing: 6
                     clip: true
                     model: root.sessions
                     boundsBehavior: Flickable.StopAtBounds
-                    ScrollBar.vertical: ScrollBar {
-                        policy: ScrollBar.AsNeeded
-                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     delegate: Rectangle {
                         id: sessionDelegate
-                        // 1.0.463 iu8lmc: required property -> modelData in scope anche
-                        // negli onClicked del delegato sessione (era blank/ReferenceError).
                         required property var modelData
                         readonly property string capsText: String(modelData.capabilitySummary
-                                                                  || (modelData.capabilities
-                                                                      ? modelData.capabilities.beaconSummary
-                                                                      : "")
-                                                                  || "")
+                                || (modelData.capabilities ? modelData.capabilities.beaconSummary : "") || "")
+                        readonly property bool current: root.selectedSessionId === Number(modelData.sessionId)
                         width: sessionList.width
-                        height: Math.max(44, sessionContent.implicitHeight + 12)
-                        radius: 3
-                        color: root.selectedSessionId === Number(modelData.sessionId)
-                               ? root.rowSelect
-                               : (sessionMouse.containsMouse ? root.rowHover : "transparent")
-
+                        height: sessionContent.implicitHeight + 20
+                        radius: 7
+                        color: current ? "#103440" : (sessionMouse.containsMouse ? root.rowHover : "#101e2d")
+                        Rectangle {
+                            width: 3
+                            height: parent.height - 16
+                            anchors.verticalCenter: parent.verticalCenter
+                            radius: 2
+                            visible: sessionDelegate.current
+                            color: root.cyan
+                        }
                         Column {
                             id: sessionContent
-                            anchors.fill: parent
-                            anchors.margins: 6
-                            spacing: 2
-                            Text {
-                                text: "#" + Number(modelData.sessionId).toString(16).toUpperCase() + " " + String(modelData.remoteCall || "")
+                            width: parent.width - 22
+                            anchors.centerIn: parent
+                            spacing: 5
+                            RowLayout {
                                 width: parent.width
-                                elide: Text.ElideRight
-                                font.family: root.mono
-                                font.pixelSize: 11
-                                font.bold: true
-                                color: root.textPrimary
+                                Text {
+                                    text: String(sessionDelegate.modelData.remoteCall || "")
+                                    Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                    font.family: root.mono
+                                    font.pixelSize: root.roomy ? 18 : 16
+                                    font.bold: true
+                                    color: root.textPrimary
+                                }
+                                Text {
+                                    text: "#" + Number(sessionDelegate.modelData.sessionId).toString(16).toUpperCase()
+                                    font.family: root.mono
+                                    font.pixelSize: 11
+                                    color: root.textSecondary
+                                }
                             }
                             Text {
-                                text: String(modelData.stateName || "") + "  " + String(modelData.profileName || "")
+                                text: String(sessionDelegate.modelData.stateName || "") + "  " + String(sessionDelegate.modelData.profileName || "")
                                 width: parent.width
                                 elide: Text.ElideRight
-                                font.family: root.mono
-                                font.pixelSize: 10
-                                color: modelData.stateName === "Closed" ? root.red
-                                      : (modelData.accepted ? root.green
-                                                            : (modelData.stateName === "Calling" ? root.amber : root.textSecondary))
+                                font.pixelSize: root.bodySize
+                                color: sessionDelegate.modelData.stateName === "Closed" ? root.red
+                                     : (sessionDelegate.modelData.accepted ? root.green
+                                     : (sessionDelegate.modelData.stateName === "Calling" ? root.amber : root.textSecondary))
                             }
                             Text {
-                                text: sessionMouse.containsMouse && String(modelData.serviceSummary || "").length > 0
-                                      ? sessionDelegate.capsText
-                                      : String(modelData.waveformSummary || sessionDelegate.capsText)
+                                text: sessionMouse.containsMouse && sessionDelegate.modelData.serviceSummary
+                                    ? sessionDelegate.capsText : String(sessionDelegate.modelData.waveformSummary || sessionDelegate.capsText)
                                 width: parent.width
                                 visible: text.length > 0
-                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                                maximumLineCount: sessionMouse.containsMouse ? 2 : 1
+                                wrapMode: Text.Wrap
+                                maximumLineCount: sessionMouse.containsMouse ? 3 : 2
                                 elide: Text.ElideRight
+                                font.pixelSize: root.captionSize
                                 font.family: root.mono
-                                font.pixelSize: 9
-                                color: root.amber
+                                color: root.textSecondary
                             }
                         }
-
                         MouseArea {
                             id: sessionMouse
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: root.selectSession(modelData.sessionId)
+                            onClicked: {
+                                root.selectSession(sessionDelegate.modelData.sessionId)
+                                root.showDirectory = false
+                            }
                         }
                     }
-
-                    Text {
+                    Column {
                         anchors.centerIn: parent
                         visible: sessionList.count === 0
-                        text: qsTr("No sessions")
-                        font.family: root.mono
-                        font.pixelSize: 11
-                        color: root.textSecondary
+                        spacing: 8
+                        FT2LinkIcon {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: sessionList.height >= 115
+                            name: "link"
+                            implicitWidth: 32
+                            ink: "#5784a5"
+                        }
+                        Text { text: qsTr("No sessions"); font.pixelSize: root.bodySize; color: root.textSecondary }
                     }
                 }
             }
 
-            PaneResizeHandle {
-                targetPane: "session"
-            }
+            PaneResizeHandle { targetPane: "session"; visible: root.separateSessions }
 
             ColumnLayout {
+                id: workArea
+                visible: root.chatVisible
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 6
-
+                Layout.minimumWidth: 0
+                spacing: root.roomy ? 10 : 6
                 RowLayout {
                     Layout.fillWidth: true
-                    Text {
-                        text: root.selectedRemoteCall.length > 0
-                              ? root.selectedRemoteCall + (root.selectedSessionStateName.length > 0 ? "  " + root.selectedSessionStateName : "")
-                              : "CHAT"
-                        font.family: root.mono
-                        font.pixelSize: 11
-                        font.bold: true
+                    spacing: 6
+                    FT2LinkIcon {
+                        name: navigation.selected ? navigation.selected[2] : "chat"
+                        ink: root.cyan
+                        Layout.leftMargin: 6
+                    }
+                    SectionTitle {
+                        text: root.toolPageIndex === 0 && root.selectedRemoteCall.length > 0
+                            ? root.selectedRemoteCall : (navigation.selected ? navigation.selected[1] : "")
+                        Layout.maximumWidth: Math.max(100, workArea.width * 0.30)
                         color: root.selectedSessionStateName === "Closed" ? root.red : root.textPrimary
+                    }
+                    Text {
+                        visible: root.selectedRemoteCall.length > 0
+                        text: (root.toolPageIndex === 0 ? "" : root.selectedRemoteCall + "  ")
+                              + root.selectedSessionStateName
+                        font.pixelSize: root.bodySize
+                        color: root.selectedSessionConnected ? root.green : root.textSecondary
+                        elide: Text.ElideRight
+                        Layout.minimumWidth: 0
                     }
                     Text {
                         visible: root.typingSummaryText.length > 0
                         text: root.typingSummaryText
                         Layout.maximumWidth: 180
+                        Layout.minimumWidth: 0
                         elide: Text.ElideRight
-                        font.family: root.mono
-                        font.pixelSize: 10
+                        font.pixelSize: root.bodySize
                         color: root.green
                     }
                     Item { Layout.fillWidth: true }
-                    SmallButton {
-                        text: ft2Link && ft2Link.radioTxArmed ? "PING TX" : "PING"
-                        implicitWidth: 62
+                    ChatZoom {
+                        id: chatZoomControls
+                        visible: chatArea.visible && workArea.width >= 612
+                        Layout.rightMargin: 8
+                    }
+                    ActionButton {
+                        visible: root.selectedRemoteCall.length > 0
+                        text: root.txArmed ? "Ping TX" : "Ping"
                         accent: root.cyan
-                        enabled: !!ft2Link && root.selectedRemoteCall.length > 0
-                        tip: ft2Link && ft2Link.radioTxArmed ? "Transmit ping" : "Arm ping"
+                        tip: root.txArmed ? qsTr("Transmit ping") : qsTr("Arm ping")
+                        enabled: !!ft2Link
                         onClicked: root.armOrTransmitPing(root.selectedRemoteCall)
                     }
-                    SmallButton {
-                        text: "DISC"
-                        implicitWidth: 46
-                        accent: root.amber
+                    ActionButton {
+                        text: workArea.width >= 660 ? qsTr("Disconnect") : qsTr("Disc")
                         visible: root.selectedSessionId > 0
-                        enabled: root.selectedSessionId > 0 && root.selectedSessionStateName !== "Closed"
-                        tip: "Send 73 and disconnect"
+                        enabled: root.selectedSessionStateName !== "Closed"
+                        tip: qsTr("Send 73 and disconnect")
                         onClicked: root.disconnectSelectedSession()
                     }
-                    SmallButton {
-                        text: "ABORT"
-                        implicitWidth: 54
+                    ActionButton {
+                        text: qsTr("Abort")
                         accent: root.red
                         visible: root.selectedSessionId > 0
-                        enabled: root.selectedSessionId > 0 && root.selectedSessionStateName !== "Closed"
-                        tip: "Abort selected session locally"
+                        enabled: root.selectedSessionStateName !== "Closed"
+                        tip: qsTr("Abort selected session locally")
                         onClicked: root.closeSelectedSession()
                     }
-                    Text {
-                        text: ft2Link && ft2Link.lastError.length > 0 ? ft2Link.lastError : ""
-                        Layout.maximumWidth: 220
-                        elide: Text.ElideRight
-                        font.family: root.mono
-                        font.pixelSize: 9
-                        color: root.red
+                    ActionButton {
+                        objectName: "ft2Diagnostics"
+                        glyph: "controls"
+                        text: workArea.width > 675 ? qsTr("Radio tools") : ""
+                        tip: qsTr("Radio tools, QSL and ADIF")
+                        onClicked: diagnostics.open()
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 22
-                    spacing: 8
-
-                    Text {
-                        text: root.transportLine()
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        font.family: root.mono
-                        font.pixelSize: 10
-                        color: root.textSecondary
-                    }
-
-                    CompactCheck {
-                        id: ackAudioCheck
-                        checked: true
-                        text: "ACK"
-                        accent: root.green
-                        onToggled: function(nextChecked) {
-                            ackAudioCheck.checked = nextChecked
-                        }
-                    }
-
-                    CompactCheck {
-                        id: dropDataCheck
-                        text: qsTr("DROP DATA")
-                        accent: root.red
-                        onToggled: function(nextChecked) {
-                            dropDataCheck.checked = nextChecked
-                        }
-                    }
-
-                    CompactCheck {
-                        id: dropAckCheck
-                        text: qsTr("DROP ACK")
-                        accent: root.red
-                        onToggled: function(nextChecked) {
-                            dropAckCheck.checked = nextChecked
-                        }
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 22
-                    spacing: 8
-
-                    Text {
-                        text: root.radioLine()
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                        font.family: root.mono
-                        font.pixelSize: 10
-                        color: ft2Link && ft2Link.radioTxArmed ? root.amber : root.textSecondary
-                    }
-
-                    CompactCheck {
-                        id: radioArmCheck
-                        checked: ft2Link ? ft2Link.radioTxArmed : false
-                        text: "ARM"
-                        accent: root.green
-                        onToggled: function(nextChecked) {
-                            if (ft2Link)
-                                ft2Link.setRadioTxArmed(nextChecked)
-                        }
-                    }
-
-                    SmallButton {
-                        text: "PREP"
-                        implicitWidth: 46
-                        accent: root.amber
-                        enabled: root.selectedSessionConnected && composeText.text.trim().length > 0
-                        tip: "Prepare RF audio"
-                        onClicked: root.prepareRadioTx()
-                    }
-
-                    SmallButton {
-                        text: "RF TX"
-                        implicitWidth: 52
-                        accent: root.red
-                        enabled: root.selectedSessionConnected && composeText.text.trim().length > 0
-                                 && ft2Link && ft2Link.radioTxArmed
-                        tip: "Transmit prepared RF audio"
-                        onClicked: root.transmitRadioTx()
-                    }
-
-                    SmallButton {
-                        text: "QSL"
-                        implicitWidth: 42
-                        accent: root.green
-                        enabled: root.selectedSessionId > 0
-                        tip: "Insert QSL card text"
-                        onClicked: root.insertQslCard()
-                    }
-
-                    SmallButton {
-                        text: "ADIF"
-                        implicitWidth: 46
-                        accent: root.amber
-                        enabled: root.selectedSessionId > 0
-                        tip: "Copy ADIF record"
-                        onClicked: root.copyAdifRecord()
-                    }
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.toolPageIndex !== 4
-                             && root.broadcasts.length > 0
-                    text: root.latestBroadcastLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    font.bold: root.alerts.length > 0
-                    color: root.alerts.length > 0 ? root.red : root.textSecondary
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.mailbox.length > 0
-                    text: root.latestMailboxLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.green
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.forms.length > 0
-                             && root.height > 360
-                    text: root.latestFormLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.amber
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.fileTransfers.length > 0
-                             && root.height > 360
-                    text: root.latestFileLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.cyan
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.bulletins.length > 0
-                    text: root.latestBulletinLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.textPrimary
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.qsoLog.length > 0
-                    text: root.latestQsoLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.green
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.contactHistory.length > 0
-                    text: root.latestContactLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.textSecondary
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: root.selectedMessages.length === 0
-                             && root.pingLog.length > 0
-                             && root.height > 360
-                    text: root.latestPingLine()
-                    elide: Text.ElideRight
-                    font.family: root.mono
-                    font.pixelSize: 10
-                    color: root.cyan
-                }
-
-                Item {
+                Rectangle {
+                    id: chatArea
+                    visible: root.toolPageIndex === 0 || root.toolPageIndex === 4
+                             || root.toolPageIndex === 1 || root.toolPageIndex === 2
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumHeight: 76
-                    Layout.preferredHeight: 180
-
+                    Layout.minimumHeight: root.height < 410 ? 60 : 92
+                    radius: 8
+                    color: "#091522"
+                    border.color: "#1d3143"
                     ListView {
                         id: messageList
+                        objectName: "ft2Messages"
                         anchors.fill: parent
+                        anchors.margins: root.roomy ? 16 : 9
                         clip: true
-                        spacing: 4
+                        spacing: root.roomy ? 14 : 8
                         model: root.toolPageIndex === 4
                                ? root.broadcasts : root.selectedMessages
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar {
+                            id: messageScroll
                             policy: ScrollBar.AsNeeded
                         }
+                        // Keep the latest message in view through window and font changes.
+                        // A reader who scrolled back must not be pulled to the bottom.
+                        function followLastMessage() {
+                            if (root.chatScrollPinned && count && visible && !moving && !messageScroll.pressed)
+                                positionViewAtEnd()
+                        }
+                        onHeightChanged: Qt.callLater(followLastMessage)
+                        onWidthChanged: Qt.callLater(followLastMessage)
+                        onContentHeightChanged: Qt.callLater(followLastMessage)
                         onContentYChanged: {
                             if (root.messageListAtEnd()) {
                                 root.chatScrollPinned = true
                                 root.chatUnreadBelow = false
-                            } else {
+                            } else if (moving || messageScroll.pressed) {
                                 root.chatScrollPinned = false
                             }
                         }
@@ -6408,59 +6432,141 @@ Rectangle {
                                 root.chatUnreadBelow = false
                             }
                         }
-                        onCountChanged: {
-                            if (root.chatScrollPinned)
-                                Qt.callLater(root.scrollChatToEnd)
-                        }
+                        onCountChanged: Qt.callLater(followLastMessage)
 
-                        delegate: Rectangle {
+                        delegate: Item {
+                            id: message
                             required property var modelData
                             readonly property string directionLabel:
                                 modelData.directionName === "Outgoing" ? "TX"
                                 : (modelData.directionName === "Incoming" ? "RX" : "SYS")
-                            readonly property string peerLabel:
-                                String(modelData.remoteCall || "").length > 0
-                                ? (" " + String(modelData.remoteCall || ""))
-                                : ""
-
+                            readonly property string peerLabel: String(modelData.remoteCall || root.selectedRemoteCall || "")
+                            readonly property bool own: directionLabel === "TX"
+                            readonly property color ink: own ? root.cyan : directionLabel === "RX" ? root.green : root.amber
                             width: messageList.width
-                            implicitHeight: messageText.implicitHeight + 16
-                            radius: 4
-                            color: modelData.directionName === "System"
-                                   ? Qt.rgba(root.amber.r, root.amber.g, root.amber.b, 0.12)
-                                   : (modelData.directionName === "Outgoing"
-                                      ? Qt.rgba(root.cyan.r, root.cyan.g, root.cyan.b, 0.10)
-                                      : Qt.rgba(root.green.r, root.green.g, root.green.b, 0.10))
-                            border.color: Qt.rgba(1, 1, 1, 0.06)
-
-                            Text {
-                                id: messageText
-                                anchors.fill: parent
-                                anchors.margins: 8
-                                text: parent.directionLabel + parent.peerLabel
-                                      + " [" + String(modelData.deliveryName || "") + "] "
-                                      + String(modelData.text || "")
-                                wrapMode: Text.Wrap
-                                font.family: root.mono
-                                font.pixelSize: 11
-                                color: root.textPrimary
+                            height: bubble.height
+                            Rectangle {
+                                id: bubble
+                                x: message.own ? parent.width - width : 0
+                                width: Math.min(parent.width * 0.88, Math.max(meta.implicitWidth, messageText.implicitWidth) + 32)
+                                height: meta.height + messageText.height + 22
+                                radius: 8
+                                color: message.own ? "#103341" : "#142536"
+                                Rectangle {
+                                    x: message.own ? parent.width - width : 0
+                                    width: 3
+                                    height: parent.height - 12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    radius: 2
+                                    color: message.ink
+                                }
+                                RowLayout {
+                                    id: meta
+                                    x: 14
+                                    y: 9
+                                    width: parent.width - 28
+                                    spacing: 9
+                                    Text {
+                                        text: message.directionLabel + "  " + (message.own ? root.localCall : message.peerLabel)
+                                        font.bold: true
+                                        font.family: root.mono
+                                        font.pixelSize: root.captionSize
+                                        color: message.ink
+                                        elide: Text.ElideRight
+                                        Layout.minimumWidth: 0
+                                    }
+                                    Text {
+                                        visible: text.length > 0
+                                        text: Number(message.modelData.atMs) > 0
+                                            ? new Date(Number(message.modelData.atMs)).toISOString().slice(11, 19) + " UTC" : ""
+                                        font.family: root.mono
+                                        font.pixelSize: root.captionSize
+                                        color: root.textSecondary
+                                    }
+                                    Text {
+                                        text: String(message.modelData.deliveryName || "")
+                                        font.pixelSize: root.captionSize
+                                        color: text === "Failed" ? root.red : (text === "Pending" ? root.amber : root.textSecondary)
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Text {
+                                    id: messageText
+                                    x: 14
+                                    y: meta.height + 13
+                                    width: parent.width - 28
+                                    text: String(message.modelData.text || "")
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.Wrap
+                                    font.pixelSize: root.chatFontSize
+                                    color: root.textPrimary
+                                }
                             }
                         }
+                    }
 
+                    Column {
+                        id: emptyChat
+                        anchors.centerIn: parent
+                        width: parent.width - 26
+                        visible: !messageList.count
+                        spacing: 7
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: chatArea.height > 184
+                            width: 72
+                            height: 72
+                            radius: width / 2
+                            color: "#0f303e"
+                            border.color: "#1d5466"
+                            FT2LinkIcon {
+                                anchors.centerIn: parent
+                                name: root.toolPageIndex === 4 ? "broadcast" : "chat"
+                                implicitWidth: 34
+                                ink: root.cyan
+                            }
+                        }
+                        SectionTitle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            font.pixelSize: root.roomy ? 22 : 17
+                            text: root.toolPageIndex === 4 ? qsTr("No broadcast messages")
+                                : root.selectedSessionId > 0 ? qsTr("No messages") : qsTr("Start a conversation")
+                        }
                         Text {
-                            anchors.centerIn: parent
-                            visible: messageList.count === 0
-                            text: root.toolPageIndex === 4
-                                  ? "No broadcast messages"
-                                  : (root.selectedSessionId > 0
-                                     ? "No messages" : "Select a session")
-                            font.family: root.mono
-                            font.pixelSize: 11
+                            width: parent.width
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            visible: root.toolPageIndex !== 4 && !root.selectedSessionId && chatArea.height > 72
+                            font.pixelSize: root.bodySize
                             color: root.textSecondary
+                            text: root.sessions.length ? qsTr("Select a session to see its messages.")
+                                : qsTr("Choose a station and press Connect, or add a callsign.")
+                        }
+                        ActionButton {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: root.toolPageIndex === 0 && !root.selectedSessionId && chatArea.height > 155
+                                     && (!root.stations.length || root.singlePane || root.cqOnly
+                                         || root.stationHistoryMode || (!root.separateSessions && root.sessions.length > 0))
+                            text: root.sessions.length ? qsTr("Sessions") : root.stations.length ? qsTr("Stations") : qsTr("Add station")
+                            glyph: root.sessions.length ? "link" : root.stations.length ? "station" : "add"
+                            accent: root.cyan
+                            solid: true
+                            onClicked: {
+                                if (root.sessions.length || root.stations.length) {
+                                    root.cqOnly = false
+                                    root.refreshStations()
+                                    root.showSessions = root.sessions.length > 0
+                                    root.showDirectory = true
+                                    root.stationHistoryMode = false
+                                } else {
+                                    addPopup.open()
+                                }
+                            }
                         }
                     }
 
                     SmallButton {
+                        objectName: "ft2Latest"
                         anchors.right: parent.right
                         anchors.rightMargin: 10
                         anchors.bottom: parent.bottom
@@ -6480,21 +6586,29 @@ Rectangle {
                     color: root.borderSoft
                 }
 
-                FT2LinkTabBar {
+                Flickable {
+                    id: editor
                     Layout.fillWidth: true
-                    Layout.preferredHeight: visible ? 32 : 0
-                    Layout.minimumHeight: visible ? 32 : 0
-                    Layout.maximumHeight: visible ? 32 : 0
-                    visible: !root.toolTabsExternal
-                    panel: root
-                }
+                    Layout.fillHeight: !chatArea.visible
+                    Layout.minimumHeight: root.toolStackPreferredHeight() + (contentWidth > width ? 12 : 0)
+                    Layout.preferredHeight: Layout.minimumHeight
+                    contentHeight: height - (contentWidth > width ? 12 : 0)
+                    contentWidth: root.toolPageIndex === 0 ? width
+                        : Math.max(width, root.wideEditor ? 948 : 540)
+                    boundsBehavior: Flickable.StopAtBounds
+                    flickableDirection: Flickable.HorizontalFlick
+                    clip: true
+                    ScrollBar.horizontal: ScrollBar { policy: editor.contentWidth > editor.width ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                    onContentWidthChanged: contentX = 0
+                    Connections {
+                        target: root
+                        function onToolPageIndexChanged() { editor.contentX = 0 }
+                    }
 
                 Item {
                     id: receivedFilesPanel
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: visible ? root.toolStackPreferredHeight() : 0
-                    Layout.minimumHeight: visible ? root.toolStackPreferredHeight() : 0
-                    Layout.maximumHeight: visible ? root.toolStackPreferredHeight() : 0
+                    width: editor.contentWidth
+                    height: editor.contentHeight
                     visible: root.toolPageIndex === 11
                     clip: true
 
@@ -6510,7 +6624,7 @@ Rectangle {
                             Text {
                                 text: qsTr("RECEIVED FILES")
                                 font.family: root.mono
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 font.bold: true
                                 color: root.cyan
                             }
@@ -6518,7 +6632,7 @@ Rectangle {
                             Text {
                                 text: root.receivedFilesCountText()
                                 font.family: root.mono
-                                font.pixelSize: 10
+                                font.pixelSize: root.captionSize
                                 color: root.receivedFileUnreadCount > 0
                                        ? root.amber : root.textSecondary
                             }
@@ -6530,7 +6644,7 @@ Rectangle {
                                       : root.effectiveReceivedFileDirectory()
                                 elide: Text.ElideRight
                                 font.family: root.mono
-                                font.pixelSize: 10
+                                font.pixelSize: root.captionSize
                                 color: root.textSecondary
                             }
 
@@ -6617,7 +6731,7 @@ Rectangle {
                                                  ? qsTr("IMG") : qsTr("FILE"))
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: rxFilePanelDelegate.modelData.unread
                                                ? root.amber
@@ -6629,7 +6743,7 @@ Rectangle {
                                         text: String(rxFilePanelDelegate.modelData.senderCall || "--")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.textPrimary
                                     }
@@ -6639,7 +6753,7 @@ Rectangle {
                                         text: String(rxFilePanelDelegate.modelData.fileName || "")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.green
                                     }
 
@@ -6648,7 +6762,7 @@ Rectangle {
                                         text: root.receivedFileDate(rxFilePanelDelegate.modelData)
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
 
@@ -6657,7 +6771,7 @@ Rectangle {
                                         text: String(rxFilePanelDelegate.modelData.sizeBytes || 0) + " B"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
 
@@ -6666,7 +6780,7 @@ Rectangle {
                                         text: String(rxFilePanelDelegate.modelData.preview || "")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textPrimary
                                     }
 
@@ -6738,7 +6852,7 @@ Rectangle {
                                 visible: receivedFileListPanel.count === 0
                                 text: qsTr("No received files")
                                 font.family: root.mono
-                                font.pixelSize: 10
+                                font.pixelSize: root.captionSize
                                 color: root.textSecondary
                             }
                         }
@@ -6755,7 +6869,7 @@ Rectangle {
                                            root.effectiveReceivedFileDirectory()))
                             elide: Text.ElideMiddle
                             font.family: root.mono
-                            font.pixelSize: 10
+                            font.pixelSize: root.captionSize
                             color: root.textSecondary
                         }
                     }
@@ -6763,10 +6877,8 @@ Rectangle {
 
                 StackLayout {
                     id: toolStack
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: visible ? root.toolStackPreferredHeight() : 0
-                    Layout.minimumHeight: visible ? root.toolStackPreferredHeight() : 0
-                    Layout.maximumHeight: visible ? root.toolStackPreferredHeight() : 0
+                    width: editor.contentWidth
+                    height: editor.contentHeight
                     visible: root.toolPageIndex !== 11
                     currentIndex: root.toolStackIndexForPage(root.toolPageIndex)
                     clip: true
@@ -6778,12 +6890,26 @@ Rectangle {
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 28
+                                Layout.preferredHeight: root.roomy ? 32 : 27
                                 visible: root.selectedSessionId > 0
-                                spacing: 0
+                                spacing: 5
 
+                                SmallButton {
+                                    visible: cannedList.overflows
+                                    enabled: !cannedList.atXBeginning
+                                    implicitWidth: 26
+                                    text: "‹"
+                                    labelSize: 18
+                                    tip: qsTr("Previous quick messages")
+                                    onClicked: cannedList.scrollPage(-1)
+                                }
                                 ListView {
                                     id: cannedList
+                                    readonly property bool overflows: contentWidth > parent.width
+                                    function scrollPage(direction) {
+                                        contentX = Math.max(originX, Math.min(originX + contentWidth - width,
+                                            contentX + direction * Math.max(70, width - 84)))
+                                    }
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     orientation: ListView.Horizontal
@@ -6805,19 +6931,28 @@ Rectangle {
                                     }
                                 }
 
+                                SmallButton {
+                                    visible: cannedList.overflows
+                                    enabled: !cannedList.atXEnd
+                                    implicitWidth: 26
+                                    text: "›"
+                                    labelSize: 18
+                                    tip: qsTr("Next quick messages")
+                                    onClicked: cannedList.scrollPage(1)
+                                }
                                 Text {
                                     visible: cannedList.count === 0
                                     text: qsTr("No tags")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 28
-                                visible: root.selectedSessionId > 0
+                                Layout.preferredHeight: root.roomy ? 32 : 27
+                                visible: root.selectedSessionId > 0 && (root.height >= 410 || root.qsyPlanValid())
                                 spacing: 6
 
                                 Text {
@@ -6825,7 +6960,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.qsyPlanValid() ? root.amber : root.textSecondary
                                 }
 
@@ -6877,11 +7012,12 @@ Rectangle {
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 36
+                                Layout.preferredHeight: root.roomy ? 50 : 40
                                 spacing: 6
 
                                 SmallButton {
                                     text: root.currentQsySlotLabel()
+                                    visible: root.selectedSessionId > 0
                                     implicitWidth: 62
                                     accent: root.amber
                                     enabled: root.selectedSessionId > 0 && root.qsySlots.length > 0
@@ -6891,6 +7027,7 @@ Rectangle {
 
                                 SmallButton {
                                     text: "QSY"
+                                    visible: root.selectedSessionId > 0
                                     implicitWidth: 44
                                     accent: root.amber
                                     enabled: root.selectedSessionId > 0 && root.qsySlots.length > 0
@@ -6900,25 +7037,26 @@ Rectangle {
                                     onClicked: root.sendQsySlotInvite()
                                 }
 
-                                TextField {
+                                Field {
                                     id: composeText
+                                    objectName: "ft2Composer"
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 34
-                                    placeholderText: qsTr("Message")
-                                    enabled: true
-                                    font.family: root.mono
-                                    font.pixelSize: 11
-                                    selectByMouse: true
-                                    onAccepted: root.sendChatText()
+                                    Layout.preferredHeight: root.roomy ? 48 : 40
+                                    placeholderText: qsTr("Write a message…")
+                                    font.pixelSize: root.chatFontSize
+                                    onAccepted: if (sendButton.enabled) root.sendChatText()
                                 }
-
-                                SmallButton {
-                                    text: "TX"
-                                    implicitWidth: 52
-                                    accent: root.green
+                                ActionButton {
+                                    id: sendButton
+                                    glyph: "send"
+                                    text: qsTr("Send TX")
+                                    accent: root.cyan
+                                    solid: true
+                                    implicitHeight: root.roomy ? 48 : 40
+                                    implicitWidth: root.roomy ? 124 : 102
                                     enabled: root.selectedSessionConnected && composeText.text.trim().length > 0
-                                             && (!ft2Link || !ft2Link.transportBusy)
-                                    tip: "Transmit chat over RF audio"
+                                             && !!ft2Link && !ft2Link.transportBusy
+                                    tip: qsTr("Transmit chat over RF audio")
                                     onClicked: root.sendChatText()
                                 }
 		                            }
@@ -6947,7 +7085,7 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: "TYPE"
                                         font.family: root.mono
-                                        font.pixelSize: 9
+                                        font.pixelSize: 12
                                         font.bold: true
                                         color: root.amber
                                         elide: Text.ElideRight
@@ -6974,7 +7112,7 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: "TO"
                                         font.family: root.mono
-                                        font.pixelSize: 9
+                                        font.pixelSize: 12
                                         font.bold: true
                                         color: root.textSecondary
                                         elide: Text.ElideRight
@@ -6999,7 +7137,7 @@ Rectangle {
                                             elide: Text.ElideRight
                                             color: root.selectedSessionConnected ? root.textPrimary : root.textSecondary
                                             font.family: root.mono
-                                            font.pixelSize: 11
+                                            font.pixelSize: 12
                                             font.bold: root.selectedSessionConnected
                                         }
                                     }
@@ -7014,13 +7152,13 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: "FIELDS"
                                         font.family: root.mono
-                                        font.pixelSize: 9
+                                        font.pixelSize: 12
                                         font.bold: true
                                         color: root.cyan
                                         elide: Text.ElideRight
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: formFieldsText
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
@@ -7028,7 +7166,7 @@ Rectangle {
                                         placeholderText: qsTr("key=value; key=value")
                                         enabled: root.selectedSessionConnected
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 512
                                         selectByMouse: true
                                         onAccepted: root.armOrTransmitForm()
@@ -7063,7 +7201,7 @@ Rectangle {
                                     text: "TO"
                                     color: root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                 }
 
                                 Rectangle {
@@ -7085,7 +7223,7 @@ Rectangle {
                                         elide: Text.ElideRight
                                         color: root.selectedSessionConnected ? root.textPrimary : root.textSecondary
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         font.bold: root.selectedSessionConnected
                                     }
                                 }
@@ -7094,7 +7232,7 @@ Rectangle {
                                     text: "FILE"
                                     color: root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                 }
 
                                 Rectangle {
@@ -7118,13 +7256,13 @@ Rectangle {
                                         elide: Text.ElideMiddle
                                         color: root.selectedFileName.length > 0 ? root.textPrimary : root.textSecondary
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                     }
                                 }
 
-                                    Text {
-                                        Layout.preferredWidth: 96
-                                        horizontalAlignment: Text.AlignRight
+                                Text {
+                                    Layout.preferredWidth: 150
+                                    horizontalAlignment: Text.AlignRight
                                     text: (root.selectedFileBinary ? "BIN " : "TXT ")
                                           + String(root.selectedFileBytes) + " / "
                                           + String(root.filePayloadLimitBytes) + " B"
@@ -7133,7 +7271,7 @@ Rectangle {
                                            ? root.red
                                            : root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                 }
 
                                 SmallButton {
@@ -7197,7 +7335,7 @@ Rectangle {
                                        ? root.red
                                        : root.textSecondary
                                 font.family: root.mono
-                                font.pixelSize: 10
+                                font.pixelSize: root.captionSize
 			            }
 			        }
 			    }
@@ -7223,13 +7361,13 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: "GROUP"
                                         font.family: root.mono
-                                        font.pixelSize: 9
+                                        font.pixelSize: 12
                                         font.bold: true
                                         color: root.amber
                                         elide: Text.ElideRight
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: bulletinGroupText
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
@@ -7238,7 +7376,7 @@ Rectangle {
                                         text: root.bbsDefaultGroup
                                         enabled: root.selectedSessionConnected
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 16
                                         selectByMouse: true
                                         DecoTemplates.ToolTip.visible: hovered
@@ -7268,13 +7406,13 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: "TITLE"
                                         font.family: root.mono
-                                        font.pixelSize: 9
+                                        font.pixelSize: 12
                                         font.bold: true
                                         color: root.cyan
                                         elide: Text.ElideRight
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: bulletinTitleText
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
@@ -7282,7 +7420,7 @@ Rectangle {
                                         placeholderText: qsTr("Bulletin title")
                                         enabled: root.selectedSessionConnected
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 64
                                         selectByMouse: true
                                         DecoTemplates.ToolTip.visible: hovered
@@ -7310,13 +7448,13 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: "MESSAGE"
                                         font.family: root.mono
-                                        font.pixelSize: 9
+                                        font.pixelSize: 12
                                         font.bold: true
                                         color: root.green
                                         elide: Text.ElideRight
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: bulletinBodyText
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 0
@@ -7324,7 +7462,7 @@ Rectangle {
                                         placeholderText: qsTr("BBS message body")
                                         enabled: root.selectedSessionConnected
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 1024
                                         selectByMouse: true
                                         onAccepted: root.armOrTransmitBulletin()
@@ -7373,14 +7511,14 @@ Rectangle {
                                     }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: bbsServerFileNameText
                                     Layout.preferredWidth: 150
                                     Layout.minimumWidth: 90
                                     Layout.preferredHeight: 26
                                     placeholderText: qsTr("server-file.txt")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     background: Rectangle {
                                         radius: 4
@@ -7392,14 +7530,14 @@ Rectangle {
                                     }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: bbsServerBodyText
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 120
                                     Layout.preferredHeight: 26
                                     placeholderText: qsTr("BBS server file body")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     maximumLength: root.filePayloadLimitBytes
                                     onTextEdited: root.clearBbsServerBinarySelection()
@@ -7456,12 +7594,12 @@ Rectangle {
                                 Text {
                                     text: "REQ"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     font.bold: true
                                     color: root.amber
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: bbsRequestFileText
                                     Layout.preferredWidth: 180
                                     Layout.minimumWidth: 100
@@ -7469,7 +7607,7 @@ Rectangle {
                                     placeholderText: qsTr("remote-file.txt")
                                     enabled: root.selectedSessionConnected
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     onAccepted: root.requestBbsFileByName("")
                                     background: Rectangle {
@@ -7512,7 +7650,7 @@ Rectangle {
                                           : String(root.bbsFileServerState.line || "BBS file server OFF")
                                     elide: Text.ElideMiddle
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.bbsFileServerEnabledSetting ? root.green : root.textSecondary
                                 }
                             }
@@ -7546,7 +7684,7 @@ Rectangle {
                                             Layout.preferredWidth: 36
                                             text: modelData.binary ? "BIN" : "TXT"
                                             font.family: root.mono
-                                            font.pixelSize: 9
+                                            font.pixelSize: 12
                                             font.bold: true
                                             color: modelData.binary ? root.amber : root.cyan
                                         }
@@ -7556,7 +7694,7 @@ Rectangle {
                                             text: String(modelData.fileName || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.green
                                         }
 
@@ -7565,7 +7703,7 @@ Rectangle {
                                             text: String(modelData.sizeBytes || 0) + " B"
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 9
+                                            font.pixelSize: 12
                                             color: root.textSecondary
                                         }
 
@@ -7574,7 +7712,7 @@ Rectangle {
                                             text: String(modelData.preview || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 9
+                                            font.pixelSize: 12
                                             color: root.textPrimary
                                         }
 
@@ -7607,7 +7745,7 @@ Rectangle {
                                     visible: bbsSharedFileList.count === 0
                                     text: qsTr("No BBS server files")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -7620,7 +7758,7 @@ Rectangle {
                                 Text {
                                     text: "GROUPS"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     font.bold: true
                                     color: root.textSecondary
                                 }
@@ -7680,7 +7818,7 @@ Rectangle {
                                 Text {
                                     text: qsTr("BBS BULLETINS")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.bold: true
                                     color: root.cyan
                                 }
@@ -7696,7 +7834,7 @@ Rectangle {
                                              ? (" / " + root.bulletinUnreadCount + " unread")
                                              : "")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.bulletinUnreadCount > 0
                                            ? root.amber : root.textSecondary
                                 }
@@ -7710,13 +7848,13 @@ Rectangle {
                                              : "No BBS bulletins")
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
 
                                 SmallButton {
                                     text: qsTr("MARK ALL READ")
-                                    implicitWidth: 104
+                                    implicitWidth: 120
                                     accent: root.amber
                                     enabled: root.bulletinUnreadCount > 0
                                     tip: "Clear unread marker for all BBS bulletins"
@@ -7775,7 +7913,7 @@ Rectangle {
                                                   ? "NEW"
                                                   : root.bulletinDirectionLabel(bulletinDelegate.modelData)
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: bulletinDelegate.modelData.unread
                                                    ? root.amber
@@ -7788,7 +7926,7 @@ Rectangle {
                                             text: String(bulletinDelegate.modelData.group || "ALL")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.amber
                                         }
@@ -7798,7 +7936,7 @@ Rectangle {
                                             text: root.bulletinPeer(bulletinDelegate.modelData)
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.textPrimary
                                         }
@@ -7808,7 +7946,7 @@ Rectangle {
                                             text: String(bulletinDelegate.modelData.title || "Bulletin")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.cyan
                                         }
 
@@ -7817,7 +7955,7 @@ Rectangle {
                                             text: String(bulletinDelegate.modelData.body || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
 
@@ -7826,7 +7964,7 @@ Rectangle {
                                             text: root.bulletinDate(bulletinDelegate.modelData)
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -7862,7 +8000,7 @@ Rectangle {
 	                                          ? ("No BBS bulletins in " + root.bbsGroupFilter)
 	                                          : "No BBS bulletins"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -7875,7 +8013,7 @@ Rectangle {
                                       : "GROUP = destination group, TITLE = bulletin subject, MESSAGE = body"
                                 elide: Text.ElideRight
                                 font.family: root.mono
-                                font.pixelSize: 10
+                                font.pixelSize: root.captionSize
                                 color: root.textSecondary
                             }
                         }
@@ -7891,7 +8029,7 @@ Rectangle {
                                 Layout.preferredHeight: 34
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     id: broadcastText
                                     Layout.fillWidth: true
                                     Layout.minimumWidth: 0
@@ -7934,14 +8072,14 @@ Rectangle {
                                 Layout.preferredHeight: 30
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     id: alertTagsText
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 28
                                     placeholderText: qsTr("Alert tags: WX, POTA, NET")
                                     enabled: true
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 256
                                     selectByMouse: true
                                     Component.onCompleted: text = root.alertTagList.join(", ")
@@ -7976,7 +8114,7 @@ Rectangle {
                                     text: String(root.alertTagList.length) + " custom"
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -7986,14 +8124,14 @@ Rectangle {
                                 Layout.preferredHeight: 28
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     id: pathTargetText
                                     Layout.preferredWidth: 116
                                     Layout.preferredHeight: 26
                                     placeholderText: qsTr("PATH CALL")
                                     enabled: true
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 16
                                     selectByMouse: true
                                     onAccepted: root.armOrTransmitPathFinderRequest()
@@ -8024,7 +8162,7 @@ Rectangle {
                                     text: root.pathRelayLine()
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.pathRelayHint() ? root.amber : root.textSecondary
                                 }
                             }
@@ -8042,7 +8180,7 @@ Rectangle {
                                     text: root.pathRelayLine()
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.pathRelayHint() ? root.amber : root.textSecondary
                                 }
 
@@ -8103,24 +8241,24 @@ Rectangle {
                                     }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: digipeaterTargetText
                                     Layout.preferredWidth: 100
                                     Layout.preferredHeight: 26
                                     placeholderText: "TO/ALL"
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 16
                                     selectByMouse: true
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: digipeaterMessageText
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 26
                                     placeholderText: qsTr("Digipeater payload")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 96
                                     selectByMouse: true
                                     onAccepted: root.sendDigipeaterText()
@@ -8161,7 +8299,7 @@ Rectangle {
                                 Text {
                                     text: qsTr("DIGIPEATER")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.bold: true
                                     color: root.cyan
                                 }
@@ -8176,7 +8314,7 @@ Rectangle {
                                              : "")
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.digipeaterEnabledSetting ? root.green : root.textSecondary
                                 }
                             }
@@ -8189,7 +8327,7 @@ Rectangle {
                                 Text {
                                     text: qsTr("ALERT CENTER")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.bold: true
                                     color: root.red
                                 }
@@ -8203,7 +8341,7 @@ Rectangle {
                                              : "")
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: ft2Link && ft2Link.alertCount > 0
                                            ? root.amber : root.textSecondary
                                 }
@@ -8270,7 +8408,7 @@ Rectangle {
                                                   : (alertDelegate.modelData.unread ? "NEW" : "READ")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: alertDelegate.modelData.archived ? root.textSecondary
                                                    : (alertDelegate.modelData.unread ? root.red : root.green)
@@ -8281,7 +8419,7 @@ Rectangle {
                                             text: String(alertDelegate.modelData.tag || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.amber
                                         }
@@ -8291,7 +8429,7 @@ Rectangle {
                                             text: String(alertDelegate.modelData.fromCall || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
 
@@ -8300,7 +8438,7 @@ Rectangle {
                                             text: String(alertDelegate.modelData.text || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
 
@@ -8309,7 +8447,7 @@ Rectangle {
                                             text: root.alertDate(alertDelegate.modelData)
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -8349,7 +8487,7 @@ Rectangle {
                                     visible: alertCenterList.count === 0
                                     text: showArchivedAlertsCheck.checked ? "No archived alerts" : "No active alerts"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -8366,35 +8504,35 @@ Rectangle {
                                 Layout.preferredHeight: 28
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     id: mailToText
                                     Layout.preferredWidth: 86
                                     placeholderText: root.selectedRemoteCall.length > 0 ? root.selectedRemoteCall : "TO"
                                     enabled: true
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 16
                                     selectByMouse: true
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: mailSubjectText
                                     Layout.preferredWidth: 150
                                     placeholderText: qsTr("Subject")
                                     enabled: true
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 48
                                     selectByMouse: true
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: mailBodyText
                                     Layout.fillWidth: true
                                     placeholderText: qsTr("Mail body")
                                     enabled: true
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 512
                                     selectByMouse: true
                                     onAccepted: root.armOrTransmitMailbox()
@@ -8463,7 +8601,7 @@ Rectangle {
 	                                          : "MAILBOX CENTER --"
 	                                    elide: Text.ElideRight
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    font.bold: ft2Link && (ft2Link.mailboxUnreadCount > 0 || ft2Link.relayQueueCount > 0)
                                     color: ft2Link && ft2Link.mailboxUnreadCount > 0 ? root.green
 	                                           : (ft2Link && ft2Link.relayQueueCount > 0 ? root.amber : root.textSecondary)
@@ -8542,7 +8680,7 @@ Rectangle {
                                     Layout.preferredWidth: 48
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     font.bold: true
                                     color: root.relayGuideColor()
                                 }
@@ -8552,7 +8690,7 @@ Rectangle {
                                     text: root.relayGuideLine()
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.relayGuideColor()
                                 }
 
@@ -8600,25 +8738,25 @@ Rectangle {
                                     onToggled: function(nextChecked) { root.emailGatewayEnabled = nextChecked }
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 150
                                     Layout.preferredHeight: 22
                                     text: root.emailGatewayHost
                                     placeholderText: qsTr("smtp.host")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     onEditingFinished: root.emailGatewayHost = text.trim()
                                     onAccepted: root.emailGatewayHost = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 48
                                     Layout.preferredHeight: 22
                                     text: String(root.emailGatewayPort)
                                     placeholderText: "587"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     horizontalAlignment: TextInput.AlignHCenter
                                     validator: IntValidator { bottom: 1; top: 65535 }
                                     onEditingFinished: {
@@ -8637,19 +8775,19 @@ Rectangle {
 
                                 SmallButton {
                                     text: root.emailGatewaySecurity()
-                                    implicitWidth: 70
+                                    implicitWidth: 90
                                     accent: root.textSecondary
                                     tip: "Cycle SMTP security"
                                     onClicked: root.cycleEmailGatewaySecurity()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 22
                                     text: root.emailGatewayUsername
                                     placeholderText: qsTr("SMTP user")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     onEditingFinished: root.emailGatewayUsername = text.trim()
                                     onAccepted: root.emailGatewayUsername = text.trim()
@@ -8661,26 +8799,26 @@ Rectangle {
                                 Layout.preferredHeight: 24
                                 spacing: 5
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 185
                                     Layout.preferredHeight: 22
                                     text: root.emailGatewayFrom
                                     placeholderText: qsTr("From email")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     onEditingFinished: root.emailGatewayFrom = text.trim()
                                     onAccepted: root.emailGatewayFrom = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: emailGatewayPasswordText
                                     Layout.preferredWidth: 150
                                     Layout.preferredHeight: 22
                                     placeholderText: qsTr("SMTP password")
                                     echoMode: TextInput.Password
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     selectByMouse: true
                                     onAccepted: root.saveEmailGatewayPassword()
                                 }
@@ -8720,7 +8858,7 @@ Rectangle {
                                           : "SMTP gateway idle"
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.emailGatewayStatus.indexOf("error") >= 0
                                            || root.emailGatewayStatus.indexOf("Failed") >= 0
                                            ? root.red
@@ -8761,7 +8899,7 @@ Rectangle {
 	                                            text: mailDelegate.mailRole
 	                                            elide: Text.ElideRight
 	                                            font.family: root.mono
-	                                            font.pixelSize: 10
+	                                            font.pixelSize: root.captionSize
 	                                            font.bold: true
 	                                            color: mailDelegate.modelData.relayActive ? root.amber
 	                                                                                      : (mailDelegate.modelData.unread ? root.green : root.textSecondary)
@@ -8772,7 +8910,7 @@ Rectangle {
 	                                            text: mailDelegate.mailState
 	                                            elide: Text.ElideRight
 	                                            font.family: root.mono
-	                                            font.pixelSize: 10
+	                                            font.pixelSize: root.captionSize
 	                                            color: mailDelegate.modelData.unread ? root.green
 	                                                                                 : (mailDelegate.mailState === "Read" ? root.textSecondary : root.amber)
 	                                        }
@@ -8782,7 +8920,7 @@ Rectangle {
 	                                            text: mailDelegate.priority === "NORMAL" ? "--" : mailDelegate.priority
 	                                            elide: Text.ElideRight
 	                                            font.family: root.mono
-	                                            font.pixelSize: 10
+	                                            font.pixelSize: root.captionSize
 	                                            font.bold: mailDelegate.priority !== "NORMAL"
 	                                            color: mailDelegate.modelData.urgent ? root.red
 	                                                                                 : (mailDelegate.modelData.emcomm ? root.amber : root.textSecondary)
@@ -8798,7 +8936,7 @@ Rectangle {
 	                                                  : mailDelegate.peer
 	                                            elide: Text.ElideRight
 	                                            font.family: root.mono
-	                                            font.pixelSize: 10
+	                                            font.pixelSize: root.captionSize
 	                                            color: mailDelegate.modelData.canRelayNow ? root.green
 	                                                                                     : (mailDelegate.modelData.relayActive ? root.amber : root.textPrimary)
 	                                        }
@@ -8808,7 +8946,7 @@ Rectangle {
 	                                            text: String(mailDelegate.modelData.summaryLine || (String(mailDelegate.modelData.subject || "") + "  " + String(mailDelegate.modelData.body || "")))
 	                                            elide: Text.ElideRight
 	                                            font.family: root.mono
-	                                            font.pixelSize: 10
+	                                            font.pixelSize: root.captionSize
 	                                            color: root.textSecondary
 	                                        }
 
@@ -8916,7 +9054,7 @@ Rectangle {
                                     visible: mailboxList.count === 0
                                     text: qsTr("No mail")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -8948,37 +9086,37 @@ Rectangle {
                                 Layout.preferredHeight: 30
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 92
                                     Layout.preferredHeight: 26
                                     text: root.profileName
                                     placeholderText: "NAME"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 32
                                     selectByMouse: true
                                     onEditingFinished: root.profileName = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 116
                                     Layout.preferredHeight: 26
                                     text: root.profileQth
                                     placeholderText: "QTH"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 64
                                     selectByMouse: true
                                     onEditingFinished: root.profileQth = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 26
                                     text: root.profileEmail
                                     placeholderText: "EMAIL"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 96
                                     selectByMouse: true
                                     onEditingFinished: root.profileEmail = text.trim()
@@ -8990,49 +9128,49 @@ Rectangle {
                                 Layout.preferredHeight: 30
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 132
                                     Layout.preferredHeight: 26
                                     text: root.profileRig
                                     placeholderText: "RIG"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 96
                                     selectByMouse: true
                                     onEditingFinished: root.profileRig = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 132
                                     Layout.preferredHeight: 26
                                     text: root.profileAntenna
                                     placeholderText: "ANT"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 96
                                     selectByMouse: true
                                     onEditingFinished: root.profileAntenna = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.preferredWidth: 70
                                     Layout.preferredHeight: 26
                                     text: root.profilePower
                                     placeholderText: "PWR"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 32
                                     selectByMouse: true
                                     onEditingFinished: root.profilePower = text.trim()
                                 }
 
-                                TextField {
+                                ToolField {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 26
                                     text: root.profileIce
                                     placeholderText: "ICE"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 128
                                     selectByMouse: true
                                     onEditingFinished: root.profileIce = text.trim()
@@ -9044,13 +9182,13 @@ Rectangle {
                                 Layout.preferredHeight: 30
                                 spacing: 6
 
-                                TextField {
+                                ToolField {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 26
                                     text: root.profileGps
                                     placeholderText: "GPS"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 96
                                     selectByMouse: true
 	                                    onEditingFinished: root.profileGps = text.trim()
@@ -9078,13 +9216,13 @@ Rectangle {
                                     onToggled: function(nextChecked) { awayQsyCheck.checked = nextChecked }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: awayMessageText
                                     Layout.preferredWidth: 176
                                     Layout.preferredHeight: 26
                                     placeholderText: qsTr("Away message")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 240
                                     selectByMouse: true
                                     enabled: !!ft2Link
@@ -9099,13 +9237,13 @@ Rectangle {
                                     onToggled: function(nextChecked) { welcomeCheck.checked = nextChecked }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: welcomeMessageText
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 26
                                     placeholderText: qsTr("Welcome message")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 240
                                     selectByMouse: true
                                     enabled: !!ft2Link
@@ -9143,14 +9281,14 @@ Rectangle {
                                     onToggled: function(nextChecked) { autoAwayCheck.checked = nextChecked }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: autoAwayMinutesText
                                     Layout.preferredWidth: 58
                                     Layout.preferredHeight: 26
                                     text: "10"
                                     placeholderText: "MIN"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 3
                                     selectByMouse: true
                                     enabled: !!ft2Link && autoAwayCheck.checked
@@ -9161,11 +9299,11 @@ Rectangle {
                                 }
 
                                 Text {
-                                    Layout.preferredWidth: 96
+                                    Layout.preferredWidth: 132
                                     text: root.presenceState.autoAwayActive ? "AUTO AWAY ACTIVE" : "AUTO AWAY IDLE"
                                     color: root.presenceState.autoAwayActive ? root.amber : root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 9
+                                    font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
 
@@ -9183,18 +9321,18 @@ Rectangle {
                                     text: qsTr("CALL ID")
                                     color: root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 9
+                                    font.pixelSize: 12
                                     Layout.preferredWidth: 54
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: callIdIntervalText
                                     Layout.preferredWidth: 58
                                     Layout.preferredHeight: 26
                                     text: "0"
                                     placeholderText: "MIN"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 3
                                     selectByMouse: true
                                     enabled: !!ft2Link
@@ -9208,18 +9346,18 @@ Rectangle {
                                     text: qsTr("AUTO DISC")
                                     color: root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 9
+                                    font.pixelSize: 12
                                     Layout.preferredWidth: 66
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: autoDisconnectText
                                     Layout.preferredWidth: 58
                                     Layout.preferredHeight: 26
                                     text: "0"
                                     placeholderText: "MIN"
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     maximumLength: 3
                                     selectByMouse: true
                                     enabled: !!ft2Link
@@ -9243,7 +9381,7 @@ Rectangle {
                                     text: String(root.qsoAutomationState.callIdText || "")
                                     color: root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 9
+                                    font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
                             }
@@ -9257,7 +9395,7 @@ Rectangle {
                                     text: "PRIV"
                                     color: root.textSecondary
                                     font.family: root.mono
-                                    font.pixelSize: 9
+                                    font.pixelSize: 12
                                     Layout.preferredWidth: 36
                                 }
 
@@ -9297,7 +9435,7 @@ Rectangle {
                                     color: root.privacyPresetName() === "QUIET" ? root.red
                                            : (root.privacyPresetName() === "CONTROL" ? root.amber : root.textSecondary)
                                     font.family: root.mono
-                                    font.pixelSize: 9
+                                    font.pixelSize: 12
                                     elide: Text.ElideRight
                                 }
                             }
@@ -9393,12 +9531,12 @@ Rectangle {
 	                                    text: "INQUIRY"
 	                                    color: root.cyan
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    font.bold: true
 	                                    Layout.preferredWidth: 62
 	                                }
 
-	                                TextField {
+	                                ToolField {
 	                                    id: inquiryPreviewCallText
 	                                    Layout.preferredWidth: 112
 	                                    Layout.preferredHeight: 24
@@ -9407,7 +9545,7 @@ Rectangle {
 	                                                     ? root.selectedRemoteCall
 	                                                     : "CALL"
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    maximumLength: 16
 	                                    selectByMouse: true
 	                                    enabled: !!ft2Link
@@ -9440,7 +9578,7 @@ Rectangle {
 	                                                 || "")
 	                                    color: root.inquiryPreviewState.blocked ? root.red : root.textSecondary
 	                                    font.family: root.mono
-	                                    font.pixelSize: 9
+	                                    font.pixelSize: 12
 	                                    elide: Text.ElideRight
 	                                }
 
@@ -9492,7 +9630,7 @@ Rectangle {
 	                                            color: modelData.status === "SHARE" ? root.green
 	                                                   : (modelData.status === "BLOCK" ? root.red : root.amber)
 	                                            font.family: root.mono
-	                                            font.pixelSize: 9
+	                                            font.pixelSize: 12
 	                                            font.bold: true
 	                                            elide: Text.ElideRight
 	                                        }
@@ -9502,7 +9640,7 @@ Rectangle {
 	                                            text: String(modelData.label || modelData.key || "")
 	                                            color: root.textPrimary
 	                                            font.family: root.mono
-	                                            font.pixelSize: 9
+	                                            font.pixelSize: 12
 	                                            elide: Text.ElideRight
 	                                        }
 
@@ -9511,7 +9649,7 @@ Rectangle {
 	                                            text: String(modelData.request || "")
 	                                            color: root.cyan
 	                                            font.family: root.mono
-	                                            font.pixelSize: 9
+	                                            font.pixelSize: 12
 	                                            elide: Text.ElideRight
 	                                        }
 
@@ -9520,7 +9658,7 @@ Rectangle {
 	                                            text: String(modelData.reply || modelData.detail || "")
 	                                            color: root.textSecondary
 	                                            font.family: root.mono
-	                                            font.pixelSize: 9
+	                                            font.pixelSize: 12
 	                                            elide: Text.ElideRight
 	                                        }
 	                                    }
@@ -9548,56 +9686,56 @@ Rectangle {
                                 Layout.maximumHeight: visible ? 28 : 0
                                 spacing: 5
 
-	                                TextField {
+	                                ToolField {
 	                                    id: contactCallText
 	                                    Layout.preferredWidth: 82
 	                                    placeholderText: "CALL"
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    maximumLength: 16
 	                                    selectByMouse: true
 	                                    onAccepted: root.saveContactDetails()
 	                                }
 
-	                                TextField {
+	                                ToolField {
 	                                    id: contactGridText
 	                                    Layout.preferredWidth: 66
 	                                    placeholderText: "GRID"
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    maximumLength: 12
 	                                    selectByMouse: true
 	                                    onAccepted: root.saveContactDetails()
 	                                }
 
-	                                TextField {
+	                                ToolField {
 	                                    id: contactNameText
 	                                    Layout.preferredWidth: 116
 	                                    placeholderText: "NAME"
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    maximumLength: 48
 	                                    selectByMouse: true
 	                                    onAccepted: root.saveContactDetails()
 	                                }
 
-	                                TextField {
+	                                ToolField {
 	                                    id: contactTagText
 	                                    Layout.preferredWidth: 58
 	                                    placeholderText: "TAG"
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    maximumLength: 16
 	                                    selectByMouse: true
 	                                    onAccepted: root.saveContactDetails()
 	                                }
 
-	                                TextField {
+	                                ToolField {
 	                                    id: contactCommentText
 	                                    Layout.fillWidth: true
 	                                    placeholderText: qsTr("Comment")
 	                                    font.family: root.mono
-	                                    font.pixelSize: 10
+	                                    font.pixelSize: root.captionSize
 	                                    maximumLength: 240
 	                                    selectByMouse: true
 	                                    onAccepted: root.saveContactDetails()
@@ -9662,7 +9800,7 @@ Rectangle {
 		                                                text: String(contactDelegate.modelData.call || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                font.bold: true
 		                                                color: root.cyan
 		                                            }
@@ -9672,7 +9810,7 @@ Rectangle {
 		                                                text: String(contactDelegate.modelData.tag || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                font.bold: text.length > 0
 		                                                color: text.length > 0 ? root.amber : root.textSecondary
 		                                            }
@@ -9682,7 +9820,7 @@ Rectangle {
 		                                                text: String(contactDelegate.modelData.locator || "--")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.textSecondary
 		                                            }
 
@@ -9691,7 +9829,7 @@ Rectangle {
 		                                                text: String(contactDelegate.modelData.name || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.textPrimary
 		                                            }
 
@@ -9701,7 +9839,7 @@ Rectangle {
 		                                                      + " m" + String(contactDelegate.modelData.messageCount || 0)
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.green
 		                                            }
 
@@ -9710,7 +9848,7 @@ Rectangle {
 		                                                text: String(contactDelegate.modelData.comment || contactDelegate.modelData.lastEvent || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.textSecondary
 		                                            }
 		                                        }
@@ -9729,7 +9867,7 @@ Rectangle {
 		                                        visible: contactList.count === 0
 		                                        text: qsTr("No contacts")
 		                                        font.family: root.mono
-		                                        font.pixelSize: 10
+		                                        font.pixelSize: root.captionSize
 		                                        color: root.textSecondary
 		                                    }
 		                                }
@@ -9769,7 +9907,7 @@ Rectangle {
 		                                                text: String(timelineDelegate.modelData.type || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                font.bold: true
 		                                                color: String(timelineDelegate.modelData.type || "") === "ALERT" ? root.red
 		                                                       : (String(timelineDelegate.modelData.type || "") === "FILE" ? root.cyan
@@ -9781,7 +9919,7 @@ Rectangle {
 		                                                text: String(timelineDelegate.modelData.state || timelineDelegate.modelData.label || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.textSecondary
 		                                            }
 
@@ -9790,7 +9928,7 @@ Rectangle {
 		                                                text: String(timelineDelegate.modelData.summary || timelineDelegate.modelData.details || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.textPrimary
 		                                            }
 
@@ -9799,7 +9937,7 @@ Rectangle {
 		                                                text: String(timelineDelegate.modelData.details || "")
 		                                                elide: Text.ElideRight
 		                                                font.family: root.mono
-		                                                font.pixelSize: 10
+		                                                font.pixelSize: root.captionSize
 		                                                color: root.textSecondary
 		                                            }
 		                                        }
@@ -9816,7 +9954,7 @@ Rectangle {
 		                                        visible: contactTimelineList.count === 0
 		                                        text: root.selectedContactCall.length > 0 ? "No contact history" : "Select contact"
 		                                        font.family: root.mono
-		                                        font.pixelSize: 10
+		                                        font.pixelSize: root.captionSize
 		                                        color: root.textSecondary
 	                            }
 	                        }
@@ -9882,14 +10020,14 @@ Rectangle {
                                     Layout.preferredHeight: 26
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: clusterSharePathText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 24
                                         text: root.clusterSharePath
                                         placeholderText: qsTr("Shared cluster JSON path")
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         selectByMouse: true
                                         onEditingFinished: root.clusterSharePath = text.trim()
                                         onAccepted: {
@@ -9913,7 +10051,7 @@ Rectangle {
                                                ? root.red
                                                : root.textSecondary
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         elide: Text.ElideRight
                                         verticalAlignment: Text.AlignVCenter
                                     }
@@ -9981,7 +10119,7 @@ Rectangle {
                                     Text {
                                         text: "NODE"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.cyan
                                     }
@@ -9990,14 +10128,14 @@ Rectangle {
                                         text: String(root.clusterConfigState.nodeId || "--")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textPrimary
                                     }
 
                                     Text {
                                         text: "BAND"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.amber
                                     }
@@ -10010,7 +10148,7 @@ Rectangle {
                                               + String(root.clusterLastHeard.length) + " rec"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
                                 }
@@ -10031,7 +10169,7 @@ Rectangle {
                                         wrapMode: TextEdit.NoWrap
                                         placeholderText: qsTr("Paste cluster JSON here, or press EXPORT")
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textPrimary
                                         selectedTextColor: root.panelBg
                                         selectionColor: root.cyan
@@ -10080,7 +10218,7 @@ Rectangle {
                                             text: String(clusterDelegate.modelData.call || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: clusterDelegate.modelData.cq ? root.green : root.cyan
                                         }
@@ -10090,7 +10228,7 @@ Rectangle {
                                             text: String(clusterDelegate.modelData.band || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.amber
                                         }
 
@@ -10099,7 +10237,7 @@ Rectangle {
                                             text: root.frequencyHzText(Number(clusterDelegate.modelData.dialFrequencyHz || 0))
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -10108,7 +10246,7 @@ Rectangle {
                                             text: String(clusterDelegate.modelData.nodeId || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -10117,7 +10255,7 @@ Rectangle {
                                             text: String(clusterDelegate.modelData.locator || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -10130,7 +10268,7 @@ Rectangle {
                                                   + String(clusterDelegate.modelData.heardCount || 0)
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
 
@@ -10139,7 +10277,7 @@ Rectangle {
                                             text: String(clusterDelegate.modelData.lastHeardUtc || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
                                     }
@@ -10157,7 +10295,7 @@ Rectangle {
                                     visible: clusterLastHeardList.count === 0
                                     text: qsTr("No cluster last-heard records")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -10181,26 +10319,26 @@ Rectangle {
                                     Layout.preferredHeight: 26
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: pathCallText
                                         Layout.preferredWidth: 78
                                         text: root.pathFilterCall
                                         placeholderText: "CALL"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         maximumLength: 16
                                         selectByMouse: true
                                         onAccepted: root.applyPathFilter(text, pathGridText.text)
                                         onEditingFinished: root.pathFilterCall = text.trim().toUpperCase()
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: pathGridText
                                         Layout.preferredWidth: 62
                                         text: root.pathFilterGrid
                                         placeholderText: "GRID"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         maximumLength: 8
                                         selectByMouse: true
                                         onAccepted: root.applyPathFilter(pathCallText.text, text)
@@ -10239,7 +10377,7 @@ Rectangle {
                                     Text {
                                         text: "SNR"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.cyan
                                     }
@@ -10250,14 +10388,14 @@ Rectangle {
                                               + " max " + String(root.pathValue("maxSnr", 0))
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textPrimary
                                     }
 
                                     Text {
                                         text: "BEST"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.amber
                                     }
@@ -10270,14 +10408,14 @@ Rectangle {
                                               : "--"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textPrimary
                                     }
 
                                     Text {
                                         text: "PATH"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.green
                                     }
@@ -10286,14 +10424,14 @@ Rectangle {
                                         text: root.pathCount("count") + " rec / " + root.statCount("pathQualityReports") + " q"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
 
                                     Text {
                                         text: "BAND"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.textSecondary
                                     }
@@ -10302,7 +10440,7 @@ Rectangle {
                                         text: qsTr("not tracked")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
                                 }
@@ -10344,7 +10482,7 @@ Rectangle {
                                             text: String(pathReportDelegate.modelData.remoteCall || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.textPrimary
                                         }
@@ -10354,7 +10492,7 @@ Rectangle {
                                             text: String(pathReportDelegate.modelData.locator || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -10367,7 +10505,7 @@ Rectangle {
                                                      : String(pathReportDelegate.modelData.kind || "PATH"))
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: pathReportDelegate.modelData.snrValid
                                                    ? root.green
                                                    : (pathReportDelegate.modelData.qualityValid ? root.cyan : root.amber)
@@ -10378,7 +10516,7 @@ Rectangle {
                                             text: String(pathReportDelegate.modelData.direction || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -10389,7 +10527,7 @@ Rectangle {
                                                   : String(pathReportDelegate.modelData.source || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.amber
                                         }
 
@@ -10401,7 +10539,7 @@ Rectangle {
                                                   : String(pathReportDelegate.modelData.atUtc || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
                                     }
@@ -10418,7 +10556,7 @@ Rectangle {
                                     visible: pathReportList.count === 0
                                     text: qsTr("No path reports")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                         }
                     }
@@ -10561,7 +10699,7 @@ Rectangle {
                                           + root.statCount("logbookFailed")
                                     wrapMode: Text.WordWrap
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -10582,9 +10720,11 @@ Rectangle {
                                     selectByMouse: true
                                     wrapMode: TextEdit.NoWrap
                                     text: root.logExportText
-                                    placeholderText: qsTr("Select an export")
+                                    topPadding: 14
+                                    placeholderText: root.logExportText.length === 0
+                                                     ? qsTr("Select an export") : ""
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textPrimary
                                     selectedTextColor: root.panelBg
                                     selectionColor: root.cyan
@@ -10656,7 +10796,7 @@ Rectangle {
                                     Text {
                                         text: "STATE"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.cyan
                                     }
@@ -10665,14 +10805,14 @@ Rectangle {
                                         text: String(root.storeAudit.summary || "--")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.storeAudit.ok === false ? root.red : root.green
                                     }
 
                                     Text {
                                         text: "REC"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.amber
                                     }
@@ -10682,14 +10822,14 @@ Rectangle {
                                               + " / " + String(root.storeAudit.serializedBytes || 0) + " B"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textPrimary
                                     }
 
                                     Text {
                                         text: "FILE"
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.textSecondary
                                     }
@@ -10698,7 +10838,7 @@ Rectangle {
                                         text: String(root.storeAudit.storePath || "--")
                                         elide: Text.ElideMiddle
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
                                 }
@@ -10724,7 +10864,7 @@ Rectangle {
                                           : root.prettyJson(root.storeAudit)
                                     placeholderText: qsTr("Run audit")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textPrimary
                                     selectedTextColor: root.panelBg
                                     selectionColor: root.cyan
@@ -10791,7 +10931,7 @@ Rectangle {
                                             text: String(statDelegate.modelData.label || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.cyan
                                         }
@@ -10801,7 +10941,7 @@ Rectangle {
                                             text: String(statDelegate.modelData.value || "0")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
                                     }
@@ -10844,7 +10984,7 @@ Rectangle {
                                         text: "REC " + root.statCount("storeRecordsTotal")
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
                                 }
@@ -10854,7 +10994,7 @@ Rectangle {
                                     text: "LAST " + String(root.statValue("lastActivityUtc", "--"))
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
 
@@ -10867,7 +11007,7 @@ Rectangle {
                                           : "SNR --"
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -10887,7 +11027,7 @@ Rectangle {
                                 Text {
                                     text: qsTr("RECEIVED FILES")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.bold: true
                                     color: root.cyan
                                 }
@@ -10895,7 +11035,7 @@ Rectangle {
                                 Text {
                                     text: root.receivedFilesCountText()
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.receivedFileUnreadCount > 0
                                            ? root.amber : root.textSecondary
                                 }
@@ -10907,7 +11047,7 @@ Rectangle {
                                           : root.effectiveReceivedFileDirectory()
                                     elide: Text.ElideRight
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
 
@@ -10994,7 +11134,7 @@ Rectangle {
                                                      ? qsTr("IMG") : qsTr("FILE"))
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: rxFileDelegate.modelData.unread
                                                    ? root.amber
@@ -11006,7 +11146,7 @@ Rectangle {
                                             text: String(rxFileDelegate.modelData.senderCall || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.textPrimary
                                         }
@@ -11016,7 +11156,7 @@ Rectangle {
                                             text: String(rxFileDelegate.modelData.fileName || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.green
                                         }
 
@@ -11025,7 +11165,7 @@ Rectangle {
                                             text: root.receivedFileDate(rxFileDelegate.modelData)
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -11034,7 +11174,7 @@ Rectangle {
                                             text: String(rxFileDelegate.modelData.sizeBytes || 0) + " B"
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textSecondary
                                         }
 
@@ -11043,7 +11183,7 @@ Rectangle {
                                             text: String(rxFileDelegate.modelData.preview || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
 
@@ -11115,7 +11255,7 @@ Rectangle {
                                     visible: receivedFileList.count === 0
                                     text: qsTr("No received files")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -11132,7 +11272,7 @@ Rectangle {
                                                root.effectiveReceivedFileDirectory()))
                                 elide: Text.ElideMiddle
                                 font.family: root.mono
-                                font.pixelSize: 10
+                                font.pixelSize: root.captionSize
                                 color: root.textSecondary
                             }
                         }
@@ -11152,36 +11292,36 @@ Rectangle {
                                     Layout.fillWidth: true
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: presetLabelText
                                         Layout.preferredWidth: 82
                                         Layout.preferredHeight: 26
                                         placeholderText: "LABEL"
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 12
                                         selectByMouse: true
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: presetTipText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 26
                                         placeholderText: qsTr("description")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 96
                                         selectByMouse: true
                                     }
                                 }
 
-                                TextField {
+                                ToolField {
                                     id: presetTemplateText
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 28
                                     placeholderText: qsTr("template text with <MYCALL>, <CALL>, <QTH>...")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     maximumLength: 512
                                     selectByMouse: true
                                     onAccepted: root.savePreset()
@@ -11224,7 +11364,7 @@ Rectangle {
                                         text: String(root.customCannedMessages.length) + " custom"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
                                 }
@@ -11259,7 +11399,7 @@ Rectangle {
                                             text: String(presetDelegate.modelData.label || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.amber
                                         }
@@ -11269,7 +11409,7 @@ Rectangle {
                                             text: String(presetDelegate.modelData.templateText || "")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
                                     }
@@ -11288,7 +11428,7 @@ Rectangle {
                                     visible: customPresetList.count === 0
                                     text: qsTr("No custom presets")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -11302,36 +11442,36 @@ Rectangle {
                                     Layout.fillWidth: true
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: checkInCityText
                                         Layout.preferredWidth: 120
                                         Layout.preferredHeight: 26
                                         text: root.checkInCity
                                         placeholderText: root.profileQth.length > 0 ? root.profileQth : "city"
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: checkInRegionText
                                         Layout.preferredWidth: 120
                                         Layout.preferredHeight: 26
                                         text: root.checkInRegion
                                         placeholderText: qsTr("county/state")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: checkInChannelText
                                         Layout.preferredWidth: 54
                                         Layout.preferredHeight: 26
                                         text: root.checkInChannel
                                         placeholderText: "HF"
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 8
                                         selectByMouse: true
                                     }
@@ -11341,13 +11481,13 @@ Rectangle {
                                     Layout.fillWidth: true
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: checkInWeatherText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
                                         placeholderText: qsTr("weather line optional")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                     }
 
@@ -11376,7 +11516,7 @@ Rectangle {
                                     text: qsTr("Wednesday check-in: MAIL sets address, subject and body; CHAT inserts only the body.")
                                     wrapMode: Text.WordWrap
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -11398,7 +11538,7 @@ Rectangle {
                                     Layout.preferredHeight: 30
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: frequencyPresetText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
@@ -11407,7 +11547,7 @@ Rectangle {
                                               : ""
                                         placeholderText: qsTr("14105000|20m|Main, 7105000|40m|Main")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         onAccepted: root.saveFrequencyPresets()
                                     }
@@ -11436,7 +11576,7 @@ Rectangle {
                                     Layout.preferredHeight: 30
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: frequencyScheduleText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
@@ -11445,7 +11585,7 @@ Rectangle {
                                               : ""
                                         placeholderText: qsTr("0000-2359|CALLING|14105000|20m main|CQ")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         onAccepted: root.saveFrequencySchedule()
                                     }
@@ -11479,7 +11619,7 @@ Rectangle {
                                         text: "ACTIVE"
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         font.bold: true
                                         color: root.amber
                                     }
@@ -11489,7 +11629,7 @@ Rectangle {
                                         text: root.activeFrequencyScheduleLine()
                                         elide: Text.ElideRight
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.activeFrequencyScheduleItem() ? root.green : root.textSecondary
                                     }
 
@@ -11524,7 +11664,7 @@ Rectangle {
                                     Layout.preferredHeight: 30
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: allowedQsyRangeText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
@@ -11533,7 +11673,7 @@ Rectangle {
                                               : ""
                                         placeholderText: qsTr("14101250-14108750|20m, 7101250-7108750|40m")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         onAccepted: root.saveAllowedQsyRanges()
                                     }
@@ -11563,7 +11703,7 @@ Rectangle {
                                     text: qsTr("FREQ stores calling-frequency presets, UTC schedule windows and allowed QSY ranges. Schedule actions CALLING/CQ/BEACON/EMCOMM/QUIET protect the active frequency; DATA marks a data window. CAT auto-QSY is not performed.")
                                     wrapMode: Text.WordWrap
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -11603,7 +11743,7 @@ Rectangle {
                                             text: String(freqDelegate.modelData.band || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.cyan
                                         }
@@ -11613,7 +11753,7 @@ Rectangle {
                                             text: root.frequencyHzText(Number(freqDelegate.modelData.dialFrequencyHz || 0))
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
                                     }
@@ -11628,7 +11768,7 @@ Rectangle {
 
                             ListView {
                                 id: allowedRangeListView
-                                Layout.preferredWidth: 250
+                                Layout.preferredWidth: 272
                                 Layout.fillHeight: true
                                 clip: true
                                 spacing: 3
@@ -11655,19 +11795,19 @@ Rectangle {
                                             text: String(rangeDelegate.modelData.label || "--")
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.amber
                                         }
 
                                         Text {
                                             Layout.fillWidth: true
-                                            text: root.frequencyHzText(Number(rangeDelegate.modelData.fromHz || 0))
-                                                  + " - "
+                                            text: root.frequencyHzText(Number(rangeDelegate.modelData.fromHz || 0)).replace(" MHz", "")
+                                                  + "–"
                                                   + root.frequencyHzText(Number(rangeDelegate.modelData.toHz || 0))
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             color: root.textPrimary
                                         }
                                     }
@@ -11697,7 +11837,7 @@ Rectangle {
                                     Layout.preferredHeight: 30
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: blockedCallsText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
@@ -11706,7 +11846,7 @@ Rectangle {
                                               : ""
                                         placeholderText: qsTr("CALL1, CALL2, Z6/TEST")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         onAccepted: root.saveBlockedCalls()
                                     }
@@ -11735,13 +11875,13 @@ Rectangle {
                                     Layout.preferredHeight: 30
                                     spacing: 5
 
-                                    TextField {
+                                    ToolField {
                                         id: blockedCallText
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
                                         placeholderText: qsTr("Add callsign")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         maximumLength: 24
                                         selectByMouse: true
                                         onAccepted: root.addBlockedCallFromEditor()
@@ -11763,7 +11903,7 @@ Rectangle {
                                     text: qsTr("Blocked calls cannot start a session, are hidden from last-heard, and their beacon, CQ, ping and broadcast traffic is ignored locally.")
                                     wrapMode: Text.WordWrap
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -11803,7 +11943,7 @@ Rectangle {
                                             text: blockedCallDelegate.modelData
                                             elide: Text.ElideRight
                                             font.family: root.mono
-                                            font.pixelSize: 10
+                                            font.pixelSize: root.captionSize
                                             font.bold: true
                                             color: root.red
                                         }
@@ -11831,7 +11971,7 @@ Rectangle {
                                     visible: blockedCallListView.count === 0
                                     text: qsTr("No blocked calls")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     color: root.textSecondary
                                 }
                             }
@@ -11875,11 +12015,11 @@ Rectangle {
                                         Layout.preferredWidth: 72
                                         text: qsTr("RX MHz")
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.cyan
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: satelliteRxDialField
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
@@ -11887,7 +12027,7 @@ Rectangle {
                                               ? (root.satelliteRxDialHz / 1000000).toFixed(6) : ""
                                         placeholderText: qsTr("downlink dial MHz")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         inputMethodHints: Qt.ImhFormattedNumbersOnly
                                         onEditingFinished: {
@@ -11915,11 +12055,11 @@ Rectangle {
                                         Layout.preferredWidth: 72
                                         text: qsTr("TX MHz")
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.red
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: satelliteTxDialField
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 28
@@ -11927,7 +12067,7 @@ Rectangle {
                                               ? (root.satelliteTxDialHz / 1000000).toFixed(6) : ""
                                         placeholderText: qsTr("uplink dial MHz")
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         inputMethodHints: Qt.ImhFormattedNumbersOnly
                                         onEditingFinished: {
@@ -11941,17 +12081,17 @@ Rectangle {
                                         Layout.preferredWidth: 76
                                         text: qsTr("SETTLE ms")
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         color: root.textSecondary
                                     }
 
-                                    TextField {
+                                    ToolField {
                                         id: satelliteSettleField
                                         Layout.preferredWidth: 62
                                         Layout.preferredHeight: 28
                                         text: String(root.satelliteCatSettleMs)
                                         font.family: root.mono
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         selectByMouse: true
                                         inputMethodHints: Qt.ImhDigitsOnly
                                         onEditingFinished: {
@@ -11981,7 +12121,7 @@ Rectangle {
                                               ? root.satelliteRigImportStatus
                                               : "Empty fields are imported automatically when Hamlib reports active split."
                                         font.family: root.mono
-                                        font.pixelSize: 10
+                                        font.pixelSize: root.captionSize
                                         wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                         color: root.satelliteRigImportStatus.length > 0
                                                ? root.green : root.textSecondary
@@ -11997,7 +12137,7 @@ Rectangle {
                                                + (detail.length > 0 ? " — " + detail : "")
                                     }
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                     color: root.satelliteHalfDuplexStatus.busy ? root.amber : root.textPrimary
                                 }
@@ -12018,7 +12158,7 @@ Rectangle {
                                         return "Ready: PTT will follow the CAT settle delay and RX is restored after TX."
                                     }
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                     color: String(root.satelliteHalfDuplexStatus.configurationError || "").length > 0
                                            ? root.red
@@ -12032,7 +12172,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: qsTr("Use the normal FT2-Link ARM control for every RF transmission. This mode is half-duplex: receive audio pauses on TX, PTT is released before the RX VFO is restored, and a manual stop follows the same safe return path.")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     wrapMode: Text.WordWrap
                                     color: root.textSecondary
                                 }
@@ -12053,7 +12193,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: qsTr("QO-100 / cross-band setup")
                                     font.family: root.mono
-                                    font.pixelSize: 11
+                                    font.pixelSize: 12
                                     font.bold: true
                                     color: root.cyan
                                 }
@@ -12062,7 +12202,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: qsTr("Enter the actual CAT dial frequencies used by your station or transverter. No fixed QO-100 defaults are applied: radio IF plans and transverter offsets differ.")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     wrapMode: Text.WordWrap
                                     color: root.textSecondary
                                 }
@@ -12071,7 +12211,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: qsTr("The normal FT audio-offset split is deliberately bypassed for this mode, so a cross-band TX cannot reuse or move the FT2-Link chat/session view.")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     wrapMode: Text.WordWrap
                                     color: root.textSecondary
                                 }
@@ -12082,7 +12222,7 @@ Rectangle {
                                     Layout.fillWidth: true
                                     text: qsTr("CAT diagnostics are recorded with the [FT2SAT] tag. Start with low power and verify the rig VFOs before on-air use.")
                                     font.family: root.mono
-                                    font.pixelSize: 10
+                                    font.pixelSize: root.captionSize
                                     wrapMode: Text.WordWrap
                                     color: root.amber
                                 }
@@ -12090,7 +12230,69 @@ Rectangle {
                         }
                     }
 		            }
-		        }
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: root.roomy ? 30 : 22
+            spacing: 10
+            Rectangle {
+                implicitWidth: 8
+                implicitHeight: 8
+                radius: 4
+                color: root.stateColor
+            }
+            Text {
+                Layout.maximumWidth: root.width * 0.21
+                text: root.txActive ? "TX" : root.channelBusy ? qsTr("Channel busy") : root.rfStatusLine()
+                font.family: root.mono
+                font.pixelSize: root.captionSize
+                elide: Text.ElideRight
+                color: root.stateColor
+            }
+            Text {
+                visible: root.width > 960 && !errorText.visible
+                text: root.transportLine()
+                font.family: root.mono
+                font.pixelSize: root.captionSize
+                Layout.maximumWidth: root.width * 0.43
+                color: root.textSecondary
+                elide: Text.ElideRight
+            }
+            Text {
+                id: errorText
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: root.globalErrorLine()
+                elide: Text.ElideRight
+                color: root.red
+                font.pixelSize: root.bodySize
+            }
+            Item { Layout.fillWidth: true; visible: !errorText.visible }
+            Text {
+                Layout.maximumWidth: root.width * (root.compact ? 0.42 : 0.27)
+                text: root.queueStatusLine()
+                font.family: root.mono
+                font.pixelSize: root.captionSize
+                elide: Text.ElideRight
+                color: root.queueStatusColor()
+                MouseArea {
+                    id: queueStatusMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: root.queueStatusClickable() ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.openQueueStatus()
+                }
+                ToolTip.visible: queueStatusMouse.containsMouse && root.queueStatusClickable()
+                ToolTip.text: root.queueStatusTip()
+            }
+            Text {
+                font.family: root.mono
+                font.pixelSize: root.bodySize
+                color: root.textPrimary
+                text: new Date(root.uiNowMs).toISOString().slice(11, 19) + " UTC"
+            }
         }
     }
     }  // rootFlick (1.0.457)

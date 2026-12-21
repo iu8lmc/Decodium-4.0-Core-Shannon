@@ -18,6 +18,9 @@ struct LinkCapabilities
   bool supportsW2300 {true};
   bool supportsW2300Fast {true};
   bool supportsW2300Robust {true};
+  // Announce the optional higher constellation only with the adaptive transport.
+  bool supportsAdaptiveBurst {true};
+  bool supportsQam1024 {true};
   Profile preferredProfile {Profile::Wide2300};
   W2300RateMode preferredW2300RateMode {W2300RateMode::Fast};
 };
@@ -25,6 +28,8 @@ struct LinkCapabilities
 struct NegotiatedLink
 {
   bool accepted {false};
+  bool adaptiveBurst {false};
+  bool qam1024 {false};
   Profile profile {Profile::Narrow};
   W2300RateMode w2300RateMode {W2300RateMode::Fast};
 };

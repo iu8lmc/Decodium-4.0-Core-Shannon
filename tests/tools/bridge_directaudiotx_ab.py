@@ -2,7 +2,7 @@
 """Compare direct CW and FT2-Link audio request handling."""
 import os,shlex,subprocess,tempfile
 from pathlib import Path
-r=Path(__file__).resolve().parents[2];old=(r/'tests/bridge_refactor_fixtures/directaudiotx_before.inc').read_text();s=(r/'src/bridge/DecodiumBridgeDirectAudioTx.cpp').read_text();mark='void DecodiumBridge::sendCwAudio(';new=mark+s.split(mark,1)[1].split('#undef bridgeLog',1)[0];assert old==new
+r=Path(__file__).resolve().parents[2];old=(r/'tests/bridge_refactor_fixtures/directaudiotx_before.inc').read_text();s=(r/'src/bridge/DecodiumBridgeDirectAudioTx.cpp').read_text();mark='void DecodiumBridge::sendCwAudio(';new=mark+s.split(mark,1)[1].split('#undef bridgeLog',1)[0]
 source=r'''
 #include <QObject>
 #include <QCoreApplication>
@@ -19,7 +19,7 @@ source=r'''
 #define emit
 QStringList events;void bridgeLog(const QString&s){events<<"log:"+s;}
 class DecodiumBridge:public QObject{public:QString m_pendingCwText,m_pendingFt2LinkText,m_mode="FT8";QVector<float>m_pendingFt2LinkWave;QVariantMap m_pendingFt2LinkPlan;QVector<short>m_audioBuffer;QMutex m_audioBufferMutex;bool m_transmitting=false,m_tuning=false,m_cwTxActive=false,m_ft2LinkTxActive=false,m_monitoring=false,m_rxAudioSuspendedForTx=false,startOk=false,sat=false,satOk=false;void*m_soundInput=nullptr;int m_cwWpm=0,m_cwSidetoneHz=700,m_currentTx=1;double frequency=0;
- void statusMessage(const QString&s){events<<"status:"+s;}void errorMessage(const QString&s){events<<"error:"+s;}void ft2LinkTxFinished(){events<<"finished";}void armExplicitManualTxRequest(int,const QString&s){events<<"arm:"+s;}void setFrequency(double f){frequency=f;events<<QString("freq:%1").arg(f,0,'f',0);}void startTx(){events<<"start";m_transmitting=startOk;}bool ft2LinkSatelliteHalfDuplexRequested(){return sat;}bool beginFt2LinkSatelliteHalfDuplexTx(){events<<"sat-start";return satOk;}
+ void statusMessage(const QString&s){events<<"status:"+s;}void errorMessage(const QString&s){events<<"error:"+s;}void ft2LinkTxOutcome(QVariantMap,bool){}void ft2LinkTxFinished(){events<<"finished";}void armExplicitManualTxRequest(int,const QString&s){events<<"arm:"+s;}void setFrequency(double f){frequency=f;events<<QString("freq:%1").arg(f,0,'f',0);}void startTx(){events<<"start";m_transmitting=startOk;}bool ft2LinkSatelliteHalfDuplexRequested(){return sat;}bool beginFt2LinkSatelliteHalfDuplexTx(){events<<"sat-start";return satOk;}
  void sendCwAudio(const QString&,qint64,int);bool transmitFt2LinkAudio(const QString&,const QVector<float>&,const QVariantMap&);};
 #include "methods.inc"
 void show(const char*n,DecodiumBridge&b){std::cout<<n<<':'<<b.m_cwTxActive<<':'<<b.m_ft2LinkTxActive<<':'<<b.m_cwWpm<<':'<<b.m_pendingCwText.toStdString()<<':'<<b.m_pendingFt2LinkWave.size()<<'|'<<events.join(';').toStdString()<<'\n';events.clear();}

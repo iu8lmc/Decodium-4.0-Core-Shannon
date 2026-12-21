@@ -1159,6 +1159,33 @@ add_executable (test_ft2link test_ft2link.cpp)
 target_link_libraries (test_ft2link ft2link_core Qt6::Test)
 add_test (NAME test_ft2link COMMAND $<TARGET_FILE:test_ft2link>)
 
+foreach (port_test IN ITEMS burst_open_retry ack_audio_bandwidth ack_timing burst_outbound
+    burst_negotiation burst_qam weak_stream_acquisition weak_audio_stream weak_stream_inbox
+    weak_stream_latency fast_stream_acquisition high_audio_stream high_group_stream burst_tx_pcm)
+  add_executable (test_ft2link_${port_test}
+    ../tools/ft2link_weak_lab/${port_test}_port_test.cpp)
+  target_link_libraries (test_ft2link_${port_test} PRIVATE ft2link_core)
+  target_include_directories (test_ft2link_${port_test} PRIVATE ${PROJECT_SOURCE_DIR})
+  if (MSVC)
+    target_compile_options (test_ft2link_${port_test} PRIVATE /UNDEBUG)
+  else ()
+    target_compile_options (test_ft2link_${port_test} PRIVATE -UNDEBUG)
+  endif ()
+  add_test (NAME test_ft2link_${port_test}
+    COMMAND $<TARGET_FILE:test_ft2link_${port_test}>)
+endforeach ()
+
+add_executable (test_ft2link_high_stream_regression ../tools/ft2link_weak_lab/high_stream_regression.cpp)
+target_link_libraries (test_ft2link_high_stream_regression PRIVATE ft2link_core)
+add_test (NAME test_ft2link_high_stream_regression COMMAND $<TARGET_FILE:test_ft2link_high_stream_regression>)
+
+# Explicit hardware-dependent loopback probe; never run it as part of CTest.
+if (APPLE)
+  add_executable (test_ft2link_virtual_audio test_ft2link_virtual_audio.cpp)
+  target_include_directories (test_ft2link_virtual_audio PRIVATE ${PROJECT_SOURCE_DIR})
+  target_link_libraries (test_ft2link_virtual_audio PRIVATE ft2link_core Qt6::Core Qt6::Multimedia)
+endif ()
+
 add_executable (test_ft2link_satellite_half_duplex
   test_ft2link_satellite_half_duplex.cpp)
 target_link_libraries (test_ft2link_satellite_half_duplex Qt6::Test Qt6::Core)
@@ -1212,7 +1239,7 @@ add_executable (test_ft2link_qml_adapter
   test_ft2link_qml_adapter.cpp
   ../controllers/FT2LinkQmlAdapter.cpp
   ../controllers/FT2LinkQmlAdapter.hpp)
-target_link_libraries (test_ft2link_qml_adapter ft2link_core Qt6::Test Qt6::Core)
+target_link_libraries (test_ft2link_qml_adapter ft2link_core Qt6::Test Qt6::Core Qt6::Concurrent Qt6::Multimedia)
 target_compile_definitions (test_ft2link_qml_adapter
   PRIVATE
     DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
@@ -1459,3 +1486,17 @@ add_executable(test_panadapter_black_autorange test_panadapter_black_autorange.c
 target_include_directories(test_panadapter_black_autorange PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties(test_panadapter_black_autorange PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test(NAME test_panadapter_black_autorange COMMAND test_panadapter_black_autorange)
+
+add_executable(test_decosync_measurements test_decosync_measurements.cpp
+  ../Network/DecoSyncTime.cpp ../Network/DecoSyncTime.hpp
+  ../Network/DecoSyncKalman.cpp ../Network/DecoSyncKalman.hpp
+  ../Network/DecoSyncSelfCal.cpp ../Network/DecoSyncSelfCal.hpp
+  ../Network/HttpsTimeSource.cpp ../Network/HttpsTimeSource.hpp
+  ../Network/NtpClient.cpp ../Network/NtpClient.hpp)
+target_include_directories(test_decosync_measurements PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries(test_decosync_measurements PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+target_compile_options(test_decosync_measurements PRIVATE -Wno-deprecated-declarations)
+set_target_properties(test_decosync_measurements PROPERTIES
+  AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test(NAME test_decosync_measurements COMMAND $<TARGET_FILE:test_decosync_measurements>)
+set_tests_properties(test_decosync_measurements PROPERTIES TIMEOUT 30)

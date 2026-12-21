@@ -455,12 +455,12 @@ void DecodiumBridge::syncLegacyBackendState()
                           .arg(legacyModeRaw, m_mode));
         }
     } else if (!legacyMode.isEmpty() && isFt2LinkApplicationMode(m_mode)) {
-        // FT2-Link intentionally keeps the legacy/radio side on the FT2 base
-        // mode, but the application mode must remain FT2-Link.  The legacy
-        // state poll can otherwise overwrite m_mode back to FT2 and re-enable
-        // the legacy FT2 decoder while the FT2-Link UI/RX path is active.
+        // FT2-Link intentionally keeps the legacy decoder on the FT2 base
+        // mode, but the band manager must retain the separate FT2-Link preset
+        // selection. The legacy state poll can otherwise overwrite m_mode
+        // back to FT2 and re-enable the legacy FT2 decoder.
         if (m_bandManager) {
-            m_bandManager->setCurrentMode(QStringLiteral("FT2"));
+            m_bandManager->setCurrentMode(m_mode);
         }
         if (m_ft2Worker) {
             m_ft2Worker->setDecodeEnabled(false);

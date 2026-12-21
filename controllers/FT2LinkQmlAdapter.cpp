@@ -6,6 +6,7 @@
 #include "lib/ft2link/FT2LinkAudio.hpp"
 #include "lib/ft2link/FT2LinkFrame.hpp"
 #include "lib/ft2link/FT2LinkWaveform.hpp"
+#include "lib/ft2link/FT2LinkWeakAudio.hpp"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -15,6 +16,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -26,6 +28,8 @@
 #include <QSysInfo>
 #include <QTimer>
 #include <QTimeZone>
+#include <QThreadPool>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QtEndian>
 #include <QUrl>
 #include <QUrlQuery>
@@ -72,8 +76,11 @@ constexpr int kHelloAckTurnaroundDelayMs = 3500;
 constexpr double kLiveWideSampleRate = 12000.0;
 constexpr double kFt2LinkBusyRmsThreshold = 0.006;
 constexpr double kFt2LinkBusyPeakThreshold = 0.014;
-constexpr double kFt2LinkLbtBusyRmsThreshold = 0.085;
-constexpr double kFt2LinkLbtBusyPeakThreshold = 0.300;
+// The live receiver tap can carry a steady audio floor near 0.18 RMS / 0.30
+// peak without a decoded burst. Keep channel-activity detection above that
+// observed floor so RX noise does not hold the CQ slot sniffer busy forever.
+constexpr double kFt2LinkLbtBusyRmsThreshold = 0.22;
+constexpr double kFt2LinkLbtBusyPeakThreshold = 0.36;
 constexpr quint64 kFt2LinkBusyHoldMs = 750u;
 constexpr quint64 kFt2LinkPreTxCcaMinMs = 280u;
 constexpr quint64 kFt2LinkPreTxCcaJitterMs = 720u;
@@ -4653,6 +4660,7 @@ FT2LinkQmlAdapter::FT2LinkQmlAdapter (QObject* parent)
   // usato dai test). startDecodeWorker() lo sposta sul QThread dedicato e le
   // stesse connessioni AutoConnection diventano queued automaticamente.
   qRegisterMetaType<decodium::ft2link::W2300DecodeMetrics> ();
+  qRegisterMetaType<QVector<float>> ("QVector<float>");
   m_decodeWorker = new FT2LinkDecodeWorker;
   connect (m_decodeWorker, &FT2LinkDecodeWorker::energyObserved,
            this, &FT2LinkQmlAdapter::applyObservedRxEnergy);
@@ -4660,6 +4668,8 @@ FT2LinkQmlAdapter::FT2LinkQmlAdapter (QObject* parent)
            this, &FT2LinkQmlAdapter::onWorkerFrameDecoded);
   connect (m_decodeWorker, &FT2LinkDecodeWorker::w2300FrameDecoded,
            this, &FT2LinkQmlAdapter::onWorkerW2300FrameDecoded);
+  connect (m_decodeWorker, &FT2LinkDecodeWorker::adaptiveWeakReceived,
+           this, &FT2LinkQmlAdapter::onAdaptiveWeakReceived);
   connect (m_decodeWorker, &FT2LinkDecodeWorker::resyncNeeded,
            this, [this] {
     setTransportState (QStringLiteral ("RX resync"));
@@ -4680,6 +4690,12 @@ FT2LinkQmlAdapter::FT2LinkQmlAdapter (QObject* parent)
         static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
     quint64 const oldest = m_radioTxQueue.front ().enqueuedAtMs;
     if (oldest == 0u || nowMs < oldest + kRadioQueueStuckMs)
+      {
+        return;
+      }
+    // A queued item may legitimately wait behind a long on-air burst.
+    // Clearing the busy deadline here would overlap two transmissions.
+    if (m_radioTxBusyUntilMs > nowMs)
       {
         return;
       }
@@ -7231,6 +7247,9 @@ bool FT2LinkQmlAdapter::transmitApplicationPayloadRadio (
       return false;
     }
 
+  if (session->negotiated.adaptiveBurst)
+    return startAdaptivePayload (sessionId, payloadTrimmed, logTrimmed, displayMessage, state, planExtras, nowMs);
+
   bool const planMatches = m_preparedRadioTxSessionId == sessionId
       && m_preparedRadioTxText == payloadTrimmed
       && !m_preparedRadioTxSamples.empty ();
@@ -7436,6 +7455,20 @@ bool FT2LinkQmlAdapter::transmitMailboxRadioTyped (quint16 sessionId,
 
   QString const envelope = makeMailboxEnvelope (
       resolvedTo, from, subjectText, bodyText, urgent, emcomm);
+  if (session->negotiated.adaptiveBurst) {
+    QString const displayText=QStringLiteral ("MAIL to %1: %2").arg (resolvedTo,
+        (urgent || emcomm) ? QStringLiteral ("%1%2%3").arg (urgent?QStringLiteral ("URGENT "):QString {},
+            emcomm?QStringLiteral ("EMCOMM "):QString {},subjectText) : subjectText);
+    QVariantMap extras;extras.insert (QStringLiteral ("mailbox"),true);
+    extras.insert (QStringLiteral ("mailboxUrgent"),urgent);extras.insert (QStringLiteral ("mailboxEmcomm"),emcomm);
+    if (!startAdaptivePayload (sessionId,envelope,displayText,QStringLiteral ("FT2-Link MAIL ")+resolvedTo,
+                               QStringLiteral ("MAIL TX"),extras,nowMs))return false;
+    quint32 const mailboxId=recordMailbox (QStringLiteral ("Outgoing"),from,resolvedTo,subjectText,bodyText,
+                                          QStringLiteral ("Pending"),nowMs,urgent,emcomm);
+    m_liveOutboundMailboxId[sessionId]=mailboxId;
+    m_liveOutboundMailboxDeliveredState[sessionId]=QStringLiteral ("Delivered");
+    return true;
+  }
   bool const planMatches = m_preparedRadioTxSessionId == sessionId
       && m_preparedRadioTxText == envelope
       && !m_preparedRadioTxSamples.empty ();
@@ -8113,6 +8146,17 @@ bool FT2LinkQmlAdapter::applicationRadioTxReady (quint16 sessionId) const
       return false;
     }
 
+  auto const adaptive = m_adaptiveOutbound.find (sessionId);
+  if (adaptive != m_adaptiveOutbound.end () && adaptive->second.sender)
+    {
+      using decodium::ft2link::BurstOutboundState;
+      auto const state = adaptive->second.sender->state ();
+      if (state != BurstOutboundState::Idle
+          && state != BurstOutboundState::Delivered
+          && state != BurstOutboundState::Failed)
+        return false;
+    }
+
   std::map<std::uint16_t,
            std::unique_ptr<decodium::ft2link::InboundTransfer> >::const_iterator
       inbound = m_liveInbound.find (sessionId);
@@ -8262,6 +8306,25 @@ bool FT2LinkQmlAdapter::prepareRadioTxAudio (quint16 sessionId,
       return false;
     }
 
+  if (session->negotiated.adaptiveBurst) {
+    if (payloadBytes.size () > 65535) {
+      setLastError (QStringLiteral ("FT2-Link message size is invalid"));return false;
+    }
+    m_preparedRadioTxSessionId=sessionId;
+    m_preparedRadioTxText=text.trimmed ();
+    m_preparedRadioTxSamples.clear ();
+    m_lastRadioTxPlan.clear ();
+    m_lastRadioTxPlan.insert (QStringLiteral ("ok"), true);
+    m_lastRadioTxPlan.insert (QStringLiteral ("armed"), m_radioTxArmed);
+    m_lastRadioTxPlan.insert (QStringLiteral ("preparationPending"), true);
+    m_lastRadioTxPlan.insert (QStringLiteral ("profileName"), QString::fromStdString (decodium::ft2link::profileName (session->negotiated.profile)));
+    m_lastRadioTxPlan.insert (QStringLiteral ("sessionId"), sessionId);
+    m_lastRadioTxPlan.insert (QStringLiteral ("adaptive"), true);
+    m_lastRadioTxPlan.insert (QStringLiteral ("sampleRate"), 48000);
+    emit radioTxPlanChanged ();
+    clearLastError ();return true;
+  }
+
   std::vector<std::uint8_t> payload;
   payload.reserve (static_cast<std::size_t> (payloadBytes.size ()));
   for (char byte : payloadBytes)
@@ -8350,6 +8413,9 @@ bool FT2LinkQmlAdapter::transmitPreparedRadioTxAudio (quint16 sessionId,
           "FT2-Link radio TX requires a connected session"));
       return false;
     }
+
+  if (session->negotiated.adaptiveBurst)
+    return startAdaptiveText (sessionId, payloadText, nowMs);
 
   bool const planMatches = m_preparedRadioTxSessionId == sessionId
       && m_preparedRadioTxText == payloadText
@@ -9284,6 +9350,7 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
     }
 
   auto const _ingestStart = std::chrono::steady_clock::now ();
+  ingestAdaptiveAckSamples (samples);
   if (m_rfLabRecording)
     {
       m_rfLabRecordedSamples += samples;
@@ -9306,9 +9373,16 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
   bool wideSessionActive = false;
   bool w2300SessionActive = false;
   bool callingSessionActive = false;
+  bool adaptiveSessionActive = false;
   std::vector<AppSession> const sessions = m_model.sessions ();
+  syncAdaptiveReceivers (sessions);
   for (AppSession const& session : sessions)
     {
+      if (session.state == AppSessionState::Connected && session.negotiated.adaptiveBurst)
+        {
+          adaptiveSessionActive = true;
+          continue;
+        }
       if (session.state == AppSessionState::Connected
           && (session.negotiated.profile == Profile::Wide500
               || session.negotiated.profile == Profile::Wide2300))
@@ -9330,6 +9404,7 @@ bool FT2LinkQmlAdapter::ingestRxSamples (QVector<short> const& samples,
   // while a call is pending burns CPU and can delay/kill the control path.
   bool const foregroundWideDecode = wideSessionActive;
   bool const opportunisticWideDecode = !foregroundWideDecode
+      && !adaptiveSessionActive
       && !callingSessionActive
       && (localCapabilities.supportsW500 || localCapabilities.supportsW2300);
 
@@ -9366,6 +9441,23 @@ void FT2LinkQmlAdapter::onWorkerFrameDecoded (QByteArray const& frameBytes,
   ingestRadioFrameBytes (frameBytes, remoteCall, nowMs, true);
 }
 
+void FT2LinkQmlAdapter::onAdaptiveWeakReceived (quint16 sessionId,
+    QByteArray const& message, QVector<float> const& ackAudio, bool duplicate, quint64 nowMs)
+{
+  AppSession const* session = m_model.session (sessionId);
+  if (!session || session->state != AppSessionState::Connected || !session->negotiated.adaptiveBurst) return;
+  if (!message.isEmpty () && !duplicate)
+    appendIncomingText (sessionId, QString::fromUtf8 (message), nowMs);
+  if (ackAudio.isEmpty ()) return;
+  QVariantMap plan;
+  plan.insert (QStringLiteral ("kind"), QStringLiteral ("ADAPTIVE_ACK"));
+  plan.insert (QStringLiteral ("sessionId"), sessionId);
+  plan.insert (QStringLiteral ("sampleRate"), 48000);
+  plan.insert (QStringLiteral ("audioCenterHz"), 1500);
+  plan.insert (QStringLiteral ("audioSeconds"), ackAudio.size () / 48000.0);
+  enqueueRadioTx (QStringLiteral ("FT2-Link ACK"), ackAudio, plan, nowMs, true, sessionId, false);
+}
+
 void FT2LinkQmlAdapter::onWorkerW2300FrameDecoded (
     QByteArray const& frameBytes,
     decodium::ft2link::W2300DecodeMetrics const& metrics,
@@ -9394,6 +9486,13 @@ void FT2LinkDecodeWorker::setReplayProfileHint (
 {
   m_hasReplayProfileHint = true;
   m_replayProfileHint = profile;
+}
+
+void FT2LinkDecodeWorker::configureAdaptiveRx (quint16 sessionId,
+    decodium::ft2link::BurstId remote, decodium::ft2link::BurstId local, bool enabled, bool wide)
+{
+  if (!enabled) { m_adaptiveReceivers.erase (sessionId); return; }
+  m_adaptiveReceivers[sessionId].reset (new AdaptiveReceiver (sessionId, remote, local, wide));
 }
 
 bool FT2LinkDecodeWorker::stopRequested () const
@@ -9488,6 +9587,30 @@ bool FT2LinkDecodeWorker::processChunk (QVector<short> const& samples,
   for (short sample : samples)
     {
       chunk.push_back (static_cast<float> (sample) / 32768.0f);
+  }
+  for (auto& entry : m_adaptiveReceivers) {
+    if (stopRequested ()) break;
+    auto& receiver = *entry.second;
+    std::vector<decodium::ft2link::WeakStreamPacket> packets;
+    if (!receiver.stream.pushContexts (chunk, receiver.inbox.weakContexts (), &packets)) continue;
+    for (auto const& packet : packets) {
+      decodium::ft2link::BurstReply reply {};
+      std::vector<std::uint8_t> delivered;
+      if (!receiver.inbox.acceptWeakPacket (packet.payload, packet.acquisition.level, &reply, &delivered)) continue;
+      auto audio = decodium::ft2link::prepareBurstAudioForTx (decodium::ft2link::burstReplyAudio (reply, reply.ackLevel, 48000), 48000);
+      QByteArray message (reinterpret_cast<char const*> (delivered.data ()), static_cast<qsizetype> (delivered.size ()));
+      emit adaptiveWeakReceived (entry.first, message, toSampleVector (audio), reply.duplicate, nowMs);
+    }
+    std::vector<decodium::ft2link::HighStreamPacket> highPackets;
+    if (!receiver.highStream.push (chunk, receiver.wideEnabled, &highPackets)) continue;
+    for (auto const& packet : highPackets) {
+      decodium::ft2link::BurstReply reply {};
+      std::vector<std::uint8_t> delivered;
+      if (!receiver.inbox.acceptHighPacket (packet.payload, packet.wide, &reply, &delivered)) continue;
+      auto audio = decodium::ft2link::prepareBurstAudioForTx (decodium::ft2link::burstReplyAudio (reply, reply.ackLevel, 48000), 48000);
+      QByteArray message (reinterpret_cast<char const*> (delivered.data ()), static_cast<qsizetype> (delivered.size ()));
+      emit adaptiveWeakReceived (entry.first, message, toSampleVector (audio), reply.duplicate, nowMs);
+    }
   }
   observeEnergy (chunk, nowMs);
   bool const workerBusy = busyNow (nowMs);
@@ -11291,6 +11414,12 @@ bool FT2LinkQmlAdapter::closeSession (quint16 sessionId, quint64 nowMs)
       setTypingPeer (remoteCall, false, nowMs);
     }
   m_liveOutbound.erase (sessionId);
+  m_adaptiveOutbound.erase (sessionId);
+  m_radioTxQueue.erase (std::remove_if (m_radioTxQueue.begin (), m_radioTxQueue.end (),
+      [sessionId] (RadioTxQueueItem const& item) {
+        return item.sessionId == sessionId
+            && item.plan.value (QStringLiteral ("kind")).toString () == QStringLiteral ("ADAPTIVE_DATA");
+      }), m_radioTxQueue.end ());
   m_liveOutboundMessageIndex.erase (sessionId);
   m_liveOutboundMailboxId.erase (sessionId);
   m_liveOutboundMailboxDeliveredState.erase (sessionId);
@@ -21660,6 +21789,12 @@ bool FT2LinkQmlAdapter::requestControlRadioTx (Frame const& frame,
 
 bool FT2LinkQmlAdapter::hasPendingSessionRadioTraffic () const
 {
+  for (auto const& entry : m_adaptiveOutbound) if (entry.second.sender) {
+    auto const state=entry.second.sender->state ();
+    if (state!=decodium::ft2link::BurstOutboundState::Idle
+        && state!=decodium::ft2link::BurstOutboundState::Delivered
+        && state!=decodium::ft2link::BurstOutboundState::Failed) return true;
+  }
   if (!m_liveOutbound.empty () || !m_liveOutboundRetries.empty ()
       || !m_helloRetries.empty ())
     {
@@ -21747,6 +21882,10 @@ void FT2LinkQmlAdapter::enqueueRadioTx (QString const& displayMessage,
   m_nextRadioTxStrictLbt = false;
   m_nextRadioTxStrictLbtCancelMs = 24000;
   bool const wallClockRequest = nowMs >= kFt2LinkWallClockMsFloor;
+  // A fast decode may finish before the peer has drained its TX guard.
+  // Leave time for it to unkey and start capturing even below the LBT floor.
+  if (priority && wallClockRequest && plan.value (QStringLiteral ("kind")).toString () == QStringLiteral ("ADAPTIVE_ACK"))
+    item.notBeforeMs = effectiveNow + kFt2LinkPreTxCcaMinMs;
   if (!priority && wallClockRequest)
     {
       QString const localCall = QString::fromStdString (
@@ -21775,8 +21914,6 @@ void FT2LinkQmlAdapter::enqueueRadioTx (QString const& displayMessage,
           QStringLiteral ("[Ft2Link][TXPLAN] %1")
               .arg (radioTxPlanLogText (
                   item.displayMessage, item.samples.size (), emittedPlan))));
-      emit radioTxAudioRequested (item.displayMessage, item.samples, emittedPlan);
-
       double const audioSeconds = emittedPlan.value (
           QStringLiteral ("audioSeconds")).toDouble ();
       quint64 const durationMs = std::max<quint64> (
@@ -21784,6 +21921,9 @@ void FT2LinkQmlAdapter::enqueueRadioTx (QString const& displayMessage,
           static_cast<quint64> (audioSeconds * 1000.0 + 0.5) + 250u);
       m_radioTxBusyUntilMs = effectiveNow + durationMs;
       m_lastRadioTxSessionId = item.sessionId;
+      // The bridge may synchronously reject a request. Publish queue state
+      // first so its completion callback cannot observe the preceding item.
+      emit radioTxAudioRequested (item.displayMessage, item.samples, emittedPlan);
       scheduleRadioQueueDrain (effectiveNow);
       return;
     }
@@ -21898,6 +22038,291 @@ void FT2LinkQmlAdapter::purgeQueuedLiveOutboundRetries (quint16 sessionId)
           m_radioTxQueueTimer.stop ();
         }
     }
+}
+
+void FT2LinkQmlAdapter::syncAdaptiveReceivers (std::vector<AppSession> const& sessions)
+{
+  using decodium::ft2link::BurstId;
+  std::map<quint16, std::tuple<BurstId, BurstId, bool>> wanted;
+  std::string const localCall = m_model.localStation ().call;
+  for (auto const& session : sessions) {
+    if (session.state != AppSessionState::Connected || !session.negotiated.adaptiveBurst) continue;
+    BurstId local {}, remote {};
+    if (decodium::ft2link::burstStationPair (localCall, session.remoteCall, &local, &remote))
+      wanted[session.sessionId] = {remote, local, session.negotiated.profile == Profile::Wide2300};
+  }
+  auto configure = [this] (quint16 id, BurstId remote, BurstId local, bool enabled, bool wide) {
+    FT2LinkDecodeWorker* worker = m_decodeWorker;
+    if (!worker) return;
+    if (m_decodeThread.isRunning ())
+      QMetaObject::invokeMethod (worker, [worker, id, remote, local, enabled, wide] {
+        worker->configureAdaptiveRx (id, remote, local, enabled, wide);
+      }, Qt::QueuedConnection);
+    else worker->configureAdaptiveRx (id, remote, local, enabled, wide);
+  };
+  for (auto it=m_adaptiveRxConfigured.begin (); it!=m_adaptiveRxConfigured.end ();) {
+    auto next = wanted.find (it->first);
+    if (next != wanted.end () && next->second == it->second) { ++it; continue; }
+    configure (it->first, std::get<0> (it->second), std::get<1> (it->second), false, std::get<2> (it->second));
+    it=m_adaptiveRxConfigured.erase (it);
+  }
+  for (auto const& item : wanted) if (m_adaptiveRxConfigured.find (item.first) == m_adaptiveRxConfigured.end ()) {
+    configure (item.first, std::get<0> (item.second), std::get<1> (item.second), true, std::get<2> (item.second));
+    m_adaptiveRxConfigured.emplace (item);
+  }
+}
+
+void FT2LinkQmlAdapter::ingestAdaptiveAckSamples (QVector<short> const& samples)
+{
+  using namespace decodium::ft2link;
+  static QThreadPool ackPool;
+  ackPool.setMaxThreadCount (1);
+  for (auto& entry : m_adaptiveOutbound) {
+    auto& state = entry.second;
+    if (!state.sender || state.sender->state () != BurstOutboundState::AwaitingAck
+        || state.ackRequiredSamples <= 0) continue;
+    state.ackSamples += samples;
+    // Keep a bounded backlog while the asynchronous detector is running.
+    // Incoming PCM must not overwrite an ACK between two scan windows.
+    qsizetype const limit = state.ackRequiredSamples + 120000;
+    if (state.ackSamples.size () > limit) {
+      qsizetype const removed = state.ackSamples.size () - limit;
+      state.ackSamples.remove (0, removed);
+      state.ackBaseSamples += static_cast<quint64> (removed);
+    }
+    if (state.ackScanActive || state.ackSamples.size () < state.ackRequiredSamples + 1200) continue;
+    state.ackScanActive = true;
+    quint16 const sessionId = entry.first;
+    quint64 const attemptId = state.attemptId;
+    BurstAttempt const attempt = state.sender->currentAttempt ();
+    qsizetype const required = state.ackRequiredSamples;
+    QVector<short> const snapshot = state.ackSamples.first (std::min (state.ackSamples.size (), required + 12000));
+    quint64 const snapshotBase = state.ackBaseSamples;
+    qsizetype const advance = std::max<qsizetype> (1, snapshot.size () - required - 100);
+    using ProbeResult = std::pair<bool, AckDetection>;
+    auto* watcher = new QFutureWatcher<ProbeResult> (this);
+    connect (watcher, &QFutureWatcher<ProbeResult>::finished, this,
+             [this, watcher, sessionId, attemptId, snapshotBase, advance] {
+      ProbeResult const result = watcher->future ().takeResult ();
+      watcher->deleteLater ();
+      auto active = m_adaptiveOutbound.find (sessionId);
+      if (active == m_adaptiveOutbound.end () || !active->second.sender
+          || active->second.attemptId != attemptId) return;
+      active->second.ackScanActive = false;
+      if (!result.first || !active->second.sender->confirmDetected (result.second.snrDb)) {
+        if (active->second.ackBaseSamples == snapshotBase) {
+          auto const removed=std::min (advance, active->second.ackSamples.size ());
+          active->second.ackSamples.remove (0, removed);
+          active->second.ackBaseSamples += static_cast<quint64> (removed);
+        }
+        if (active->second.ackSamples.size () >= active->second.ackRequiredSamples + 1200)
+          ingestAdaptiveAckSamples ({});
+        return;
+      }
+      active->second.ackSamples.clear ();
+      if (active->second.sender->state () == BurstOutboundState::Delivered) {
+        if (active->second.hasMessageIndex) {
+          std::string error;
+          auto const nowMs = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+          m_model.markOutgoingDelivered (sessionId, active->second.messageIndex, nowMs, &error);
+          updateLastOutgoingChatLogEntry (sessionId, QStringLiteral ("Delivered"), nowMs);
+          active->second.hasMessageIndex=false;
+          updateAdaptiveApplicationStatus (sessionId, true, nowMs);
+          emit messagesChanged (sessionId);
+          emit sessionsChanged ();
+        }
+        setTransportState (QStringLiteral ("Delivered"));
+      } else {
+        queueAdaptiveAttempt (sessionId, static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()));
+      }
+    });
+    watcher->setFuture (QtConcurrent::run (&ackPool, [snapshot, attempt, required] {
+      try {
+        std::vector<float> audio; audio.reserve (static_cast<std::size_t> (snapshot.size ()));
+        for (short sample : snapshot) audio.push_back (static_cast<float> (sample) / 32768.0f);
+        auto base = weakAudioBaseband (audio); AckDetection detection {};
+        bool const ok = acknowledgementDetect (base, static_cast<std::size_t> (snapshot.size () - required) / 10,
+            attempt.expectedAck, std::max (0, 5 - attempt.mode), 700., &detection);
+        return ProbeResult {ok, detection};
+      } catch (std::exception const&) { return ProbeResult {false, {}}; }
+    }));
+  }
+}
+
+void FT2LinkQmlAdapter::updateAdaptiveApplicationStatus (quint16 sessionId, bool delivered, quint64 nowMs)
+{
+  QString const result=delivered?QStringLiteral ("Delivered"):QStringLiteral ("Failed");
+  auto mailbox=m_liveOutboundMailboxId.find (sessionId);
+  if (mailbox!=m_liveOutboundMailboxId.end ()) {
+    auto label=m_liveOutboundMailboxDeliveredState.find (sessionId);
+    updateMailboxState (mailbox->second, delivered && label!=m_liveOutboundMailboxDeliveredState.end () ? label->second : result, nowMs);
+    m_liveOutboundMailboxId.erase (mailbox);m_liveOutboundMailboxDeliveredState.erase (sessionId);
+  }
+  auto form=m_liveOutboundFormId.find (sessionId);if (form!=m_liveOutboundFormId.end ()) {updateFormState (form->second,result,nowMs);m_liveOutboundFormId.erase (form);}
+  auto file=m_liveOutboundFileTransferId.find (sessionId);if (file!=m_liveOutboundFileTransferId.end ()) {updateFileTransferState (file->second,result,nowMs);m_liveOutboundFileTransferId.erase (file);}
+  auto bulletin=m_liveOutboundBulletinId.find (sessionId);if (bulletin!=m_liveOutboundBulletinId.end ()) {updateBulletinState (bulletin->second,result,nowMs);m_liveOutboundBulletinId.erase (bulletin);}
+}
+
+void FT2LinkQmlAdapter::failAdaptiveTransfer (quint16 sessionId, QString const& reason)
+{
+  auto it=m_adaptiveOutbound.find (sessionId);
+  if (it != m_adaptiveOutbound.end () && it->second.hasMessageIndex) {
+    std::string error;auto now=static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+    m_model.markOutgoingFailed (sessionId, it->second.messageIndex, now, &error);
+    updateLastOutgoingChatLogEntry (sessionId, QStringLiteral ("Failed"), now);
+    updateAdaptiveApplicationStatus (sessionId, false, now);
+    it->second.hasMessageIndex=false;
+    emit messagesChanged (sessionId);emit sessionsChanged ();
+  }
+  setLastError (reason);setTransportState (QStringLiteral ("Adaptive transfer failed"));
+}
+
+bool FT2LinkQmlAdapter::startAdaptiveText (quint16 sessionId, QString const& text, quint64 nowMs)
+{
+  return startAdaptivePayload (sessionId, text, text, QStringLiteral ("FT2-Link DATA"),
+                               QStringLiteral ("Radio TX"), {}, nowMs);
+}
+
+bool FT2LinkQmlAdapter::startAdaptivePayload (quint16 sessionId, QString const& payloadText,
+    QString const& logText, QString const& display, QString const& transportState,
+    QVariantMap const& extras, quint64 nowMs)
+{
+  using namespace decodium::ft2link;
+  auto const* session=m_model.session (sessionId);
+  if (!session || session->state != AppSessionState::Connected || !session->negotiated.adaptiveBurst) return false;
+  if (m_liveOutbound.find (sessionId) != m_liveOutbound.end ()) {
+    setLastError (QStringLiteral ("FT2-Link transfer already pending"));return false;
+  }
+  BurstId local {}, remote {};
+  if (!burstStationPair (m_model.localStation ().call, session->remoteCall, &local, &remote)) {
+    setLastError (QStringLiteral ("FT2-Link station identities are invalid or ambiguous"));return false;
+  }
+  QByteArray bytes=payloadText.toUtf8 ();
+  if (bytes.isEmpty () || bytes.size () > 65535) {setLastError (QStringLiteral ("FT2-Link message size is invalid"));return false;}
+  auto& state=m_adaptiveOutbound[sessionId];
+  if (!state.sender) state.sender.reset (new BurstOutbound (sessionId, local, remote,
+      session->negotiated.profile == Profile::Wide2300, session->negotiated.qam1024));
+  std::vector<std::uint8_t> payload (bytes.begin (), bytes.end ());
+  if (!state.sender->begin (std::move (payload))) {setLastError (QStringLiteral ("FT2-Link adaptive transfer already pending or sequence exhausted"));return false;}
+  m_liveOutboundMailboxId.erase (sessionId);m_liveOutboundMailboxDeliveredState.erase (sessionId);
+  m_liveOutboundFormId.erase (sessionId);m_liveOutboundFileTransferId.erase (sessionId);m_liveOutboundBulletinId.erase (sessionId);
+  auto const messageIndex=session->messages.size ();std::string error;
+  if (!m_model.queueOutgoingText (sessionId, logText.toStdString (), nowMs, &error)) {
+    m_adaptiveOutbound.erase (sessionId);setLastError (QString::fromStdString (error));return false;
+  }
+  state.messageIndex=messageIndex;state.hasMessageIndex=true;
+  state.displayMessage=display;state.planExtras=extras;
+  appendChatLogEntry (sessionId, QStringLiteral ("Outgoing"), QStringLiteral ("Pending"), logText, nowMs);
+  emit messagesChanged (sessionId);emit sessionsChanged ();
+  recordQsoSession (sessionId, nowMs, transportState);
+  recordSnrReportsForText (sessionId, QStringLiteral ("Outgoing"), logText, QStringLiteral ("TAG"), nowMs);
+  setRadioTxArmed (false);setTransportState (transportState);clearLastError ();
+  if (!queueAdaptiveAttempt (sessionId, nowMs)) {failAdaptiveTransfer (sessionId, QStringLiteral ("FT2-Link adaptive preparation could not start"));return false;}
+  return true;
+}
+
+bool FT2LinkQmlAdapter::queueAdaptiveAttempt (quint16 sessionId, quint64 nowMs)
+{
+  auto it = m_adaptiveOutbound.find (sessionId);
+  if (it == m_adaptiveOutbound.end () || !it->second.sender) return false;
+  decodium::ft2link::BurstAttempt attempt {};
+  if (!it->second.sender->beginPreparation (&attempt)) return false;
+  quint64 const attemptId = ++m_nextAdaptiveAttemptId;
+  it->second.attemptId = attemptId;
+  it->second.ackSamples.clear ();
+  it->second.ackBaseSamples = 0;
+  it->second.ackScanActive = false;
+  it->second.ackRequiredSamples = 0;
+  // The DSP job owns a copy of the attempt, never the session or adapter.
+  // Its watcher is a child of the adapter and is discarded on shutdown.
+  static QThreadPool audioPool;
+  audioPool.setMaxThreadCount (1);
+  auto* watcher = new QFutureWatcher<std::vector<float>> (this);
+  connect (watcher, &QFutureWatcher<std::vector<float>>::finished, this,
+           [this, watcher, sessionId, attemptId, attempt, nowMs] {
+    std::vector<float> audio = watcher->future ().takeResult ();
+    watcher->deleteLater ();
+    auto active = m_adaptiveOutbound.find (sessionId);
+    if (active == m_adaptiveOutbound.end () || !active->second.sender || active->second.attemptId != attemptId) return;
+    if (!active->second.sender->finishPreparation (!audio.empty ())) {
+      failAdaptiveTransfer (sessionId, QStringLiteral ("FT2-Link adaptive audio preparation failed"));
+      return;
+    }
+    QVariantMap plan=active->second.planExtras;
+    plan.insert (QStringLiteral ("kind"), QStringLiteral ("ADAPTIVE_DATA"));
+    plan.insert (QStringLiteral ("sessionId"), sessionId);
+    plan.insert (QStringLiteral ("adaptiveAttemptId"), QVariant::fromValue<qulonglong> (attemptId));
+    plan.insert (QStringLiteral ("sampleRate"), 48000);
+    plan.insert (QStringLiteral ("audioSeconds"), audio.size () / 48000.0);
+    plan.insert (QStringLiteral ("audioCenterHz"), 1500);
+    plan.insert (QStringLiteral ("adaptiveMode"), attempt.mode);
+    plan.insert (QStringLiteral ("ok"), true);
+    plan.insert (QStringLiteral ("preparationPending"), false);
+    plan.insert (QStringLiteral ("sampleCount"), QVariant::fromValue<qulonglong> (audio.size ()));
+    if (auto const* session = m_model.session (sessionId))
+      plan.insert (QStringLiteral ("profileName"), QString::fromStdString (decodium::ft2link::profileName (session->negotiated.profile)));
+    m_lastRadioTxPlan = plan;
+    emit radioTxPlanChanged ();
+    quint64 const queuedNow = nowMs >= kFt2LinkWallClockMsFloor
+        ? static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()) : nowMs;
+    enqueueRadioTx (active->second.displayMessage.isEmpty ()?QStringLiteral ("FT2-Link DATA"):active->second.displayMessage, toSampleVector (audio), plan,
+                    queuedNow, false, sessionId, false);
+  });
+  watcher->setFuture (QtConcurrent::run (&audioPool, [attempt] {
+    try { return decodium::ft2link::prepareBurstAudioForTx (decodium::ft2link::burstAttemptAudio (attempt, 48000), 48000); }
+    catch (std::exception const&) { return std::vector<float> {}; }
+  }));
+  return true;
+}
+
+void FT2LinkQmlAdapter::scheduleAdaptiveDeadline (quint16 sessionId, quint64 attemptId)
+{
+  auto it = m_adaptiveOutbound.find (sessionId);
+  if (it == m_adaptiveOutbound.end () || !it->second.sender || it->second.attemptId != attemptId) return;
+  if (it->second.sender->state () != decodium::ft2link::BurstOutboundState::AwaitingAck) return;
+  quint64 const now = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+  quint64 const deadline = it->second.sender->deadlineMs ();
+  int const delay = static_cast<int> (std::min<quint64> (deadline > now ? deadline - now : 0, 2147483647u));
+  QTimer::singleShot (delay, this, [this, sessionId, attemptId] {
+    auto active = m_adaptiveOutbound.find (sessionId);
+    if (active == m_adaptiveOutbound.end () || !active->second.sender || active->second.attemptId != attemptId) return;
+    if (active->second.sender->state () != decodium::ft2link::BurstOutboundState::AwaitingAck) return;
+    quint64 const nowMs = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+    if (!active->second.sender->expire (nowMs)) { scheduleAdaptiveDeadline (sessionId, attemptId); return; }
+    if (active->second.sender->state () == decodium::ft2link::BurstOutboundState::Failed)
+      { failAdaptiveTransfer (sessionId, QStringLiteral ("FT2-Link confirmation timed out")); return; }
+    queueAdaptiveAttempt (sessionId, nowMs);
+  });
+}
+
+void FT2LinkQmlAdapter::notifyRadioTxOutcome (QVariantMap const& plan, bool success)
+{
+  if (plan.value (QStringLiteral ("kind")).toString () != QStringLiteral ("ADAPTIVE_DATA")) return;
+  quint16 const sessionId = static_cast<quint16> (plan.value (QStringLiteral ("sessionId")).toUInt ());
+  quint64 const attemptId = plan.value (QStringLiteral ("adaptiveAttemptId")).toULongLong ();
+  auto it = m_adaptiveOutbound.find (sessionId);
+  if (it == m_adaptiveOutbound.end () || !it->second.sender || it->second.attemptId != attemptId) return;
+  quint64 const now = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+  if (success) {
+    if (it->second.sender->playbackFinished (now, 3000)) {
+      auto const& attempt = it->second.sender->currentAttempt ();
+      it->second.ackRequiredSamples = static_cast<qsizetype> (
+          decodium::ft2link::acknowledgementWave (attempt.expectedAck, std::max (0, 5 - attempt.mode)).size () * 10);
+      scheduleAdaptiveDeadline (sessionId, attemptId);
+    }
+  } else if (it->second.sender->playbackFailed ()) {
+    // Validation can fail before the bridge enters its TX lifecycle, so in
+    // that case there is no legacy completion event to release the queue.
+    m_radioTxBusyUntilMs = now;
+    scheduleRadioQueueDrain (now);
+    if (it->second.sender->state () == decodium::ft2link::BurstOutboundState::Failed)
+      { failAdaptiveTransfer (sessionId, QStringLiteral ("FT2-Link audio transmission failed")); return; }
+    QTimer::singleShot (0, this, [this, sessionId, attemptId] {
+      auto active = m_adaptiveOutbound.find (sessionId);
+      if (active != m_adaptiveOutbound.end () && active->second.attemptId == attemptId)
+        queueAdaptiveAttempt (sessionId, static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()));
+    });
+  }
 }
 
 void FT2LinkQmlAdapter::notifyRadioTxFinished ()
@@ -22096,8 +22521,6 @@ void FT2LinkQmlAdapter::drainRadioTxQueue (quint64 nowMs)
       QStringLiteral ("[Ft2Link][TXPLAN] %1")
           .arg (radioTxPlanLogText (
               item.displayMessage, item.samples.size (), emittedPlan))));
-  emit radioTxAudioRequested (item.displayMessage, item.samples, emittedPlan);
-
   double const audioSeconds = emittedPlan.value (
       QStringLiteral ("audioSeconds")).toDouble ();
   quint64 const durationMs = std::max<quint64> (
@@ -22105,6 +22528,7 @@ void FT2LinkQmlAdapter::drainRadioTxQueue (quint64 nowMs)
       static_cast<quint64> (audioSeconds * 1000.0 + 0.5) + 250u);
   m_radioTxBusyUntilMs = effectiveNow + durationMs;
   m_lastRadioTxSessionId = item.sessionId;
+  emit radioTxAudioRequested (item.displayMessage, item.samples, emittedPlan);
   scheduleRadioQueueDrain (effectiveNow);
 }
 

@@ -518,6 +518,11 @@ bool FT2LinkAppModel::receiveHelloAck (Frame const& helloAck,
       return false;
     }
 
+  negotiated.adaptiveBurst = negotiated.adaptiveBurst
+      && m_localCapabilities.supportsAdaptiveBurst && remote.supportsAdaptiveBurst;
+  negotiated.qam1024 = negotiated.qam1024 && negotiated.adaptiveBurst
+      && m_localCapabilities.supportsQam1024 && remote.supportsQam1024;
+
   current->remoteCapabilities = remote;
   current->negotiated = negotiated;
   current->state = negotiated.accepted

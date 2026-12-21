@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <chrono>
 #include <cmath>
 #include <complex>
@@ -1826,12 +1827,13 @@ std::size_t byteBitErrors (std::vector<std::uint8_t> const& bytes,
   return errors;
 }
 
+constexpr std::size_t kMaxTrainingBitErrors = 8u;
+
 bool narrowTrainingMatchesSoft (std::vector<std::uint8_t> const& bytes,
                                 std::size_t startByte)
 {
   // Keep NARROW acquisition tolerant of small edge/ramp corruption while still
   // relying on the packet magic and CRC below to reject false locks.
-  constexpr std::size_t kMaxTrainingBitErrors = 8u;
   std::size_t const preambleErrors = byteBitErrors (
       bytes, startByte, narrowPreambleBytes (), kMaxTrainingBitErrors);
   if (preambleErrors > kMaxTrainingBitErrors)
@@ -1844,6 +1846,93 @@ bool narrowTrainingMatchesSoft (std::vector<std::uint8_t> const& bytes,
       narrowSyncBytes (),
       kMaxTrainingBitErrors - preambleErrors);
   return preambleErrors + syncErrors <= kMaxTrainingBitErrors;
+}
+
+// During a long data transfer the control receiver usually sees no training
+// sequence. Reuse the two tone sums between adjacent sample phases to reject
+// those windows cheaply. Always run the original detector for a plausible
+// phase, including its quality measurement, sync, packet and CRC checks.
+void narrowTrainingPhases (std::vector<float> const& wave, int nsps,
+                           NarrowToneBasis const& basis, int repetition,
+                           std::vector<std::uint8_t>& decisions,
+                           std::vector<std::uint8_t>& possible)
+{
+  auto const width = static_cast<std::size_t> (nsps);
+  auto const count = wave.size () - width + 1;
+  auto const repeat = static_cast<std::size_t> (repetition);
+  possible.assign (width, 1);
+  if (width < 2 || width > 512 || repeat > 9 || narrowPreambleBytes ().size () != 6
+      || narrowSyncBytes ().size () < 2) return;
+  using Complex = std::complex<double>;
+  Complex step[2], tail[2], sum[2];
+  for (int bit = 0; bit < 2; ++bit)
+    {
+      step[bit] = {basis.i[bit][1], -basis.q[bit][1]};
+      tail[bit] = {basis.i[bit].back (), basis.q[bit].back ()};
+    }
+  decisions.resize (count);
+  double peak = 0.;
+  for (float sample : wave)
+    {
+      if (!std::isfinite (sample)) return;
+      peak = std::max (peak, std::abs (double (sample)));
+    }
+  // Bound round-off by restarting both sums at least every 1024 shifts.
+  // Re-evaluate close decisions with the direct dot products.
+  double const tolerance = 1.e-9 * peak * peak * width * width;
+  std::size_t nonzero = 0;
+  for (std::size_t s = 0; s < count; ++s)
+    {
+      if (s % 1024 == 0)
+        {
+          sum[0] = sum[1] = 0.;
+          nonzero = 0;
+          for (std::size_t i = 0; i < width; ++i)
+            {
+              nonzero += wave[s+i] != 0.f;
+              for (int bit = 0; bit < 2; ++bit)
+                sum[bit] += double (wave[s+i]) * Complex (basis.i[bit][i], basis.q[bit][i]);
+            }
+        }
+      else
+        {
+          double const old = wave[s-1], next = wave[s+width-1];
+          nonzero -= old != 0.;
+          nonzero += next != 0.;
+          for (int bit = 0; bit < 2; ++bit)
+            sum[bit] = (sum[bit] - old) * step[bit] + next * tail[bit];
+        }
+      double const difference = std::norm (sum[1]) - std::norm (sum[0]);
+      decisions[s] = !nonzero ? 0 : std::abs (difference) > tolerance
+          ? static_cast<std::uint8_t> (difference > 0.)
+          : detectNarrowSymbol (wave, s, nsps, basis).bit;
+    }
+
+  // A match of the full 72 training bits with <= 8 errors must also meet
+  // that limit on the first 64. Check every vote offset and bit alignment.
+  std::uint64_t prefix = 0;
+  for (int i = 0; i < 8; ++i)
+    prefix = (prefix << 8) | (i < 6 ? narrowPreambleBytes ()[i] : narrowSyncBytes ()[i-6]);
+  for (std::size_t phase = 0; phase < width; ++phase)
+    {
+      possible[phase] = 0;
+      for (std::size_t r = 0; r < repeat && !possible[phase]; ++r)
+        {
+          std::uint64_t bits = 0;
+          std::size_t seen = 0;
+          for (std::size_t s = phase + r * width; s + (repeat-1)*width < count; s += repeat*width)
+            {
+              std::size_t ones = 0;
+              for (std::size_t i = 0; i < repeat; ++i) ones += decisions[s+i*width];
+              bits = (bits << 1) | (ones > repeat/2);
+              if (++seen >= 64 && std::bitset<64> (bits ^ prefix).count () <= kMaxTrainingBitErrors)
+                {
+                  possible[phase] = 1;
+                  break;
+                }
+            }
+        }
+    }
 }
 
 NarrowDecodeCandidate extractNarrowFrameFromDecisions (
@@ -2306,8 +2395,14 @@ bool decodeNarrowFrameWaveformWithMetrics (
     }
 
   NarrowDecodeCandidate best;
+  std::vector<std::uint8_t> scratch, possible;
   auto searchWithConfig = [&] (NarrowWaveformConfig const& searchConfig) {
     NarrowToneBasis const basis = makeNarrowToneBasis (nsps, searchConfig);
+    // Keep the first pass at the requested centre unchanged. Most valid
+    // control frames need no frequency search.
+    bool const offsetSearch = searchConfig.centerFrequencyHz != config.centerFrequencyHz;
+    if (offsetSearch)
+      narrowTrainingPhases (wave, nsps, basis, searchConfig.bitRepetition, scratch, possible);
     // NARROW control frames must survive arbitrary audio-device and decimator
     // phase.  A coarse 4-sample step was fast but missed clean BlackHole/USB
     // loopback bursts whose symbol boundary fell between probed phases.
@@ -2319,6 +2414,7 @@ bool decodeNarrowFrameWaveformWithMetrics (
           {
             break;
           }
+        if (offsetSearch && !possible[phase]) continue;
         std::vector<NarrowSymbolDecision> const decisions =
             detectNarrowSymbols (wave, phase, nsps, basis);
         NarrowDecodeCandidate candidate = extractNarrowFrameFromDecisions (

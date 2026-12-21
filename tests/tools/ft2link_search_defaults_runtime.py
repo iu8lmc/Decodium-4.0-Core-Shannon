@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise FT2-Link performance settings in an isolated application instance.
 
-The laboratory overrides only the QML mode/access gate. Production bridge
+The laboratory overrides only the QML mode binding. Production bridge
 properties, mode-change handler and panel docking functions remain in use.
 No CAT connection, monitoring or transmission is enabled.
 """
@@ -23,8 +23,7 @@ qml = a.qml.resolve()
 original = qml.read_text()
 marker = 'GlassApplicationWindow {'
 mode_binding = 'readonly property bool ft2LinkModeActive: bridge && String(bridge.mode || "").toUpperCase() === "FT2-LINK"'
-gate = 'if (bridge && !bridge.ft2LinkAccessUnlocked) {'
-if any(original.count(s) != 1 for s in (marker, mode_binding, gate)):
+if any(original.count(s) != 1 for s in (marker, mode_binding)):
     raise RuntimeError('Unexpected QML layout')
 probe = '''
  Timer { interval: 6000; running: true; repeat: false; onTriggered: searchDefaults.start() }
@@ -60,7 +59,7 @@ try:
         ini = Path(tmp) / 'Decodium' / 'Decodium3.ini'
         ini.parent.mkdir(parents=True)
         ini.write_text('[General]\nLowCpuMode=false\nlowCpuModeEnabled=false\n[' + rig + ']\n_ProfileSettingsInitialized=true\n')
-        patched = original.replace(mode_binding, 'property bool ft2LinkModeActive: false', 1).replace(gate, 'if (false) {', 1)
+        patched = original.replace(mode_binding, 'property bool ft2LinkModeActive: false', 1)
         qml.write_text(patched.replace(marker, marker + probe, 1))
         env = os.environ.copy()
         env.update(DECODIUM_LAB_SETTINGS_DIR=tmp, DECODIUM_DISABLE_QML_CACHE='1', DECODIUM_FORCE_STANDALONE_UDP='1')

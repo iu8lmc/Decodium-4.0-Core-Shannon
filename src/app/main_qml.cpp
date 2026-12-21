@@ -3779,16 +3779,6 @@ int main(int argc, char* argv[])
             }
             bool modeAppliedWithDial = false;
             if (!labMode.isEmpty()) {
-                if (labMode.compare(QStringLiteral("FT2-Link"), Qt::CaseInsensitive) == 0
-                    && !bridge.ft2LinkAccessUnlocked()) {
-                    QString const labPassword = qEnvironmentVariable("DECODIUM_FT2LINK_LAB_PASSWORD");
-                    if (!labPassword.isEmpty()) {
-                        bool const unlocked = bridge.verifyFt2LinkAccessPassword(labPassword);
-                        qInfo() << "[LAB] FT2-Link unlock via environment ok=" << unlocked;
-                    } else {
-                        qInfo() << "[LAB] FT2-Link lab mode requested without DECODIUM_FT2LINK_LAB_PASSWORD";
-                    }
-                }
                 if (labDialHz > 0 && labDialOverrideActive
                     && *labDialOverrideActive) {
                     bridge.qsyTo(static_cast<double>(labDialHz), labMode);
@@ -3898,6 +3888,8 @@ int main(int argc, char* argv[])
     // REALE di fine trasmissione, non solo sulla stima di durata.
     QObject::connect(&bridge, &DecodiumBridge::ft2LinkTxFinished,
                      &ft2Link, &FT2LinkQmlAdapter::notifyRadioTxFinished);
+    QObject::connect(&bridge, &DecodiumBridge::ft2LinkTxOutcome,
+                     &ft2Link, &FT2LinkQmlAdapter::notifyRadioTxOutcome);
     auto logFt2LinkRfLabReport = [](QString const& label,
                                     QVariantMap const& report) {
         qInfo().noquote()

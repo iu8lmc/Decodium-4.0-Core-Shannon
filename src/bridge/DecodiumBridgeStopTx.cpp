@@ -50,6 +50,8 @@ void DecodiumBridge::stopTx()
     }
 
     bool const satelliteHalfDuplex = ft2LinkSatelliteHalfDuplexOperationActive();
+    bool const abortedFt2Link = m_ft2LinkTxActive && !satelliteHalfDuplex;
+    QVariantMap const abortedFt2LinkPlan = m_pendingFt2LinkPlan;
     bool const catReportsPttActive =
         (m_catBackend == QStringLiteral("cat4om") && m_cat4OmCat && m_cat4OmCat->pttActive())
         || (isHamlibFamilyBackend(m_catBackend) && m_hamlibCat && m_hamlibCat->pttActive())
@@ -144,6 +146,7 @@ void DecodiumBridge::stopTx()
     restoreTxAudioSchedulingBoost(QStringLiteral("stopTx"));
     resumeRxAudioAfterTx(QStringLiteral("stopTx"));
     resumeNonAudioTxWork(QStringLiteral("stopTx"));
+    if (abortedFt2Link) emit ft2LinkTxOutcome(abortedFt2LinkPlan, false);
     return;
 #endif
 
@@ -176,4 +179,5 @@ void DecodiumBridge::stopTx()
     restoreTxAudioSchedulingBoost(QStringLiteral("stopTx"));
     resumeRxAudioAfterTx(QStringLiteral("stopTx"));
     resumeNonAudioTxWork(QStringLiteral("stopTx"));
+    if (abortedFt2Link) emit ft2LinkTxOutcome(abortedFt2LinkPlan, false);
 }

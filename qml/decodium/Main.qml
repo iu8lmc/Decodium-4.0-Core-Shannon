@@ -701,7 +701,7 @@ GlassApplicationWindow {
         startupCompletedStartedMs = Date.now()
         startupLog("Component.onCompleted begin")
         ft2LinkDecoderSettingsReady = true
-        if (ft2LinkModeActive && bridge && bridge.ft2LinkAccessUnlocked)
+        if (ft2LinkModeActive && bridge)
             applyFt2LinkDecoderSettings()
         syncSpectrumVisibility()
         callerQueuePanelVisible = settingBool("uiCallerQueuePanelVisible", !!(bridge && bridge.foxMode))
@@ -1275,6 +1275,7 @@ GlassApplicationWindow {
         windowStateSaveTimer.stop()
         normalWindowGeometryTimer.stop()
         applicationClosing = true
+        dockFt2LinkPanel()
         restoreFt2LinkDecoderSettings()
         // Keep the last position even when the user closes immediately after
         // dragging, before the normal settings debounce can run.
@@ -1840,13 +1841,21 @@ GlassApplicationWindow {
     Shortcut {
         sequences: ["F11"]
         context: Qt.ApplicationShortcut
-        enabled: !mainWindow.cwFunctionKeyWindowActive
-        onActivated: mainWindow.toggleFullScreen()
+        enabled: (!mainWindow.cwFunctionKeyWindowActive || ft2LinkFloatingWindow.active)
+                 && !mainWindow.ft2LinkPopupOpen
+        onActivated: {
+            if (ft2LinkFloatingWindow.active || (mainWindow.active && mainWindow.ft2LinkModeActive
+                                                 && !mainWindow.ft2LinkPanelDetached
+                                                 && mainWindow.visibility !== Window.FullScreen))
+                mainWindow.toggleFt2LinkFullScreen()
+            else
+                mainWindow.toggleFullScreen()
+        }
     }
     Shortcut {
         sequence: "Escape"
         context: Qt.ApplicationShortcut
-        enabled: mainWindow.visibility === Window.FullScreen
+        enabled: mainWindow.visibility === Window.FullScreen && !mainWindow.ft2LinkModeActive
         onActivated: mainWindow.exitFullScreen()
     }
     // Overlay di uscita dallo schermo intero: sempre visibile e cliccabile in fullscreen,
@@ -1906,6 +1915,7 @@ GlassApplicationWindow {
     property bool txPanelDetached: false
     property bool txPanelMinimized: false
     property bool ft2LinkPanelDetached: false
+    readonly property bool ft2LinkPopupOpen: !!(ft2LinkInlineLoader.item && ft2LinkInlineLoader.item.popupOpen)
     property bool liveMapDetached: false
     property bool liveMapMinimized: false
     // Keep the last SSTV page while its lazily loaded workspace is evicted.
@@ -2467,10 +2477,6 @@ GlassApplicationWindow {
     onLiveMapMinimizedChanged: scheduleWindowStateSave()
     onFt2LinkModeActiveChanged: {
         if (ft2LinkModeActive) {
-            if (bridge && !bridge.ft2LinkAccessUnlocked) {
-                Qt.callLater(requestFt2LinkAccess)
-                return
-            }
             applyFt2LinkModeLayout()
         } else {
             restoreFt2LinkDecoderSettings()
@@ -2487,9 +2493,6 @@ GlassApplicationWindow {
     property bool ft2LinkDecoderSettingsSaved: false
     property bool ft2LinkPreviousDeepSearch: false
     property bool ft2LinkPreviousLowCpu: false
-    property bool ft2LinkAccessPromptActive: false
-    property string ft2LinkAccessError: ""
-    property bool ft2LinkAccessPendingMode: false
     property bool callerQueuePanelVisible:    settingBool("uiCallerQueuePanelVisible", false)
     property bool astroPanelVisible:          settingBool("uiAstroPanelVisible", false)
     property bool dxClusterPanelVisible:      settingBool("uiDxClusterPanelVisible", false)
@@ -2561,17 +2564,24 @@ GlassApplicationWindow {
     }
 
     function popFt2LinkPanel() {
-        if (!ft2LinkModeActive)
+        if (!ft2LinkModeActive || applicationClosing)
             return
         ft2LinkPanelDetached = true
-        Qt.callLater(function() {
-            if (typeof ft2LinkFloatingWindow !== "undefined" && ft2LinkFloatingWindow)
-                ft2LinkFloatingWindow.requestActivate()
-        })
+        ft2LinkFloatingWindow.present(false)
     }
 
     function dockFt2LinkPanel() {
+        if (!ft2LinkPanelDetached)
+            return
+        ft2LinkFloatingWindow.rememberNormal()
         ft2LinkPanelDetached = false
+        ft2LinkFloatingWindow.hide()
+        if (ft2LinkModeActive && !applicationClosing) {
+            if (!visible || visibility === Window.Minimized)
+                showNormal()
+            raise()
+            requestActivate()
+        }
     }
 
     function toggleFt2LinkPanelDock() {
@@ -2581,53 +2591,22 @@ GlassApplicationWindow {
             popFt2LinkPanel()
     }
 
-    function requestFt2LinkAccess() {
-        if (!bridge)
+    function toggleFt2LinkFullScreen() {
+        if (!ft2LinkModeActive || applicationClosing)
             return
-        if (bridge.ft2LinkAccessUnlocked) {
-            bridge.mode = "FT2-Link"
-            applyFt2LinkModeLayout()
-            return
-        }
-        if (!bridge.ft2LinkAccessPasswordConfigured()) {
-            showStatusToast("FT2-Link locked: access hash not provisioned.", accentOrange)
-            rejectFt2LinkAccess()
-            return
-        }
-        ft2LinkAccessError = ""
-        ft2LinkAccessPendingMode = true
-        ft2LinkAccessPromptActive = true
-        ft2LinkAccessDialog.open()
-    }
-
-    function rejectFt2LinkAccess() {
-        ft2LinkAccessPromptActive = false
-        ft2LinkAccessPendingMode = false
-        ft2LinkAccessError = ""
-        if (ft2LinkPasswordField)
-            ft2LinkPasswordField.text = ""
-        if (ft2LinkAccessDialog && ft2LinkAccessDialog.opened)
-            ft2LinkAccessDialog.close()
-        if (bridge)
-            bridge.mode = "FT2"
-    }
-
-    function acceptFt2LinkAccess() {
-        if (!bridge)
-            return
-        var password = ft2LinkPasswordField.text
-        var ok = bridge.verifyFt2LinkAccessPassword(password)
-        if (!ok) {
-            rejectFt2LinkAccess()
+        const win = ft2LinkFloatingWindow
+        if (win.visibility === Window.FullScreen) {
+            if (win.returnToDock)
+                dockFt2LinkPanel()
+            else if (win.restoreMaximized)
+                win.showMaximized()
+            else
+                win.restoreNormal()
             return
         }
-        ft2LinkAccessPromptActive = false
-        ft2LinkAccessPendingMode = false
-        ft2LinkAccessError = ""
-        ft2LinkPasswordField.text = ""
-        ft2LinkAccessDialog.close()
-        bridge.mode = "FT2-Link"
-        applyFt2LinkModeLayout()
+        win.returnToDock = !ft2LinkPanelDetached
+        ft2LinkPanelDetached = true
+        win.present(true)
     }
 
     // Parsa il CSV salvato in una lista di id; ripristina il default se assente/corrotto.
@@ -4834,94 +4813,6 @@ GlassApplicationWindow {
                                : (glassTheme && glassTransparencySupported
                                   ? glassSurfaceColor : bridge.themeManager.bgDeep)
 
-    Dialog {
-        id: ft2LinkAccessDialog
-        modal: true
-        focus: true
-        closePolicy: Popup.NoAutoClose
-        width: Math.min(430, Math.max(300, mainWindow.width - 48))
-        x: Math.round((mainWindow.width - width) / 2)
-        y: Math.round((mainWindow.height - height) / 2)
-        padding: 0
-
-        onOpened: {
-            ft2LinkPasswordField.text = ""
-            Qt.callLater(function() { ft2LinkPasswordField.forceActiveFocus() })
-        }
-
-        background: Rectangle {
-            color: mainWindow.glassDialogSurface(0.98)
-            border.color: secondaryCyan
-            border.width: 1
-            radius: 8
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 12
-            anchors.margins: 16
-
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("FT2-Link access")
-                color: secondaryCyan
-                font.pixelSize: 18
-                font.bold: true
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: qsTr("Enter password to unlock this mode.")
-                color: textSecondary
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            TextField {
-                id: ft2LinkPasswordField
-                Layout.fillWidth: true
-                placeholderText: qsTr("Password")
-                echoMode: TextInput.Password
-                selectByMouse: true
-                color: textPrimary
-                placeholderTextColor: textSecondary
-                background: Rectangle {
-                    color: bgMedium
-                    border.color: ft2LinkPasswordField.activeFocus
-                                  ? secondaryCyan
-                                  : glassBorder
-                    radius: 5
-                }
-                Keys.onEscapePressed: mainWindow.rejectFt2LinkAccess()
-                onAccepted: mainWindow.acceptFt2LinkAccess()
-            }
-
-            Text {
-                Layout.fillWidth: true
-                visible: mainWindow.ft2LinkAccessError.length > 0
-                text: mainWindow.ft2LinkAccessError
-                color: bridge.themeManager.warningColor
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 8
-                Item { Layout.fillWidth: true }
-
-                Button {
-                    text: "Cancel"
-                    onClicked: mainWindow.rejectFt2LinkAccess()
-                }
-
-                Button {
-                    text: qsTr("Unlock")
-                    highlighted: true
-                    onClicked: mainWindow.acceptFt2LinkAccess()
-                }
-            }
-        }
-    }
 
     // Font scale from settings (0.7 - 1.5)
     property double fs: bridge.fontScale || 1.0
@@ -9924,83 +9815,70 @@ GlassApplicationWindow {
                             SplitView.preferredWidth: mainWindow.ft2LinkModeActive ? 820 : 0
                             SplitView.minimumWidth: mainWindow.ft2LinkModeActive ? 560 : 0
 
-	                            Loader {
-	                                id: ft2LinkInlineLoader
-	                                anchors.fill: parent
-	                                active: mainWindow.ft2LinkModeActive && !mainWindow.ft2LinkPanelDetached
-	                                asynchronous: true
-	                                source: "../panels/FT2LinkPanel.qml"
-	                                onLoaded: {
-	                                    if (item) {
-	                                        item.dragTarget = null
-	                                        item.toolTabsExternal = true
-	                                        item.poppedOut = false
-	                                    }
-	                                }
-	                            }
+                            // Move the existing scene between windows. Reloading the panel
+                            // here would discard drafts, selections and in-progress timers.
+                            Loader {
+                                id: ft2LinkInlineLoader
+                                parent: mainWindow.ft2LinkPanelDetached
+                                        ? ft2LinkFloatingHost : ft2LinkModeSlot
+                                anchors.fill: parent
+                                active: mainWindow.ft2LinkModeActive && !mainWindow.applicationClosing
+                                asynchronous: true
+                                source: "../panels/FT2LinkPanel.qml"
+                                onLoaded: {
+                                    item.poppedOut = Qt.binding(function() { return mainWindow.ft2LinkPanelDetached })
+                                    item.fullScreenActive = Qt.binding(function() {
+                                        return mainWindow.ft2LinkPanelDetached
+                                            && ft2LinkFloatingWindow.visibility === Window.FullScreen
+                                    })
+                                }
+                            }
 
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: mainWindow.ft2LinkModeActive && mainWindow.ft2LinkPanelDetached
-                                    color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.55)
-                                    radius: 8
-                                    border.color: glassBorder
-                                    border.width: 1
-
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: mainWindow.ft2LinkPanelDetached
+                                color: mainWindow.bgDeep
+                                radius: 8
+                                border.color: mainWindow.glassBorder
+                                Column {
+                                    anchors.centerIn: parent
+                                    spacing: 12
+                                    Text {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        text: qsTr("FT2-Link is open in a separate window")
+                                        color: mainWindow.textSecondary
+                                        font.pixelSize: 15
+                                        font.bold: true
+                                    }
                                     Row {
-                                        anchors.centerIn: parent
+                                        anchors.horizontalCenter: parent.horizontalCenter
                                         spacing: 10
-
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: qsTr("FT2-Link popped out")
-                                            font.pixelSize: 13
-                                            font.bold: true
-                                            color: textSecondary
+                                        GlassButton {
+                                            text: qsTr("Show window")
+                                            textColor: mainWindow.secondaryCyan
+                                            borderColor: mainWindow.secondaryCyan
+                                            onClicked: mainWindow.popFt2LinkPanel()
                                         }
-
-                                        Rectangle {
-                                            width: 54
-                                            height: 24
-                                            radius: 4
-                                            color: ft2InlineDockMA.containsMouse
-                                                   ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.30)
-                                                   : "transparent"
-                                            border.color: ft2InlineDockMA.containsMouse
-                                                          ? secondaryCyan
-                                                          : Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.45)
-                                            border.width: 1
-
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "Dock"
-                                                font.pixelSize: 10
-                                                font.bold: true
-                                                color: ft2InlineDockMA.containsMouse ? secondaryCyan : textPrimary
-                                            }
-
-                                            MouseArea {
-                                                id: ft2InlineDockMA
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: mainWindow.dockFt2LinkPanel()
-                                            }
+                                        GlassButton {
+                                            text: qsTr("Dock")
+                                            onClicked: mainWindow.dockFt2LinkPanel()
                                         }
                                     }
                                 }
+                            }
 
-	                            Connections {
-	                                target: ft2LinkInlineLoader.item
-	                                ignoreUnknownSignals: true
-	                                function onCloseRequested() {
-	                                    mainWindow.dockFt2LinkPanel()
-	                                }
-	                                function onPopDockRequested() {
-	                                    mainWindow.popFt2LinkPanel()
-	                                }
-	                            }
-	                        }
+                            Connections {
+                                target: ft2LinkInlineLoader.item
+                                function onCloseRequested() { mainWindow.dockFt2LinkPanel() }
+                                function onPopDockRequested() { mainWindow.toggleFt2LinkPanelDock() }
+                                function onShowWindowRequested() { mainWindow.popFt2LinkPanel() }
+                                function onFullScreenRequested() { mainWindow.toggleFt2LinkFullScreen() }
+                                function onHaltRequested() {
+                                    if (bridge)
+                                        bridge.haltWithReason("qml-halt-button")
+                                }
+                            }
+                        }
 
 	                        // ========== SLOT 0 (default: LEFT Band Activity / Full Spectrum) ==========
 	                        Item {
@@ -12084,16 +11962,13 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 	                            id: txPanelComponent
 	                            anchors.fill: parent
 	                            engine: bridge
-	                            ft2LinkToolPanel: mainWindow.ft2LinkPanelDetached
-	                                              ? ft2LinkFloatingLoader.item
-	                                              : ft2LinkInlineLoader.item
+	                            ft2LinkToolPanel: ft2LinkInlineLoader.item
                             showAsyncIcon: mainWindow.asyncIconVisible
                             handleLogPrompt: !txPanelDetached
                             visible: !txPanelDetached
                             onMamWindowRequested: mainWindow.openMamWindow()
                             onDigiPileupRequested: mainWindow.openDigiPileupDialog()
                             onCallRequested: mainWindow.openCallDialog()
-                            onFt2LinkAccessRequested: mainWindow.requestFt2LinkAccess()
 
                             // Maniglia di drag colonna (Stadio 2) — overlay sull'angolo
                             // alto-SINISTRO dell'header TX (il pulsante Pop è in alto a
@@ -13077,6 +12952,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
+        enabled: !mainWindow.ft2LinkPopupOpen || ft2LinkInlineLoader.item.stopAvailable
         onActivated: {
             if (!bridge)
                 return
@@ -13090,10 +12966,19 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                 rtty.abortTransmit()
             } else if (bridge.mode === "JTTY" && typeof jtty !== "undefined" && jtty) {
                 jtty.abort()
+            } else if (mainWindow.ft2LinkModeActive && ft2LinkInlineLoader.item) {
+                ft2LinkInlineLoader.item.haltRadio()
             } else {
                 // Digital modes and SSTV are owned by the bridge halt path.
                 bridge.halt()
             }
+            // Escape remains the radio stop key even in FT2-Link full screen.
+            if (mainWindow.ft2LinkPopupOpen)
+                return
+            if (ft2LinkFloatingWindow.active && ft2LinkFloatingWindow.visibility === Window.FullScreen)
+                mainWindow.toggleFt2LinkFullScreen()
+            else if (mainWindow.ft2LinkModeActive && mainWindow.active)
+                mainWindow.exitFullScreen()
         }
     }
     Shortcut {
@@ -17788,64 +17673,107 @@ NumberAnimation {
                     Layout.fillHeight: true
 	                    engine: bridge
 	                    detachedSurface: true
-	                    ft2LinkToolPanel: mainWindow.ft2LinkPanelDetached
-	                                      ? ft2LinkFloatingLoader.item
-	                                      : ft2LinkInlineLoader.item
+	                    ft2LinkToolPanel: ft2LinkInlineLoader.item
                     showAsyncIcon: mainWindow.asyncIconVisible
                     handleLogPrompt: txPanelDetached
                     onMamWindowRequested: mainWindow.openMamWindow()
                     onCallRequested: mainWindow.openCallDialog()
-                    onFt2LinkAccessRequested: mainWindow.requestFt2LinkAccess()
                 }
             }
 	        }
 	    }
 
-	    // ========== DETACHABLE FT2-LINK PANEL WINDOW ==========
-	    GlassWindow {
-	        id: ft2LinkFloatingWindow
-	        width: 1180
-	        height: 620
-	        minimumWidth: 760
-	        minimumHeight: 360
-	        visible: mainWindow.ft2LinkModeActive && mainWindow.ft2LinkPanelDetached
-	        title: qsTr("FT2-Link - Decodium")
-        color: transparentCorners ? "transparent" : glassSurfaceColor
+    // FT2-Link uses the native window frame, including OS maximise, resize and
+    // minimise controls. It can stay on a second monitor independently of Main.
+    GlassWindow {
+        id: ft2LinkFloatingWindow
+        objectName: "ft2LinkFloatingWindow"
+        title: qsTr("FT2-Link - Decodium")
+        transientParent: null
+        flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint
+               | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint | Qt.WindowFullscreenButtonHint
+        width: 1380
+        height: 820
+        minimumWidth: Math.min(800, Math.max(1, Screen.width - 24))
+        minimumHeight: Math.min(460, Math.max(1, Screen.height - 80))
+        Material.theme: mainWindow.Material.theme
+        Material.accent: mainWindow.Material.accent
+        Material.primary: mainWindow.Material.primary
+        Material.foreground: mainWindow.Material.foreground
+        Material.background: mainWindow.Material.background
 
-	        x: mainWindow.x + 80
-	        y: mainWindow.y + 120
+        property rect normalGeometry: Qt.rect(0, 0, 0, 0)
+        property bool returnToDock: false
+        property bool restoreMaximized: false
+        property int beforeMinimize: Window.Windowed
 
-	        onClosing: function(close) {
-	            mainWindow.dockFt2LinkPanel()
-	            close.accepted = true
-	        }
+        function fitToScreen() {
+            const placed = normalGeometry.width > 0
+            const target = mainWindow.geometryForWindowScreen(placed ? normalGeometry : mainWindow)
+            if (!target)
+                return
+            if (target.screen && screen !== target.screen)
+                screen = target.screen
+            // Leave room for the native title bar and task bar on small screens.
+            const w = Math.max(minimumWidth, Math.min(placed ? normalGeometry.width : width, target.width - 24))
+            const h = Math.max(minimumHeight, Math.min(placed ? normalGeometry.height : height, target.height - 80))
+            const desiredX = placed ? normalGeometry.x : target.x + Math.round((target.width - w) / 2)
+            const desiredY = placed ? normalGeometry.y : target.y + Math.round((target.height - h) / 2)
+            x = Math.max(target.x + 8, Math.min(desiredX, target.x + target.width - w - 8))
+            y = Math.max(target.y + 40, Math.min(desiredY, target.y + target.height - h - 8))
+            width = w
+            height = h
+            normalGeometry = Qt.rect(x, y, w, h)
+        }
 
-	        Loader {
-	            id: ft2LinkFloatingLoader
-	            anchors.fill: parent
-	            active: mainWindow.ft2LinkModeActive && mainWindow.ft2LinkPanelDetached
-	            asynchronous: true
-	            source: "../panels/FT2LinkPanel.qml"
-	            onLoaded: {
-	                if (item) {
-	                    item.dragTarget = null
-	                    item.toolTabsExternal = true
-	                    item.poppedOut = true
-	                }
-	            }
-	        }
+        function rememberNormal() {
+            if (visibility === Window.Windowed && width >= minimumWidth && height >= minimumHeight)
+                normalGeometry = Qt.rect(x, y, width, height)
+        }
 
-	        Connections {
-	            target: ft2LinkFloatingLoader.item
-	            ignoreUnknownSignals: true
-	            function onCloseRequested() {
-	                mainWindow.dockFt2LinkPanel()
-	            }
-	            function onPopDockRequested() {
-	                mainWindow.dockFt2LinkPanel()
-	            }
-	        }
-	    }
+        function restoreNormal() {
+            // Going straight from dock to fullscreen can leave the native
+            // window without a normal geometry to restore (1×1 on some QPAs).
+            showNormal()
+            Qt.callLater(function() {
+                if (visibility === Window.Windowed && mainWindow.ft2LinkPanelDetached)
+                    fitToScreen()
+            })
+        }
+
+        function present(fullScreen) {
+            if (!visible)
+                fitToScreen()
+            if (fullScreen) {
+                rememberNormal()
+                showFullScreen()
+            } else if (visibility === Window.Minimized)
+                visibility = beforeMinimize
+            else if (!visible)
+                restoreNormal()
+            raise()
+            requestActivate()
+        }
+
+        onVisibilityChanged: function(state) {
+            if (state === Window.Windowed || state === Window.Maximized) {
+                returnToDock = false
+                restoreMaximized = state === Window.Maximized
+            }
+            if (state === Window.Windowed || state === Window.Maximized || state === Window.FullScreen)
+                beforeMinimize = state
+        }
+
+        onClosing: function(close) {
+            mainWindow.dockFt2LinkPanel()
+            close.accepted = true
+        }
+
+        Item {
+            id: ft2LinkFloatingHost
+            anchors.fill: parent
+        }
+    }
 
 	    // ===== GAP 3 — Pannelli floating draggabili =====
 

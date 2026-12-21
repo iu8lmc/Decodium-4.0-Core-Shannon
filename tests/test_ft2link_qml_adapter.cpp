@@ -1,24 +1,33 @@
 #include <QtTest>
 
 #include <QByteArray>
+#include <QAudioDevice>
+#include <QAudioFormat>
+#include <QAudioSink>
+#include <QAudioSource>
+#include <QBuffer>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QFutureWatcher>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMediaDevices>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QVariantList>
 #include <QVariantMap>
 
 #include <limits>
+#include <cstring>
 #include <random>
 
 #include "controllers/FT2LinkQmlAdapter.hpp"
-#include "controllers/FT2LinkAccessGate.hpp"
 #include "lib/ft2link/FT2LinkAppModel.hpp"
 #include "lib/ft2link/FT2LinkFrame.hpp"
 #include "lib/ft2link/FT2LinkWaveform.hpp"
+#include "lib/ft2link/FT2LinkWeakAudio.hpp"
 
 namespace
 {
@@ -233,7 +242,14 @@ int countRecords (QVariantList const& records,
   return count;
 }
 
-quint16 connectWideSession (FT2LinkQmlAdapter& caller,
+}
+
+class TestFt2LinkQmlAdapter
+  : public QObject
+{
+  Q_OBJECT
+
+  static quint16 connectWideSession (FT2LinkQmlAdapter& caller,
                             QString const& remoteCall,
                             QString const& remoteGrid,
                             quint64 nowMs)
@@ -250,6 +266,9 @@ quint16 connectWideSession (FT2LinkQmlAdapter& caller,
   FT2LinkQmlAdapter answerer;
   answerer.setLocalStation (remoteCall, remoteGrid, "");
   answerer.setLocalCapabilities (true, true, true, true, 2, 0);
+  auto legacy = answerer.m_model.localCapabilities ();
+  legacy.supportsAdaptiveBurst = false;
+  answerer.m_model.setLocalCapabilities (legacy);
   QByteArray const ack =
       answerer.answerHelloBytes ("IU8LMC", hello, nowMs + 2u);
   if (ack.isEmpty () || !caller.receiveHelloAckBytes (ack, nowMs + 3u))
@@ -258,13 +277,7 @@ quint16 connectWideSession (FT2LinkQmlAdapter& caller,
     }
 
   return caller.activeSessionId ();
-}
-}
-
-class TestFt2LinkQmlAdapter
-  : public QObject
-{
-  Q_OBJECT
+  }
 
 private Q_SLOTS:
   void decodeWorkerStopsCleanlyOnAdapterDestruction ()
@@ -426,6 +439,9 @@ private Q_SLOTS:
     caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
     answerer.setLocalStation ("K1ABC", "FN42", "Ann");
     answerer.setLocalCapabilities (true, true, true, true, 2, 1);
+    auto legacy = answerer.m_model.localCapabilities ();
+    legacy.supportsAdaptiveBurst = false;
+    answerer.m_model.setLocalCapabilities (legacy);
 
     QVERIFY (caller.observeStation (
         "k1abc", "fn42", "Ann", true, true, true, true, true, 2, 1, 1000));
@@ -1816,6 +1832,583 @@ private Q_SLOTS:
         "capabilitySummary").toString ().contains (QStringLiteral ("W2300")));
     QVERIFY (adapter.beaconHistoryText ().contains (
         QStringLiteral ("NET | IU8LMC")));
+  }
+
+  void adaptiveTxOutcomeUsesMatchingAttempt ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter adapter;
+    BurstId local{{'T','X','1'}}, remote{{'R','X','1'}};
+    auto& state = adapter.m_adaptiveOutbound[123];
+    state.sender.reset (new BurstOutbound (123, local, remote, false));
+    QVERIFY (state.sender->begin (std::vector<std::uint8_t> {'h','e','l','l','o'}));
+    QSignalSpy spy {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QVERIFY (adapter.queueAdaptiveAttempt (123, 1000));
+    QTRY_COMPARE_WITH_TIMEOUT (spy.size (), 1, 5000);
+    QVariantMap plan = spy.takeFirst ()[2].toMap ();
+    QVariantMap stale = plan;
+    stale.insert (QStringLiteral ("adaptiveAttemptId"), plan.value (QStringLiteral ("adaptiveAttemptId")).toULongLong () + 1);
+    adapter.notifyRadioTxOutcome (stale, true);
+    QVERIFY (state.sender->state () == BurstOutboundState::Queued);
+    adapter.notifyRadioTxOutcome (plan, true);
+    QVERIFY (state.sender->state () == BurstOutboundState::AwaitingAck);
+    QVERIFY (state.sender->deadlineMs () > 0);
+    auto const deadline = state.sender->deadlineMs ();
+    adapter.notifyRadioTxOutcome (plan, true);
+    QCOMPARE (state.sender->deadlineMs (), deadline);
+    adapter.notifyRadioTxFinished ();
+  }
+
+  void adaptiveTxFailureRetriesAfterQueueRelease ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter adapter;
+    BurstId local{{'T','X','1'}}, remote{{'R','X','1'}};
+    auto& state = adapter.m_adaptiveOutbound[123];
+    state.sender.reset (new BurstOutbound (123, local, remote, false));
+    QVERIFY (state.sender->begin (std::vector<std::uint8_t> {'h','i'}));
+    QSignalSpy spy {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    connect (&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested, &adapter,
+             [&adapter, &spy] (QString const&, QVector<float> const&, QVariantMap const& plan) {
+               if (spy.size () == 1) {
+                 adapter.notifyRadioTxOutcome (plan, false);
+               }
+             });
+    QVERIFY (adapter.queueAdaptiveAttempt (123, 1000));
+    QTRY_COMPARE_WITH_TIMEOUT (spy.size (), 2, 3000);
+    QVERIFY (state.sender->state () == BurstOutboundState::Queued);
+    QVERIFY (spy[0][2].toMap ().value ("adaptiveAttemptId") != spy[1][2].toMap ().value ("adaptiveAttemptId"));
+  }
+
+  void adaptiveAudioPreparationRunsOffUiThread ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter adapter;
+    BurstId local{{'T','X','1'}}, remote{{'R','X','1'}};
+    auto& state = adapter.m_adaptiveOutbound[123];
+    state.sender.reset (new BurstOutbound (123, local, remote, false));
+    QVERIFY (state.sender->begin (std::vector<std::uint8_t> {'h','i'}));
+    BurstAttempt first{}; std::vector<float> audio;
+    QVERIFY (state.sender->prepare (&first, &audio, 12000));
+    QVERIFY (state.sender->playbackFailed ()); // Next opening uses the long profile.
+    QSignalSpy spy {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QElapsedTimer elapsed; elapsed.start ();
+    QVERIFY (adapter.queueAdaptiveAttempt (123, 1000));
+    QVERIFY2 (elapsed.elapsed () < 100, "burst generation blocked the UI thread");
+    QTRY_COMPARE_WITH_TIMEOUT (spy.size (), 1, 10000);
+    QVERIFY (spy[0][2].toMap ().value ("audioSeconds").toDouble () > 40.0);
+  }
+
+  void adaptiveAckIsDecodedFromIncomingChunks ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter adapter;
+    adapter.startDecodeWorker ();
+    BurstId local{{'T','X','1'}}, remote{{'R','X','1'}};
+    auto& state = adapter.m_adaptiveOutbound[123];
+    state.sender.reset (new BurstOutbound (123, local, remote, false));
+    QVERIFY (state.sender->begin (std::vector<std::uint8_t> {'h','i'}));
+    QSignalSpy spy {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QVERIFY (adapter.queueAdaptiveAttempt (123, 1000));
+    QTRY_COMPARE_WITH_TIMEOUT (spy.size (), 1, 5000);
+    auto const plan = spy.takeFirst ()[2].toMap ();
+    adapter.notifyRadioTxOutcome (plan, true);
+    auto const attempt = state.sender->currentAttempt ();
+    auto send = [&adapter] (std::vector<float> const& audio) {
+      QVector<short> pcm; pcm.reserve (static_cast<qsizetype> (audio.size ()) + 2400);
+      pcm.fill (0, 1200);
+      for (float sample : audio) pcm.push_back (static_cast<short> (qBound (-32768, qRound (sample * 8000.0), 32767)));
+      for (int i=0; i<1200; ++i) pcm.push_back (0);
+      for (qsizetype offset=0; offset<pcm.size (); offset+=1200)
+        adapter.ingestRxSamples (pcm.mid (offset, 1200), QString {},
+            static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()));
+    };
+    auto wrong = attempt.expectedAck; wrong[4] ^= 1;
+    send (weakEnvelopeToAudio (acknowledgementWave (wrong, 0), 12000));
+    QTRY_VERIFY_WITH_TIMEOUT (!state.ackScanActive, 10000);
+    QVERIFY (state.sender->state () == BurstOutboundState::AwaitingAck);
+    send (weakEnvelopeToAudio (acknowledgementWave (attempt.expectedAck, 0), 12000));
+    QTRY_VERIFY_WITH_TIMEOUT (state.sender->state () == BurstOutboundState::Delivered, 10000);
+  }
+
+  void adaptiveWeakWorkerDeliversAndAcknowledgesOnce ()
+  {
+    using namespace decodium::ft2link;
+    qRegisterMetaType<QVector<float>> ("QVector<float>");
+    FT2LinkDecodeWorker worker;
+    BurstId remote{{'T','X','1'}}, local{{'R','X','1'}};
+    worker.configureAdaptiveRx (123, remote, local, true);
+    QSignalSpy spy {&worker, &FT2LinkDecodeWorker::adaptiveWeakReceived};
+    std::vector<std::uint8_t> message {'h','e','l','l','o'};
+    auto packet=burstHello (123, remote, local, message, 0);
+    auto wave=weakAudioEncode (packet, 0, 0, 12000);
+    quint64 now=1000;
+    auto feed=[&] {
+      QVector<short> pcm; pcm.fill (0, 2400);
+      for (float sample : wave) pcm.push_back (static_cast<short> (qBound (-32768, qRound (sample * 8000.0), 32767)));
+      for (int i=0; i<72000; ++i) pcm.push_back (0);
+      for (qsizetype offset=0; offset<pcm.size (); offset+=6000, now+=500)
+        worker.processChunk (pcm.mid (offset, 6000), QString {}, now, false);
+    };
+    feed (); QCOMPARE (spy.size (), 1);
+    QCOMPARE (spy[0][0].toUInt (), 123u);
+    QCOMPARE (spy[0][1].toByteArray (), QByteArray ("hello"));
+    QVERIFY (!qvariant_cast<QVector<float>> (spy[0][2]).isEmpty ());
+    QVERIFY (!spy[0][3].toBool ());
+    feed (); QCOMPARE (spy.size (), 2);
+    QVERIFY (spy[1][1].toByteArray ().isEmpty ());
+    QVERIFY (spy[1][3].toBool ());
+    worker.configureAdaptiveRx (123, remote, local, false);
+    feed (); QCOMPARE (spy.size (), 2);
+  }
+
+  void adaptiveWeakSessionReceivesAudioAndQueuesAck ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter caller, receiver;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
+    receiver.setLocalStation ("K1ABC", "FN42", "Ann");
+    auto callerCaps=caller.m_model.localCapabilities ();callerCaps.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities (callerCaps);
+    auto receiverCaps=receiver.m_model.localCapabilities ();receiverCaps.supportsAdaptiveBurst=true;receiver.m_model.setLocalCapabilities (receiverCaps);
+    QVERIFY (caller.observeStation ("K1ABC", "FN42", "", true, true, true, true, true, 2, 0, 1000));
+    auto hello=caller.startSessionHelloBytes ("K1ABC", 1001);QVERIFY (!hello.isEmpty ());
+    auto ack=receiver.answerHelloBytes ("IU8LMC", hello, 1002);QVERIFY (!ack.isEmpty ());
+    QVERIFY (caller.receiveHelloAckBytes (ack, 1003));
+    quint16 const session=caller.activeSessionId ();
+    QVERIFY (receiver.m_model.session (session)->negotiated.adaptiveBurst);
+    BurstId source{},destination{};QVERIFY (burstStationPair ("IU8LMC", "K1ABC", &source, &destination));
+    auto packet=burstHello (session, source, destination, std::vector<std::uint8_t> {'h','e','l','l','o'}, 0);
+    auto wave=weakAudioEncode (packet, 0, 0, 12000);
+    QVector<short> pcm;pcm.fill (0, 2400);
+    for (float sample : wave) pcm.push_back (static_cast<short> (qBound (-32768, qRound (sample * 8000.0), 32767)));
+    for (int i=0; i<72000; ++i) pcm.push_back (0);
+    QSignalSpy radioSpy {&receiver, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    receiver.startDecodeWorker ();
+    for (qsizetype offset=0; offset<pcm.size (); offset+=6000)
+      receiver.ingestRxSamples (pcm.mid (offset, 6000), QString {}, static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()));
+    QTRY_COMPARE_WITH_TIMEOUT (receiver.messages (session).size (), 1, 15000);
+    QCOMPARE (receiver.messages (session).first ().toMap ().value ("text").toString (), QStringLiteral ("hello"));
+    QTRY_COMPARE_WITH_TIMEOUT (radioSpy.size (), 1, 5000);
+    QCOMPARE (radioSpy[0][2].toMap ().value ("kind").toString (), QStringLiteral ("ADAPTIVE_ACK"));
+    receiver.notifyRadioTxFinished ();
+  }
+
+  void adaptiveChatRoundTripThroughAudioChunks ()
+  {
+    FT2LinkQmlAdapter caller, receiver;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
+    receiver.setLocalStation ("K1ABC", "FN42", "Ann");
+    QVERIFY (caller.observeStation ("K1ABC", "FN42", "", true, true, true, true, true, 2, 0, 1000));
+    auto hello=caller.startSessionHelloBytes ("K1ABC", 1001);QVERIFY (!hello.isEmpty ());
+    auto ack=receiver.answerHelloBytes ("IU8LMC", hello, 1002);QVERIFY (!ack.isEmpty ());
+    QVERIFY (caller.receiveHelloAckBytes (ack, 1003));quint16 const session=caller.activeSessionId ();
+    QVERIFY (caller.m_model.session (session)->negotiated.adaptiveBurst);
+    QVERIFY (receiver.m_model.session (session)->negotiated.adaptiveBurst);
+    caller.startDecodeWorker ();receiver.startDecodeWorker ();
+    QSignalSpy tx {&caller, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QSignalSpy rx {&receiver, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QString const message=QStringLiteral ("Hello adaptive FT2-Link 123456789");
+    QVERIFY (caller.prepareRadioTxAudio (session, message, 1999));
+    QVERIFY (caller.lastRadioTxPlan ().value ("adaptive").toBool ());
+    QVERIFY (caller.lastRadioTxPlan ().value ("ok").toBool ());
+    QVERIFY (caller.lastRadioTxPlan ().value ("preparationPending").toBool ());
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitPreparedRadioTxAudio (session, message, 2000));
+    QVERIFY (!caller.applicationRadioTxReady (session));
+    QCOMPARE (caller.messages (session).first ().toMap ().value ("deliveryName").toString (), QStringLiteral ("Pending"));
+    auto feed=[](FT2LinkQmlAdapter& target,QVector<float> const& audio,int trailing) {
+      QVector<short> pcm;pcm.fill (0, 1200);
+      for (qsizetype i=0;i<audio.size ();i+=4)pcm.push_back (static_cast<short> (qBound (-32768, qRound (audio[i]*8000.0), 32767)));
+      for (int i=0;i<trailing;++i)pcm.push_back (0);
+      for (qsizetype i=0;i<pcm.size ();i+=6000)target.ingestRxSamples (pcm.mid (i,6000), QString {}, static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()));
+    };
+    for (int turn=0;turn<2;++turn) {
+      QTRY_VERIFY_WITH_TIMEOUT (tx.size () > turn, 5000);
+      auto txPlan=tx[turn][2].toMap ();auto samples=qvariant_cast<QVector<float>> (tx[turn][1]);
+      QVERIFY (!caller.lastRadioTxPlan ().value ("preparationPending").toBool ());
+      QCOMPARE (caller.lastRadioTxPlan ().value ("sampleCount").toULongLong (), static_cast<qulonglong> (samples.size ()));
+      if (turn==1) QVERIFY (txPlan.value ("adaptiveMode").toInt () >= 6);
+      caller.notifyRadioTxOutcome (txPlan, true);caller.notifyRadioTxFinished ();
+      feed (receiver,samples,36000);
+      QTRY_VERIFY_WITH_TIMEOUT (rx.size () > turn, 10000);
+      auto ackSamples=qvariant_cast<QVector<float>> (rx[turn][1]);receiver.notifyRadioTxFinished ();
+      feed (caller,ackSamples,6000);
+    }
+    QTRY_COMPARE_WITH_TIMEOUT (receiver.messages (session).size (), 1, 10000);
+    QCOMPARE (receiver.messages (session).first ().toMap ().value ("text").toString (), message);
+    QTRY_COMPARE_WITH_TIMEOUT (caller.messages (session).first ().toMap ().value ("deliveryName").toString (), QStringLiteral ("Delivered"), 10000);
+    QVERIFY (caller.applicationRadioTxReady (session));
+    QVariantMap fields;fields.insert (QStringLiteral ("subject"),QStringLiteral ("Test"));
+    fields.insert (QStringLiteral ("message"),QStringLiteral ("Synthetic form"));
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitFormRadio (session,"K1ABC","ICS213",fields,3000));
+    int txIndex=2,rxIndex=2;
+    for (int turn=0;turn<6 && caller.forms ().last ().toMap ().value ("state").toString ()!=QStringLiteral ("Delivered");++turn) {
+      QTRY_VERIFY_WITH_TIMEOUT (tx.size () > txIndex, 10000);
+      auto plan=tx[txIndex][2].toMap ();auto samples=qvariant_cast<QVector<float>> (tx[txIndex++][1]);
+      caller.notifyRadioTxOutcome (plan,true);caller.notifyRadioTxFinished ();feed(receiver,samples,36000);
+      QTRY_VERIFY_WITH_TIMEOUT (rx.size () > rxIndex, 15000);
+      auto reply=qvariant_cast<QVector<float>> (rx[rxIndex++][1]);receiver.notifyRadioTxFinished ();feed(caller,reply,6000);
+      QTRY_VERIFY_WITH_TIMEOUT (caller.forms ().last ().toMap ().value ("state").toString ()==QStringLiteral ("Delivered") || tx.size ()>txIndex,10000);
+    }
+    QCOMPARE (caller.forms ().last ().toMap ().value ("state").toString (),QStringLiteral ("Delivered"));
+    QCOMPARE (receiver.forms ().size (),1);
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitMailboxRadio (session,"K1ABC","Subject","Synthetic mail",4000));
+    for (int turn=0;turn<6 && caller.mailbox ().last ().toMap ().value ("state").toString ()!=QStringLiteral ("Delivered");++turn) {
+      QTRY_VERIFY_WITH_TIMEOUT (tx.size () > txIndex, 10000);
+      auto plan=tx[txIndex][2].toMap ();auto samples=qvariant_cast<QVector<float>> (tx[txIndex++][1]);
+      caller.notifyRadioTxOutcome (plan,true);caller.notifyRadioTxFinished ();feed(receiver,samples,36000);
+      QTRY_VERIFY_WITH_TIMEOUT (rx.size () > rxIndex, 15000);
+      auto reply=qvariant_cast<QVector<float>> (rx[rxIndex++][1]);receiver.notifyRadioTxFinished ();feed(caller,reply,6000);
+      QTRY_VERIFY_WITH_TIMEOUT (caller.mailbox ().last ().toMap ().value ("state").toString ()==QStringLiteral ("Delivered") || tx.size ()>txIndex,10000);
+    }
+    QCOMPARE (caller.mailbox ().last ().toMap ().value ("state").toString (),QStringLiteral ("Delivered"));
+    QCOMPARE (receiver.mailbox ().size (),1);
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitFileRadio (session,"K1ABC","test.txt","Synthetic file",5000));
+    for (int turn=0;turn<6 && caller.fileTransfers ().last ().toMap ().value ("state").toString ()!=QStringLiteral ("Delivered");++turn) {
+      QTRY_VERIFY_WITH_TIMEOUT (tx.size () > txIndex, 10000);
+      auto plan=tx[txIndex][2].toMap ();auto samples=qvariant_cast<QVector<float>> (tx[txIndex++][1]);
+      caller.notifyRadioTxOutcome (plan,true);caller.notifyRadioTxFinished ();feed(receiver,samples,36000);
+      QTRY_VERIFY_WITH_TIMEOUT (rx.size () > rxIndex, 15000);
+      auto reply=qvariant_cast<QVector<float>> (rx[rxIndex++][1]);receiver.notifyRadioTxFinished ();feed(caller,reply,6000);
+      QTRY_VERIFY_WITH_TIMEOUT (caller.fileTransfers ().last ().toMap ().value ("state").toString ()==QStringLiteral ("Delivered") || tx.size ()>txIndex,10000);
+    }
+    QCOMPARE (caller.fileTransfers ().last ().toMap ().value ("state").toString (),QStringLiteral ("Delivered"));
+    QCOMPARE (receiver.fileTransfers ().size (),1);
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitBulletinRadio (session,"NET","LabBBS","BBS OK",6000));
+    for (int turn=0;turn<8 && caller.bulletins ().last ().toMap ().value ("state").toString ()!=QStringLiteral ("Delivered");++turn) {
+      QTRY_VERIFY_WITH_TIMEOUT (tx.size () > txIndex, 10000);
+      auto plan=tx[txIndex][2].toMap ();auto samples=qvariant_cast<QVector<float>> (tx[txIndex++][1]);
+      caller.notifyRadioTxOutcome (plan,true);caller.notifyRadioTxFinished ();feed(receiver,samples,36000);
+      QTRY_VERIFY_WITH_TIMEOUT (rx.size () > rxIndex, 15000);
+      auto reply=qvariant_cast<QVector<float>> (rx[rxIndex++][1]);receiver.notifyRadioTxFinished ();feed(caller,reply,6000);
+      QTRY_VERIFY_WITH_TIMEOUT (caller.bulletins ().last ().toMap ().value ("state").toString ()==QStringLiteral ("Delivered") || tx.size ()>txIndex,10000);
+    }
+    QCOMPARE (caller.bulletins ().last ().toMap ().value ("state").toString (),QStringLiteral ("Delivered"));
+    QCOMPARE (receiver.bulletins ().size (),1);
+    QCOMPARE (receiver.bulletins ().first ().toMap ().value ("body").toString (),QStringLiteral ("BBS OK"));
+  }
+
+  void adaptiveLongMessageRetriesLostAckWithoutDuplicate ()
+  {
+    FT2LinkQmlAdapter caller, receiver;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");receiver.setLocalStation ("K1ABC", "FN42", "Ann");
+    auto a=caller.m_model.localCapabilities ();a.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities (a);
+    auto b=receiver.m_model.localCapabilities ();b.supportsAdaptiveBurst=true;receiver.m_model.setLocalCapabilities (b);
+    QVERIFY (caller.observeStation ("K1ABC", "FN42", "", true, true, true, true, true, 2, 0, 1000));
+    auto hello=caller.startSessionHelloBytes ("K1ABC",1001);auto ack=receiver.answerHelloBytes ("IU8LMC",hello,1002);
+    QVERIFY (caller.receiveHelloAckBytes (ack,1003));quint16 const session=caller.activeSessionId ();
+    QVERIFY (caller.m_model.session (session)->negotiated.qam1024);
+    QVERIFY (receiver.m_model.session (session)->negotiated.qam1024);
+    caller.startDecodeWorker ();receiver.startDecodeWorker ();
+    QSignalSpy tx {&caller, &FT2LinkQmlAdapter::radioTxAudioRequested};QSignalSpy rx {&receiver, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QString const message(5000, QLatin1Char ('X'));
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitPreparedRadioTxAudio (session,message,2000));
+    auto feed=[](FT2LinkQmlAdapter& target,QVector<float> const& audio,int trailing) {
+      QVector<short> pcm;pcm.fill (0,1200);for(qsizetype i=0;i<audio.size ();i+=4)pcm.push_back(static_cast<short>(qBound(-32768,qRound(audio[i]*8000.0),32767)));
+      for(int i=0;i<trailing;++i)pcm.push_back(0);
+      for(qsizetype i=0;i<pcm.size ();i+=6000)target.ingestRxSamples(pcm.mid(i,6000),QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
+    };
+    auto txToRx=[&](int turn){
+      auto plan=tx[turn][2].toMap();auto audio=qvariant_cast<QVector<float>>(tx[turn][1]);
+      caller.notifyRadioTxOutcome(plan,true);caller.notifyRadioTxFinished();feed(receiver,audio,36000);
+    };
+    auto ackToTx=[&](int turn){auto audio=qvariant_cast<QVector<float>>(rx[turn][1]);receiver.notifyRadioTxFinished();feed(caller,audio,6000);};
+    QTRY_VERIFY_WITH_TIMEOUT (tx.size ()>=1, 10000);txToRx (0);
+    QTRY_VERIFY_WITH_TIMEOUT (rx.size ()>=1, 10000);ackToTx (0);
+    QTRY_VERIFY_WITH_TIMEOUT (tx.size ()>=2, 10000);
+    QCOMPARE (tx[1][2].toMap ().value ("adaptiveMode").toInt (),16);
+    txToRx (1);
+    QTRY_VERIFY_WITH_TIMEOUT (rx.size ()>=2, 15000);receiver.notifyRadioTxFinished (); // Deliberately drop ACK.
+    QTRY_COMPARE_WITH_TIMEOUT (receiver.messages (session).size (),1,10000);
+    auto& outgoing=caller.m_adaptiveOutbound.at (session);
+    QVERIFY (outgoing.sender->expire (outgoing.sender->deadlineMs ()));
+    QVERIFY (caller.queueAdaptiveAttempt (session,2000));
+    QTRY_VERIFY_WITH_TIMEOUT (tx.size ()>=3,10000);
+    QCOMPARE (tx[2][2].toMap ().value ("adaptiveMode").toInt (),15);
+    txToRx (2);
+    QTRY_VERIFY_WITH_TIMEOUT (rx.size ()>=3,15000);ackToTx (2);
+    QTRY_COMPARE_WITH_TIMEOUT (caller.messages (session).first ().toMap ().value ("deliveryName").toString (),QStringLiteral("Delivered"),10000);
+    QCOMPARE (receiver.messages (session).size (),1);
+    QCOMPARE (receiver.messages (session).first ().toMap ().value ("text").toString (),message);
+  }
+
+  void adaptiveWeakSignalRoundTrip ()
+  {
+    FT2LinkQmlAdapter caller, receiver;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");receiver.setLocalStation ("K1ABC", "FN42", "Ann");
+    auto a=caller.m_model.localCapabilities ();a.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities (a);
+    auto b=receiver.m_model.localCapabilities ();b.supportsAdaptiveBurst=true;receiver.m_model.setLocalCapabilities (b);
+    QVERIFY (caller.observeStation ("K1ABC", "FN42", "", true, true, true, true, true, 2, 0, 1000));
+    auto hello=caller.startSessionHelloBytes ("K1ABC",1001);auto ack=receiver.answerHelloBytes ("IU8LMC",hello,1002);
+    QVERIFY (caller.receiveHelloAckBytes (ack,1003));quint16 const session=caller.activeSessionId ();
+    caller.startDecodeWorker ();receiver.startDecodeWorker ();
+    QSignalSpy tx {&caller, &FT2LinkQmlAdapter::radioTxAudioRequested};QSignalSpy rx {&receiver, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    caller.setRadioTxArmed (true);QVERIFY (caller.transmitPreparedRadioTxAudio (session,"hello",2000));
+    QTRY_VERIFY_WITH_TIMEOUT (tx.size ()>=1, 10000);
+    caller.notifyRadioTxOutcome (tx[0][2].toMap (),true);caller.notifyRadioTxFinished ();
+    auto& outgoing=caller.m_adaptiveOutbound.at (session);
+    QVERIFY (outgoing.sender->expire (outgoing.sender->deadlineMs ()));
+    QVERIFY (caller.queueAdaptiveAttempt (session,2000));
+    QTRY_VERIFY_WITH_TIMEOUT (tx.size ()>=2, 10000);
+    QCOMPARE (tx[1][2].toMap ().value ("adaptiveMode").toInt (),0);
+    auto future=static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ())+60000;
+    QVERIFY (outgoing.sender->playbackFinished (future,3000));caller.notifyRadioTxFinished ();
+    auto const attempt=outgoing.sender->currentAttempt ();
+    outgoing.ackRequiredSamples=static_cast<qsizetype> (decodium::ft2link::acknowledgementWave (attempt.expectedAck,5).size ()*10);
+    std::mt19937 rng(48152);std::normal_distribution<double> gaussian;
+    auto feedNoisy=[&rng,&gaussian](FT2LinkQmlAdapter& target,QVector<float> const& audio) {
+      double power=0.;for(qsizetype i=0;i<audio.size ();i+=4)power+=audio[i]*audio[i];power/=((audio.size ()+3)/4);
+      double sigma=std::sqrt(power*12000.0/(2*2500.0)*std::pow(10.0,24.0/10.0));
+      QVector<short> pcm;pcm.reserve (18000+audio.size()/4+72000);
+      auto noise=[&] {return gaussian(rng)*sigma;};
+      auto append=[&](double value){pcm.push_back(static_cast<short>(qBound(-32768,qRound(value*600.0),32767)));};
+      for(int i=0;i<18000;++i)append(noise());
+      for(qsizetype i=0;i<audio.size ();i+=4)append(audio[i]+noise());
+      for(int i=0;i<72000;++i)append(noise());
+      for(qsizetype i=0;i<pcm.size ();i+=6000)target.ingestRxSamples(pcm.mid(i,6000),QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
+    };
+    feedNoisy(receiver,qvariant_cast<QVector<float>>(tx[1][1]));
+    QTRY_VERIFY_WITH_TIMEOUT (rx.size ()>=1, 30000);
+    QCOMPARE (receiver.messages (session).size (),1);
+    QCOMPARE (receiver.messages (session).first ().toMap ().value ("text").toString (),QStringLiteral("hello"));
+    auto reply=qvariant_cast<QVector<float>>(rx[0][1]);receiver.notifyRadioTxFinished ();feedNoisy(caller,reply);
+    QTRY_COMPARE_WITH_TIMEOUT (caller.messages (session).first ().toMap ().value ("deliveryName").toString (),QStringLiteral("Delivered"),30000);
+  }
+
+  void adaptiveNoisyAckBacklog ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter adapter;BurstId a{{'T','X','1'}},b{{'R','X','1'}};
+    auto& state=adapter.m_adaptiveOutbound[123];state.sender.reset(new BurstOutbound(123,a,b,false));
+    QVERIFY(state.sender->begin(std::vector<std::uint8_t>{'h','i'}));
+    BurstAttempt first{};std::vector<float> audio;QVERIFY(state.sender->prepare(&first,&audio,12000));QVERIFY(state.sender->playbackFailed());
+    BurstAttempt weak{};QVERIFY(state.sender->prepare(&weak,&audio,12000));QCOMPARE(weak.mode,0);
+    QVERIFY(state.sender->playbackFinished(static_cast<quint64>(QDateTime::currentMSecsSinceEpoch())+60000,3000));
+    state.attemptId=1;state.ackRequiredSamples=static_cast<qsizetype>(acknowledgementWave(weak.expectedAck,5).size()*10);
+    auto wave=weakEnvelopeToAudio(acknowledgementWave(weak.expectedAck,5),12000);double power=0;for(float x:wave)power+=x*x;power/=wave.size();
+    double sigma=std::sqrt(power*12000.0/(2*2500.0)*std::pow(10.0,24.0/10.0));std::mt19937 rng(48152);std::normal_distribution<double> normal;
+    QVector<short> pcm;pcm.reserve(18000+wave.size()+72000);auto put=[&](double v){pcm.push_back(static_cast<short>(qBound(-32768,qRound(v*600),32767)));};
+    for(int i=0;i<18000;++i)put(sigma*normal(rng));for(float v:wave)put(v+sigma*normal(rng));for(int i=0;i<72000;++i)put(sigma*normal(rng));
+    for(qsizetype i=0;i<pcm.size();i+=6000)adapter.ingestAdaptiveAckSamples(pcm.mid(i,6000));
+    QTRY_VERIFY_WITH_TIMEOUT(state.sender->state()==BurstOutboundState::Delivered,15000);
+  }
+
+  void adaptiveWeakRealtimeVirtualAudio ()
+  {
+    FT2LinkQmlAdapter caller,receiver;
+    caller.setLocalStation ("IU8LMC","JN70","Salvo");receiver.setLocalStation ("K1ABC","FN42","Ann");
+    auto a=caller.m_model.localCapabilities ();a.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities(a);
+    auto b=receiver.m_model.localCapabilities ();b.supportsAdaptiveBurst=true;receiver.m_model.setLocalCapabilities(b);
+    QVERIFY(caller.observeStation("K1ABC","FN42","",true,true,true,true,true,2,0,1000));
+    auto hello=caller.startSessionHelloBytes("K1ABC",1001);auto ack=receiver.answerHelloBytes("IU8LMC",hello,1002);
+    QVERIFY(caller.receiveHelloAckBytes(ack,1003));quint16 const session=caller.activeSessionId();
+    caller.startDecodeWorker();receiver.startDecodeWorker();
+    QSignalSpy tx{&caller,&FT2LinkQmlAdapter::radioTxAudioRequested};QSignalSpy rx{&receiver,&FT2LinkQmlAdapter::radioTxAudioRequested};
+    caller.setRadioTxArmed(true);QVERIFY(caller.transmitPreparedRadioTxAudio(session,"hello",2000));
+    QTRY_VERIFY_WITH_TIMEOUT(tx.size()>=1,10000);caller.notifyRadioTxOutcome(tx[0][2].toMap(),true);caller.notifyRadioTxFinished();
+    auto& outgoing=caller.m_adaptiveOutbound.at(session);QVERIFY(outgoing.sender->expire(outgoing.sender->deadlineMs()));
+    QVERIFY(caller.queueAdaptiveAttempt(session,2000));QTRY_VERIFY_WITH_TIMEOUT(tx.size()>=2,10000);
+    QCOMPARE(tx[1][2].toMap().value("adaptiveMode").toInt(),0);
+    std::mt19937 rng(48152);std::normal_distribution<double> gaussian;
+    auto feed=[&](FT2LinkQmlAdapter& target,QVector<float> const& audio,int lead,int tail){
+      double power=0.;for(qsizetype i=0;i<audio.size();i+=4)power+=audio[i]*audio[i];power/=((audio.size()+3)/4);
+      double sigma=std::sqrt(power*12000.0/(2*2500.0)*std::pow(10.0,24.0/10.0));
+      QVector<short> pcm;pcm.reserve(lead+audio.size()/4+tail);
+      auto put=[&](double v){pcm.push_back(static_cast<short>(qBound(-32768,qRound(v*100.0),32767)));};
+      for(int i=0;i<lead;++i)put(sigma*gaussian(rng));
+      for(qsizetype i=0;i<audio.size();i+=4)put(audio[i]+sigma*gaussian(rng));
+      for(int i=0;i<tail;++i)put(sigma*gaussian(rng));
+      for(qsizetype i=0;i<pcm.size();i+=1200){target.ingestRxSamples(pcm.mid(i,1200),QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));QTest::qWait(100);}
+    };
+    QElapsedTimer elapsed;elapsed.start();
+    feed(receiver,qvariant_cast<QVector<float>>(tx[1][1]),12000,1200);
+    auto txDone=elapsed.elapsed();caller.notifyRadioTxOutcome(tx[1][2].toMap(),true);caller.notifyRadioTxFinished();
+    QTRY_VERIFY_WITH_TIMEOUT(rx.size()>=1,10000);
+    QCOMPARE(receiver.messages(session).size(),1);
+    auto ackAudio=qvariant_cast<QVector<float>>(rx[0][1]);receiver.notifyRadioTxFinished();
+    feed(caller,ackAudio,2400,2400);
+    QTRY_COMPARE_WITH_TIMEOUT(caller.messages(session).first().toMap().value("deliveryName").toString(),QStringLiteral("Delivered"),5000);
+    qInfo()<<"[FT2-REALTIME] tx_audio_done_ms="<<txDone<<" delivered_ms="<<elapsed.elapsed();
+  }
+
+  // Opt-in paced benchmark. Both adapters run their normal queue, channel
+  // checks, worker threads and ACK timers. No audio device is opened.
+  void adaptivePacedGoodput ()
+  {
+    int const snr = qEnvironmentVariableIntValue ("DECODIUM_FT2LINK_PACED_SNR");
+    if (snr <= 0) QSKIP ("Set DECODIUM_FT2LINK_PACED_SNR for a real-time PCM transfer");
+    bool const wide = !qEnvironmentVariableIntValue ("DECODIUM_FT2LINK_PACED_NARROW");
+    FT2LinkQmlAdapter caller, receiver;
+    caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
+    receiver.setLocalStation ("K1ABC", "FN42", "Ann");
+    auto caps = caller.m_model.localCapabilities ();
+    caps.supportsW2300 = wide;
+    if (!wide) caps.preferredProfile = decodium::ft2link::Profile::Wide500;
+    caller.m_model.setLocalCapabilities (caps);
+    QVERIFY (caller.observeStation ("K1ABC", "FN42", "", true, true, true, true, true, 2, 0, 1000));
+    auto now = [] { return static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()); };
+    auto hello = caller.startSessionHelloBytes ("K1ABC", now ());
+    auto answer = receiver.answerHelloBytes ("IU8LMC", hello, now ());
+    QVERIFY (caller.receiveHelloAckBytes (answer, now ()));
+    quint16 const session = caller.activeSessionId ();
+    QVERIFY (caller.m_model.session (session)->negotiated.adaptiveBurst);
+    QCOMPARE (caller.m_model.session (session)->negotiated.qam1024, wide);
+    caller.startDecodeWorker ();
+    receiver.startDecodeWorker ();
+    QSignalSpy tx {&caller, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QSignalSpy rx {&receiver, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    std::mt19937 rng (4321);
+    std::normal_distribution<double> normal;
+    QString message;
+    for (int i=0; i<64000; ++i) message += QLatin1Char ('A'+rng ()%26);
+    QElapsedTimer clock;
+    auto feed = [&] (QVector<float> const& audio, FT2LinkQmlAdapter& target) {
+      qint64 const start = clock.nsecsElapsed ();
+      double energy = 0.;
+      for (float v : audio) energy += v*v;
+      double const sigma = std::sqrt (energy / (audio.size () - 2*5760)
+                                      * 2.4 * std::pow (10., -snr/10.));
+      for (qsizetype i=0; i<audio.size (); i+=4800) {
+        qsizetype const end = std::min (i+4800, audio.size ());
+        QVector<short> pcm;
+        pcm.reserve (1200);
+        for (qsizetype j=i; j<end; j+=4)
+          pcm.append (static_cast<short> (qBound (-32768, qRound ((audio[j]+sigma*normal (rng))*16000.), 32767)));
+        qint64 const due = start + end*1000000000LL/48000;
+        auto const wait = (due - clock.nsecsElapsed ())/1000000;
+        if (wait>0) QTest::qWait (static_cast<int> (wait));
+        target.ingestRxSamples (pcm, QString {}, now ());
+      }
+    };
+    caller.setRadioTxArmed (true);
+    clock.start ();
+    QVERIFY (caller.transmitPreparedRadioTxAudio (session, message, now ()));
+    auto delivered = [&] { return caller.messages (session).first ().toMap ().value ("deliveryName").toString () == "Delivered"; };
+    int rounds = 0;
+    while (!delivered () && rounds < 20) {
+      QTRY_VERIFY_WITH_TIMEOUT (!tx.empty (), 8000);
+      auto request = tx.takeFirst ();
+      auto plan = request[2].toMap ();
+      qInfo () << "[PACED] round" << ++rounds << "mode" << plan.value ("adaptiveMode").toInt () << "at_ms" << clock.elapsed ();
+      feed (qvariant_cast<QVector<float>> (request[1]), receiver);
+      caller.notifyRadioTxOutcome (plan, true);
+      caller.notifyRadioTxFinished ();
+      QTRY_VERIFY_WITH_TIMEOUT (!rx.empty () || !tx.empty (), 8000);
+      if (rx.empty ()) continue;
+      QVERIFY (tx.empty ());
+      feed (qvariant_cast<QVector<float>> (rx.takeFirst ()[1]), caller);
+      receiver.notifyRadioTxFinished ();
+      QTRY_VERIFY_WITH_TIMEOUT (delivered () || !tx.empty (), 8000);
+    }
+    auto const ms = clock.elapsed ();
+    QVERIFY (delivered ());
+    QCOMPARE (receiver.messages (session).size (), 1);
+    QCOMPARE (receiver.messages (session).first ().toMap ().value ("text").toString (), message);
+    qInfo () << "[PACED] snr" << snr << "width" << (wide ? 2300 : 500) << "ms" << ms
+             << "bps" << 8000.*message.size ()/ms;
+  }
+
+  void adaptiveTwoSessionVirtualDevice ()
+  {
+    if (!qEnvironmentVariableIntValue ("DECODIUM_FT2LINK_VIRTUAL_AUDIO_TEST"))
+      QSKIP ("Explicit BlackHole loopback test");
+    QAudioDevice input,output;
+    for (auto const& device:QMediaDevices::audioInputs ()) if (device.description ()==QStringLiteral ("BlackHole 2ch")) input=device;
+    for (auto const& device:QMediaDevices::audioOutputs ()) if (device.description ()==QStringLiteral ("BlackHole 2ch")) output=device;
+    if (input.isNull () || output.isNull ()) QSKIP ("BlackHole 2ch unavailable");
+    QAudioFormat format;format.setSampleRate (48000);format.setChannelCount (2);format.setSampleFormat (QAudioFormat::Float);
+    if (!input.isFormatSupported (format) || !output.isFormatSupported (format)) QSKIP ("48 kHz float unsupported");
+    auto loopback=[&](QVector<float> const& wave, FT2LinkQmlAdapter& target) {
+      QByteArray bytes;bytes.resize (wave.size ()*8);
+      for (qsizetype i=0;i<wave.size ();++i){float value=wave[i];std::memcpy(bytes.data()+i*8,&value,4);std::memcpy(bytes.data()+i*8+4,&value,4);}
+      QBuffer playback(&bytes);playback.open(QIODevice::ReadOnly);QAudioSource source(input,format);QAudioSink sink(output,format);
+      auto* capture=source.start();if(!capture)return QVector<short>{};
+      QByteArray recorded;qsizetype processed=0;QVector<short> chunk;
+      auto forward=[&] {
+        while(processed+32<=recorded.size()) {
+          float value;std::memcpy(&value,recorded.constData()+processed,4);processed+=32;
+          if(!std::isfinite(value))return false;
+          chunk.push_back(static_cast<short>(qBound(-32768,qRound(value*32767.),32767)));
+          if(chunk.size()>=6000) {target.ingestRxSamples(chunk,QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));chunk.clear();}
+        }
+        return true;
+      };
+      QElapsedTimer timer;timer.start();bool started=false;auto duration=wave.size()*1000/48000;
+      while(timer.elapsed()<duration+1800){QCoreApplication::processEvents();recorded+=capture->readAll();if(!forward())return QVector<short>{};if(!started && timer.elapsed()>=300){sink.start(&playback);started=true;}QTest::qWait(10);}
+      recorded+=capture->readAll();auto error=source.error()!=QAudio::NoError || sink.error()!=QAudio::NoError;sink.stop();source.stop();if(error)return QVector<short>{};
+      if(!forward())return QVector<short>{};if(!chunk.isEmpty())target.ingestRxSamples(chunk,QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
+      QVector<short> pcm;pcm.push_back(1);return pcm;
+    };
+    FT2LinkQmlAdapter caller,receiver;caller.setLocalStation("IU8LMC","JN70","Salvo");receiver.setLocalStation("K1ABC","FN42","Ann");
+    QVERIFY(caller.observeStation("K1ABC","FN42","",true,true,true,true,true,2,0,1000));
+    caller.startDecodeWorker();receiver.startDecodeWorker();
+    QSignalSpy tx{&caller,&FT2LinkQmlAdapter::radioTxAudioRequested},rx{&receiver,&FT2LinkQmlAdapter::radioTxAudioRequested};
+    caller.setRadioTxArmed(true);QVERIFY(caller.startSessionRadioHandshake("K1ABC",1001));
+    QTRY_VERIFY_WITH_TIMEOUT(!tx.isEmpty(),10000);
+    auto hello=tx.takeFirst();auto helloPcm=loopback(qvariant_cast<QVector<float>>(hello[1]),receiver);QVERIFY(!helloPcm.isEmpty());
+    caller.notifyRadioTxFinished();
+    QTRY_VERIFY_WITH_TIMEOUT(!rx.isEmpty(),15000);
+    auto handshakeAck=rx.takeFirst();auto ackPcm=loopback(qvariant_cast<QVector<float>>(handshakeAck[1]),caller);QVERIFY(!ackPcm.isEmpty());
+    receiver.notifyRadioTxFinished();
+    quint16 const session=caller.activeSessionId();
+    QTRY_VERIFY_WITH_TIMEOUT(caller.m_model.session(session) && caller.m_model.session(session)->state==decodium::ft2link::AppSessionState::Connected,15000);
+    QVERIFY(caller.m_model.session(session)->negotiated.adaptiveBurst);
+    QVERIFY(receiver.m_model.session(session)->negotiated.adaptiveBurst);
+    QString const text=QStringLiteral("Hello virtual audio 123456789");caller.setRadioTxArmed(true);QVERIFY(caller.transmitPreparedRadioTxAudio(session,text,2000));
+    for(int turn=0;turn<2;++turn){
+      QTRY_VERIFY_WITH_TIMEOUT(tx.size()>turn,10000);auto plan=tx[turn][2].toMap();auto pcm=loopback(qvariant_cast<QVector<float>>(tx[turn][1]),receiver);QVERIFY(!pcm.isEmpty());
+      caller.notifyRadioTxOutcome(plan,true);caller.notifyRadioTxFinished();
+      QTRY_VERIFY_WITH_TIMEOUT(rx.size()>turn,10000);auto reply=loopback(qvariant_cast<QVector<float>>(rx[turn][1]),caller);QVERIFY(!reply.isEmpty());receiver.notifyRadioTxFinished();
+    }
+    QTRY_COMPARE_WITH_TIMEOUT(caller.messages(session).first().toMap().value("deliveryName").toString(),QStringLiteral("Delivered"),10000);
+    QCOMPARE(receiver.messages(session).size(),1);QCOMPARE(receiver.messages(session).first().toMap().value("text").toString(),text);
+  }
+
+  void cancelledAdaptivePreparationCannotTransmit ()
+  {
+    using namespace decodium::ft2link;
+    FT2LinkQmlAdapter adapter;
+    BurstId local{{'T','X','1'}}, remote{{'R','X','1'}};
+    auto& state = adapter.m_adaptiveOutbound[123];
+    state.sender.reset (new BurstOutbound (123, local, remote, false));
+    QVERIFY (state.sender->begin (std::vector<std::uint8_t> {'h','i'}));
+    QSignalSpy spy {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QVERIFY (adapter.queueAdaptiveAttempt (123, 1000));
+    adapter.m_adaptiveOutbound.erase (123);
+    QTRY_VERIFY_WITH_TIMEOUT (adapter.findChildren<QFutureWatcherBase*> ().isEmpty (), 10000);
+    QCOMPARE (spy.size (), 0);
+  }
+
+  void watchdogDoesNotInterruptLongTx ()
+  {
+    FT2LinkQmlAdapter adapter;
+    auto const now = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+    FT2LinkQmlAdapter::RadioTxQueueItem item;
+    item.enqueuedAtMs = now - 21000;
+    item.displayMessage = QStringLiteral ("queued");
+    adapter.m_radioTxQueue.push_back (item);
+    adapter.m_radioTxBusyUntilMs = now + 40000;
+    QSignalSpy spy {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QVERIFY (QMetaObject::invokeMethod (&adapter.m_radioQueueWatchdog, "timeout", Qt::DirectConnection));
+    QCOMPARE (spy.size (), 0);
+    QCOMPARE (adapter.m_radioTxQueue.size (), std::size_t (1));
+    QCOMPARE (adapter.m_radioTxBusyUntilMs, now + 40000);
+  }
+
+  void synchronousTxCompletionDoesNotLeaveQueueBusy ()
+  {
+    FT2LinkQmlAdapter adapter;
+    adapter.setLocalStation ("IU8LMC", "JN70", "Salvo");
+    int requests = 0;
+    connect (&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested, &adapter,
+             [&adapter, &requests] (QString const&, QVector<float> const&, QVariantMap const&) {
+               ++requests;
+               adapter.notifyRadioTxFinished ();
+             });
+    adapter.setRadioTxArmed (true);
+    QVERIFY (adapter.transmitSpecialCqRadio ("NET", "JN71", 1, 750, 1000));
+    adapter.setRadioTxArmed (true);
+    QVERIFY (adapter.transmitSpecialCqRadio ("NET", "JN71", 1, 750, 1001));
+    QCOMPARE (requests, 2);
   }
 
   void specialCqRadioPlanCarriesTypeAndLocator ()
@@ -4685,6 +5278,37 @@ private Q_SLOTS:
     QVERIFY (!plan.value ("liveRateAdapted").toBool ());
   }
 
+  void lbtDoesNotTreatObservedRxNoiseFloorAsBusy ()
+  {
+    FT2LinkQmlAdapter adapter;
+    adapter.setLocalStation ("IU8LMC", "JN70", "Salvo");
+
+    // Match the steady high receiver level seen in the Decodium diagnostic
+    // log (about 0.19 RMS and 0.31 peak), then check a clearly stronger burst.
+    QVector<short> receiverNoise;
+    receiverNoise.reserve (24000);
+    for (int i = 0; i < 24000; ++i)
+      {
+        int const magnitude = i % 16 == 0 ? 10020 : 6130;
+        receiverNoise.push_back (i % 2 == 0 ? magnitude : -magnitude);
+      }
+    quint64 const nowMs =
+        static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ());
+
+    QVERIFY (!adapter.ingestRxSamples (receiverNoise, "", nowMs));
+    QVERIFY (adapter.liveChannelBusy ());
+    QVERIFY (!adapter.liveChannelLbtBusy ());
+
+    QVector<short> strongBurst;
+    strongBurst.reserve (1200);
+    for (int i = 0; i < 1200; ++i)
+      {
+        strongBurst.push_back (i % 2 == 0 ? 12000 : -12000);
+      }
+    QVERIFY (!adapter.ingestRxSamples (strongBurst, "", nowMs + 1u));
+    QVERIFY (adapter.liveChannelLbtBusy ());
+  }
+
   void radioTxWaitsForLiveChannelBusy ()
   {
     qRegisterMetaType<QVector<float>> ("QVector<float>");
@@ -5077,6 +5701,9 @@ private Q_SLOTS:
     FT2LinkQmlAdapter stationB;
     stationA.setLocalStation ("TESTA", "JN70", "Lab A");
     stationB.setLocalStation ("TESTB", "FN42", "Lab B");
+    auto legacy = stationB.m_model.localCapabilities ();
+    legacy.supportsAdaptiveBurst = false;
+    stationB.m_model.setLocalCapabilities (legacy);
 
     QVERIFY (stationA.observeStation (
         "TESTB", "FN42", "Lab B", true, true, true, true, true, 2, 0, 1000));
@@ -5194,6 +5821,9 @@ private Q_SLOTS:
     stationB.setLocalStation ("TESTB", "FN42", "Lab B");
     stationA.setLocalCapabilities (true, true, true, true, 2, 0);
     stationB.setLocalCapabilities (true, true, true, true, 2, 0);
+    auto legacy = stationB.m_model.localCapabilities ();
+    legacy.supportsAdaptiveBurst = false;
+    stationB.m_model.setLocalCapabilities (legacy);
 
     QVERIFY (stationA.observeStation (
         "TESTB", "FN42", "Lab B", true, true, true, true, true, 2, 0, 1000));
@@ -5254,6 +5884,9 @@ private Q_SLOTS:
     stationB.setLocalStation ("TESTB", "FN42", "Lab B");
     stationA.setLocalCapabilities (true, true, true, true, 2, 0);
     stationB.setLocalCapabilities (true, true, true, true, 2, 0);
+    auto legacy = stationB.m_model.localCapabilities ();
+    legacy.supportsAdaptiveBurst = false;
+    stationB.m_model.setLocalCapabilities (legacy);
 
     QVERIFY (stationA.observeStation (
         "TESTB", "FN42", "Lab B", true, true, true, true, true, 2, 0, 1000));
@@ -5492,61 +6125,6 @@ private Q_SLOTS:
     QCOMPARE (pingReply.value ("remoteCall").toString (),
               QStringLiteral ("TESTB"));
     QVERIFY (pingReply.value ("rttMs").toULongLong () > 0ull);
-  }
-
-  // ===== Gate d'accesso FT2-Link (PBKDF2-HMAC-SHA256) — fail-closed + KAT =====
-  // Copre controllers/FT2LinkAccessGate.hpp (single source usato da DecodiumBridge):
-  // garanzia che una build non provisionata NON possa aprire il modo FT2-Link.
-  void ft2LinkGatePbkdf2MatchesKnownAnswerVectors ()
-  {
-    using namespace decodium::ft2linkgate;
-    // Known-answer vectors PBKDF2-HMAC-SHA256 (RFC 8018): valida l'ALGORITMO.
-    QCOMPARE (pbkdf2Sha256 (QStringLiteral ("password"),
-                            QByteArrayLiteral ("salt"), 1, 32).toHex (),
-              QByteArray ("120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"));
-    QCOMPARE (pbkdf2Sha256 (QStringLiteral ("password"),
-                            QByteArrayLiteral ("salt"), 2, 32).toHex (),
-              QByteArray ("ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"));
-  }
-
-  void ft2LinkGateIsFailClosedWhenNotProvisioned ()
-  {
-    using namespace decodium::ft2linkgate;
-    // Build non provisionata: salt/hash vuoti -> NON configurato -> verify sempre false.
-    QVERIFY (!isConfigured (QByteArray (), QByteArray (), 160000));
-    QVERIFY (!verifyPassword (QStringLiteral ("qualsiasi"), QByteArray (),
-                              QByteArray (), 160000));
-    QByteArray const salt16 (16, '\x01');
-    QByteArray const hash32 (32, '\x02');
-    QVERIFY (!isConfigured (QByteArray (15, '\x01'), hash32, 160000));  // salt corto
-    QVERIFY (!isConfigured (salt16, QByteArray (31, '\x02'), 160000));  // hash corto
-    QVERIFY (!isConfigured (salt16, hash32, 9999));                     // iter troppo basse
-    QVERIFY (isConfigured (salt16, hash32, 160000));                    // parametri validi
-  }
-
-  void ft2LinkGateVerifiesCorrectPasswordAndRejectsWrong ()
-  {
-    using namespace decodium::ft2linkgate;
-    // Vettore realistico: salt 00..0f (16B), pw "ft2link-test-pw", iter 10000.
-    QByteArray const salt =
-        QByteArray::fromHex ("000102030405060708090a0b0c0d0e0f");
-    QByteArray const expected = QByteArray::fromHex (
-        "59092daa3dd10513dca798bb62080e3dc2eba23129bdaec29170253dcb1c167e");
-    QCOMPARE (salt.size (), 16);
-    QCOMPARE (expected.size (), 32);
-    QVERIFY (verifyPassword (QStringLiteral ("ft2link-test-pw"), salt, expected, 10000));
-    QVERIFY (!verifyPassword (QStringLiteral ("ft2link-test-pX"), salt, expected, 10000));
-    QVERIFY (!verifyPassword (QString (), salt, expected, 10000));
-  }
-
-  void ft2LinkGateConstantTimeEqualsIsCorrect ()
-  {
-    using namespace decodium::ft2linkgate;
-    QByteArray const a = QByteArrayLiteral ("abcdef");
-    QVERIFY (constantTimeEquals (a, QByteArrayLiteral ("abcdef")));
-    QVERIFY (!constantTimeEquals (a, QByteArrayLiteral ("abcdeg")));
-    QVERIFY (!constantTimeEquals (a, QByteArrayLiteral ("abcde")));  // dimensione diversa
-    QVERIFY (!constantTimeEquals (a, QByteArray ()));
   }
 
   void rfLabGeneratesAndReplaysReferenceWavs ()

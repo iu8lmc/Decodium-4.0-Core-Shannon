@@ -126,17 +126,10 @@ e waterfall/panadapter restano indipendenti e continuano a funzionare. La toolba
 non espone piu' un pulsante separato `D4 Link` e non esiste piu' il toggle
 dashboard dedicato: l'ingresso operativo e' la selezione del modo.
 
-FT2-Link e' protetto da un gate temporaneo finche' il modo non e' pronto per
-uso pubblico. La UI non permette di creare o cambiare password: se la build non
-contiene un salt e un hash PBKDF2-HMAC-SHA256 validi, la selezione di
-`FT2-Link` viene rifiutata e il modo torna a `FT2`. Se il gate e' provisionato,
-la UI chiede la password; `Cancel` o password errata chiudono il dialogo e
-ripristinano `FT2`. La password non viene salvata in chiaro nelle impostazioni
-utente. I parametri si generano localmente con `tools/ft2link_gate_hash.py` e si
-passano a CMake come `DECODIUM_FT2LINK_ACCESS_SALT_B64`,
-`DECODIUM_FT2LINK_ACCESS_HASH_B64` e `DECODIUM_FT2LINK_ACCESS_ITERATIONS`.
-Questo gate serve a bloccare l'accesso nelle build distribuite; non va trattato
-come DRM contro chi modifica o ricompila il sorgente.
+FT2-Link e' sempre disponibile senza password in ogni build Decodium. Il gate
+di accesso e' stato rimosso dal bridge, dalla UI e dalle configurazioni CMake;
+la selezione di `FT2-Link` non richiede credenziali e non puo' essere bloccata
+da un'opzione di compilazione.
 
 Il pannello espone CQ/stazioni, profilo `W500`/`W2300`, `FAST`/`ROBUST`,
 sessioni e chat log usando il context property `ft2Link`. In questa fase e' un

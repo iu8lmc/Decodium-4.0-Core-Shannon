@@ -16,6 +16,7 @@ private slots:
     void ft8MicroStallsExpireOutsideObservationWindow();
     void ft8MicroStallsRestoreAfterCleanPeriods();
     void legacyPanadapterCadenceTracksRealLoad();
+    void directVisualPanadapterCadenceHonorsConfiguredFpsCap();
     void reservesOneLogicalCoreForUi();
     void structuredFt8PriorityTargetsQsoTraffic();
 };
@@ -109,6 +110,16 @@ void TestFtDecodeThreadBudget::legacyPanadapterCadenceTracksRealLoad()
     QCOMPARE(legacyPanadapterIntervalMs(true, false, false, true, 33), 50);
     QCOMPARE(legacyPanadapterIntervalMs(false, true, false, true, 33), 66);
     QCOMPARE(legacyPanadapterIntervalMs(false, true, true, true, 33), 125);
+}
+
+void TestFtDecodeThreadBudget::directVisualPanadapterCadenceHonorsConfiguredFpsCap()
+{
+    using decodium::decode::directVisualPanadapterIntervalMs;
+    QCOMPARE(directVisualPanadapterIntervalMs(1000 / 30), 33);
+    QCOMPARE(directVisualPanadapterIntervalMs(1000 / 20), 50);
+    QCOMPARE(directVisualPanadapterIntervalMs(1000 / 15), 66);
+    QCOMPARE(directVisualPanadapterIntervalMs(10), 33);
+    QCOMPARE(directVisualPanadapterIntervalMs(100), 66);
 }
 
 void TestFtDecodeThreadBudget::reservesOneLogicalCoreForUi()

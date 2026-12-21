@@ -325,8 +325,12 @@ void DecodiumBridge::onSpectrumTimer()
                 && !m_gpuPanadapterFftStallGuard.load()
                 && m_forceGpuPanadapterFft.load()
                 && m_gpuPanadapterFftAvailable.load();
+            // The configured 15/20/30 fps cap already bounds the direct PCM
+            // path. A second 66 ms floor for legacy PCM held FT2-Link to 15 fps
+            // even when the user selected 30 fps.
             qint64 minPanadapterIntervalMs = directVisualFastFeed
-                ? (m_legacyPcmSpectrumFeed ? qMax<qint64>(cappedIntervalMs, 66) : cappedIntervalMs)
+                ? decodium::decode::directVisualPanadapterIntervalMs(
+                      static_cast<int>(cappedIntervalMs))
                 : decodium::decode::legacyPanadapterIntervalMs(
                       deepDecodeVisualLoad,
                       cpuPressureActive(),

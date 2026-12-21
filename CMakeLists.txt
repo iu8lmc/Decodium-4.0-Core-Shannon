@@ -763,7 +763,6 @@ set (wsjtx_CXXSRCS
   src/bridge/DecodiumBridgeAdvancedDecode.cpp
   src/bridge/DecodiumBridgePanadapterFft.cpp
   src/bridge/DecodiumBridgeUiPreferences.cpp
-  src/bridge/DecodiumBridgeFt2Access.cpp
   src/bridge/DecodiumBridgeDecodeTiming.cpp
   src/bridge/DecodiumBridgeWavDecode.cpp
   src/bridge/DecodiumBridgeDecodeIdentity.cpp
@@ -1088,8 +1087,6 @@ set (wsjtx_CXXSRCS
   src/bridge/DecodiumBridgeCatProfiles.cpp
   src/bridge/DecodiumBridgeCatModes.cpp
   src/bridge/DecodiumBridgeOnlineLogbook.cpp
-  src/bridge/Ft2LinkAccessCrypto.cpp
-  src/bridge/Ft2LinkAccessCrypto.h
   src/bridge/AdifExportSanitizer.cpp
   src/bridge/AdifExportSanitizer.h
   src/bridge/DecodiumBridgeSstv.cpp
@@ -1269,7 +1266,23 @@ set (wsjt_CXXSRCS
 set (FT2LINK_CORE_CXXSRCS
   lib/ft2link/FT2LinkAppModel.cpp
   lib/ft2link/FT2LinkAudio.cpp
+  lib/ft2link/FT2LinkAdaptiveRate.cpp
+  lib/ft2link/FT2LinkAck.cpp
+  lib/ft2link/FT2LinkBurstSession.cpp
+  lib/ft2link/FT2LinkBurstSender.cpp
+  lib/ft2link/FT2LinkBurstAudio.cpp
+  lib/ft2link/FT2LinkBurstOutbound.cpp
   lib/ft2link/FT2LinkFrame.cpp
+  lib/ft2link/FT2LinkFec64.cpp
+  lib/ft2link/FT2LinkFastFec.cpp
+  lib/ft2link/FT2LinkFastModem.cpp
+  lib/ft2link/FT2LinkMidModem.cpp
+  lib/ft2link/FT2LinkFastAudio.cpp
+  lib/ft2link/FT2LinkHighStream.cpp
+  lib/ft2link/FT2LinkWeakModem.cpp
+  lib/ft2link/FT2LinkWeakAudio.cpp
+  lib/ft2link/FT2LinkWeakStream.cpp
+  lib/ft2link/FT2LinkWeakPacket.cpp
   lib/ft2link/FT2LinkHandshake.cpp
   lib/ft2link/FT2LinkOffline.cpp
   lib/ft2link/FT2LinkPhysical.cpp
@@ -2784,7 +2797,6 @@ add_executable (decodium_qml
   src/bridge/DecodiumBridgeAdvancedDecode.cpp
   src/bridge/DecodiumBridgePanadapterFft.cpp
   src/bridge/DecodiumBridgeUiPreferences.cpp
-  src/bridge/DecodiumBridgeFt2Access.cpp
   src/bridge/DecodiumBridgeDecodeTiming.cpp
   src/bridge/DecodiumBridgeWavDecode.cpp
   src/bridge/DecodiumBridgeDecodeIdentity.cpp
@@ -3109,8 +3121,6 @@ add_executable (decodium_qml
   src/bridge/DecodiumBridgeCatProfiles.cpp
   src/bridge/DecodiumBridgeCatModes.cpp
   src/bridge/DecodiumBridgeOnlineLogbook.cpp
-  src/bridge/Ft2LinkAccessCrypto.cpp
-  src/bridge/Ft2LinkAccessCrypto.h
   src/bridge/AdifExportSanitizer.cpp
   src/bridge/AdifExportSanitizer.h
   src/bridge/DecodiumBridgeSstv.cpp
@@ -3302,10 +3312,6 @@ if (WSJT_CREATE_WINMAIN)
   set_target_properties (decodium_qml PROPERTIES WIN32_EXECUTABLE ON)
 endif ()
 set_target_properties (decodium_qml PROPERTIES OUTPUT_NAME decodium)
-set (DECODIUM_FT2LINK_ACCESS_SALT_B64 "$ENV{DECODIUM_FT2LINK_ACCESS_SALT_B64}" CACHE STRING "Base64 salt for sealed FT2-Link access gate")
-set (DECODIUM_FT2LINK_ACCESS_HASH_B64 "$ENV{DECODIUM_FT2LINK_ACCESS_HASH_B64}" CACHE STRING "Base64 PBKDF2-HMAC-SHA256 hash for sealed FT2-Link access gate")
-set (DECODIUM_FT2LINK_ACCESS_ITERATIONS "160000" CACHE STRING "PBKDF2 iterations for sealed FT2-Link access gate")
-mark_as_advanced (DECODIUM_FT2LINK_ACCESS_SALT_B64 DECODIUM_FT2LINK_ACCESS_HASH_B64 DECODIUM_FT2LINK_ACCESS_ITERATIONS)
 # Sopprime i warnings-as-error su LegacyDspIoHelpers (vector bounds in GCC15)
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties (Detector/LegacyDspIoHelpers.cpp PROPERTIES
@@ -3353,11 +3359,6 @@ if (DECODIUM_HAS_RTLSDR)
 else ()
   target_compile_definitions (decodium_qml PRIVATE DECODIUM_HAS_RTLSDR=0)
 endif ()
-target_compile_definitions (decodium_qml PRIVATE
-  DECODIUM_FT2LINK_ACCESS_SALT_B64="${DECODIUM_FT2LINK_ACCESS_SALT_B64}"
-  DECODIUM_FT2LINK_ACCESS_HASH_B64="${DECODIUM_FT2LINK_ACCESS_HASH_B64}"
-  DECODIUM_FT2LINK_ACCESS_ITERATIONS=${DECODIUM_FT2LINK_ACCESS_ITERATIONS}
-)
 target_compile_options (decodium_qml PRIVATE -Wno-deprecated-declarations)
 target_include_directories (decodium_qml PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}

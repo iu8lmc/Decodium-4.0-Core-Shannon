@@ -22,7 +22,9 @@ enum CapabilityFlags : std::uint8_t
   CapW2300 = 0x02,
   CapW2300Fast = 0x04,
   CapW2300Robust = 0x08,
-  CapCoherentW2300 = 0x10
+  CapCoherentW2300 = 0x10,
+  CapAdaptiveBurst = 0x20,
+  CapQam1024 = 0x40
 };
 
 enum HandshakeStatus : std::uint8_t
@@ -59,6 +61,10 @@ std::uint8_t capabilityFlags (LinkCapabilities const& capabilities)
     {
       flags = static_cast<std::uint8_t> (flags | CapW2300Robust);
     }
+  if (capabilities.supportsAdaptiveBurst)
+    flags = static_cast<std::uint8_t> (flags | CapAdaptiveBurst);
+  if (capabilities.supportsAdaptiveBurst && capabilities.supportsW2300 && capabilities.supportsQam1024)
+    flags = static_cast<std::uint8_t> (flags | CapQam1024);
   return flags;
 }
 
@@ -73,6 +79,9 @@ LinkCapabilities capabilitiesFromFlags (std::uint8_t flags,
   capabilities.supportsW2300 = (flags & CapW2300) && (flags & CapCoherentW2300);
   capabilities.supportsW2300Fast = (flags & CapW2300Fast) != 0;
   capabilities.supportsW2300Robust = (flags & CapW2300Robust) != 0;
+  capabilities.supportsAdaptiveBurst = (flags & CapAdaptiveBurst) != 0;
+  capabilities.supportsQam1024 = capabilities.supportsAdaptiveBurst
+      && capabilities.supportsW2300 && (flags & CapQam1024);
   capabilities.preferredProfile = preferredProfile;
   capabilities.preferredW2300RateMode = preferredRateMode;
   return capabilities;
@@ -161,7 +170,12 @@ std::vector<std::uint8_t> makePayload (LinkCapabilities const& capabilities,
   payload.reserve (kMaxHandshakePayloadBytes);
   payload.push_back (kHandshakeMagic);
   payload.push_back (kHandshakeVersion);
-  payload.push_back (capabilityFlags (capabilities));
+  std::uint8_t flags = capabilityFlags (capabilities);
+  if (negotiated && (!negotiated->accepted || !negotiated->adaptiveBurst))
+    flags = static_cast<std::uint8_t> (flags & ~CapAdaptiveBurst);
+  if (negotiated && (!negotiated->qam1024 || !(flags & CapAdaptiveBurst)))
+    flags = static_cast<std::uint8_t> (flags & ~CapQam1024);
+  payload.push_back (flags);
   payload.push_back (static_cast<std::uint8_t> (profile));
   payload.push_back (static_cast<std::uint8_t> (rateMode));
   payload.push_back (static_cast<std::uint8_t> (status));
@@ -221,6 +235,9 @@ bool parsePayload (std::vector<std::uint8_t> const& payload,
   if (negotiated)
     {
       negotiated->accepted = payload[5] == StatusAccepted;
+      negotiated->adaptiveBurst = negotiated->accepted && (payload[2] & CapAdaptiveBurst);
+      negotiated->qam1024 = negotiated->adaptiveBurst && profile == Profile::Wide2300
+          && (payload[2] & CapQam1024);
       negotiated->profile = profile;
       negotiated->w2300RateMode = rateMode;
     }
@@ -486,6 +503,10 @@ bool negotiateLink (LinkCapabilities const& local,
       setError (error, "no common FT2-Link wide profile");
       result.profile = Profile::Narrow;
     }
+  result.adaptiveBurst = result.accepted && local.supportsAdaptiveBurst
+      && remote.supportsAdaptiveBurst;
+  result.qam1024 = result.adaptiveBurst && result.profile == Profile::Wide2300
+      && local.supportsQam1024 && remote.supportsQam1024;
 
   *negotiated = result;
   return result.accepted;

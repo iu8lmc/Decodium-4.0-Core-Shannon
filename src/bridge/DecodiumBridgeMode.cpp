@@ -60,14 +60,6 @@ void DecodiumBridge::setMode(const QString& v) {
         normalizedMode = QStringLiteral("Q65-60A");
     }
 
-    if (isFt2LinkApplicationMode(normalizedMode) && !m_ft2LinkAccessUnlocked) {
-        bridgeLog(QStringLiteral("FT2-Link access denied: mode change blocked until password is verified"));
-        if (m_mode != QStringLiteral("FT2")) {
-            setMode(QStringLiteral("FT2"));
-        }
-        return;
-    }
-
     if (m_mode != normalizedMode) {
         bool const profileModeChange = qEnvironmentVariableIntValue("DECODIUM_MODE_PROFILE") > 0;
         QString const profilePreviousMode = m_mode;
@@ -451,9 +443,9 @@ void DecodiumBridge::setMode(const QString& v) {
             // Uscendo da FT2, forza async decode OFF (mainwindow: cbAsyncDecode->setChecked(false))
             if (m_asyncDecodeEnabled)  { m_asyncDecodeEnabled = false; emit asyncDecodeEnabledChanged(); }
         }
-        QString bandMode = isFt2LinkApplicationMode(normalizedMode)
-            ? QStringLiteral("FT2")
-            : normalizedMode;
+        // FT2-Link keeps FT2 as its legacy decoder/radio base, but its band
+        // manager must resolve the independent FT2-Link frequency presets.
+        QString bandMode = normalizedMode;
         // Q65 period/submode variants share the same band-plan frequency;
         // only decoder timing and TX tone spacing differ.
         if (bandMode.startsWith(QStringLiteral("Q65-"))) {
