@@ -40,7 +40,8 @@ std::array<std::uint64_t,4> seed(Fec64Payload const& packet,int level) {
 std::array<double,61> taps() {
  std::array<double,61> h{};constexpr double pi=3.14159265358979323846,beta=.35;double power=0.;
  for(int i=0;i<61;++i){double t=(i-30)/5.;h[i]=i==30?1-beta+4*beta/pi:(std::sin(pi*t*(1-beta))+4*beta*t*std::cos(pi*t*(1+beta)))/(pi*t*(1-16*beta*beta*t*t));power+=h[i]*h[i];}
- for(auto& x:h)x/=std::sqrt(power);return h;
+ for(auto& x:h){x/=std::sqrt(power);}
+ return h;
 }
 
 // A 12 kHz capture need not start on the 1200 Hz envelope clock. At high
@@ -179,7 +180,8 @@ bool acknowledgementDetect(std::vector<std::complex<double>> const& samples, std
  auto projection=score(bestStart,bestFrequency)/refPower;
  auto h=taps();double chipPower=0.;std::size_t chips=0;
  for(std::size_t pos=0;pos+60<n;pos+=5){std::complex<double> sum{};for(int j=0;j<61;++j){auto at=pos+j;sum+=samples[bestStart+at]*h[j]*std::polar(1.,-2*pi*bestFrequency*at/1200.);}chipPower+=std::norm(sum);++chips;}
- if(!chips)return false;chipPower/=chips;
+ if(!chips)return false;
+ chipPower/=chips;
  double ratio=1200./std::min(1200.,bandwidthHz);double threshold=chipPower>1.5*ratio*samplePower?40.:23.;
  if(!(projection>threshold*std::max(samplePower,chipPower)))return false;
  if(projection>.85*energy)

@@ -98,7 +98,8 @@ BurstReply BurstReceiver::accept(Fec64Payload const& packet){
  return append(offset,packet.data()+2,std::min<std::size_t>(24,size_-offset));
 }
 BurstReply BurstReceiver::acceptFastGreeting(std::vector<std::uint8_t> const& packet){
- if(packet.size()<30)return {};Fec64Payload header{};std::copy_n(packet.begin(),30,header.begin());
+ if(packet.size()<30)return {};
+ Fec64Payload header{};std::copy_n(packet.begin(),30,header.begin());
  if(!weakCheck(header,{'O','P','E','N'}) || (hasExpectedSession_ && u16(header.data())!=expectedSession_) || (header[2]!=0xa0 && header[2]!=0xa1) || !std::equal(source_.begin(),source_.end(),header.begin()+3) || !std::equal(destination_.begin(),destination_.end(),header.begin()+6))return {};
  auto n=u16(header.data()+9);if(!n || (header[2]==0xa0 && n!=u16(header.data()+11)) || packet.size()<30+n-std::min<std::size_t>(9,n))return {};
  if(open_ && header!=header_)return {};
