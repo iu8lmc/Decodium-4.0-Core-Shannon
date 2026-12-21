@@ -7,6 +7,14 @@ file (READ "${_rade_build_opus_cmake}" _rade_build_opus_text)
 string (REPLACE "BUILD_COMMAND $(MAKE)" "BUILD_COMMAND make"
   _rade_build_opus_patched "${_rade_build_opus_text}")
 string (REPLACE
+  [=[set(CONFIGURE_COMMAND sh -c "test -f configure || ./autogen.sh" && ./configure --disable-maintainer-mode --with-pic --enable-osce --enable-dred --disable-shared --disable-doc --disable-extra-programs)]=]
+  [=[if (WIN32)
+set(CONFIGURE_COMMAND sh ./configure --disable-maintainer-mode --with-pic --enable-osce --enable-dred --disable-shared --disable-doc --disable-extra-programs)
+else ()
+set(CONFIGURE_COMMAND sh -c "test -f configure || ./autogen.sh" && ./configure --disable-maintainer-mode --with-pic --enable-osce --enable-dred --disable-shared --disable-doc --disable-extra-programs)
+endif ()]=]
+  _rade_build_opus_patched "${_rade_build_opus_patched}")
+string (REPLACE
   "ExternalProject_Add(build_opus\n    DOWNLOAD_EXTRACT_TIMESTAMP YES\n    BUILD_IN_SOURCE 1\n    PATCH_COMMAND \${OPUS_PATCH_COMMAND}"
   "ExternalProject_Add(build_opus\n    DOWNLOAD_EXTRACT_TIMESTAMP YES\n    BUILD_IN_SOURCE 1\n    BUILD_BYPRODUCTS \"\${CMAKE_CURRENT_BINARY_DIR}/build_opus-prefix/src/build_opus/.libs/libopus\${CMAKE_STATIC_LIBRARY_SUFFIX}\"\n    PATCH_COMMAND \${OPUS_PATCH_COMMAND}"
   _rade_build_opus_patched "${_rade_build_opus_patched}")

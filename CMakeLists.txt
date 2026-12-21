@@ -1975,7 +1975,8 @@ add_subdirectory (src/cw)
 add_subdirectory (src/packet)
 # RADE v2.0.0 builds Opus with the literal "$(MAKE)" and does not declare
 # its archive as an ExternalProject byproduct. The Ninja-only FetchContent
-# patch above uses make from PATH and exposes libopus.a to Ninja's build graph.
+# patch above uses make from PATH, invokes Opus configure through sh on
+# Windows, and exposes libopus.a to Ninja's build graph.
 FetchContent_MakeAvailable (decodium_rade_c)
 if (NOT TARGET rade_internal)
   message (FATAL_ERROR "The pinned RADE source did not define rade_internal")
