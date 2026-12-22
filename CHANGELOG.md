@@ -1,5 +1,26 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1049] - 2026-12-22
+
+### English
+
+- Aligns the IU8LMC release branch with the elisir80 1.0.1048 source base.
+- Enables the PrimeSync V19 FT8 retry by default for eligible full-slot FT8
+  decodes; the Start Menu shortcut is retained as an explicit launch option.
+- Keeps PrimeSync research separate from Decodium's standard decode path and
+  records that real FT8 validation remains pending.
+
+### Italiano
+
+- Allinea il ramo di rilascio IU8LMC alla base sorgente elisir80 1.0.1048.
+- Attiva per impostazione predefinita il retry FT8 PrimeSync V19 nelle
+  decodifiche FT8 complete idonee; resta disponibile anche la voce dedicata nel
+  menu Start.
+- Mantiene separata la ricerca PrimeSync dal percorso standard del decoder e
+  indica che la verifica con FT8 reale è ancora in sospeso.
+
+Dettagli bilingui e limiti di validazione: [note di rilascio](doc/GITHUB_RELEASE_BODY_1.0.1049.md).
+
 ## [1.0.1003] - 2026-11-14
 
 ### English (UK)

@@ -9345,7 +9345,11 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
 
           if (request.retryQueue && nbadcrc != 0 && !locked_known_cq_candidate
               && !shifted_pass && !stage4_should_cancel ())
-            request.retryQueue->add (candidate.data () + icand * 4, originalMatches, sbase.data ());
+            {
+              int const originalMatches = static_cast<int> (std::lround (
+                  candidate[static_cast<size_t> (icand * 4 + 2)]));
+              request.retryQueue->add (candidate.data () + icand * 4, originalMatches, sbase.data ());
+            }
           if (nbadcrc == 0)
             {
               msg37 = normalize_resolved_hash_call_tokens (msg37);

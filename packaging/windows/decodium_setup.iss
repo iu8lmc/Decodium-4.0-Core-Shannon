@@ -356,6 +356,7 @@ Source: "{#BuildDir}\decodium_zh_TW.qm"; DestDir: "{app}"; Components: langs; Fl
 Source: "{#BuildDir}\translations\qt_*.qm"; DestDir: "{app}\translations"; Excludes: "qt_en.qm,qt_it.qm"; Components: langs; Flags: ignoreversion skipifsourcedoesntexist
 
 ; File licenza fuori dal bundle
+Source: "{#SourceRoot}\packaging\windows\Run-PrimeSync-V19.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceRoot}\COPYING"; DestDir: "{app}"; DestName: "COPYING.txt"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; DecoPort — com0com 3.0.0.0, il "Null-modem emulator" di Vyacheslav Frolov
@@ -367,6 +368,7 @@ Source: "{#SourceRoot}\third_party\com0com\*"; DestDir: "{app}\com0com"; Flags: 
 
 [Icons]
 Name: "{group}\{#AppName}";              Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"
+Name: "{group}\Decodium PrimeSync V19"; Filename: "{app}\Run-PrimeSync-V19.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"; Comment: "FT8 PrimeSync V19"
 Name: "{group}\Disinstalla {#AppName}";  Filename: "{uninstallexe}"
 ; Decodium RX: ricevitore FT8/FT4/FT2 da terminale (solo RX), come su DecodiumOS.
 Name: "{group}\Decodium RX (terminale)"; Filename: "{app}\decodium-rx.exe"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"; Comment: "Ricezione FT8, FT4 e FT2 da terminale, solo RX"
@@ -418,7 +420,6 @@ begin
     RegQueryStringValue(HKLM, AppUninstallKey, 'UninstallString', S);
   Result := S;
 end;
-
 { 1.0.428 — Disinstallazione OBBLIGATORIA in automatico della versione precedente
   PRIMA di copiare i nuovi file (scelta utente). Gira in silenzio e senza riavvio
   (il reboot viene proposto a fine installazione). L'uninstaller di Inno si auto-copia
@@ -635,3 +636,4 @@ begin
            '', SW_HIDE, ewNoWait, ResultCode);
   end;
 end;
+

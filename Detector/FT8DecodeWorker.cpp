@@ -2926,8 +2926,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   prime8::Queue retry;
   bool const selective = nzhsym == 50 && ndepth >= 4 && !effectiveSubpass
       && !pressureLimitedRequest && !nagain && !ncontest && !request.superFoxEnabled
-      && copyCount == kFt8SampleCount && !emedelay
-      && qEnvironmentVariableIntValue ("DECODIUM_FT8_PRIMESYNC_V19") == 1;
+      && copyCount == kFt8SampleCount && !emedelay;
   {
     QScopedValueRollback<prime8::Queue*> capture (prime8::collecting, selective ? &retry : nullptr);
     ftx_ft8_async_decode_stage4_c (iwave, &nqsoprogress, &nfqso, &nftx, &nutc, &nfa, &nfb,
