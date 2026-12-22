@@ -135,6 +135,9 @@ GlassApplicationWindow {
     title: "Decodium 4.0 — " + (bridge ? bridge.mode : "")
         + (dxpeditionModeLabel ? " [" + dxpeditionModeLabel + "]" : "")
         + " — " + (bridge ? bridge.callsign : "")
+    property bool integratedModeLayout: settingBool("uiIntegratedModeLayout", false)
+    property bool suppressModeWorkspaceRestore: false
+    property bool integratedModeSuppressedWaterfallPopout: false
     property bool windowStateRestoreInProgress: true
     // Do not present restored child windows while the startup splash is above
     // the main scene.  A QWindow's explicit show() breaks its visible binding,
@@ -704,6 +707,7 @@ GlassApplicationWindow {
         if (ft2LinkModeActive && bridge)
             applyFt2LinkDecoderSettings()
         syncSpectrumVisibility()
+        syncIntegratedModeWaterfallPopout()
         callerQueuePanelVisible = settingBool("uiCallerQueuePanelVisible", !!(bridge && bridge.foxMode))
         startupLog("fox/caller queue state restored")
         decodePanelLayoutSaved = settingBool("uiDecodePanelsLayoutSaved", false)
@@ -949,6 +953,15 @@ GlassApplicationWindow {
     }
 
     function restoreMainWindowFromTray() {
+        if (integratedModeLayout) {
+            var modeWorkspace = activeModeWorkspaceLoader()
+            if (modeWorkspace && modeWorkspace.item) {
+                modeWorkspace.item.show()
+                modeWorkspace.item.raise()
+                modeWorkspace.item.requestActivate()
+                return
+            }
+        }
         // Plain show() can turn a maximised QWindow into a normal-sized one on
         // Windows. Restore the persisted presentation state before activating.
         showRestoredWindowState()
@@ -1862,12 +1875,6 @@ GlassApplicationWindow {
                 mainWindow.toggleFullScreen()
         }
     }
-    Shortcut {
-        sequence: "Escape"
-        context: Qt.ApplicationShortcut
-        enabled: mainWindow.visibility === Window.FullScreen && !mainWindow.ft2LinkModeActive
-        onActivated: mainWindow.exitFullScreen()
-    }
     // Overlay di uscita dallo schermo intero: sempre visibile e cliccabile in fullscreen,
     // così non si resta mai intrappolati senza barra del titolo (lezione stato-finestra).
     Rectangle {
@@ -2095,6 +2102,177 @@ GlassApplicationWindow {
             shutdownLoader(decoPortWindowLoader)
     }
 
+    function modeWorkspaceLoaders() {
+        return [cwWindowLoader, rttyWindowLoader, jttyWindowLoader, sstvWorkspaceLoader]
+    }
+
+    function activeModeWorkspaceLoader() {
+        if (sstvWorkspaceLoader && sstvWorkspaceLoader.item && sstvWorkspaceLoader.item.visible)
+            return sstvWorkspaceLoader
+        if (bridge && bridge.mode === "RTTY" && rttyWindowLoader.item && rttyWindowLoader.item.visible)
+            return rttyWindowLoader
+        if (bridge && bridge.mode === "JTTY" && jttyWindowLoader.item && jttyWindowLoader.item.visible)
+            return jttyWindowLoader
+        if (bridge && bridge.mode === "CW" && cwWindowLoader.item && cwWindowLoader.item.visible)
+            return cwWindowLoader
+        var loaders = modeWorkspaceLoaders()
+        for (var i = 0; i < loaders.length; ++i) {
+            if (loaders[i] && loaders[i].item && loaders[i].item.visible)
+                return loaders[i]
+        }
+        return null
+    }
+
+    function integratedModeWorkspaceActive() {
+        return integratedModeLayout && !visible && activeModeWorkspaceLoader() !== null
+    }
+
+    function modeWorkspaceLoaderFor(mode) {
+        var requested = String(mode || "").toUpperCase()
+        if (requested === "CW") return cwWindowLoader
+        if (requested === "RTTY") return rttyWindowLoader
+        if (requested === "JTTY") return jttyWindowLoader
+        if (requested === "SSTV") return sstvWorkspaceLoader
+        return null
+    }
+
+    function syncIntegratedModeWaterfallPopout() {
+        if (typeof waterfallWindow === "undefined" || !waterfallWindow)
+            return
+        if (integratedModeLayout) {
+            if (waterfallDetached && waterfallWindow.visible) {
+                integratedModeSuppressedWaterfallPopout = true
+                waterfallWindow.hide()
+            }
+            return
+        }
+        if (integratedModeSuppressedWaterfallPopout && waterfallDetached && waterfallPanelVisible) {
+            integratedModeSuppressedWaterfallPopout = false
+            Qt.callLater(function() {
+                if (!mainWindow.integratedModeLayout && mainWindow.waterfallDetached
+                        && mainWindow.waterfallPanelVisible) {
+                    waterfallWindow.show()
+                    waterfallWindow.raise()
+                }
+            })
+        }
+    }
+
+    function closeModeWorkspaceWindow(loader) {
+        if (!loader || !loader.item || !loader.item.visible)
+            return
+        var item = loader.item
+        if (loader === cwWindowLoader && item.cw && item.cw.sending
+                && typeof item.stopSending === "function")
+            item.stopSending()
+        if (loader === jttyWindowLoader && item.jt && item.jt.transmitting
+                && typeof item.jt.abort === "function")
+            item.jt.abort()
+        if (loader === sstvWorkspaceLoader && typeof item.close === "function") {
+            suppressModeWorkspaceRestore = true
+            item.close()
+            Qt.callLater(function() { mainWindow.suppressModeWorkspaceRestore = false })
+            return
+        }
+        if (typeof item.hide === "function")
+            item.hide()
+    }
+
+    function prepareModeWorkspace(loader) {
+        if (integratedModeLayout) {
+            syncIntegratedModeWaterfallPopout()
+            var loaders = modeWorkspaceLoaders()
+            for (var i = 0; i < loaders.length; ++i) {
+                if (loaders[i] !== loader)
+                    closeModeWorkspaceWindow(loaders[i])
+            }
+            hide()
+        }
+        if (loader && loader.item && typeof loader.item.integratedLayout !== "undefined")
+            loader.item.integratedLayout = integratedModeLayout
+    }
+
+    function setIntegratedModeLayout(integrated, preferredMode) {
+        integratedModeLayout = !!integrated
+        persistUiSetting("uiIntegratedModeLayout", integratedModeLayout)
+        syncIntegratedModeWaterfallPopout()
+
+        var loaders = modeWorkspaceLoaders()
+        for (var i = 0; i < loaders.length; ++i) {
+            var item = loaders[i] ? loaders[i].item : null
+            if (item && typeof item.integratedLayout !== "undefined")
+                item.integratedLayout = integratedModeLayout
+        }
+
+        if (integratedModeLayout) {
+            var preferredLoader = modeWorkspaceLoaderFor(preferredMode)
+            var activeLoader = preferredLoader && preferredLoader.item
+                                && preferredLoader.item.visible
+                                ? preferredLoader : activeModeWorkspaceLoader()
+            if (activeLoader) {
+                for (var j = 0; j < loaders.length; ++j) {
+                    if (loaders[j] !== activeLoader)
+                        closeModeWorkspaceWindow(loaders[j])
+                }
+                hide()
+            }
+        } else {
+            showRestoredWindowState()
+            raise()
+            requestActivate()
+        }
+    }
+
+    function restoreMainWindowAfterModeWorkspaceClosed() {
+        if (!integratedModeLayout || suppressModeWorkspaceRestore)
+            return
+        showRestoredWindowState()
+        raise()
+        requestActivate()
+    }
+
+    function selectModeWorkspace(mode) {
+        var requested = String(mode || "").toUpperCase()
+        if (requested === "SSTV") {
+            if (integratedModeLayout) {
+                var sstvLoaders = modeWorkspaceLoaders()
+                for (var s = 0; s < sstvLoaders.length; ++s) {
+                    if (sstvLoaders[s] !== sstvWorkspaceLoader)
+                        closeModeWorkspaceWindow(sstvLoaders[s])
+                }
+            }
+            openSstvWorkspace()
+            return
+        }
+
+        if (requested === "CW" || requested === "RTTY" || requested === "JTTY") {
+            var targetLoader = requested === "CW" ? cwWindowLoader
+                              : (requested === "RTTY" ? rttyWindowLoader : jttyWindowLoader)
+            if (integratedModeLayout) {
+                var modeLoaders = modeWorkspaceLoaders()
+                for (var m = 0; m < modeLoaders.length; ++m) {
+                    if (modeLoaders[m] !== targetLoader)
+                        closeModeWorkspaceWindow(modeLoaders[m])
+                }
+            }
+            if (requested === "CW") openCwWindow()
+            else if (requested === "RTTY") openRttyWindow()
+            else openJttyWindow()
+            return
+        }
+
+        if (requested === "FT8" || requested === "FT4" || requested === "FT2") {
+            var allModeLoaders = modeWorkspaceLoaders()
+            for (var n = 0; n < allModeLoaders.length; ++n)
+                closeModeWorkspaceWindow(allModeLoaders[n])
+            if (bridge && bridge.mode !== requested)
+                bridge.mode = requested
+            showRestoredWindowState()
+            raise()
+            requestActivate()
+        }
+    }
+
     // Native SSTV is loaded only on first use. The C++ facade exists in the
     // Decodium process, but its RX worker remains stopped until the user starts
     // reception from this workspace.
@@ -2105,8 +2283,10 @@ GlassApplicationWindow {
         // and the normal monitor state is restored when SSTV closes.
         if (!bridge.enterSstvWorkspace())
             return
+        prepareModeWorkspace(sstvWorkspaceLoader)
         sstvWorkspaceLoader.active = true
         if (sstvWorkspaceLoader.item) {
+            sstvWorkspaceLoader.item.integratedLayout = integratedModeLayout
             sstvWorkspaceLoader.item.show()
             sstvWorkspaceLoader.item.raise()
             sstvWorkspaceLoader.item.requestActivate()
@@ -2120,6 +2300,7 @@ GlassApplicationWindow {
         source: "components/sstv/SstvWorkspace.qml"
         onLoaded: {
             item.engine = bridge
+            item.integratedLayout = mainWindow.integratedModeLayout
             item.pageIndex = mainWindow.sstvWorkspacePageIndex
             item.show()
             item.raise()
@@ -2137,8 +2318,15 @@ GlassApplicationWindow {
             if (sstvWorkspaceLoader.item)
                 mainWindow.sstvWorkspacePageIndex = sstvWorkspaceLoader.item.pageIndex
         }
+        function onWorkspaceLayoutRequested(integrated) {
+            mainWindow.setIntegratedModeLayout(integrated, "SSTV")
+        }
+        function onWorkspaceModeRequested(mode) {
+            mainWindow.selectModeWorkspace(mode)
+        }
         function onReleaseRequested() {
             mainWindow.releaseLoadedWindow(sstvWorkspaceLoader)
+            mainWindow.restoreMainWindowAfterModeWorkspaceClosed()
         }
     }
 
@@ -2177,8 +2365,10 @@ GlassApplicationWindow {
         // actually requested, preserving the no-CW-work-at-startup contract.
         if (typeof cwModule !== "undefined" && cwModule)
             cwModule.ensureStarted()
+        prepareModeWorkspace(cwWindowLoader)
         cwWindowLoader.active = true
         if (cwWindowLoader.item) {
+            cwWindowLoader.item.integratedLayout = integratedModeLayout
             cwWindowLoader.item.show()
             cwWindowLoader.item.raise()
             cwWindowLoader.item.requestActivate()
@@ -2254,8 +2444,10 @@ GlassApplicationWindow {
     // Mostra la finestra gia' nel modo RTTY. Separata dal comando pubblico per
     // evitare una ricorsione quando setMode emette modeChanged.
     function showRttyWindow() {
+        prepareModeWorkspace(rttyWindowLoader)
         rttyWindowLoader.active = true
         if (rttyWindowLoader.item) {
+            rttyWindowLoader.item.integratedLayout = integratedModeLayout
             rttyWindowLoader.item.show()
             rttyWindowLoader.item.raise()
             rttyWindowLoader.item.requestActivate()
@@ -2301,8 +2493,10 @@ GlassApplicationWindow {
     // JTTY (WSJT-X 3.2): stessa logica di RTTY. Sceglierlo dal selettore
     // apre la finestra; aprirla dal menu sceglie il modo.
     function showJttyWindow() {
+        prepareModeWorkspace(jttyWindowLoader)
         jttyWindowLoader.active = true
         if (jttyWindowLoader.item) {
+            jttyWindowLoader.item.integratedLayout = integratedModeLayout
             jttyWindowLoader.item.show()
             jttyWindowLoader.item.raise()
             jttyWindowLoader.item.requestActivate()
@@ -2325,6 +2519,8 @@ GlassApplicationWindow {
         // non ci sarebbe niente da leggere ne' da scrivere.
         Component.onCompleted: if (bridge && bridge.mode === "JTTY") active = true
         onLoaded: {
+            item.integratedLayout = mainWindow.integratedModeLayout
+            mainWindow.prepareModeWorkspace(jttyWindowLoader)
             item.show()
             item.raise()
             item.requestActivate()
@@ -2337,6 +2533,8 @@ GlassApplicationWindow {
         asynchronous: true
         source: "rtty/RttyMain.qml"
         onLoaded: {
+            item.integratedLayout = mainWindow.integratedModeLayout
+            mainWindow.prepareModeWorkspace(rttyWindowLoader)
             item.show()
             item.raise()
             item.requestActivate()
@@ -2350,6 +2548,8 @@ GlassApplicationWindow {
         source: "components/CwWindow.qml"
         // Nessuna riapertura automatica: la finestra CW si apre quando lo decide l'operatore.
         onLoaded: {
+            item.integratedLayout = mainWindow.integratedModeLayout
+            mainWindow.prepareModeWorkspace(cwWindowLoader)
             item.show()
             item.raise()
             item.requestActivate()
@@ -2370,8 +2570,43 @@ GlassApplicationWindow {
     Connections {
         target: cwWindowLoader.item
         ignoreUnknownSignals: true
+        function onWorkspaceLayoutRequested(integrated) {
+            mainWindow.setIntegratedModeLayout(integrated, "CW")
+        }
+        function onWorkspaceModeRequested(mode) {
+            mainWindow.selectModeWorkspace(mode)
+        }
         function onReleaseRequested() {
             mainWindow.releaseLoadedWindow(cwWindowLoader)
+            mainWindow.restoreMainWindowAfterModeWorkspaceClosed()
+        }
+    }
+
+    Connections {
+        target: rttyWindowLoader.item
+        ignoreUnknownSignals: true
+        function onWorkspaceLayoutRequested(integrated) {
+            mainWindow.setIntegratedModeLayout(integrated, "RTTY")
+        }
+        function onWorkspaceModeRequested(mode) {
+            mainWindow.selectModeWorkspace(mode)
+        }
+        function onWorkspaceClosed() {
+            mainWindow.restoreMainWindowAfterModeWorkspaceClosed()
+        }
+    }
+
+    Connections {
+        target: jttyWindowLoader.item
+        ignoreUnknownSignals: true
+        function onWorkspaceLayoutRequested(integrated) {
+            mainWindow.setIntegratedModeLayout(integrated, "JTTY")
+        }
+        function onWorkspaceModeRequested(mode) {
+            mainWindow.selectModeWorkspace(mode)
+        }
+        function onWorkspaceClosed() {
+            mainWindow.restoreMainWindowAfterModeWorkspaceClosed()
         }
     }
 
@@ -2527,11 +2762,11 @@ GlassApplicationWindow {
     property bool uiBtnFlexVisible:           settingBool("uiBtnFlexVisible", true)
 
     // === Ordine pulsanti toolbar (drag&drop riordinabile, persistente) ===
-    readonly property string uiToolbarOrderDefault: "setup,rec,wav,sep1,log,macro,astro,layout,history,dxped,hound,sep2,cat,flex"
+    readonly property string uiToolbarOrderDefault: "setup,rec,wav,sep1,log,macro,astro,layout,history,dxped,sep2,cat,flex"
     property var uiToolbarOrder: parseToolbarOrder(String(bridge.getSetting("uiToolbarOrder", "") || ""))
 
     // Tutti gli id validi (pulsanti + separatori). Usato per validare/normalizzare.
-    readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","hound","cat","flex","sep1","sep2"]
+    readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","cat","flex","sep1","sep2"]
 
     function applyFt2LinkModeLayout() {
         applyFt2LinkDecoderSettings()
@@ -2664,7 +2899,6 @@ GlassApplicationWindow {
         case "layout": return uiBtnFooterResetVisible
         case "history": return uiBtnFooterHistoryVisible
         case "dxped": return uiBtnDxPedVisible
-        case "hound": return uiBtnHoundVisible
         case "cat": return uiBtnCatVisible
         case "flex": return uiBtnFlexVisible && !!(bridge && bridge.flexLink && bridge.flexLink.connected)
         case "sep1":
@@ -2684,7 +2918,6 @@ GlassApplicationWindow {
         case "layout": return 64
         case "history": return 68
         case "dxped": return 66
-        case "hound": return 68
         case "cat": return 48
         case "flex": return 58
         case "sep1":
@@ -2816,6 +3049,201 @@ GlassApplicationWindow {
         persistUiSetting("uiWorldClockX", "")
         persistUiSetting("uiWorldClockY", "")
         applyWorldClockSlot()
+    }
+
+    // Floating header tiles use the same content-item coordinates as the World Clock.
+    // Their Flow slots remain as placeholders so the surrounding header stays stable.
+    readonly property int headerTileSnapStep: 8
+
+    function clampHeaderTileX(tile, value) {
+        var host = mainWindow.contentItem
+        if (!host || host.width <= 0) return value
+        return Math.max(0, Math.min(Math.max(0, host.width - tile.width), value))
+    }
+
+    function clampHeaderTileY(tile, value) {
+        var host = mainWindow.contentItem
+        if (!host || host.height <= 0) return value
+        return Math.max(0, Math.min(Math.max(0, host.height - tile.height), value))
+    }
+
+    function attachHeaderTile(tile, settingKey, flowSlot) {
+        if (!tile || !flowSlot || !mainWindow.contentItem)
+            return
+
+        var defaultPos = flowSlot.mapToItem(mainWindow.contentItem, 0, 0)
+        var rawX = safeBridgeSetting(settingKey + "X", null)
+        var rawY = safeBridgeSetting(settingKey + "Y", null)
+        var savedX = rawX === null || rawX === undefined || String(rawX).trim().length === 0
+                     ? defaultPos.x : parseFloat(rawX)
+        var savedY = rawY === null || rawY === undefined || String(rawY).trim().length === 0
+                     ? defaultPos.y : parseFloat(rawY)
+        if (isNaN(savedX)) savedX = defaultPos.x
+        if (isNaN(savedY)) savedY = defaultPos.y
+
+        tile.parent = mainWindow.contentItem
+        tile.z = 1002
+        tile.x = clampHeaderTileX(tile, savedX)
+        tile.y = clampHeaderTileY(tile, savedY)
+    }
+
+    function moveHeaderTile(tile, x, y) {
+        if (!tile || tile.parent !== mainWindow.contentItem)
+            return
+        tile.x = clampHeaderTileX(tile, x)
+        tile.y = clampHeaderTileY(tile, y)
+    }
+
+    function headerTilePositionFree(tile, x, y) {
+        var gap = 8
+        var others = [bypassFiltersTile, pskReporterTile, fontScaleTile, dxClusterTile, worldClock]
+        for (var i = 0; i < others.length; ++i) {
+            var other = others[i]
+            if (!other || other === tile || !other.visible || other.parent !== mainWindow.contentItem)
+                continue
+            if (x < other.x + other.width + gap
+                    && x + tile.width + gap > other.x
+                    && y < other.y + other.height + gap
+                    && y + tile.height + gap > other.y)
+                return false
+        }
+        return true
+    }
+
+    function finishHeaderTileDrag(tile, settingKey) {
+        if (!tile || tile.parent !== mainWindow.contentItem)
+            return
+
+        var step = headerTileSnapStep
+        var desiredX = clampHeaderTileX(tile, Math.round(tile.x / step) * step)
+        var desiredY = clampHeaderTileY(tile, Math.round(tile.y / step) * step)
+        var bestX = desiredX
+        var bestY = desiredY
+        var found = headerTilePositionFree(tile, bestX, bestY)
+
+        // If another movable tile is in the way, search nearby grid cells and
+        // magnetically settle at the closest free one.
+        for (var radius = 1; !found && radius <= 16; ++radius) {
+            var ringBestDistance = Number.MAX_VALUE
+            var ringBestX = desiredX
+            var ringBestY = desiredY
+            for (var dx = -radius; dx <= radius; ++dx) {
+                for (var dy = -radius; dy <= radius; ++dy) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius)
+                        continue
+                    var candidateX = clampHeaderTileX(tile, desiredX + dx * step)
+                    var candidateY = clampHeaderTileY(tile, desiredY + dy * step)
+                    if (!headerTilePositionFree(tile, candidateX, candidateY))
+                        continue
+                    var distance = Math.pow(candidateX - tile.x, 2) + Math.pow(candidateY - tile.y, 2)
+                    if (distance < ringBestDistance) {
+                        ringBestDistance = distance
+                        ringBestX = candidateX
+                        ringBestY = candidateY
+                    }
+                }
+            }
+            if (ringBestDistance < Number.MAX_VALUE) {
+                bestX = ringBestX
+                bestY = ringBestY
+                found = true
+            }
+        }
+
+        tile.x = found ? bestX : desiredX
+        tile.y = found ? bestY : desiredY
+        tile.headerTileDragging = false
+        tile.z = 1002
+        persistUiSetting(settingKey + "X", Math.round(tile.x))
+        persistUiSetting(settingKey + "Y", Math.round(tile.y))
+    }
+
+    function clampMovableHeaderTiles() {
+        var tiles = [bypassFiltersTile, pskReporterTile, fontScaleTile, dxClusterTile]
+        for (var i = 0; i < tiles.length; ++i) {
+            var tile = tiles[i]
+            if (!tile || tile.parent !== mainWindow.contentItem)
+                continue
+            tile.x = clampHeaderTileX(tile, tile.x)
+            tile.y = clampHeaderTileY(tile, tile.y)
+        }
+    }
+
+    Connections {
+        target: mainWindow
+        function onWidthChanged() { mainWindow.clampMovableHeaderTiles() }
+        function onHeightChanged() { mainWindow.clampMovableHeaderTiles() }
+    }
+
+    Component {
+        id: movableHeaderTileHandleComponent
+
+        Rectangle {
+            id: movableHeaderTileHandle
+            width: 14
+            height: 14
+            radius: 3
+            property var tileTarget: null
+            property string settingKey: ""
+            color: headerTileDragMA.containsMouse || (tileTarget && tileTarget.headerTileDragging)
+                   ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.35)
+                   : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.12)
+            border.color: headerTileDragMA.containsMouse ? secondaryCyan : "transparent"
+            border.width: 1
+
+            Text {
+                anchors.centerIn: parent
+                text: "⠿"
+                font.pixelSize: 11
+                color: headerTileDragMA.containsMouse ? secondaryCyan
+                                                      : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.6)
+            }
+
+            MouseArea {
+                id: headerTileDragMA
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.SizeAllCursor
+                acceptedButtons: Qt.LeftButton
+                preventStealing: true
+                property real grabDX: 0
+                property real grabDY: 0
+
+                onPressed: function(mouse) {
+                    if (!movableHeaderTileHandle.tileTarget
+                            || movableHeaderTileHandle.tileTarget.parent !== mainWindow.contentItem)
+                        return
+                    var p = mapToItem(mainWindow.contentItem, mouse.x, mouse.y)
+                    grabDX = p.x - movableHeaderTileHandle.tileTarget.x
+                    grabDY = p.y - movableHeaderTileHandle.tileTarget.y
+                    movableHeaderTileHandle.tileTarget.headerTileDragging = true
+                    movableHeaderTileHandle.tileTarget.z = 1100
+                }
+                onPositionChanged: function(mouse) {
+                    var tile = movableHeaderTileHandle.tileTarget
+                    if (!tile || !tile.headerTileDragging || !(pressedButtons & Qt.LeftButton))
+                        return
+                    var p = mapToItem(mainWindow.contentItem, mouse.x, mouse.y)
+                    mainWindow.moveHeaderTile(tile, p.x - grabDX, p.y - grabDY)
+                }
+                onReleased: {
+                    if (movableHeaderTileHandle.tileTarget)
+                        mainWindow.finishHeaderTileDrag(movableHeaderTileHandle.tileTarget,
+                                                        movableHeaderTileHandle.settingKey)
+                }
+                onCanceled: {
+                    var tile = movableHeaderTileHandle.tileTarget
+                    if (tile) {
+                        tile.headerTileDragging = false
+                        tile.z = 1002
+                    }
+                }
+
+                DecoTemplates.ToolTip.visible: containsMouse
+                DecoTemplates.ToolTip.text: qsTr("Drag to move; releases snap to the nearest free grid position")
+                DecoTemplates.ToolTip.delay: 500
+            }
+        }
     }
 
     // Snap magnetico al rilascio: data la X (spazio headerFlow) del puntatore, sceglie
@@ -6242,7 +6670,6 @@ GlassApplicationWindow {
                                     case "layout": return comp_layout
                                     case "history": return comp_history
                                     case "dxped": return comp_dxped
-                                    case "hound": return comp_hound
                                     case "cat":    return comp_cat
                                     case "flex":   return comp_flex
                                     case "sep1":
@@ -6681,60 +7108,6 @@ GlassApplicationWindow {
                                     font.pixelSize: mainWindow.headerFontSize(9, 10)
                                     font.bold: true
                                     color: headerDxPedColor
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                            }
-                        }
-                    }
-
-                    // Quick toggle for the Hound operating activity. Keep
-                    // SuperFox as an independent preference: when it is on,
-                    // enabling Hound correctly selects SuperHound.
-                    Component {
-                        id: comp_hound
-                        Rectangle {
-                            id: houndButton
-                            property bool hovered: false
-                            readonly property bool active: !!bridge && bridge.houndMode
-                            readonly property color stateColor: active ? accentGreen : secondaryCyan
-                            readonly property bool btnVisible: mainWindow.uiBtnHoundVisible
-                            readonly property real prefWidth: 68
-                            readonly property string tip: active
-                                ? (mainWindow.superFoxOptionEnabled
-                                   ? qsTr("Turn off SuperHound mode")
-                                   : qsTr("Turn off Hound mode"))
-                                : (mainWindow.superFoxOptionEnabled
-                                   ? qsTr("Turn on Hound mode (SuperFox is enabled, so this selects SuperHound)")
-                                   : qsTr("Turn on Hound mode"))
-                            function activate(mouse) {
-                                if (!bridge || bridge.transmitting || bridge.tuning)
-                                    return
-                                bridge.houndMode = !bridge.houndMode
-                                mainWindow.persistSettingsDialogIfOpen()
-                            }
-                            radius: 3
-                            opacity: bridge && (bridge.transmitting || bridge.tuning) ? 0.5 : 1.0
-                            color: hovered
-                                   ? Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.18)
-                                   : (active ? Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.12) : "transparent")
-                            border.color: active ? stateColor : "transparent"
-                            border.width: active ? 1 : 0
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 3
-                                Text {
-                                    text: "H"
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    color: houndButton.stateColor
-                                    anchors.verticalCenter: parent.verticalCenter
-                                }
-                                Text {
-                                    text: houndButton.active && mainWindow.superFoxOptionEnabled
-                                          ? qsTr("S-Hound") : qsTr("Hound")
-                                    font.pixelSize: mainWindow.headerFontSize(9, 10)
-                                    font.bold: houndButton.active
-                                    color: houndButton.stateColor
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
@@ -7714,217 +8087,285 @@ GlassApplicationWindow {
                 }
 
                 // DX Cluster toggle button
-                Rectangle {
+                Item {
+                    id: dxClusterTileSlot
                     visible: dxClusterToolbarVisible
                     width: dxClusterToolbarVisible ? (bridge.dxCluster && bridge.dxCluster.connected ? 96 : 86) : 0
                     height: bridge.dxCluster && bridge.dxCluster.connected ? 96 : 74
-                    radius: 8
-                    clip: true
-                    color: dxClusterPanelVisible
-                           ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.35)
-                           : dxcBtnMA.containsMouse
-                             ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2)
-                             : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.85)
-                    border.color: dxClusterPanelVisible ? secondaryCyan
-                                  : dxcBtnMA.containsMouse ? secondaryCyan : glassBorder
-                    border.width: dxClusterPanelVisible || dxcBtnMA.containsMouse ? 2 : 1
 
-                    Column {
-                        anchors.centerIn: parent
-                        anchors.verticalCenterOffset: bridge.dxCluster && bridge.dxCluster.connected ? -8 : 0
-                        spacing: 2
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "📡"
-                            font.pixelSize: 22
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "DX Cluster"
-                            font.pixelSize: 9
-                            font.bold: true
-                            color: dxClusterPanelVisible ? secondaryCyan : textSecondary
-                        }
-                    }
-
-                    // pallino stato connessione
                     Rectangle {
-                        anchors { top: parent.top; right: parent.right; margins: 5 }
-                        width: 8; height: 8; radius: 4
-                        color: bridge.dxCluster && bridge.dxCluster.connected ? "#00e676" : "#ef5350"
-                        visible: true
-                    }
+                        id: dxClusterTile
+                        visible: dxClusterToolbarVisible
+                        width: dxClusterTileSlot.width
+                        height: dxClusterTileSlot.height
+                        property bool headerTileDragging: false
+                        Component.onCompleted: Qt.callLater(function() {
+                            mainWindow.attachHeaderTile(dxClusterTile, "uiHeaderTileDxCluster",
+                                                        dxClusterTileSlot)
+                        })
+                        onVisibleChanged: {
+                            if (visible) Qt.callLater(function() {
+                                mainWindow.attachHeaderTile(dxClusterTile, "uiHeaderTileDxCluster",
+                                                            dxClusterTileSlot)
+                            })
+                        }
+                        radius: 8
+                        clip: true
+                        color: dxClusterPanelVisible
+                               ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.35)
+                               : dxcBtnMA.containsMouse
+                                 ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2)
+                                 : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.85)
+                        border.color: dxClusterPanelVisible ? secondaryCyan
+                                      : dxcBtnMA.containsMouse ? secondaryCyan : glassBorder
+                        border.width: dxClusterPanelVisible || dxcBtnMA.containsMouse ? 2 : 1
 
-                    MouseArea {
-                        id: dxcBtnMA
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        height: parent.height - (autoSpotRow.visible ? 20 : 0)
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onClicked: function(mouse) {
-                            if (mouse.button === Qt.RightButton) {
-                                // Destro: disconnetti
-                                bridge.disconnectDxCluster()
-                                if (mainWindow.dxClusterPanelVisible)
-                                    Qt.callLater(function() { mainWindow.raiseDxClusterPanel() })
-                            } else {
-                                // Sinistro: mostra pannello e connetti se non connesso
-                                mainWindow.openDxClusterPanel()
-                                if (bridge.dxCluster && !bridge.dxCluster.connected) {
-                                    bridge.connectDxCluster(bridge.dxCluster.host, bridge.dxCluster.port)
-                                }
+                        Column {
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: bridge.dxCluster && bridge.dxCluster.connected ? -8 : 0
+                            spacing: 2
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "📡"
+                                font.pixelSize: 22
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "DX Cluster"
+                                font.pixelSize: 9
+                                font.bold: true
+                                color: dxClusterPanelVisible ? secondaryCyan : textSecondary
                             }
                         }
-                    }
 
-                    Item {
-                        id: autoSpotRow
-                        z: 3
-                        visible: Boolean(bridge.dxCluster && bridge.dxCluster.connected)
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.leftMargin: 6
-                        anchors.rightMargin: 6
-                        anchors.bottomMargin: 4
-                        height: 14
+                        // pallino stato connessione
+                        Rectangle {
+                            anchors { top: parent.top; right: parent.right; margins: 5 }
+                            width: 8; height: 8; radius: 4
+                            color: bridge.dxCluster && bridge.dxCluster.connected ? "#00e676" : "#ef5350"
+                            visible: true
+                        }
 
-                        Row {
-                            id: autoSpotContent
+                        MouseArea {
+                            id: dxcBtnMA
                             anchors.left: parent.left
                             anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 3
+                            anchors.top: parent.top
+                            height: parent.height - (autoSpotRow.visible ? 20 : 0)
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    // Destro: disconnetti
+                                    bridge.disconnectDxCluster()
+                                    if (mainWindow.dxClusterPanelVisible)
+                                        Qt.callLater(function() { mainWindow.raiseDxClusterPanel() })
+                                } else {
+                                    // Sinistro: mostra pannello e connetti se non connesso
+                                    mainWindow.openDxClusterPanel()
+                                    if (bridge.dxCluster && !bridge.dxCluster.connected) {
+                                        bridge.connectDxCluster(bridge.dxCluster.host, bridge.dxCluster.port)
+                                    }
+                                }
+                            }
+                        }
 
-                            Rectangle {
-                                id: autoSpotBox
-                                width: 10
-                                height: 10
-                                radius: 2
+                        Item {
+                            id: autoSpotRow
+                            z: 3
+                            visible: Boolean(bridge.dxCluster && bridge.dxCluster.connected)
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            anchors.bottomMargin: 4
+                            height: 14
+
+                            Row {
+                                id: autoSpotContent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                color: bridge.autoSpotEnabled ? Qt.rgba(accentGreen.r, accentGreen.g, accentGreen.b, 0.9) : "transparent"
-                                border.color: bridge.autoSpotEnabled ? accentGreen : textSecondary
-                                border.width: 1
+                                spacing: 3
+
+                                Rectangle {
+                                    id: autoSpotBox
+                                    width: 10
+                                    height: 10
+                                    radius: 2
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: bridge.autoSpotEnabled ? Qt.rgba(accentGreen.r, accentGreen.g, accentGreen.b, 0.9) : "transparent"
+                                    border.color: bridge.autoSpotEnabled ? accentGreen : textSecondary
+                                    border.width: 1
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: bridge.autoSpotEnabled ? "✓" : ""
+                                        color: bgDeep
+                                        font.pixelSize: 9
+                                        font.bold: true
+                                    }
+                                }
 
                                 Text {
-                                    anchors.centerIn: parent
-                                    text: bridge.autoSpotEnabled ? "✓" : ""
-                                    color: bgDeep
-                                    font.pixelSize: 9
+                                    text: qsTr("Auto Spot")
+                                    width: Math.max(0, autoSpotContent.width - autoSpotBox.width - autoSpotContent.spacing)
+                                    color: bridge.autoSpotEnabled ? accentGreen : textSecondary
+                                    font.pixelSize: 8
                                     font.bold: true
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignLeft
+                                    anchors.verticalCenter: parent.verticalCenter
                                 }
                             }
 
+                            MouseArea {
+                                z: 10
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                acceptedButtons: Qt.LeftButton
+                                onClicked: {
+                                    bridge.autoSpotEnabled = !bridge.autoSpotEnabled
+                                }
+                            }
+                        }
+
+                        Loader {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 3
+                            anchors.rightMargin: 3
+                            width: 14
+                            height: 14
+                            z: 30
+                            sourceComponent: movableHeaderTileHandleComponent
+                            onLoaded: {
+                                item["tileTarget"] = dxClusterTile
+                                item["settingKey"] = "uiHeaderTileDxCluster"
+                            }
+                        }
+
+                        DecoTemplates.ToolTip.visible: dxcBtnMA.containsMouse
+                        DecoTemplates.ToolTip.text: qsTr("DX Cluster\nLeft-click: open and connect\nRight-click: disconnect")
+                        DecoTemplates.ToolTip.delay: 400
+
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                    }
+                }
+
+                // Decode filters bypass toggle
+                Item {
+                    id: bypassFiltersTileSlot
+                    width: 86
+                    height: 74
+                    visible: !mainWindow.dxPeditionMode
+                    Rectangle {
+                        id: bypassFiltersTile
+                        width: 86
+                        height: 74
+                        visible: !mainWindow.dxPeditionMode
+                        property bool headerTileDragging: false
+                        Component.onCompleted: Qt.callLater(function() {
+                            mainWindow.attachHeaderTile(bypassFiltersTile, "uiHeaderTileFilters",
+                                                        bypassFiltersTileSlot)
+                        })
+                        onVisibleChanged: {
+                            if (visible) Qt.callLater(function() {
+                                mainWindow.attachHeaderTile(bypassFiltersTile, "uiHeaderTileFilters",
+                                                            bypassFiltersTileSlot)
+                            })
+                        }
+                        radius: 8
+                        // 1.0.388 — bypass attivo = ROSSO (era arancione) con lampeggio fade
+                        readonly property color bypassRed: (bridge.themeManager ? bridge.themeManager.ledRed : "#e53935")
+                        color: bridge.filtersBypassed
+                               ? Qt.rgba(bypassRed.r, bypassRed.g, bypassRed.b, 0.26)
+                               : bypassFiltersMA.containsMouse
+                                 ? Qt.rgba(bypassRed.r, bypassRed.g, bypassRed.b, 0.14)
+                                 : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.85)
+                        border.color: bridge.filtersBypassed ? bypassRed
+                                      : bypassFiltersMA.containsMouse ? bypassRed : glassBorder
+                        border.width: bridge.filtersBypassed || bypassFiltersMA.containsMouse ? 2 : 1
+
+                        // Overlay rosso che pulsa in fade-in/fade-out quando il bypass è attivo.
+                        // 1.0.388: usa OpacityAnimator (pattern affidabile come il pulse del MON)
+                        // su un FILL rosso, così il lampeggio è ben visibile.
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: parent.radius
+                            color: Qt.rgba(parent.bypassRed.r, parent.bypassRed.g, parent.bypassRed.b, 0.45)
+                            border.color: parent.bypassRed
+                            border.width: 2
+                            visible: bridge.filtersBypassed
+                            opacity: 1.0
+                            SequentialAnimation on opacity {
+                                running: bridge.filtersBypassed && !mainWindow.ft2LinkModeActive && bridge.uiQuality !== "Low"
+                                loops: Animation.Infinite
+                                OpacityAnimator { to: 0.15; duration: 650 }
+                                OpacityAnimator { to: 1.0; duration: 650 }
+                            }
+                        }
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: 2
                             Text {
-                                text: qsTr("Auto Spot")
-                                width: Math.max(0, autoSpotContent.width - autoSpotBox.width - autoSpotContent.spacing)
-                                color: bridge.autoSpotEnabled ? accentGreen : textSecondary
-                                font.pixelSize: 8
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "⌀"
+                                font.pixelSize: 24
                                 font.bold: true
-                                elide: Text.ElideRight
-                                horizontalAlignment: Text.AlignLeft
-                                anchors.verticalCenter: parent.verticalCenter
+                                color: bridge.filtersBypassed ? parent.parent.bypassRed : textSecondary
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: qsTr("Bypass")
+                                font.pixelSize: 9
+                                font.bold: true
+                                color: bridge.filtersBypassed ? parent.parent.bypassRed : textSecondary
+                            }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: qsTr("Filters")
+                                font.pixelSize: 9
+                                font.bold: true
+                                color: bridge.filtersBypassed ? parent.parent.bypassRed : textSecondary
                             }
                         }
 
                         MouseArea {
-                            z: 10
+                            id: bypassFiltersMA
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            acceptedButtons: Qt.LeftButton
-                            onClicked: {
-                                bridge.autoSpotEnabled = !bridge.autoSpotEnabled
+                            onClicked: bridge.filtersBypassed = !bridge.filtersBypassed
+                        }
+
+                        DecoTemplates.ToolTip.visible: bypassFiltersMA.containsMouse
+                        DecoTemplates.ToolTip.text: bridge.filtersBypassed
+                                      ? qsTr("Disable filter bypass")
+                                      : qsTr("Bypass CQ/My Call and setup filters")
+                        DecoTemplates.ToolTip.delay: 500
+
+                        Loader {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 3
+                            anchors.rightMargin: 3
+                            width: 14
+                            height: 14
+                            z: 30
+                            sourceComponent: movableHeaderTileHandleComponent
+                            onLoaded: {
+                                item.tileTarget = bypassFiltersTile
+                                item.settingKey = "uiHeaderTileFilters"
                             }
                         }
+
+                        Behavior on color { ColorAnimation { duration: 150 } }
                     }
-
-                    DecoTemplates.ToolTip.visible: dxcBtnMA.containsMouse
-                    DecoTemplates.ToolTip.text: qsTr("DX Cluster\nLeft-click: open and connect\nRight-click: disconnect")
-                    DecoTemplates.ToolTip.delay: 400
-
-                    Behavior on color { ColorAnimation { duration: 150 } }
-                }
-
-                // Decode filters bypass toggle
-                Rectangle {
-                    width: 86
-                    height: 74
-                    radius: 8
-                    // 1.0.388 — bypass attivo = ROSSO (era arancione) con lampeggio fade
-                    readonly property color bypassRed: (bridge.themeManager ? bridge.themeManager.ledRed : "#e53935")
-                    color: bridge.filtersBypassed
-                           ? Qt.rgba(bypassRed.r, bypassRed.g, bypassRed.b, 0.26)
-                           : bypassFiltersMA.containsMouse
-                             ? Qt.rgba(bypassRed.r, bypassRed.g, bypassRed.b, 0.14)
-                             : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.85)
-                    border.color: bridge.filtersBypassed ? bypassRed
-                                  : bypassFiltersMA.containsMouse ? bypassRed : glassBorder
-                    border.width: bridge.filtersBypassed || bypassFiltersMA.containsMouse ? 2 : 1
-
-                    // Overlay rosso che pulsa in fade-in/fade-out quando il bypass è attivo.
-                    // 1.0.388: usa OpacityAnimator (pattern affidabile come il pulse del MON)
-                    // su un FILL rosso, così il lampeggio è ben visibile.
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: parent.radius
-                        color: Qt.rgba(parent.bypassRed.r, parent.bypassRed.g, parent.bypassRed.b, 0.45)
-                        border.color: parent.bypassRed
-                        border.width: 2
-                        visible: bridge.filtersBypassed
-                        opacity: 1.0
-                        SequentialAnimation on opacity {
-                            running: bridge.filtersBypassed && !mainWindow.ft2LinkModeActive && bridge.uiQuality !== "Low"
-                            loops: Animation.Infinite
-                            OpacityAnimator { to: 0.15; duration: 650 }
-                            OpacityAnimator { to: 1.0; duration: 650 }
-                        }
-                    }
-
-                    Column {
-                        anchors.centerIn: parent
-                        spacing: 2
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "⌀"
-                            font.pixelSize: 24
-                            font.bold: true
-                            color: bridge.filtersBypassed ? parent.parent.bypassRed : textSecondary
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTr("Bypass")
-                            font.pixelSize: 9
-                            font.bold: true
-                            color: bridge.filtersBypassed ? parent.parent.bypassRed : textSecondary
-                        }
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: qsTr("Filters")
-                            font.pixelSize: 9
-                            font.bold: true
-                            color: bridge.filtersBypassed ? parent.parent.bypassRed : textSecondary
-                        }
-                    }
-
-                    MouseArea {
-                        id: bypassFiltersMA
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bridge.filtersBypassed = !bridge.filtersBypassed
-                    }
-
-                    DecoTemplates.ToolTip.visible: bypassFiltersMA.containsMouse
-                    DecoTemplates.ToolTip.text: bridge.filtersBypassed
-                                  ? qsTr("Disable filter bypass")
-                                  : qsTr("Bypass CQ/My Call and setup filters")
-                    DecoTemplates.ToolTip.delay: 500
-
-                    Behavior on color { ColorAnimation { duration: 150 } }
                 }
 
                 // Macro Dialog restore button
@@ -8246,243 +8687,310 @@ GlassApplicationWindow {
                 }
 
                 // PSK Reporter Search
-                Rectangle {
-                    visible: pskReporterToolbarVisible
+                Item {
+                    id: pskReporterTileSlot
+                    visible: pskReporterToolbarVisible && !mainWindow.dxPeditionMode
                     width: pskReporterToolbarVisible ? 160 : 0
-                    height: 74
-                    radius: 8
-                    color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
-                    border.color: pskSearchInput.activeFocus ? secondaryCyan : glassBorder
-                    border.width: pskSearchInput.activeFocus ? 2 : 1
-
-                    Column {
-                        anchors.fill: parent
-                        anchors.margins: 6
-                        spacing: 4
-
-                        Text {
-                            text: qsTr("PSK Reporter")
-                            font.pixelSize: 10
-                            font.bold: true
-                            color: secondaryCyan
-                            anchors.horizontalCenter: parent.horizontalCenter
+                    height: pskReporterToolbarVisible ? 74 : 0
+                    Rectangle {
+                        id: pskReporterTile
+                        visible: pskReporterToolbarVisible && !mainWindow.dxPeditionMode
+                        width: pskReporterToolbarVisible ? 160 : 0
+                        height: 74
+                        property bool headerTileDragging: false
+                        Component.onCompleted: Qt.callLater(function() {
+                            mainWindow.attachHeaderTile(pskReporterTile, "uiHeaderTilePskReporter",
+                                                        pskReporterTileSlot)
+                        })
+                        onVisibleChanged: {
+                            if (visible) Qt.callLater(function() {
+                                mainWindow.attachHeaderTile(pskReporterTile, "uiHeaderTilePskReporter",
+                                                            pskReporterTileSlot)
+                            })
                         }
+                        radius: 8
+                        color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
+                        border.color: pskSearchInput.activeFocus ? secondaryCyan : glassBorder
+                        border.width: pskSearchInput.activeFocus ? 2 : 1
 
-                        Row {
-                            anchors.horizontalCenter: parent.horizontalCenter
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 6
                             spacing: 4
 
-                            Rectangle {
-                                width: 110
-                                height: 28
-                                color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.8)
-                                border.color: pskSearchInput.activeFocus ? secondaryCyan : glassBorder
-                                radius: 4
+                            Text {
+                                text: qsTr("PSK Reporter")
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: secondaryCyan
+                                anchors.horizontalCenter: parent.horizontalCenter
+                            }
 
-                                DecoTextField {
-                                    id: pskSearchInput
-                                    anchors.fill: parent
-                                    anchors.margins: 2
-                                    placeholderText: (activeFocus || text.length > 0) ? "" : "Callsign..."
-                                    font.pixelSize: 11
-                                    font.capitalization: Font.AllUppercase
-                                    font.family: decodiumMonoFontFamily
-                                    color: textPrimary
-                                    placeholderTextColor: textSecondary
-                                    verticalAlignment: TextInput.AlignVCenter
-                                    leftPadding: 8
-                                    rightPadding: 8
-                                    topPadding: 0
-                                    bottomPadding: 0
-                                    background: Rectangle { color: "transparent" }
-                                    onAccepted: {
-                                        if (text.trim().length > 0) {
-                                            bridge.searchPskReporter(text.trim().toUpperCase())
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                spacing: 4
+
+                                Rectangle {
+                                    width: 110
+                                    height: 28
+                                    color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.8)
+                                    border.color: pskSearchInput.activeFocus ? secondaryCyan : glassBorder
+                                    radius: 4
+
+                                    DecoTextField {
+                                        id: pskSearchInput
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        placeholderText: (activeFocus || text.length > 0) ? "" : "Callsign..."
+                                        font.pixelSize: 11
+                                        font.capitalization: Font.AllUppercase
+                                        font.family: decodiumMonoFontFamily
+                                        color: textPrimary
+                                        placeholderTextColor: textSecondary
+                                        verticalAlignment: TextInput.AlignVCenter
+                                        leftPadding: 8
+                                        rightPadding: 8
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        background: Rectangle { color: "transparent" }
+                                        onAccepted: {
+                                            if (text.trim().length > 0) {
+                                                bridge.searchPskReporter(text.trim().toUpperCase())
+                                            }
                                         }
                                     }
+                                }
+
+                                Rectangle {
+                                    width: 28
+                                    height: 28
+                                    radius: 4
+                                    color: pskSearchBtn.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2)
+                                    border.color: secondaryCyan
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: bridge.pskSearching ? "\u23F3" : "\uD83D\uDD0D"
+                                        font.pixelSize: 13
+                                    }
+
+                                    MouseArea {
+                                        id: pskSearchBtn
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            if (pskSearchInput.text.trim().length > 0) {
+                                                bridge.searchPskReporter(pskSearchInput.text.trim().toUpperCase())
+                                            }
+                                        }
+                                    }
+
+                                    DecoTemplates.ToolTip.visible: pskSearchBtn.containsMouse
+                                    DecoTemplates.ToolTip.text: bridge.pskSearchFound ? "\u2713 Online" : "Search PSK Reporter"
+                                    DecoTemplates.ToolTip.delay: 500
                                 }
                             }
 
-                            Rectangle {
-                                width: 28
-                                height: 28
-                                radius: 4
-                                color: pskSearchBtn.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2)
-                                border.color: secondaryCyan
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: bridge.pskSearching ? "\u23F3" : "\uD83D\uDD0D"
-                                    font.pixelSize: 13
-                                }
-
-                                MouseArea {
-                                    id: pskSearchBtn
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (pskSearchInput.text.trim().length > 0) {
-                                            bridge.searchPskReporter(pskSearchInput.text.trim().toUpperCase())
-                                        }
-                                    }
-                                }
-
-                                DecoTemplates.ToolTip.visible: pskSearchBtn.containsMouse
-                                DecoTemplates.ToolTip.text: bridge.pskSearchFound ? "\u2713 Online" : "Search PSK Reporter"
-                                DecoTemplates.ToolTip.delay: 500
+                            // Status indicator
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: bridge.pskSearching ? "Searching..." : (bridge.pskSearchCallsign.length > 0 ? (bridge.pskSearchFound ? bridge.pskSearchCallsign + " ONLINE" : bridge.pskSearchCallsign + " offline") : "")
+                                font.pixelSize: 9
+                                font.bold: bridge.pskSearchFound
+                                color: bridge.pskSearchFound ? accentGreen : textSecondary
                             }
                         }
 
-                        // Status indicator
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: bridge.pskSearching ? "Searching..." : (bridge.pskSearchCallsign.length > 0 ? (bridge.pskSearchFound ? bridge.pskSearchCallsign + " ONLINE" : bridge.pskSearchCallsign + " offline") : "")
-                            font.pixelSize: 9
-                            font.bold: bridge.pskSearchFound
-                            color: bridge.pskSearchFound ? accentGreen : textSecondary
+                        Loader {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 3
+                            anchors.rightMargin: 3
+                            width: 14
+                            height: 14
+                            z: 30
+                            sourceComponent: movableHeaderTileHandleComponent
+                            onLoaded: {
+                                item.tileTarget = pskReporterTile
+                                item.settingKey = "uiHeaderTilePskReporter"
+                            }
                         }
                     }
                 }
 
                 // Font Scale Aa+/Aa- buttons
-                Rectangle {
+                Item {
+                    id: fontScaleTileSlot
                     width: 74
                     height: 74
-                    radius: 8
-                    color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
-                    border.color: glassBorder
-                    border.width: 1
-
-                    Column {
-                        anchors.fill: parent
-                        anchors.margins: 4
-                        spacing: 2
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: "Aa " + Math.round(fs * 100) + "%"
-                            font.pixelSize: 9
-                            font.bold: true
-                            color: secondaryCyan
+                    visible: !mainWindow.dxPeditionMode
+                    Rectangle {
+                        id: fontScaleTile
+                        width: 74
+                        height: 74
+                        visible: !mainWindow.dxPeditionMode
+                        property bool headerTileDragging: false
+                        Component.onCompleted: Qt.callLater(function() {
+                            mainWindow.attachHeaderTile(fontScaleTile, "uiHeaderTileFontScale",
+                                                        fontScaleTileSlot)
+                        })
+                        onVisibleChanged: {
+                            if (visible) Qt.callLater(function() {
+                                mainWindow.attachHeaderTile(fontScaleTile, "uiHeaderTileFontScale",
+                                                            fontScaleTileSlot)
+                            })
                         }
+                        radius: 8
+                        color: Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
+                        border.color: glassBorder
+                        border.width: 1
 
-                        Row {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            // 3 × 20 px + 2 × 2 px fits the 66 px inner width
-                            // of this 74 px header tile.  The previous 30 px
-                            // controls overflowed into the adjacent Reset area.
+                        Column {
+                            anchors.fill: parent
+                            anchors.margins: 4
                             spacing: 2
 
-                            Rectangle {
-                                width: 20; height: 20; radius: 3
-                                color: fontMinusMA.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b,0.1)
-                                border.color: fontMinusMA.containsMouse ? secondaryCyan : glassBorder
-
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "A-"
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                    color: textPrimary
-                                }
-
-                                MouseArea {
-                                    id: fontMinusMA
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: bridge.decreaseFontScale()
-                                }
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "Aa " + Math.round(fs * 100) + "%"
+                                font.pixelSize: 9
+                                font.bold: true
+                                color: secondaryCyan
                             }
 
-                            Rectangle {
-                                width: 20; height: 20; radius: 3
-                                color: fontPlusMA.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b,0.1)
-                                border.color: fontPlusMA.containsMouse ? secondaryCyan : glassBorder
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                // 3 × 20 px + 2 × 2 px fits the 66 px inner width
+                                // of this 74 px header tile.  The previous 30 px
+                                // controls overflowed into the adjacent Reset area.
+                                spacing: 2
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: "A+"
-                                    font.pixelSize: 10
-                                    font.bold: true
-                                    color: textPrimary
+                                Rectangle {
+                                    width: 20; height: 20; radius: 3
+                                    color: fontMinusMA.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b,0.1)
+                                    border.color: fontMinusMA.containsMouse ? secondaryCyan : glassBorder
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "A-"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: textPrimary
+                                    }
+
+                                    MouseArea {
+                                        id: fontMinusMA
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: bridge.decreaseFontScale()
+                                    }
                                 }
 
-                                MouseArea {
-                                    id: fontPlusMA
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: bridge.increaseFontScale()
-                                }
-                            }
+                                Rectangle {
+                                    width: 20; height: 20; radius: 3
+                                    color: fontPlusMA.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b,0.1)
+                                    border.color: fontPlusMA.containsMouse ? secondaryCyan : glassBorder
 
-                            // Chiaro/scuro, stessa forma e misura dei due sopra.
-                            // Mostra il simbolo di DOVE si va, non di dove si e':
-                            // premendo la luna si passa allo scuro.
-                            Rectangle {
-                                id: themeToggle
-                                width: 20; height: 20; radius: 3
-                                property bool lightNow: !!(bridge.themeManager && bridge.themeManager.isLightTheme)
-                                // Ricorda quale scuro si stava usando, cosi' il
-                                // ritorno non butta via Darkcodium per Ocean Blue.
-                                property string lastDarkTheme: "Ocean Blue"
-                                color: themeToggleMA.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.1)
-                                border.color: themeToggleMA.containsMouse ? secondaryCyan : glassBorder
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "A+"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: textPrimary
+                                    }
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: themeToggle.lightNow ? "☾" : "☀"
-                                    font.pixelSize: 11
-                                    font.bold: true
-                                    color: textPrimary
+                                    MouseArea {
+                                        id: fontPlusMA
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: bridge.increaseFontScale()
+                                    }
                                 }
 
-                                DecoTemplates.ToolTip.visible: themeToggleMA.containsMouse
-                                DecoTemplates.ToolTip.delay: 600
-                                DecoTemplates.ToolTip.text: themeToggle.lightNow ? qsTr("Switch to the dark theme")
-                                                                   : qsTr("Switch to the light theme")
+                                // Chiaro/scuro, stessa forma e misura dei due sopra.
+                                // Mostra il simbolo di DOVE si va, non di dove si e':
+                                // premendo la luna si passa allo scuro.
+                                Rectangle {
+                                    id: themeToggle
+                                    width: 20; height: 20; radius: 3
+                                    property bool lightNow: !!(bridge.themeManager && bridge.themeManager.isLightTheme)
+                                    // Ricorda quale scuro si stava usando, cosi' il
+                                    // ritorno non butta via Darkcodium per Ocean Blue.
+                                    property string lastDarkTheme: "Ocean Blue"
+                                    color: themeToggleMA.containsMouse ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.4) : Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b, 0.1)
+                                    border.color: themeToggleMA.containsMouse ? secondaryCyan : glassBorder
 
-                                MouseArea {
-                                    id: themeToggleMA
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        var tm = bridge.themeManager
-                                        if (!tm)
-                                            return
-                                        if (tm.isLightTheme) {
-                                            tm.currentTheme = themeToggle.lastDarkTheme
-                                        } else {
-                                            themeToggle.lastDarkTheme = tm.currentTheme
-                                            tm.currentTheme = "Stellar Light"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: themeToggle.lightNow ? "☾" : "☀"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: textPrimary
+                                    }
+
+                                    DecoTemplates.ToolTip.visible: themeToggleMA.containsMouse
+                                    DecoTemplates.ToolTip.delay: 600
+                                    DecoTemplates.ToolTip.text: themeToggle.lightNow ? qsTr("Switch to the dark theme")
+                                                                       : qsTr("Switch to the light theme")
+
+                                    MouseArea {
+                                        id: themeToggleMA
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            var tm = bridge.themeManager
+                                            if (!tm)
+                                                return
+                                            if (tm.isLightTheme) {
+                                                tm.currentTheme = themeToggle.lastDarkTheme
+                                            } else {
+                                                themeToggle.lastDarkTheme = tm.currentTheme
+                                                tm.currentTheme = "Stellar Light"
+                                            }
                                         }
                                     }
                                 }
                             }
+
+                            // Reset button
+                            Rectangle {
+                                width: 64; height: 16; radius: 3
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                color: fontResetMA.containsMouse ? Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b,0.15) : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: qsTr("Reset")
+                                    font.pixelSize: 8
+                                    color: textSecondary
+                                }
+
+                                MouseArea {
+                                    id: fontResetMA
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: bridge.setFontScale(1.0)
+                                }
+                            }
                         }
 
-                        // Reset button
-                        Rectangle {
-                            width: 64; height: 16; radius: 3
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            color: fontResetMA.containsMouse ? Qt.rgba(textPrimary.r, textPrimary.g, textPrimary.b,0.15) : "transparent"
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: qsTr("Reset")
-                                font.pixelSize: 8
-                                color: textSecondary
-                            }
-
-                            MouseArea {
-                                id: fontResetMA
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bridge.setFontScale(1.0)
+                        Loader {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: 3
+                            anchors.rightMargin: 3
+                            width: 14
+                            height: 14
+                            z: 30
+                            sourceComponent: movableHeaderTileHandleComponent
+                            onLoaded: {
+                                item.tileTarget = fontScaleTile
+                                item.settingKey = "uiHeaderTileFontScale"
                             }
                         }
                     }
@@ -8959,6 +9467,7 @@ GlassApplicationWindow {
                             // active NON dipende dal parent: il re-parent dello swap NON lo
                             // cambia -> Loader mai ricaricato -> PanadapterItem/feed PCM vivi.
                             active: mainWindow.waterfallPanelVisible && !waterfallDetached
+                                    && !mainWindow.integratedModeWorkspaceActive()
                                     && mainWindow.startupWaterfallVisualReady
                             // 1.0.175 — Carica off-thread come gia' fa il
                             // detached (Loader asynchronous:true a r.8304),
@@ -12030,6 +12539,9 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 	                            engine: bridge
 	                            ft2LinkToolPanel: ft2LinkInlineLoader.item
                             showAsyncIcon: mainWindow.asyncIconVisible
+                            houndToggleVisible: mainWindow.uiBtnHoundVisible
+                            superFoxEnabled: mainWindow.superFoxOptionEnabled
+                            onHoundModeToggled: mainWindow.persistSettingsDialogIfOpen()
                             handleLogPrompt: !txPanelDetached
                             visible: !txPanelDetached
                             onMamWindowRequested: mainWindow.openMamWindow()
@@ -13015,6 +13527,8 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                 bridge.promptLogQso()
         }
     }
+    // Keep Escape registered once at application scope. A second window-scoped
+    // shortcut for CW/RTTY can make the same key sequence ambiguous in Qt.
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
@@ -13044,6 +13558,8 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             if (ft2LinkFloatingWindow.active && ft2LinkFloatingWindow.visibility === Window.FullScreen)
                 mainWindow.toggleFt2LinkFullScreen()
             else if (mainWindow.ft2LinkModeActive && mainWindow.active)
+                mainWindow.exitFullScreen()
+            else if (mainWindow.visibility === Window.FullScreen)
                 mainWindow.exitFullScreen()
         }
     }
@@ -15018,6 +15534,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             repeat: false
             onTriggered: {
                 mainWindow.restoreFloatingWindowState(waterfallWindow, "waterfallWindow", "waterfallDetached", "waterfallMinimized")
+                mainWindow.syncIntegratedModeWaterfallPopout()
             }
         }
 
@@ -15312,6 +15829,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     active: waterfallWindow.visible && mainWindow.waterfallPanelVisible
+                            && !mainWindow.integratedModeWorkspaceActive()
                     asynchronous: true
                     sourceComponent: waterfallDetachedComponent
                 }
@@ -17741,6 +18259,9 @@ NumberAnimation {
 	                    detachedSurface: true
 	                    ft2LinkToolPanel: ft2LinkInlineLoader.item
                     showAsyncIcon: mainWindow.asyncIconVisible
+                    houndToggleVisible: mainWindow.uiBtnHoundVisible
+                    superFoxEnabled: mainWindow.superFoxOptionEnabled
+                    onHoundModeToggled: mainWindow.persistSettingsDialogIfOpen()
                     handleLogPrompt: txPanelDetached
                     onMamWindowRequested: mainWindow.openMamWindow()
                     onCallRequested: mainWindow.openCallDialog()

@@ -17,6 +17,10 @@ import QtQuick.Window
 GlassWindow {
     id: win
 
+    property bool integratedLayout: false
+    signal workspaceLayoutRequested(bool integrated)
+    signal workspaceModeRequested(string mode)
+
     // Window.close() only hides a QQuickWindow. Ask Main.qml to unload the
     // owning Loader as well, otherwise this large scene and its fast decoder
     // bindings remain alive in the background until process shutdown.
@@ -78,10 +82,15 @@ GlassWindow {
     readonly property bool remote: !!(eng && eng.decoPortUseRemote)
 
     title: qsTr("CW") + (eng && eng.catConnected ? " - " + eng.catRigName : "")
-    width: 920
-    height: 760
-    minimumWidth: 640
-    minimumHeight: width < 820 ? 760 : 620
+    width: integratedLayout
+           ? Math.max(minimumWidth, Math.min(1180, Screen.desktopAvailableWidth - 48)) : 920
+    height: integratedLayout
+            ? Math.max(minimumHeight, Math.min(920, Screen.desktopAvailableHeight - 48)) : 760
+    minimumWidth: integratedLayout
+                  ? Math.min(820, Math.max(640, Screen.desktopAvailableWidth - 24)) : 640
+    minimumHeight: integratedLayout
+                   ? Math.min(660, Math.max(520, Screen.desktopAvailableHeight - 24))
+                   : (width < 820 ? 760 : 620)
     color: transparentCorners ? "transparent" : glassSurfaceColor
 
     // Le proprieta' Material si attaccano all'albero di UNA finestra: questa e'
@@ -592,6 +601,27 @@ GlassWindow {
         anchors.fill: parent
         anchors.margins: 12
         spacing: 8
+
+        ModeWorkspaceHeader {
+            currentMode: "CW"
+            integratedLayout: win.integratedLayout
+            onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
+            onModeRequested: (mode) => win.workspaceModeRequested(mode)
+        }
+
+        Loader {
+            id: integratedWaterfallLoader
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(120, Math.min(190, win.height * 0.22))
+            Layout.minimumHeight: 100
+            active: win.integratedLayout && win.visible
+            source: "Waterfall.qml"
+        }
+        Connections {
+            target: integratedWaterfallLoader.item
+            ignoreUnknownSignals: true
+            function onTxFrequencySelected(freq) { bridge.txFrequency = freq }
+        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -1409,5 +1439,4 @@ GlassWindow {
             }
         }
     }
-    Shortcut { sequence: "Esc"; enabled: win.active && !macroEditor.visible && !setup.visible; onActivated: win.stopSending() }
 }

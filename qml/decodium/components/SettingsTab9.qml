@@ -592,6 +592,7 @@ SettingsPageScroll {
                     Layout.preferredWidth: advancedOperatingGrid.checkWidth; Layout.preferredHeight: controlHeight
                     checked: bridge.houndMode
                     enabled: !bridge.transmitting && !bridge.tuning
+                             && (checked || String(bridge.mode || "").toUpperCase() === "FT8")
                     onToggled: {
                         bridge.houndMode = checked
                         dialog.scheduleSettingsPersist()

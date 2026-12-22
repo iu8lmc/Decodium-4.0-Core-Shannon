@@ -77,11 +77,13 @@ SettingsPageScroll {
             { label: "CAT",                          key: "uiBtnCatVisible" },
             { label: qsTr("FlexRadio (when connected)"), key: "uiBtnFlexVisible" },
             { label: qsTr("DX-Pedition (workspace)"), key: "uiBtnDxPedVisible" },
-            { label: qsTr("Hound Mode (quick toggle)"), key: "uiBtnHoundVisible" },
             { label: qsTr("Async FT2 (A)"),          key: "uiAsyncIconVisible" },
             { label: "PSK Reporter",                 key: "uiPskReporterToolbarVisible" },
             { label: qsTr("DX Cluster (toolbar)"),   key: "uiDxClusterToolbarVisible" },
             { label: qsTr("World Clock"),            key: "uiWorldClockVisible" }
+        ]
+        readonly property var txPanelButtons: [
+            { label: qsTr("Hound Mode (FT8, TX toolbar)"), key: "uiBtnHoundVisible" }
         ]
 
         Text {
@@ -101,9 +103,29 @@ SettingsPageScroll {
                 spacing: 8
                 Text { text: modelData.label; color: textPrimary; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                 CheckBox {
+                    id: toolbarVisibilityCheckBox
                     checked: dialog.boolSetting(modelData.key, true)
                     onToggled: dialog.setBoolSettingIfChanged(modelData.key, checked, true)
-                    indicator: Rectangle { width: 18; height: 18; radius: 3; color: parent.checked ? primaryBlue : bgMedium; border.color: glassBorder; y: parent.height/2 - height/2 }
+                    indicator: Rectangle { width: 18; height: 18; radius: 3; color: toolbarVisibilityCheckBox.checked ? primaryBlue : bgMedium; border.color: glassBorder; y: parent.height/2 - height/2 }
+                    contentItem: Text { text: ""; leftPadding: 24 }
+                }
+            }
+        }
+
+        Text { text: qsTr("TX PANEL"); color: secondaryCyan; font.pixelSize: 12; font.bold: true; Layout.columnSpan: 2; Layout.topMargin: 8 }
+        Rectangle { Layout.fillWidth: true; Layout.columnSpan: 2; height: 1; color: Qt.rgba(secondaryCyan.r,secondaryCyan.g,secondaryCyan.b,0.3) }
+
+        Repeater {
+            model: uiButtonsGrid.txPanelButtons
+            delegate: RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text { text: modelData.label; color: textPrimary; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                CheckBox {
+                    id: txPanelVisibilityCheckBox
+                    checked: dialog.boolSetting(modelData.key, true)
+                    onToggled: dialog.setBoolSettingIfChanged(modelData.key, checked, true)
+                    indicator: Rectangle { width: 18; height: 18; radius: 3; color: txPanelVisibilityCheckBox.checked ? primaryBlue : bgMedium; border.color: glassBorder; y: parent.height/2 - height/2 }
                     contentItem: Text { text: ""; leftPadding: 24 }
                 }
             }

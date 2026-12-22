@@ -2716,17 +2716,62 @@ Double click to toggle the use of the Tx1 message to start a QSO with a station 
                        </widget>
                       </item>
                       <item row="0" column="2">
-                       <widget class="QLabel" name="label_2">
-                        <property name="toolTip">
-                         <string>Switch to this Tx message NOW</string>
-                        </property>
-                        <property name="text">
-                         <string>Now</string>
-                        </property>
-                        <property name="alignment">
-                         <set>Qt::AlignCenter</set>
-                        </property>
-                       </widget>
+                       <layout class="QHBoxLayout" name="horizontalLayout_hound">
+                        <item>
+                         <widget class="QLabel" name="label_2">
+                          <property name="toolTip">
+                           <string>Switch to this Tx message NOW</string>
+                          </property>
+                          <property name="text">
+                           <string>Now</string>
+                          </property>
+                          <property name="alignment">
+                           <set>Qt::AlignCenter</set>
+                          </property>
+                         </widget>
+                        </item>
+                        <item>
+                         <spacer name="horizontalSpacer_hound">
+                          <property name="orientation">
+                           <enum>Qt::Horizontal</enum>
+                          </property>
+                          <property name="sizeHint" stdset="0">
+                           <size>
+                            <width>0</width>
+                            <height>20</height>
+                           </size>
+                          </property>
+                         </spacer>
+                        </item>
+                        <item>
+                         <widget class="QPushButton" name="houndButton">
+                          <property name="minimumSize">
+                           <size>
+                            <width>32</width>
+                            <height>0</height>
+                           </size>
+                          </property>
+                          <property name="maximumSize">
+                           <size>
+                            <width>16777215</width>
+                            <height>16777215</height>
+                           </size>
+                          </property>
+                          <property name="focusPolicy">
+                           <enum>Qt::StrongFocus</enum>
+                          </property>
+                          <property name="toolTip">
+                           <string>Toggle FT8 hound mode On/Off.&lt;br&gt;Right-click to activate or deactivate SuperFox mode.</string>
+                          </property>
+                          <property name="text">
+                           <string>H</string>
+                          </property>
+                          <property name="checkable">
+                           <bool>true</bool>
+                          </property>
+                         </widget>
+                        </item>
+                       </layout>
                       </item>
                       <item row="2" column="1">
                        <widget class="QRadioButton" name="txrb2">
@@ -4737,34 +4782,6 @@ QLabel[oob=&quot;true&quot;] {
          </item>
          <item row="1" column="3" rowspan="2">
           <layout class="QVBoxLayout" name="verticalLayout_15">
-           <item>
-            <widget class="QPushButton" name="houndButton">
-             <property name="minimumSize">
-              <size>
-               <width>32</width>
-               <height>0</height>
-              </size>
-             </property>
-             <property name="maximumSize">
-              <size>
-               <width>16777215</width>
-               <height>16777215</height>
-              </size>
-             </property>
-             <property name="focusPolicy">
-              <enum>Qt::StrongFocus</enum>
-             </property>
-             <property name="toolTip">
-              <string>Toggle FT8 hound mode On/Off.&lt;br&gt;Right-click to activate or deactivate SuperFox mode.</string>
-             </property>
-             <property name="text">
-              <string>H</string>
-             </property>
-             <property name="checkable">
-              <bool>true</bool>
-             </property>
-            </widget>
-           </item>
            <item>
             <widget class="QPushButton" name="ft8Button">
              <property name="minimumSize">

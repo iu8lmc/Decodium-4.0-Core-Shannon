@@ -1,5 +1,25 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1051] - 2026-12-22
+
+### English (UK)
+
+- Adds an optional integrated workspace layout for CW, RTTY, JTTY and SSTV, with a shared mode/layout selector and an on-demand waterfall.
+- Makes Filter Bypass, PSK Reporter, font scaling and DX Cluster movable; their positions snap to a free grid location and persist across restarts.
+- Moves the Hound quick toggle to the lower TX toolbar and limits activation to FT8, while retaining a way to turn off an already active Hound state.
+- Routes Escape once at application scope to the active transmit owner, removing competing CW and fullscreen shortcuts.
+- Extends CW Morse audio encoding to the supported punctuation set.
+
+### Italiano
+
+- Aggiunge una visualizzazione integrata opzionale per CW, RTTY, JTTY e SSTV, con selettore condiviso di modo e layout e waterfall caricato su richiesta.
+- Rende mobili Bypass filtri, PSK Reporter, dimensione dei caratteri e DX Cluster; le posizioni si agganciano a una griglia libera e restano salvate dopo il riavvio.
+- Sposta il comando rapido Hound nella toolbar TX inferiore e ne limita l'attivazione a FT8, mantenendo la possibilità di disattivare uno stato Hound già attivo.
+- Gestisce Esc una sola volta a livello applicazione e lo indirizza al proprietario TX attivo, eliminando le scorciatoie CW e fullscreen concorrenti.
+- Estende l'encoder audio Morse CW alla punteggiatura supportata.
+
+Dettagli completi: [note bilingui](doc/GITHUB_RELEASE_BODY_1.0.1051.md).
+
 ## [1.0.1050] - 2026-12-22
 
 ### English (UK)

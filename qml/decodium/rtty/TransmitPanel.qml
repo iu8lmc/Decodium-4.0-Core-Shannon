@@ -252,7 +252,6 @@ GlassPanel {
     Shortcut { sequence: "F6"; onActivated: root.fireMacro(5) }
     Shortcut { sequence: "F7"; onActivated: root.fireMacro(6) }
     Shortcut { sequence: "F8"; onActivated: root.fireMacro(7) }
-    Shortcut { sequence: "Esc"; onActivated: rtty.abortTransmit() }
 
     function fireMacro(index) {
         if (!radio.canTransmit)

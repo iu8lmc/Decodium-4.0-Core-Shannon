@@ -12,8 +12,11 @@ GlassWindow {
     id: win
 
     signal releaseRequested()
+    signal workspaceLayoutRequested(bool integrated)
+    signal workspaceModeRequested(string mode)
 
     property var engine: null
+    property bool integratedLayout: false
     readonly property var theme: win.engine ? win.engine.themeManager : null
     themeManagerOverride: win.theme
     readonly property color bg: theme ? theme.bgDeep : "#091118"
@@ -49,10 +52,14 @@ GlassWindow {
     ]
 
     title: qsTr("SSTV - Decodium")
-    width: 1120
-    height: 740
-    minimumWidth: 1040
-    minimumHeight: 700
+    width: integratedLayout
+           ? Math.max(minimumWidth, Math.min(1360, Screen.desktopAvailableWidth - 48)) : 1120
+    height: integratedLayout
+            ? Math.max(minimumHeight, Math.min(960, Screen.desktopAvailableHeight - 48)) : 740
+    minimumWidth: integratedLayout
+                  ? Math.min(1040, Math.max(820, Screen.desktopAvailableWidth - 24)) : 1040
+    minimumHeight: integratedLayout
+                   ? Math.min(760, Math.max(620, Screen.desktopAvailableHeight - 24)) : 700
     color: transparentCorners ? "transparent" : glassSurfaceColor
 
     onClosing: function(close) {
@@ -86,6 +93,27 @@ GlassWindow {
             anchors.fill: parent
             anchors.margins: 12
             spacing: 10
+
+        ModeWorkspaceHeader {
+            currentMode: "SSTV"
+            integratedLayout: win.integratedLayout
+            onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
+            onModeRequested: (mode) => win.workspaceModeRequested(mode)
+        }
+
+        Loader {
+            id: integratedWaterfallLoader
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(135, Math.min(200, win.height * 0.21))
+            Layout.minimumHeight: 120
+            active: win.integratedLayout && win.visible
+            source: "../Waterfall.qml"
+        }
+        Connections {
+            target: integratedWaterfallLoader.item
+            ignoreUnknownSignals: true
+            function onTxFrequencySelected(freq) { bridge.txFrequency = freq }
+        }
 
             Rectangle {
                 Layout.fillWidth: true

@@ -20,6 +20,11 @@ import QtQuick.Window
 GlassWindow {
     id: win
 
+    property bool integratedLayout: false
+    signal workspaceLayoutRequested(bool integrated)
+    signal workspaceModeRequested(string mode)
+    signal workspaceClosed()
+
     readonly property var eng: (typeof appEngine !== 'undefined' ? appEngine : null)
     readonly property var jt: (typeof jtty !== 'undefined' ? jtty : null)
     readonly property bool jttyOn: !!(jt && jt.active)
@@ -55,10 +60,14 @@ GlassWindow {
     readonly property color cTx:      "#ffd84a"
 
     title: qsTr("JTTY - keyboard mode")
-    width: 900
-    height: 700
-    minimumWidth: 640
-    minimumHeight: 480
+    width: integratedLayout
+           ? Math.max(minimumWidth, Math.min(1180, Screen.desktopAvailableWidth - 48)) : 900
+    height: integratedLayout
+            ? Math.max(minimumHeight, Math.min(900, Screen.desktopAvailableHeight - 48)) : 700
+    minimumWidth: integratedLayout
+                  ? Math.min(820, Math.max(640, Screen.desktopAvailableWidth - 24)) : 640
+    minimumHeight: integratedLayout
+                   ? Math.min(650, Math.max(480, Screen.desktopAvailableHeight - 24)) : 480
     color: transparentCorners ? "transparent" : glassSurfaceColor
 
     // A detached Window does not reliably inherit the main application's
@@ -68,6 +77,12 @@ GlassWindow {
     Material.accent: cAccent
     Material.foreground: cText
     Material.background: cContentSurface
+
+    onClosing: function(close) {
+        if (win.jt && win.jt.transmitting)
+            win.jt.abort()
+        workspaceClosed()
+    }
 
     // Ripete le anteprime dei tasti quando cambiano nominativi o numeri.
     property int previewTick: 0
@@ -232,6 +247,27 @@ GlassWindow {
         anchors.fill: parent
         anchors.margins: 10
         spacing: 8
+
+        ModeWorkspaceHeader {
+            currentMode: "JTTY"
+            integratedLayout: win.integratedLayout
+            onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
+            onModeRequested: (mode) => win.workspaceModeRequested(mode)
+        }
+
+        Loader {
+            id: integratedWaterfallLoader
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(120, Math.min(190, win.height * 0.22))
+            Layout.minimumHeight: 100
+            active: win.integratedLayout && win.visible
+            source: "Waterfall.qml"
+        }
+        Connections {
+            target: integratedWaterfallLoader.item
+            ignoreUnknownSignals: true
+            function onTxFrequencySelected(freq) { bridge.txFrequency = freq }
+        }
 
         // ── stato e parametri ─────────────────────────────────────────────
         Rectangle {

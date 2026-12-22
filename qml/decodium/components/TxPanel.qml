@@ -14,12 +14,15 @@ Item {
 
     // 1.0.262 — CALL feature: signal emesso quando l'utente clicca il pulsante CALL
     signal callRequested()
+    signal houndModeToggled()
 
     // Required property - reference to the app engine
     required property var engine
     property var ft2LinkToolPanel: null
     property bool handleLogPrompt: true
     property bool showAsyncIcon: true
+    property bool houndToggleVisible: true
+    property bool superFoxEnabled: false
     // The dashboard instance is embedded and opaque.  Only the separate
     // pop-out instance opts in to a translucent content surface.
     property bool detachedSurface: false
@@ -496,8 +499,7 @@ Item {
         "alt12": true,
         "clear": true,
         "cqfilter": true,
-        "async": true,
-        "hound": true
+        "async": true
     })
 
     function txPanelButtonVisible(buttonId, defaultVisible) {
@@ -1865,25 +1867,51 @@ Item {
                             }
                         }
 
-                        // HOUND badge (display-only, gate: houndMode)
+                        // Hound quick toggle lives in the lower TX toolbar.
                         Component {
                             id: comp_hound
                             Rectangle {
                                 property bool hovered: false
-                                readonly property bool btnVisible: engine && engine.houndMode
-                                readonly property real prefWidth: 82
-                                readonly property string tip: qsTr("Hound mode active")
-                                function activate(mouse) {}
+                                readonly property bool active: !!engine && engine.houndMode
+                                readonly property color stateColor: active ? accentGreen : secondaryCyan
+                                readonly property bool isFt8Mode: !!engine
+                                                                  && String(engine.mode || "").toUpperCase() === "FT8"
+                                readonly property bool btnVisible: txPanel.houndToggleVisible
+                                                                    && engine
+                                                                    && (isFt8Mode || active)
+                                readonly property real prefWidth: 84
+                                readonly property string tip: active && !isFt8Mode
+                                    ? qsTr("Hound is active outside FT8; click to turn it off")
+                                    : active
+                                    ? (txPanel.superFoxEnabled
+                                       ? qsTr("Turn off SuperHound mode")
+                                       : qsTr("Turn off Hound mode"))
+                                    : (txPanel.superFoxEnabled
+                                       ? qsTr("Turn on Hound mode (SuperFox is enabled, so this selects SuperHound)")
+                                       : qsTr("Turn on Hound mode"))
+                                function activate(mouse) {
+                                    if (!engine || engine.transmitting || engine.tuning)
+                                        return
+                                    if (!isFt8Mode && !active)
+                                        return
+                                    engine.houndMode = !engine.houndMode
+                                    txPanel.houndModeToggled()
+                                }
                                 radius: 5
-                                color: Qt.rgba(warningOrange.r, warningOrange.g, warningOrange.b, 0.24)
-                                border.color: warningOrange
-                                border.width: 2
+                                opacity: engine && (engine.transmitting || engine.tuning) ? 0.5 : 1.0
+                                color: hovered
+                                       ? Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.2)
+                                       : (active ? Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.16)
+                                                 : Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.08))
+                                border.color: active ? stateColor
+                                              : Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, hovered ? 0.9 : 0.45)
+                                border.width: active ? 2 : 1
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "HOUND"
-                                    color: warningOrange
+                                    text: parent.active && txPanel.superFoxEnabled ? "S-HOUND" : "HOUND"
+                                    color: parent.stateColor
                                     font.family: decodiumMonoFontFamily
-                                    font.pixelSize: Math.max(11, Math.round(11 * txPanel.toolbarScale))
+                                    font.pixelSize: Math.max(9, Math.round(10 * txPanel.toolbarScale))
                                     font.bold: true
                                 }
                             }

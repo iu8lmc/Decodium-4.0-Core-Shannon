@@ -10,11 +10,18 @@ import "."
 GlassApplicationWindow {
     id: window
 
+    property bool integratedLayout: false
+    signal workspaceLayoutRequested(bool integrated)
+    signal workspaceModeRequested(string mode)
+    signal workspaceClosed()
+
     // Sized against the screen rather than assumed: on a 200% display the
     // logical desktop is half what the pixel count suggests, and a window that
     // does not fit gets squeezed until the layout collapses on itself.
     width: Math.min(1360, Screen.desktopAvailableWidth - 60)
-    height: Math.min(880, Screen.desktopAvailableHeight - 60)
+    height: integratedLayout
+            ? Math.min(960, Screen.desktopAvailableHeight - 48)
+            : Math.min(880, Screen.desktopAvailableHeight - 60)
     // A 200% display leaves roughly 960x490 logical points to work with, so the
     // floor has to fit that rather than what a desktop-sized screen offers.
     minimumWidth: 760
@@ -52,6 +59,7 @@ GlassApplicationWindow {
             bridge.mode = "RTTY"
         bridge.rttyInAscolto = visible
     }
+    onClosing: function(close) { workspaceClosed() }
     Component.onDestruction: if (bridge) bridge.rttyInAscolto = false
 
     // Cambiando banda il decodificatore deve dimenticare quello che ha
@@ -115,6 +123,13 @@ GlassApplicationWindow {
         anchors.fill: parent
         anchors.margins: 8
         spacing: 8
+
+        ModeWorkspaceHeader {
+            currentMode: "RTTY"
+            integratedLayout: window.integratedLayout
+            onLayoutRequested: (integrated) => window.workspaceLayoutRequested(integrated)
+            onModeRequested: (mode) => window.workspaceModeRequested(mode)
+        }
 
         // ── spettro e testo a sinistra, strumenti a destra ──────────────
         //
@@ -183,6 +198,7 @@ GlassApplicationWindow {
                 // da mantenere, e la stessa resa in tutti i modi. Il
                 // WaterfallPanel dell'originale non serve piu'.
                 Loader {
+                    id: modeWaterfallLoader
                     SplitView.preferredHeight: Math.max(150, window.height * 0.26)
                     SplitView.minimumHeight: 110
                     source: "../components/Waterfall.qml"
@@ -192,6 +208,11 @@ GlassApplicationWindow {
                     // costa una frazione di secondo alla riapertura e non costa
                     // nulla per tutto il tempo in cui la finestra resta chiusa.
                     active: window.visible
+                }
+                Connections {
+                    target: modeWaterfallLoader.item
+                    ignoreUnknownSignals: true
+                    function onTxFrequencySelected(freq) { bridge.txFrequency = freq }
                 }
 
                 ReceivePanel {
