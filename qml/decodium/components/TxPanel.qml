@@ -14,7 +14,6 @@ Item {
 
     // 1.0.262 — CALL feature: signal emesso quando l'utente clicca il pulsante CALL
     signal callRequested()
-    signal ft2LinkAccessRequested()
 
     // Required property - reference to the app engine
     required property var engine
@@ -552,7 +551,7 @@ Item {
         if (normalized.indexOf("Q65-") === 0)
             return "Q65"
         if (normalized === "FT2-LINK" || normalized === "FT2LINK")
-            return "FT2"
+            return "FT2-LINK"
         return normalized
     }
 
@@ -897,17 +896,6 @@ Item {
                                     if (!engine || index < 0 || index >= model.length)
                                         return
                                     var selectedMode = String(model[index] || "")
-                                    if (selectedMode.toUpperCase() === "FT2-LINK"
-                                            && !engine.ft2LinkAccessUnlocked) {
-                                        var requestSerial = ++txPanel.modeSelectionApplySerial
-                                        Qt.callLater(function() {
-                                            if (requestSerial !== txPanel.modeSelectionApplySerial)
-                                                return
-                                            txPanel.ft2LinkAccessRequested()
-                                            txPanel.syncModeSelector()
-                                        })
-                                        return
-                                    }
                                     if (selectedMode.toUpperCase() === "Q65")
                                         selectedMode = "Q65-60A"
                                     if (selectedMode.length > 0)
@@ -920,9 +908,6 @@ Item {
                                     }
                                     function onFrequencyChanged() {
                                         txPanel.syncWorkingFrequencySelector()
-                                    }
-                                    function onFt2LinkAccessChanged() {
-                                        txPanel.syncModeSelector()
                                     }
                                 }
                                 font.bold: true
@@ -1196,22 +1181,12 @@ Item {
                             }
                         }
 
-                        FT2LinkTabBar {
-                            id: ft2LinkToolTabs
-                            visible: txPanel.isFt2LinkMode && txPanel.ft2LinkToolPanel !== null
-                            panel: txPanel.ft2LinkToolPanel
-                            readonly property real availableWidth: Math.max(260,
-                                                                            topControlsFlow.width
-                                                                            - txPanel.toolbarModeWidth
-                                                                            - (txPanel.toolbarButtonWidth * 2)
-                                                                            - (txPanel.toolbarSpacing * 6)
-                                                                            - 16)
-                            width: visible
-                                   ? Math.max(260,
-                                              Math.min(Math.max(260, implicitWidth),
-                                                       availableWidth))
-                                   : 0
-                            height: visible ? implicitHeight : 0
+                        Button {
+                            visible: txPanel.isFt2LinkMode && !!txPanel.ft2LinkToolPanel
+                                     && txPanel.ft2LinkToolPanel.poppedOut
+                            text: qsTr("Show FT2-Link")
+                            height: 32
+                            onClicked: txPanel.ft2LinkToolPanel.showWindowRequested()
                         }
 
                         // ── Pulsanti TX panel riordinabili via drag&drop magnetico ──
@@ -1758,7 +1733,12 @@ Item {
                                 readonly property bool btnVisible: true
                                 readonly property real prefWidth: txPanel.toolbarActionWidth("HALT", "■")
                                 readonly property string tip: qsTr("Stop TX")
-                                function activate(mouse) { if (engine) engine.haltWithReason("qml-halt-button") }
+                                function activate(mouse) {
+                                    if (txPanel.isFt2LinkMode && txPanel.ft2LinkToolPanel)
+                                        txPanel.ft2LinkToolPanel.haltRadio()
+                                    else if (engine)
+                                        engine.haltWithReason("qml-halt-button")
+                                }
                                 radius: 5
                                 color: txPanel.txVisualActive
                                        ? Qt.rgba(errorRed.r, errorRed.g, errorRed.b, hovered ? 0.96 : 0.88)

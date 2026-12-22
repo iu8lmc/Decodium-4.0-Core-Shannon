@@ -34,6 +34,10 @@ public:
 
 Q_SIGNALS:
   void offsetUpdated(double offsetMs);
+  // Emits the current trusted lock value when a fresh NTP sample is held by
+  // the weak-sync guard, so consumers can refresh estimators without treating
+  // a sub-deadband sample as a displayed offset change.
+  void lockedOffsetSampleAvailable(double offsetMs);
   void syncStatusChanged(bool synced, QString const& statusText);
   void errorOccurred(QString const& errorMsg);
 
@@ -45,6 +49,8 @@ private Q_SLOTS:
   void onHttpReply(QNetworkReply *reply);
 
 private:
+  friend class DecoSyncTimeMeasurementTest;
+
   static constexpr quint64 NTP_EPOCH_OFFSET = 2208988800ULL;
   static constexpr int NTP_PACKET_SIZE = 48;
   static constexpr int NTP_PORT = 123;

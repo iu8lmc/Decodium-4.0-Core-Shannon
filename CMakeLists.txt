@@ -1,4 +1,4 @@
-cmake_minimum_required (VERSION 3.7.2 FATAL_ERROR)
+cmake_minimum_required (VERSION 3.16 FATAL_ERROR)
 
 if (APPLE)
   #
@@ -230,6 +230,33 @@ if (DECODIUM_ENABLE_HAMDRM AND NOT DECODIUM_ENABLE_SSTV)
     "DECODIUM_ENABLE_HAMDRM requires DECODIUM_ENABLE_SSTV=ON; "
     "the analog target remains independent when HAMDRM is disabled")
 endif ()
+# RADE is part of every Decodium build. Fetch its pinned source and link it
+# statically so the installed application has no separate RADE runtime file.
+include (FetchContent)
+set (_decodium_rade_patch_command)
+if (CMAKE_GENERATOR MATCHES "Ninja")
+  list (APPEND _decodium_rade_patch_command
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/ci/patch-rade-opus-ninja.cmake")
+endif ()
+FetchContent_Declare (decodium_rade_c
+  GIT_REPOSITORY https://github.com/freedv/rade_c.git
+  GIT_TAG v2.0.0
+  GIT_SHALLOW TRUE
+  GIT_PROGRESS TRUE
+  ${_decodium_rade_patch_command})
+unset (_decodium_rade_patch_command)
+if (DEFINED DECODIUM_ENABLE_FREEDV)
+  message (STATUS
+    "FreeDV/RADE is built into Decodium; DECODIUM_ENABLE_FREEDV is obsolete and ignored")
+  unset (DECODIUM_ENABLE_FREEDV CACHE)
+endif ()
+foreach (_legacy_rade_var IN ITEMS DECODIUM_RADE_INCLUDE_DIR DECODIUM_RADE_LIBRARY)
+  if (DEFINED ${_legacy_rade_var})
+    message (STATUS "Ignoring obsolete ${_legacy_rade_var}; RADE is compiled from source")
+    unset (${_legacy_rade_var} CACHE)
+  endif ()
+endforeach ()
 # DecoRTTY innestato: RTTY sulla radio di Decodium. Vedi
 # doc/PIANO_INTEGRAZIONE_DECORTTY.md.
 #
@@ -744,7 +771,6 @@ set (wsjtx_CXXSRCS
   src/bridge/DecodiumBridgeAdvancedDecode.cpp
   src/bridge/DecodiumBridgePanadapterFft.cpp
   src/bridge/DecodiumBridgeUiPreferences.cpp
-  src/bridge/DecodiumBridgeFt2Access.cpp
   src/bridge/DecodiumBridgeDecodeTiming.cpp
   src/bridge/DecodiumBridgeWavDecode.cpp
   src/bridge/DecodiumBridgeDecodeIdentity.cpp
@@ -1069,8 +1095,6 @@ set (wsjtx_CXXSRCS
   src/bridge/DecodiumBridgeCatProfiles.cpp
   src/bridge/DecodiumBridgeCatModes.cpp
   src/bridge/DecodiumBridgeOnlineLogbook.cpp
-  src/bridge/Ft2LinkAccessCrypto.cpp
-  src/bridge/Ft2LinkAccessCrypto.h
   src/bridge/AdifExportSanitizer.cpp
   src/bridge/AdifExportSanitizer.h
   src/bridge/DecodiumBridgeSstv.cpp
@@ -1250,7 +1274,23 @@ set (wsjt_CXXSRCS
 set (FT2LINK_CORE_CXXSRCS
   lib/ft2link/FT2LinkAppModel.cpp
   lib/ft2link/FT2LinkAudio.cpp
+  lib/ft2link/FT2LinkAdaptiveRate.cpp
+  lib/ft2link/FT2LinkAck.cpp
+  lib/ft2link/FT2LinkBurstSession.cpp
+  lib/ft2link/FT2LinkBurstSender.cpp
+  lib/ft2link/FT2LinkBurstAudio.cpp
+  lib/ft2link/FT2LinkBurstOutbound.cpp
   lib/ft2link/FT2LinkFrame.cpp
+  lib/ft2link/FT2LinkFec64.cpp
+  lib/ft2link/FT2LinkFastFec.cpp
+  lib/ft2link/FT2LinkFastModem.cpp
+  lib/ft2link/FT2LinkMidModem.cpp
+  lib/ft2link/FT2LinkFastAudio.cpp
+  lib/ft2link/FT2LinkHighStream.cpp
+  lib/ft2link/FT2LinkWeakModem.cpp
+  lib/ft2link/FT2LinkWeakAudio.cpp
+  lib/ft2link/FT2LinkWeakStream.cpp
+  lib/ft2link/FT2LinkWeakPacket.cpp
   lib/ft2link/FT2LinkHandshake.cpp
   lib/ft2link/FT2LinkOffline.cpp
   lib/ft2link/FT2LinkPhysical.cpp
@@ -1933,6 +1973,36 @@ endif ()
 add_subdirectory (src/jtty)
 add_subdirectory (src/cw)
 add_subdirectory (src/packet)
+# RADE v2.0.0 builds Opus with the literal "$(MAKE)" and does not declare
+# its archive as an ExternalProject byproduct. The Ninja-only FetchContent
+# patch above uses make from PATH, invokes Opus configure through sh on
+# Windows, and exposes libopus.a to Ninja's build graph.
+FetchContent_MakeAvailable (decodium_rade_c)
+if (NOT TARGET rade_internal)
+  message (FATAL_ERROR "The pinned RADE source did not define rade_internal")
+endif ()
+add_library (Decodium::RADE ALIAS rade_internal)
+target_include_directories (rade_internal INTERFACE
+  "${decodium_rade_c_SOURCE_DIR}/src")
+# RADE is an embedded static dependency. Keep its command-line tools and
+# standalone shared library out of Decodium builds and installation bundles;
+# CMake will still build its static objects and Opus dependency when the app
+# links against it.
+set_property (DIRECTORY "${decodium_rade_c_SOURCE_DIR}"
+  PROPERTY EXCLUDE_FROM_ALL TRUE)
+target_compile_definitions (rade_internal INTERFACE IS_BUILDING_RADE_API=1)
+# RADE's standalone checks target its shared-library/tools build. Decodium
+# links the static library and has its own live-stream test instead.
+if (CMAKE_VERSION VERSION_GREATER_EQUAL 3.28)
+  get_property (_decodium_rade_tests DIRECTORY "${decodium_rade_c_BINARY_DIR}/src" PROPERTY TESTS)
+  foreach (_decodium_rade_test IN ITEMS rade_exports rade_speech_test)
+    if (_decodium_rade_test IN_LIST _decodium_rade_tests)
+      set_property (TEST "${_decodium_rade_test}"
+        DIRECTORY "${decodium_rade_c_BINARY_DIR}/src" PROPERTY DISABLED TRUE)
+    endif ()
+  endforeach ()
+endif ()
+add_subdirectory (src/freedv)
 add_subdirectory (src/ssb)
 add_subdirectory (src/voicekeyer)
 add_subdirectory (src/rotor)
@@ -2739,7 +2809,6 @@ add_executable (decodium_qml
   src/bridge/DecodiumBridgeAdvancedDecode.cpp
   src/bridge/DecodiumBridgePanadapterFft.cpp
   src/bridge/DecodiumBridgeUiPreferences.cpp
-  src/bridge/DecodiumBridgeFt2Access.cpp
   src/bridge/DecodiumBridgeDecodeTiming.cpp
   src/bridge/DecodiumBridgeWavDecode.cpp
   src/bridge/DecodiumBridgeDecodeIdentity.cpp
@@ -3064,8 +3133,6 @@ add_executable (decodium_qml
   src/bridge/DecodiumBridgeCatProfiles.cpp
   src/bridge/DecodiumBridgeCatModes.cpp
   src/bridge/DecodiumBridgeOnlineLogbook.cpp
-  src/bridge/Ft2LinkAccessCrypto.cpp
-  src/bridge/Ft2LinkAccessCrypto.h
   src/bridge/AdifExportSanitizer.cpp
   src/bridge/AdifExportSanitizer.h
   src/bridge/DecodiumBridgeSstv.cpp
@@ -3257,10 +3324,6 @@ if (WSJT_CREATE_WINMAIN)
   set_target_properties (decodium_qml PROPERTIES WIN32_EXECUTABLE ON)
 endif ()
 set_target_properties (decodium_qml PROPERTIES OUTPUT_NAME decodium)
-set (DECODIUM_FT2LINK_ACCESS_SALT_B64 "$ENV{DECODIUM_FT2LINK_ACCESS_SALT_B64}" CACHE STRING "Base64 salt for sealed FT2-Link access gate")
-set (DECODIUM_FT2LINK_ACCESS_HASH_B64 "$ENV{DECODIUM_FT2LINK_ACCESS_HASH_B64}" CACHE STRING "Base64 PBKDF2-HMAC-SHA256 hash for sealed FT2-Link access gate")
-set (DECODIUM_FT2LINK_ACCESS_ITERATIONS "160000" CACHE STRING "PBKDF2 iterations for sealed FT2-Link access gate")
-mark_as_advanced (DECODIUM_FT2LINK_ACCESS_SALT_B64 DECODIUM_FT2LINK_ACCESS_HASH_B64 DECODIUM_FT2LINK_ACCESS_ITERATIONS)
 # Sopprime i warnings-as-error su LegacyDspIoHelpers (vector bounds in GCC15)
 if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties (Detector/LegacyDspIoHelpers.cpp PROPERTIES
@@ -3308,11 +3371,6 @@ if (DECODIUM_HAS_RTLSDR)
 else ()
   target_compile_definitions (decodium_qml PRIVATE DECODIUM_HAS_RTLSDR=0)
 endif ()
-target_compile_definitions (decodium_qml PRIVATE
-  DECODIUM_FT2LINK_ACCESS_SALT_B64="${DECODIUM_FT2LINK_ACCESS_SALT_B64}"
-  DECODIUM_FT2LINK_ACCESS_HASH_B64="${DECODIUM_FT2LINK_ACCESS_HASH_B64}"
-  DECODIUM_FT2LINK_ACCESS_ITERATIONS=${DECODIUM_FT2LINK_ACCESS_ITERATIONS}
-)
 target_compile_options (decodium_qml PRIVATE -Wno-deprecated-declarations)
 target_include_directories (decodium_qml PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
@@ -3393,7 +3451,7 @@ endif ()
 
 
 target_link_libraries (decodium_qml decodium_jtty)
-target_link_libraries (decodium_qml decodium_cw decodium_ssb decodium_voicekeyer decodium_packet)
+target_link_libraries (decodium_qml decodium_cw decodium_ssb decodium_voicekeyer decodium_packet decodium_freedv)
 target_link_libraries (decodium_qml decodium_rotor)
 
 # DecoRTTY: la libreria di aggancio porta con se' tutte le altre.

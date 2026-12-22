@@ -301,11 +301,13 @@ The earlier restart logs do not demonstrate style persistence: the probe at that
 
 Correction to UI test isolation: on macOS the explicit application-wide style uses native QSettings and is not redirected by `DECODIUM_LAB_SETTINGS_DIR`, which redirects only INI stores. Earlier UI test runs could therefore change the user's saved application style. The labs no longer write that style; the previous test evidence should not be interpreted as fully isolated for that setting. The saved native `UI.Style` was observed as `Material` after those runs; its previous value is unknown. Do not restore an assumed value. The quality persistence gap was subsequently checked with a non-flat theme and two write/restart variants against both versions; logs are `uiprefs-quality-{baseline,refactor}.txt`. Style visual presentation is still unverified.
 
-### FT2-Link access bridge
+### FT2-Link access
 
-`DecodiumBridgeFt2Access.cpp` contains the original lock and password-verification bridge methods, calling the previously extracted crypto helpers. Both build targets compiled. The A/B harness exercises configured, missing, weak and malformed synthetic credentials, successful and failed verification, repeat operations and lock notifications. Two isolated application scenarios compare invalid-password rejection and locked state on original and refactored builds; see `ft2access-{baseline,refactor}-{a,b}.txt`. Successful unlock is covered by the synthetic harness, not by an application configured with user credentials. CAT was disabled. Four FT2-Link/settings regression tests passed.
-
-Successful access follow-up: `bridge_ft2_access_success_ab.py` temporarily builds synthetic compile-time credentials and exercises the actual QML bridge in both source placements. A wrong password leaves access locked, the synthetic correct password unlocks it and an explicit lock restores the locked state. Both app results match in `ft2-access-success-ab.txt`; the credential-bearing source and production executable are restored afterwards. This tests synthetic credentials and source placement, not the user's credentials or an external service. CAT and TX are off.
+Historical A/B records in this document describe the password gate before its
+removal. In v1.0.1048 the gate, password dialog, credential generator and
+build-time settings were deleted. FT2-Link is available without a password in
+every build; the historical gate probes are no longer part of the current test
+suite.
 
 ### Decode timing metrics
 

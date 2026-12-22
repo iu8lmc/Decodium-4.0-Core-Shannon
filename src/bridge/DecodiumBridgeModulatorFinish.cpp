@@ -88,6 +88,7 @@ void DecodiumBridge::finishModulatorIdlePlayback(const QString& reason)
     bool const wasTuning = m_tuning;
     int const finishedTx = m_activeTxNumber;
     if (m_ft2LinkTxActive) {
+        QVariantMap const completedPlan = m_pendingFt2LinkPlan;
         qint64 const guardNowMs = QDateTime::currentMSecsSinceEpoch();
         m_ft2LinkPostTxAckGuardUntilMs = guardNowMs + 15000;
         m_ft2LinkTxActive = false;
@@ -121,6 +122,7 @@ void DecodiumBridge::finishModulatorIdlePlayback(const QString& reason)
                       .arg(resumeMs)
                       .arg(wasTransmitting ? 1 : 0));
         if (wasBridgeLegacyTx) clearLegacyPttTransition(QStringLiteral("finish-ft2link"));
+        emit ft2LinkTxOutcome(completedPlan, true);
         return;
     }
     // CW is bridge-owned even when the legacy backend supplies other modes.

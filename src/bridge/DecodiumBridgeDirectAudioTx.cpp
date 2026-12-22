@@ -84,10 +84,12 @@ bool DecodiumBridge::transmitFt2LinkAudio(const QString& text,
         : text.trimmed();
     if (wave.isEmpty()) {
         emit errorMessage(QStringLiteral("FT2-Link: piano TX radio vuoto"));
+        emit ft2LinkTxOutcome(plan, false);
         return false;
     }
     if (m_transmitting || m_tuning) {
         emit statusMessage(QStringLiteral("FT2-Link: TX o Tune gia' attivo"));
+        emit ft2LinkTxOutcome(plan, false);
         return false;
     }
 
@@ -97,6 +99,7 @@ bool DecodiumBridge::transmitFt2LinkAudio(const QString& text,
     }
     if (peak <= 1.0e-7) {
         emit errorMessage(QStringLiteral("FT2-Link: piano TX radio silenzioso"));
+        emit ft2LinkTxOutcome(plan, false);
         return false;
     }
 
@@ -114,6 +117,7 @@ bool DecodiumBridge::transmitFt2LinkAudio(const QString& text,
             m_pendingFt2LinkText.clear();
             m_pendingFt2LinkWave.clear();
             m_pendingFt2LinkPlan.clear();
+            emit ft2LinkTxOutcome(plan, false);
             emit ft2LinkTxFinished();
             return false;
         }
@@ -169,6 +173,7 @@ bool DecodiumBridge::transmitFt2LinkAudio(const QString& text,
         m_pendingFt2LinkWave.clear();
         m_pendingFt2LinkPlan.clear();
         emit errorMessage(QStringLiteral("FT2-Link: avvio TX radio non riuscito"));
+        emit ft2LinkTxOutcome(plan, false);
         emit ft2LinkTxFinished();
         return false;
     }

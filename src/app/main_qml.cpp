@@ -172,6 +172,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "MultiCwController.h"
 #include "PacketController.h"
 #include "SsbController.h"
+#include "FreeDvRadeController.h"
 #include "VoiceKeyer.h"
 #include "SpeechToText.h"
 #include "AssistantChat.h"
@@ -3721,6 +3722,7 @@ int main(int argc, char* argv[])
     decodium::cw::MultiCwController multiCwModule;
     decodium::packet::PacketController packetModule;
     decodium::ssb::SsbController ssbModule;
+    decodium::freedv::FreeDvRadeController freeDvRade;
 #ifdef Q_OS_LINUX
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &bridge,
                      [&bridge, &cwModule, &ssbModule, &jtty] {
@@ -3781,16 +3783,6 @@ int main(int argc, char* argv[])
             }
             bool modeAppliedWithDial = false;
             if (!labMode.isEmpty()) {
-                if (labMode.compare(QStringLiteral("FT2-Link"), Qt::CaseInsensitive) == 0
-                    && !bridge.ft2LinkAccessUnlocked()) {
-                    QString const labPassword = qEnvironmentVariable("DECODIUM_FT2LINK_LAB_PASSWORD");
-                    if (!labPassword.isEmpty()) {
-                        bool const unlocked = bridge.verifyFt2LinkAccessPassword(labPassword);
-                        qInfo() << "[LAB] FT2-Link unlock via environment ok=" << unlocked;
-                    } else {
-                        qInfo() << "[LAB] FT2-Link lab mode requested without DECODIUM_FT2LINK_LAB_PASSWORD";
-                    }
-                }
                 if (labDialHz > 0 && labDialOverrideActive
                     && *labDialOverrideActive) {
                     bridge.qsyTo(static_cast<double>(labDialHz), labMode);
@@ -3900,6 +3892,8 @@ int main(int argc, char* argv[])
     // REALE di fine trasmissione, non solo sulla stima di durata.
     QObject::connect(&bridge, &DecodiumBridge::ft2LinkTxFinished,
                      &ft2Link, &FT2LinkQmlAdapter::notifyRadioTxFinished);
+    QObject::connect(&bridge, &DecodiumBridge::ft2LinkTxOutcome,
+                     &ft2Link, &FT2LinkQmlAdapter::notifyRadioTxOutcome);
     auto logFt2LinkRfLabReport = [](QString const& label,
                                     QVariantMap const& report) {
         qInfo().noquote()
@@ -6297,6 +6291,43 @@ int main(int argc, char* argv[])
         voiceKeyer.setHooks(std::move(keyerHooks));
         QObject::connect(&app,&QCoreApplication::aboutToQuit,&voiceKeyer,&decodium::voicekeyer::VoiceKeyer::stop);
         engine.rootContext()->setContextProperty("voiceKeyer",&voiceKeyer);
+        decodium::freedv::FreeDvRadeController::Hooks radeHooks;
+        radeHooks.begin = [&bridge, &ssbModule] {
+            if (ssbModule.transmitting() || voiceKeyer.playing()) return false;
+            return bridge.ssbBegin();
+        };
+        radeHooks.end = [&bridge] { bridge.ssbStop(); };
+        radeHooks.valid = [&bridge] { return bridge.ssbTxActive() && bridge.ssbValid(); };
+        radeHooks.send = [&bridge](const QVector<short>& samples) { bridge.ssbSend(samples); };
+        radeHooks.leadMs = [&bridge] {
+            return bridge.decoPortUseRemote() ? bridge.cwRemoteLeadMs() : 150;
+        };
+        freeDvRade.setHooks(std::move(radeHooks));
+        QObject::connect(&bridge, &DecodiumBridge::ssbRadeRxAudioReady,
+                         &freeDvRade, &decodium::freedv::FreeDvRadeController::feedReceivedAudio,
+                         Qt::QueuedConnection);
+        QObject::connect(&freeDvRade, &decodium::freedv::FreeDvRadeController::changed,
+                         &bridge, [&bridge, &freeDvRade] {
+            bridge.setSsbRadeRxActive(freeDvRade.receiving());
+        });
+        QObject::connect(&bridge, &DecodiumBridge::modeChanged, &freeDvRade,
+                         [&bridge, &freeDvRade] {
+            if (bridge.mode() != QStringLiteral("SSB")) {
+                freeDvRade.stopTransmit();
+                freeDvRade.stopReceive();
+            }
+        });
+        QObject::connect(&bridge, &DecodiumBridge::ssbStateChanged, &freeDvRade,
+                         [&bridge, &freeDvRade] {
+            if (freeDvRade.transmitting() && !bridge.ssbValid())
+                freeDvRade.stopTransmit();
+        });
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, &freeDvRade,
+                         [&freeDvRade] {
+            freeDvRade.stopTransmit();
+            freeDvRade.stopReceive();
+        });
+        engine.rootContext()->setContextProperty("freeDvRade", &freeDvRade);
         // Riconoscimento vocale locale (whisper.cpp), stesso pacchetto vocale.
         static decodium::voicekeyer::SpeechToText speech(&packs);
         engine.rootContext()->setContextProperty("speech",&speech);

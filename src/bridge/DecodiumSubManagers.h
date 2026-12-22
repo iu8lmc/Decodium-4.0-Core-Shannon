@@ -388,9 +388,12 @@ public:
         }
         double const configured = configuredFreqForMode(b, normalized);
         if (configured > 0.0) return configured;
+        // FT2-Link has its own working-frequency rows. Do not silently fall
+        // back to an FT2 preset (or another mode's frequency) on a band where
+        // no FT2-Link preset is available for the selected region.
+        if (normalized == "FT2-LINK" || normalized == "FT2LINK") return 0.0;
         if (normalized == "FT8" && b.ft8Freq > 0.0) return b.ft8Freq;
-        if ((normalized == "FT2" || normalized == "FT2-LINK" || normalized == "FT2LINK")
-            && b.ft2Freq > 0.0) return b.ft2Freq;
+        if (normalized == "FT2" && b.ft2Freq > 0.0) return b.ft2Freq;
         if (normalized == "FT4" && b.ft4Freq > 0.0) return b.ft4Freq;
         if ((normalized == "WSPR" || normalized == "FST4W") && b.wsprFreq > 0.0) return b.wsprFreq;
         if (normalized == "JT65" && b.jt65Freq > 0.0) return b.jt65Freq;
@@ -487,6 +490,7 @@ public:
             consider(configuredFreqForMode(b, QStringLiteral("FT8")), QStringLiteral("FT8"));
             consider(configuredFreqForMode(b, QStringLiteral("FT4")), QStringLiteral("FT4"));
             consider(configuredFreqForMode(b, QStringLiteral("FT2")), QStringLiteral("FT2"));
+            consider(configuredFreqForMode(b, QStringLiteral("FT2-LINK")), QStringLiteral("FT2-Link"));
             consider(configuredFreqForMode(b, QStringLiteral("Q65")), QStringLiteral("Q65"));
             consider(configuredFreqForMode(b, QStringLiteral("JT65")), QStringLiteral("JT65"));
             consider(configuredFreqForMode(b, QStringLiteral("JT9")), QStringLiteral("JT9"));
@@ -519,6 +523,11 @@ public:
         for (const Band& b : m_bands) {
             if (b.index == m_currentIndex) {
                 double freq = freqForMode(b, mode);
+                if (freq <= 0.0
+                    && (mode.trimmed().compare(QStringLiteral("FT2-Link"), Qt::CaseInsensitive) == 0
+                        || mode.trimmed().compare(QStringLiteral("FT2LINK"), Qt::CaseInsensitive) == 0)) {
+                    return;
+                }
                 m_dialFreq = freq;
                 emit currentBandChanged();
                 emit bandFrequencyRequested(freq);
@@ -564,8 +573,13 @@ public slots:
     {
         for (const Band& b : m_bands) {
             if (b.index == bandIndex) {
-                m_currentIndex = b.index;
                 double freq = freqForMode(b, m_currentMode);
+                if (freq <= 0.0
+                    && (m_currentMode.trimmed().compare(QStringLiteral("FT2-Link"), Qt::CaseInsensitive) == 0
+                        || m_currentMode.trimmed().compare(QStringLiteral("FT2LINK"), Qt::CaseInsensitive) == 0)) {
+                    return;
+                }
+                m_currentIndex = b.index;
                 m_dialFreq = freq;
                 emit currentBandChanged();
                 emit bandFrequencyRequested(freq);
@@ -578,8 +592,13 @@ public slots:
     {
         for (const Band& b : m_bands) {
             if (b.lambda.compare(lambda, Qt::CaseInsensitive) == 0) {
-                m_currentIndex = b.index;
                 double freq = freqForMode(b, m_currentMode);
+                if (freq <= 0.0
+                    && (m_currentMode.trimmed().compare(QStringLiteral("FT2-Link"), Qt::CaseInsensitive) == 0
+                        || m_currentMode.trimmed().compare(QStringLiteral("FT2LINK"), Qt::CaseInsensitive) == 0)) {
+                    return;
+                }
+                m_currentIndex = b.index;
                 m_dialFreq = freq;
                 emit currentBandChanged();
                 emit bandFrequencyRequested(freq);

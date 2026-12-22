@@ -8,6 +8,11 @@
 namespace decodium {
 namespace decode {
 
+inline int directVisualPanadapterIntervalMs(int requestedIntervalMs)
+{
+    return std::clamp(requestedIntervalMs, 33, 66);
+}
+
 class Ft8MicroStallGuard
 {
 public:

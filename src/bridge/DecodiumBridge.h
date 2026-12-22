@@ -172,7 +172,6 @@ class DecodiumBridge : public QObject
     Q_PROPERTY(double frequency READ frequency WRITE setFrequency NOTIFY frequencyChanged)
     Q_PROPERTY(double displayFrequency READ displayFrequency NOTIFY displayFrequencyChanged)
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY modeChanged)
-    Q_PROPERTY(bool ft2LinkAccessUnlocked READ ft2LinkAccessUnlocked NOTIFY ft2LinkAccessChanged)
 
     // === RX/TX STATE ===
     Q_PROPERTY(QObject* q65Doppler READ q65Doppler CONSTANT)
@@ -793,7 +792,6 @@ public:
     QObject* q65Doppler() const;
     QString mode() const;
     void setMode(const QString&);
-    bool ft2LinkAccessUnlocked() const;
 
     // RX/TX State
     bool monitoring() const;
@@ -1456,6 +1454,7 @@ public:
     void   cwStopRigMorse();
     void   cwRigPtt(bool on);
     void ssbMonitorAudio(const QVector<short>& samples);
+    void setSsbRadeRxActive(bool active) { m_ssbRadeRxActive = active; }
     bool ssbTxActive() const { return m_ssbTxActive; }
     QVariantMap ssbControls() const { return m_ssbControls; }
     QString ssbRadioMode() const { return m_ssbRadioMode; }
@@ -1473,6 +1472,7 @@ public:
     Q_INVOKABLE void ssbRefreshControls();
     Q_INVOKABLE void ssbSetControl(const QString& key, double value);
     Q_SIGNAL void ssbStateChanged();
+    Q_SIGNAL void ssbRadeRxAudioReady(QVector<short> samples);
     Q_INVOKABLE bool cwTuneFrequency(double hz);
     bool   cwSendAudio(const QString& text, int wpm);
     void   cwAbortAudio();
@@ -1640,9 +1640,6 @@ public:
 
     // Modes
     Q_INVOKABLE QStringList availableModes() const;
-    Q_INVOKABLE bool ft2LinkAccessPasswordConfigured() const;
-    Q_INVOKABLE bool verifyFt2LinkAccessPassword(const QString& password);
-    Q_INVOKABLE void lockFt2LinkAccess();
     Q_INVOKABLE void requestSatelliteTrackingWindow();
 
 public slots:
@@ -2213,6 +2210,9 @@ signals:
     // P0b 1.0.459: fine REALE della TX FT2-Link (playback completato,
     // abort/stop, o avvio fallito) - chiude il loop della coda TX adapter.
     void ft2LinkTxFinished();
+    // Outcome for session transports. Emitted after RX restoration where
+    // applicable; plan identifies the original queued transmission.
+    void ft2LinkTxOutcome(QVariantMap plan, bool success);
     // TX — collegano bridge → Modulator (via QueuedConnection)
     void transmitFrequency(double freq);
     void sendMessage(QString mode, unsigned symbolsLength, double framesPerSymbol,
@@ -2226,7 +2226,6 @@ signals:
     void frequencyChanged();
     void displayFrequencyChanged();
     void modeChanged();
-    void ft2LinkAccessChanged();
     void monitoringChanged();
     void transmittingChanged();
     void txRequestedChanged();
@@ -2943,7 +2942,6 @@ private:
     bool m_modeTransitionResetBatch {false};
     unsigned m_modeTransitionTxChangedMask {0};
     bool m_modeTransitionCurrentTxMessageChangedPending {false};
-    bool m_ft2LinkAccessUnlocked {false};
     bool m_startupModeAutoPending {true};
     qint64 m_startupModeAutoUntilMs {0};
     bool m_startupModeAutoAuthoritativeApplied {false};
@@ -3578,6 +3576,7 @@ private:
     qint64 m_lastCwAudioTapLogMs {0};
     quint64 m_cwAudioTapSamples {0};
     bool m_ssbTxActive {false};
+    bool m_ssbRadeRxActive {false};
     bool m_ssbRemoteTx {false};
     bool m_ssbRestoreMonitor {false};
     decodium::ssb::RxAgc m_ssbRxAgc;

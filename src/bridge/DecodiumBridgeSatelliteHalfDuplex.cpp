@@ -155,6 +155,7 @@ bool DecodiumBridge::beginFt2LinkSatelliteHalfDuplexTx()
 void DecodiumBridge::finishFt2LinkSatelliteHalfDuplexTx(const QString& reason, bool error)
 {
     bool const notifyAdapter = m_ft2LinkTxActive || ft2LinkSatelliteHalfDuplexOperationActive();
+    QVariantMap const completedPlan = m_pendingFt2LinkPlan;
     m_ft2LinkTxActive = false;
     m_pendingFt2LinkText.clear();
     m_pendingFt2LinkWave.clear();
@@ -173,6 +174,7 @@ void DecodiumBridge::finishFt2LinkSatelliteHalfDuplexTx(const QString& reason, b
         emit statusMessage(QStringLiteral("FT2-Link satellite: RX restored"));
     }
     if (notifyAdapter) {
+        emit ft2LinkTxOutcome(completedPlan, !error);
         emit ft2LinkTxFinished();
     }
 }

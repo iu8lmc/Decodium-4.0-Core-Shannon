@@ -75,7 +75,7 @@ Rectangle {
         var parts = []
         parts.push("Lock: " + (ds.kalmanHasLock() ? "SI" : "NO"))
         parts.push("Offset: " + ds.kalmanOffsetMs().toFixed(1) + " ms")
-        parts.push("Drift: " + (ds.kalmanDriftMsPerSec() * 1000).toFixed(2) + " ms/s")
+        parts.push("Drift: " + (ds.kalmanDriftMsPerSec() * 1000).toFixed(2) + " ppm")
         return parts.join(" │ ")
     }
 

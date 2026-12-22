@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 DecoSyncTime::DecoSyncTime(QObject *parent)
     : QObject(parent)
@@ -49,6 +50,11 @@ DecoSyncTime::DecoSyncTime(QObject *parent)
         ingestKalmanSample(offsetMs, /*rttMs*/ 10.0, "ntp");
         recomputeCombinedOffset(QStringLiteral("ntp offset"));
     });
+    connect(m_ntp, &NtpClient::lockedOffsetSampleAvailable, this,
+        [this](double offsetMs) {
+            ingestKalmanSample(offsetMs, /*rttMs*/ 10.0, "ntp");
+            recomputeCombinedOffset(QStringLiteral("ntp held sample"));
+        });
     connect(m_ntp, &NtpClient::syncStatusChanged, this,
         [this](bool synced, QString const& statusText) {
             Q_UNUSED(synced)
@@ -211,19 +217,20 @@ void DecoSyncTime::syncNow()
 
 void DecoSyncTime::ingestKalmanSample(double offsetMs, double rttMs, char const* source)
 {
-    Q_UNUSED(source)
-    // Varianza measurement: combinazione di RTT/2 (half-roundtrip uncertainty)
-    // e jitter floor. NTP: ~10 ms RTT effettivo dopo cluster filtering;
-    // HTTPS: ~rtt reale + 500ms (header risoluzione 1s ~ +/- 500ms).
+    m_kalman.update(offsetMs, measurementVarianceMs2(rttMs, source));
+}
+
+double DecoSyncTime::measurementVarianceMs2(double rttMs, char const* source)
+{
+    // RTT/2 estimates path asymmetry. The HTTPS Date header adds an
+    // independent 1-second quantization uncertainty for every request,
+    // regardless of RTT; fast HTTP replies do not make Date more precise.
     double const halfRtt = std::max(1.0, rttMs / 2.0);
     double measurementVar = halfRtt * halfRtt;
-    // Su HTTPS aggiungiamo la quantizzazione del Date header (1s = +/- 500ms).
-    // Identifichiamo via il magnitude di rttMs: NTP filtered passa varianza
-    // direttamente (rttMs=10 default), HTTPS passa il vero rtt (>=20ms).
-    if (rttMs > 50.0) {
+    if (source && std::strcmp(source, "https") == 0) {
         measurementVar += 250000.0;  // (500ms)^2
     }
-    m_kalman.update(offsetMs, measurementVar);
+    return measurementVar;
 }
 
 void DecoSyncTime::onKalmanTick()

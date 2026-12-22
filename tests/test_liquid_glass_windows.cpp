@@ -137,8 +137,19 @@ void TestLiquidGlassWindows::mainAndPopoutsUseGlassShell()
     const QString ft2Link = readSource(QStringLiteral("qml/panels/FT2LinkPanel.qml"));
     QVERIFY(ft2Link.contains(QStringLiteral("readonly property bool liquidGlassEnabled: poppedOut")));
     QVERIFY(main.contains(QStringLiteral("detachedSurface: true")));
-    QVERIFY(main.contains(QStringLiteral("item.poppedOut = false")));
-    QVERIFY(main.contains(QStringLiteral("item.poppedOut = true")));
+    // The same loaded panel must follow the window and switch its glass
+    // treatment on every pop/dock, without losing the live conversation.
+    QCOMPARE(main.count(QStringLiteral("source: \"../panels/FT2LinkPanel.qml\"")), 1);
+    const int loaderStart = main.indexOf(QStringLiteral("id: ft2LinkInlineLoader"));
+    QVERIFY(loaderStart >= 0);
+    const int loaderEnd = main.indexOf(QStringLiteral("target: ft2LinkInlineLoader.item"), loaderStart);
+    QVERIFY(loaderEnd > loaderStart);
+    const QString loader = main.mid(loaderStart, loaderEnd - loaderStart).simplified();
+    QVERIFY(loader.contains(QStringLiteral(
+        "parent: mainWindow.ft2LinkPanelDetached ? ft2LinkFloatingHost : ft2LinkModeSlot")));
+    QVERIFY(!loader.contains(QStringLiteral("!mainWindow.ft2LinkPanelDetached")));
+    QVERIFY(loader.contains(QStringLiteral(
+        "item.poppedOut = Qt.binding(function() { return mainWindow.ft2LinkPanelDetached })")));
     QVERIFY(main.contains(QStringLiteral("color: mainWindow.period1Detached ? \"transparent\" : bgDeep")));
     QVERIFY(main.contains(QStringLiteral("color: mainWindow.rxFreqDetached ? \"transparent\" : bgDeep")));
     QVERIFY(main.contains(QStringLiteral("The docked TX host is opaque")));

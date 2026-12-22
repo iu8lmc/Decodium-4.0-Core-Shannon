@@ -4,6 +4,9 @@
 #include "lib/ft2link/FT2LinkAppModel.hpp"
 #include "lib/ft2link/FT2LinkAudio.hpp"
 #include "lib/ft2link/FT2LinkSession.hpp"
+#include "lib/ft2link/FT2LinkBurstOutbound.hpp"
+#include "lib/ft2link/FT2LinkWeakStream.hpp"
+#include "lib/ft2link/FT2LinkHighStream.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -11,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <utility>
+#include <tuple>
 #include <QByteArray>
 #include <QEvent>
 #include <QObject>
@@ -48,6 +52,8 @@ class FT2LinkDecodeWorker : public QObject
 public:
   explicit FT2LinkDecodeWorker (QObject* parent = nullptr);
   void setReplayProfileHint (decodium::ft2link::Profile profile);
+  void configureAdaptiveRx (quint16 sessionId, decodium::ft2link::BurstId remote,
+                            decodium::ft2link::BurstId local, bool enabled, bool wide = false);
 
   // Ritorna true se almeno un frame e' stato decodificato nel chunk (valore
   // osservabile solo in modalita' sincrona; in threaded il main riceve i frame
@@ -56,7 +62,9 @@ public:
                      QString const& remoteCall,
                      quint64 nowMs,
                      bool wideSessionActive,
-                     bool opportunisticWideDecode = false);
+                     bool opportunisticWideDecode = false,
+                     bool w2300SessionActive = false,
+                     bool deepSearch = false);
 
 signals:
   void energyObserved (double rms, double peak, quint64 nowMs);
@@ -66,6 +74,8 @@ signals:
                           QString remoteCall,
                           quint64 nowMs);
   void resyncNeeded ();
+  void adaptiveWeakReceived (quint16 sessionId, QByteArray message,
+                             QVector<float> ackAudio, bool duplicate, quint64 nowMs);
 
 private:
   bool stopRequested () const;
@@ -86,6 +96,7 @@ private:
   quint64 m_busyUntilMs {0};
   quint64 m_lastDecodeMs {0};
   quint64 m_lastWideDecodeMs {0};
+  std::chrono::steady_clock::time_point m_nextW2300Probe {};
   quint64 m_lastBusyLogMs {0};
   quint64 m_lastWorkerIngestLogMs {0};
   quint64 m_lastRxFailLogMs {0};
@@ -96,6 +107,16 @@ private:
   bool m_wasChannelBusy {false};
   double m_lastRms {0.0};
   double m_lastPeak {0.0};
+  struct AdaptiveReceiver {
+    AdaptiveReceiver (quint16 sessionId, decodium::ft2link::BurstId remote,
+                      decodium::ft2link::BurstId local, bool wide)
+      : inbox (remote, local, sessionId), wideEnabled (wide) {}
+    decodium::ft2link::WeakAudioStream stream;
+    decodium::ft2link::HighAudioStream highStream;
+    decodium::ft2link::BurstInbox inbox;
+    bool wideEnabled;
+  };
+  std::map<quint16, std::unique_ptr<AdaptiveReceiver>> m_adaptiveReceivers;
 };
 
 class FT2LinkQmlAdapter : public QObject
@@ -428,6 +449,7 @@ public:
   // ft2LinkTxFinished). Rilascia il busy della coda TX e logga il drift
   // stima-vs-reale; la stima audioSeconds+250ms resta come fallback.
   Q_INVOKABLE void notifyRadioTxFinished ();
+  void notifyRadioTxOutcome (QVariantMap const& plan, bool success);
   Q_INVOKABLE bool ingestRadioFrameBytes (QByteArray const& frameBytes,
                                           QString const& remoteCall,
                                           quint64 nowMs,
@@ -743,6 +765,19 @@ protected:
   bool eventFilter (QObject* watched, QEvent* event) override;
 
 private:
+  friend class TestFt2LinkQmlAdapter;
+  bool queueAdaptiveAttempt (quint16 sessionId, quint64 nowMs);
+  bool startAdaptiveText (quint16 sessionId, QString const& text, quint64 nowMs);
+  bool startAdaptivePayload (quint16 sessionId, QString const& payload, QString const& logText,
+                             QString const& display, QString const& transportState,
+                             QVariantMap const& extras, quint64 nowMs);
+  void updateAdaptiveApplicationStatus (quint16 sessionId, bool delivered, quint64 nowMs);
+  void failAdaptiveTransfer (quint16 sessionId, QString const& reason);
+  void scheduleAdaptiveDeadline (quint16 sessionId, quint64 attemptId);
+  void ingestAdaptiveAckSamples (QVector<short> const& samples);
+  void syncAdaptiveReceivers (std::vector<decodium::ft2link::AppSession> const& sessions);
+  void onAdaptiveWeakReceived (quint16 sessionId, QByteArray const& message,
+                               QVector<float> const& ackAudio, bool duplicate, quint64 nowMs);
   void setLastError (QString const& error);
   void clearLastError ();
   void setTransportState (QString const& state);
@@ -1401,9 +1436,25 @@ private:
   std::map<std::uint16_t, QString> m_liveInboundDeliveredHash;
   std::map<std::uint16_t, quint64> m_pendingInboundAckDueMs;
   std::map<std::uint16_t, LiveOutboundRetry> m_liveOutboundRetries;
+  struct AdaptiveOutboundState {
+    std::unique_ptr<decodium::ft2link::BurstOutbound> sender;
+    quint64 attemptId {0};
+    QVector<short> ackSamples;
+    quint64 ackBaseSamples {0};
+    qsizetype ackRequiredSamples {0};
+    bool ackScanActive {false};
+    bool hasMessageIndex {false};
+    std::size_t messageIndex {0};
+    QString displayMessage;
+    QVariantMap planExtras;
+  };
+  std::map<std::uint16_t, AdaptiveOutboundState> m_adaptiveOutbound;
+  std::map<std::uint16_t, std::tuple<decodium::ft2link::BurstId, decodium::ft2link::BurstId, bool>> m_adaptiveRxConfigured;
+  quint64 m_nextAdaptiveAttemptId {0};
   std::map<std::uint16_t, HelloRetry> m_helloRetries;
   std::map<std::uint16_t, decodium::ft2link::W2300RateController> m_liveW2300RateControllers;
   std::map<std::uint16_t, decodium::ft2link::W2300DecodeMetrics> m_lastLiveW2300Metrics;
+  std::map<std::uint16_t, decodium::ft2link::W2300RateMode> m_lastW2300DataMode;
   std::vector<BroadcastMessage> m_broadcasts;
   std::vector<AlertEvent> m_alerts;
   std::vector<MailboxMessage> m_mailbox;

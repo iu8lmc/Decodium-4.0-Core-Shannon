@@ -3,13 +3,13 @@
 #include "lib/ft2link/FT2LinkPhysical.hpp"
 
 #include <algorithm>
-#include <atomic>
+#include <array>
+#include <bitset>
 #include <chrono>
 #include <cmath>
+#include <complex>
 #include <cstdio>
-#include <cstdlib>
-#include <future>
-#include <thread>
+#include <utility>
 
 namespace decodium
 {
@@ -19,14 +19,7 @@ namespace
 {
 constexpr double kPi {3.141592653589793238462643383279502884};
 constexpr std::size_t kLengthSymbols {8};
-constexpr std::size_t kW2300LengthSymbols {2};
-constexpr std::size_t kW2300ModeSymbols {3};
 constexpr std::size_t kW2300Subcarriers {4};
-constexpr std::uint8_t kW2300FastModeSymbol {0x46u};
-constexpr std::uint8_t kW2300RobustModeSymbol {0x52u};
-constexpr std::uint8_t kW2300WeakModeSymbol {0x57u};
-constexpr std::uint8_t kW2300DeepModeSymbol {0x44u};
-constexpr std::uint8_t kW2300UltraModeSymbol {0x55u};
 constexpr std::uint8_t kNarrowPacketMagic0 {'N'};
 constexpr std::uint8_t kNarrowPacketMagic1 {'2'};
 constexpr std::uint8_t kNarrowPacketVersion {1};
@@ -63,12 +56,6 @@ struct W2300SymbolState
   double q[kW2300Subcarriers] {0.0, 0.0, 0.0, 0.0};
 };
 
-struct W2300SymbolDecision
-{
-  std::uint8_t symbol {0};
-  double quality {0.0};
-};
-
 struct W2300DecodeCandidate
 {
   bool ok {false};
@@ -81,20 +68,6 @@ struct W2300DecodeSearchResult
   W2300DecodeCandidate candidate;
   Frame frame;
   bool hasFrame {false};
-};
-
-struct W2300PhaseSearchOutcome
-{
-  W2300DecodeCandidate candidate;
-  Frame frame;
-  bool hasFrame {false};
-  std::string lastError;
-};
-
-struct W2300CfoEstimate
-{
-  double offsetHz {0.0};
-  double quality {0.0};
 };
 
 struct NarrowToneBasis
@@ -125,15 +98,6 @@ struct NarrowCenterEstimate
   double secondScore {0.0};
 };
 
-struct W2300BurstInfo
-{
-  W2300RateMode mode {W2300RateMode::Fast};
-  int repetitionFactor {1};
-  std::uint16_t packetLength {0};
-  std::size_t payloadOffset {0};
-  std::size_t requiredSymbols {0};
-};
-
 std::vector<std::uint8_t> const& preambleSymbols ()
 {
   static std::vector<std::uint8_t> const symbols {
@@ -146,32 +110,6 @@ std::vector<std::uint8_t> const& preambleSymbols ()
 std::vector<std::uint8_t> const& syncSymbols ()
 {
   static std::vector<std::uint8_t> const symbols {0, 1, 3, 2, 3, 1, 0, 2};
-  return symbols;
-}
-
-std::vector<std::uint8_t> const& w2300PreambleSymbols ()
-{
-  static std::vector<std::uint8_t> const symbols {
-    0x00u, 0xffu, 0x00u, 0xffu,
-    0x33u, 0xccu, 0x33u, 0xccu,
-    0x55u, 0xaau, 0x55u, 0xaau,
-    0x0fu, 0xf0u, 0x0fu, 0xf0u,
-    0x69u, 0x96u, 0x3cu, 0xc3u,
-    0x5au, 0xa5u, 0x12u, 0xedu,
-    0x87u, 0x78u, 0x24u, 0xdbu,
-    0xe1u, 0x1eu, 0x4bu, 0xb4u
-  };
-  return symbols;
-}
-
-std::vector<std::uint8_t> const& w2300SyncSymbols ()
-{
-  static std::vector<std::uint8_t> const symbols {
-    0xd2u, 0xb4u, 0xe1u, 0x78u,
-    0x4bu, 0x96u, 0x2du, 0xc3u,
-    0x7du, 0x18u, 0xb6u, 0x42u,
-    0xceu, 0x35u, 0x89u, 0xf0u
-  };
   return symbols;
 }
 
@@ -471,563 +409,320 @@ int w2300ModeRepetitionFactor (W2300RateMode mode)
   switch (mode)
     {
     case W2300RateMode::Fast: return 1;
-    case W2300RateMode::Robust: return 3;
-    case W2300RateMode::Weak: return 5;
-    case W2300RateMode::Deep: return 17;
-    case W2300RateMode::Ultra: return 25;
+    case W2300RateMode::Robust: return 1;
+    case W2300RateMode::Weak: return 2;
+    case W2300RateMode::Deep: return 4;
+    case W2300RateMode::Ultra: return 8;
     default: return 0;
     }
 }
 
-std::uint8_t w2300ModeSymbol (W2300RateMode mode)
+unsigned parityW2300 (std::uint8_t value)
 {
-  switch (mode)
-    {
-    case W2300RateMode::Fast: return kW2300FastModeSymbol;
-    case W2300RateMode::Robust: return kW2300RobustModeSymbol;
-    case W2300RateMode::Weak: return kW2300WeakModeSymbol;
-    case W2300RateMode::Deep: return kW2300DeepModeSymbol;
-    case W2300RateMode::Ultra: return kW2300UltraModeSymbol;
-    default: return 0;
-    }
+  value ^= static_cast<std::uint8_t> (value >> 4u);
+  value ^= static_cast<std::uint8_t> (value >> 2u);
+  value ^= static_cast<std::uint8_t> (value >> 1u);
+  return value & 1u;
 }
 
-bool w2300ModeFromSymbol (std::uint8_t symbol, W2300RateMode* mode)
+// W2300 mother code: terminated K=7, rate 1/2, generators 171 and 133
+// (octal). The four trailing alignment bits never enter the trellis.
+std::vector<std::uint8_t> encodeW2300Convolutional (
+    std::vector<std::uint8_t> const& packet)
 {
-  if (symbol == kW2300FastModeSymbol)
+  if (packet.empty ())
     {
-      if (mode)
-        {
-          *mode = W2300RateMode::Fast;
-        }
-      return true;
+      return {};
     }
-  if (symbol == kW2300RobustModeSymbol)
+  std::size_t const inputBits = packet.size () * 8u;
+  std::size_t const codedBits = 2u * (inputBits + 6u);
+  std::vector<std::uint8_t> coded ((codedBits + 7u) / 8u, 0u);
+  std::size_t bitIndex = 0u;
+  std::uint8_t state = 0u;
+  auto appendBit = [&] (unsigned bit) {
+    if (bit != 0u)
+      {
+        coded[bitIndex / 8u] = static_cast<std::uint8_t> (
+            coded[bitIndex / 8u] | (1u << (7u - bitIndex % 8u)));
+      }
+    ++bitIndex;
+  };
+  auto encodeBit = [&] (unsigned inputBit) {
+    std::uint8_t const reg = static_cast<std::uint8_t> (
+        ((static_cast<unsigned> (state) << 1u) | inputBit) & 0x7fu);
+    state = static_cast<std::uint8_t> (reg & 0x3fu);
+    appendBit (parityW2300 (static_cast<std::uint8_t> (reg & 0x79u)));
+    appendBit (parityW2300 (static_cast<std::uint8_t> (reg & 0x5bu)));
+  };
+
+  for (std::uint8_t byte : packet)
     {
-      if (mode)
+      for (int bit = 7; bit >= 0; --bit)
         {
-          *mode = W2300RateMode::Robust;
+          encodeBit ((byte >> bit) & 1u);
         }
-      return true;
     }
-  if (symbol == kW2300WeakModeSymbol)
+  for (int tail = 0; tail < 6; ++tail)
     {
-      if (mode)
-        {
-          *mode = W2300RateMode::Weak;
-        }
-      return true;
+      encodeBit (0u);
     }
-  if (symbol == kW2300DeepModeSymbol)
+  return coded;
+}
+
+bool decodeW2300Convolutional (std::vector<double> const& codedMetrics,
+                              std::vector<std::uint8_t>* packet,
+                              Frame* checkedFrame = nullptr,
+                              std::chrono::steady_clock::time_point deadline =
+                                  std::chrono::steady_clock::time_point::max ())
+{
+  if (!packet || codedMetrics.empty () || codedMetrics.size () % 8u != 0u)
     {
-      if (mode)
-        {
-          *mode = W2300RateMode::Deep;
-        }
-      return true;
+      return false;
     }
-  if (symbol == kW2300UltraModeSymbol)
+  std::size_t const codedBytes = codedMetrics.size () / 8u;
+  if (codedBytes < 4u || ((codedBytes - 2u) & 1u) != 0u)
     {
-      if (mode)
+      return false;
+    }
+  // Encoder emits 2*(inputBits+6) bits, then four zero alignment bits.
+  std::size_t const codedBits = codedMetrics.size () - 4u;
+  std::size_t const trellisSteps = codedBits / 2u;
+  if (trellisSteps < 6u || (trellisSteps - 6u) % 8u != 0u)
+    {
+      return false;
+    }
+  std::size_t const inputBits = trellisSteps - 6u;
+  constexpr std::size_t kStates = 64u;
+  constexpr double kImpossible = -1.0e300;
+  std::array<double, kStates> current;
+  std::array<double, kStates> next;
+  current.fill (kImpossible);
+  current[0] = 0.0;
+  // Each pair of predecessor states differs only in the high bit.
+  // Both generators include that bit, so the two branch scores are
+  // opposites. Store just the winning high bit for each destination.
+  static auto const branches = [] {
+    std::array<unsigned, kStates> table {};
+    for (unsigned reg = 0; reg < kStates; ++reg)
+      table[reg] = 2u * parityW2300 (reg & 0x79u) + parityW2300 (reg & 0x5bu);
+    return table;
+  } ();
+  // Store competing path costs only for the last, CRC-aided pass. A
+  // maximum W2300 frame needs about 504 KiB of temporary storage here.
+  std::vector<float> margins;
+  if (checkedFrame)
+    margins.resize (trellisSteps * kStates);
+  std::vector<std::uint64_t> previous (trellisSteps);
+  for (std::size_t step = 0u; step < trellisSteps; ++step)
+    {
+      double const a = codedMetrics[step * 2u];
+      double const b = codedMetrics[step * 2u + 1u];
+      double const scores[] {a + b, a - b, b - a, -a - b};
+      std::uint64_t winners = 0;
+      for (std::size_t dest = 0; dest < kStates; ++dest)
         {
-          *mode = W2300RateMode::Ultra;
+          double const branch = scores[branches[dest]];
+          double const low = current[dest >> 1u] + branch;
+          double const high = current[(dest >> 1u) + 32u] - branch;
+          next[dest] = std::max (low, high);
+          if (checkedFrame)
+            margins[step * kStates + dest] = static_cast<float> (std::abs (low - high));
+          winners |= std::uint64_t (high > low) << dest;
         }
-      return true;
+      previous[step] = winners;
+      current = next;
+    }
+
+  if (current[0] <= kImpossible * 0.5)
+    {
+      return false;
+    }
+  // Try the best path first, then at most twelve alternative paths,
+  // each taking the runner-up predecessor at one low-margin merge.
+  // The six initial shifts have only one reachable predecessor.
+  using Merge = std::pair<float, std::size_t>;
+  std::vector<Merge> choices;
+  if (checkedFrame)
+    choices.reserve (inputBits);
+  auto traceback = [&] (std::size_t alternate) {
+    std::size_t state = 0u; // six zero tail bits terminate at state zero
+    packet->assign (inputBits / 8u, 0u);
+    for (std::size_t step = trellisSteps; step-- > 0u;)
+      {
+        if (checkedFrame && alternate == trellisSteps && step >= 6u)
+          choices.emplace_back (margins[step * kStates + state], step);
+        if (step < inputBits && (state & 1u))
+          (*packet)[step / 8u] |= static_cast<std::uint8_t> (1u << (7u - step % 8u));
+        auto const high = ((previous[step] >> state) & 1u) ^ (step == alternate);
+        state = (state >> 1u) | (high << 5u);
+      }
+    return state == 0u && (!checkedFrame
+        || decodePhysicalPacket (Profile::Wide2300, *packet, checkedFrame));
+  };
+  if (traceback (trellisSteps))
+    return true;
+  auto const count = std::min<std::size_t> (12u, choices.size ());
+  std::partial_sort (choices.begin (), choices.begin () + count, choices.end ());
+  for (std::size_t i = 0; i < count; ++i)
+    {
+      if (std::chrono::steady_clock::now () >= deadline)
+        break;
+      if (traceback (choices[i].second))
+        return true;
     }
   return false;
 }
 
-bool w2300ModeUsesPayloadInterleaving (W2300RateMode mode)
+// The W2300 sync word identifies coherent QPSK. The header includes
+// the rate, a 16-bit byte count and CRC16, protected by the mother code.
+constexpr std::array<std::uint8_t, 24> kWideSync {{
+  0x69, 0x1e, 0x8b, 0xc5, 0x77, 0xaa, 0x0d, 0xf0,
+  0x52, 0xe9, 0x84, 0x3f, 0xb5, 0x1b, 0x70, 0xc2,
+  0x46, 0x9d, 0xfa, 0x24, 0x38, 0x87, 0x5b, 0xae
+}};
+constexpr std::size_t kWideHeader = 12u;
+constexpr std::size_t kWidePilot = kWideSync.size () + kWideHeader;
+constexpr std::size_t kWideBlock = 16u;
+constexpr std::uint8_t kPilotSymbol = 0x1b;
+
+struct BurstHeader
 {
-  return mode == W2300RateMode::Robust
-      || mode == W2300RateMode::Weak
-      || mode == W2300RateMode::Deep
-      || mode == W2300RateMode::Ultra;
+  std::size_t bytes {0};
+  W2300RateMode mode {W2300RateMode::Fast};
+};
+
+std::size_t headerCopies (W2300RateMode mode)
+{
+  return std::size_t (mode) + 1u;
 }
 
-std::vector<W2300RateMode> const& w2300RateModes ()
+std::size_t codedRows (BurstHeader h)
 {
-  static std::vector<W2300RateMode> const modes {
-    W2300RateMode::Fast,
-    W2300RateMode::Robust,
-    W2300RateMode::Weak,
-    W2300RateMode::Deep,
-    W2300RateMode::Ultra
+  if (h.mode != W2300RateMode::Fast)
+    return 2u * h.bytes + 2u;
+  // Rate 2/3: for each pair of input bits transmit A0 B0 A1.
+  // Keep the 12 termination bits, then pad to the next whole symbol.
+  return (12u * h.bytes + 12u + 7u) / 8u;
+}
+
+std::size_t burstSymbols (BurstHeader h)
+{
+  auto const rows = codedRows (h);
+  return kWideSync.size () + headerCopies (h.mode) * (kWideHeader + 1u)
+      + (rows + (rows + kWideBlock - 1u) / kWideBlock) * w2300ModeRepetitionFactor (h.mode);
+}
+
+// Transpose the coded bits across symbols and rotate their carrier positions.
+// Adjacent trellis bits visit different carriers, and a short fade erases
+// widely separated bits instead of a run of complete trellis branches.
+std::size_t codedBitIndex (std::size_t row, std::size_t bit, std::size_t rows,
+                             BurstHeader h, int copy)
+{
+  std::size_t const index = ((bit + 3u * row + 2u * copy) % 8u) * rows + row;
+  return h.mode == W2300RateMode::Fast
+      ? index + std::min (index / 3u, h.bytes * 4u) : index;
+}
+
+std::vector<std::uint8_t> coherentSymbols (std::vector<std::uint8_t> const& packet, W2300RateMode mode)
+{
+  BurstHeader const h {packet.size (), mode};
+  std::vector<std::uint8_t> header {
+    static_cast<std::uint8_t> (0xd0u + static_cast<unsigned> (mode)),
+    static_cast<std::uint8_t> (packet.size () >> 8u),
+    static_cast<std::uint8_t> (packet.size ())
   };
-  return modes;
-}
-
-void appendRepeatedByte (std::vector<std::uint8_t>& symbols,
-                         std::uint8_t byte,
-                         int repetitionFactor)
-{
-  for (int i = 0; i < repetitionFactor; ++i)
+  auto const check = crc16Ccitt (header);
+  header.push_back (static_cast<std::uint8_t> (check >> 8u));
+  header.push_back (static_cast<std::uint8_t> (check));
+  auto const protectedHeader = encodeW2300Convolutional (header);
+  auto const coded = encodeW2300Convolutional (packet);
+  std::size_t const rows = codedRows (h);
+  std::vector<std::uint8_t> symbols (kWideSync.begin (), kWideSync.end ());
+  symbols.reserve (burstSymbols (h));
+  for (std::size_t i = 0; i < headerCopies (mode); ++i)
     {
-      symbols.push_back (byte);
+      symbols.insert (symbols.end (), protectedHeader.begin (), protectedHeader.end ());
+      symbols.push_back (kPilotSymbol);
     }
-}
-
-std::uint8_t readRepeatedByte (std::vector<std::uint8_t> const& symbols,
-                               std::size_t offset,
-                               int repetitionFactor)
-{
-  if (repetitionFactor <= 1)
-    {
-      return symbols[offset];
-    }
-
-  std::uint8_t value = 0;
-  for (int bit = 7; bit >= 0; --bit)
-    {
-      int ones = 0;
-      for (int copy = 0; copy < repetitionFactor; ++copy)
-        {
-          ones += ((symbols[offset + static_cast<std::size_t> (copy)] >> bit) & 0x01u) != 0u ? 1 : 0;
-        }
-      if (ones > repetitionFactor / 2)
-        {
-          value = static_cast<std::uint8_t> (value | (1u << bit));
-        }
-    }
-  return value;
-}
-
-void appendW2300PayloadSymbols (std::vector<std::uint8_t>* symbols,
-                                std::vector<std::uint8_t> const& packet,
-                                W2300RateMode mode,
-                                int repetitionFactor)
-{
-  if (!symbols)
-    {
-      return;
-    }
-  if (w2300ModeUsesPayloadInterleaving (mode))
-    {
-      for (int copy = 0; copy < repetitionFactor; ++copy)
-        {
-          symbols->insert (symbols->end (), packet.begin (), packet.end ());
-        }
-      return;
-    }
-
-  for (std::uint8_t byte : packet)
-    {
-      appendRepeatedByte (*symbols, byte, repetitionFactor);
-    }
-}
-
-std::uint8_t readW2300PayloadByte (std::vector<std::uint8_t> const& symbols,
-                                   W2300BurstInfo const& info,
-                                   std::size_t byteIndex)
-{
-  if (!w2300ModeUsesPayloadInterleaving (info.mode))
-    {
-      return readRepeatedByte (
-          symbols,
-          info.payloadOffset + byteIndex * static_cast<std::size_t> (info.repetitionFactor),
-          info.repetitionFactor);
-    }
-
-  std::uint8_t value = 0;
-  for (int bit = 7; bit >= 0; --bit)
-    {
-      int ones = 0;
-      for (int copy = 0; copy < info.repetitionFactor; ++copy)
-        {
-          std::size_t const offset = info.payloadOffset
-              + static_cast<std::size_t> (copy) * static_cast<std::size_t> (info.packetLength)
-              + byteIndex;
-          ones += ((symbols[offset] >> bit) & 0x01u) != 0u ? 1 : 0;
-        }
-      if (ones > info.repetitionFactor / 2)
-        {
-          value = static_cast<std::uint8_t> (value | (1u << bit));
-        }
-    }
-  return value;
-}
-
-std::uint8_t readW2300PayloadByte (
-    std::vector<W2300SymbolDecision> const& decisions,
-    W2300BurstInfo const& info,
-    std::size_t byteIndex)
-{
-  if (!w2300ModeUsesPayloadInterleaving (info.mode))
-    {
-      std::uint8_t value = 0;
-      std::size_t const base = info.payloadOffset
-          + byteIndex * static_cast<std::size_t> (info.repetitionFactor);
-      for (int bit = 7; bit >= 0; --bit)
-        {
-          double oneWeight = 0.0;
-          double zeroWeight = 0.0;
-          for (int copy = 0; copy < info.repetitionFactor; ++copy)
-            {
-              W2300SymbolDecision const& decision =
-                  decisions[base + static_cast<std::size_t> (copy)];
-              double const weight = std::max (0.05, decision.quality);
-              if (((decision.symbol >> bit) & 0x01u) != 0u)
-                {
-                  oneWeight += weight;
-                }
-              else
-                {
-                  zeroWeight += weight;
-                }
-            }
-          if (oneWeight > zeroWeight)
-            {
-              value = static_cast<std::uint8_t> (value | (1u << bit));
-            }
-        }
-      return value;
-    }
-
-  std::uint8_t value = 0;
-  for (int bit = 7; bit >= 0; --bit)
-    {
-      double oneWeight = 0.0;
-      double zeroWeight = 0.0;
-      for (int copy = 0; copy < info.repetitionFactor; ++copy)
-        {
-          std::size_t const offset = info.payloadOffset
-              + static_cast<std::size_t> (copy) * static_cast<std::size_t> (info.packetLength)
-              + byteIndex;
-          W2300SymbolDecision const& decision = decisions[offset];
-          double const weight = std::max (0.05, decision.quality);
-          if (((decision.symbol >> bit) & 0x01u) != 0u)
-            {
-              oneWeight += weight;
-            }
-          else
-            {
-              zeroWeight += weight;
-            }
-        }
-      if (oneWeight > zeroWeight)
-        {
-          value = static_cast<std::uint8_t> (value | (1u << bit));
-        }
-    }
-  return value;
-}
-
-bool packetFromW2300BurstInfo (
-    std::vector<W2300SymbolDecision> const& decisions,
-    W2300BurstInfo const& info,
-    std::vector<std::uint8_t>* packet,
-    std::vector<double>* bitConfidences = nullptr)
-{
-  if (!packet)
-    {
-      return false;
-    }
-  if (info.repetitionFactor <= 0
-      || decisions.size () < info.payloadOffset
-          + static_cast<std::size_t> (info.packetLength)
-              * static_cast<std::size_t> (info.repetitionFactor))
-    {
-      return false;
-    }
-
-  packet->clear ();
-  packet->reserve (info.packetLength);
-  if (bitConfidences)
-    {
-      bitConfidences->clear ();
-      bitConfidences->reserve (static_cast<std::size_t> (info.packetLength) * 8u);
-    }
-  for (std::size_t i = 0; i < info.packetLength; ++i)
-    {
-      packet->push_back (readW2300PayloadByte (decisions, info, i));
-      if (!bitConfidences)
-        {
-          continue;
-        }
-
-      for (int bit = 7; bit >= 0; --bit)
-        {
-          double oneWeight = 0.0;
-          double zeroWeight = 0.0;
-          double qualitySum = 0.0;
-          for (int copy = 0; copy < info.repetitionFactor; ++copy)
-            {
-              std::size_t const offset = w2300ModeUsesPayloadInterleaving (info.mode)
-                  ? info.payloadOffset
-                      + static_cast<std::size_t> (copy) * static_cast<std::size_t> (info.packetLength)
-                      + i
-                  : info.payloadOffset
-                      + i * static_cast<std::size_t> (info.repetitionFactor)
-                      + static_cast<std::size_t> (copy);
-              W2300SymbolDecision const& decision = decisions[offset];
-              double const weight = std::max (0.05, decision.quality);
-              qualitySum += decision.quality;
-              if (((decision.symbol >> bit) & 0x01u) != 0u)
-                {
-                  oneWeight += weight;
-                }
-              else
-                {
-                  zeroWeight += weight;
-                }
-            }
-
-          double const totalWeight = oneWeight + zeroWeight;
-          double confidence = totalWeight > 0.0
-              ? std::fabs (oneWeight - zeroWeight) / totalWeight
-              : 0.0;
-          double const averageQuality =
-              qualitySum / double (std::max (1, info.repetitionFactor));
-          confidence = std::min (confidence, averageQuality);
-          bitConfidences->push_back (std::max (0.0, std::min (1.0, confidence)));
-        }
-    }
-  return true;
-}
-
-void flipPacketBit (std::vector<std::uint8_t>* packet, std::size_t bitIndex)
-{
-  if (!packet || packet->empty ())
-    {
-      return;
-    }
-  std::size_t const byteIndex = bitIndex / 8u;
-  if (byteIndex >= packet->size ())
-    {
-      return;
-    }
-  std::uint8_t const mask =
-      static_cast<std::uint8_t> (1u << (7u - (bitIndex % 8u)));
-  (*packet)[byteIndex] = static_cast<std::uint8_t> ((*packet)[byteIndex] ^ mask);
-}
-
-std::uint8_t nextW2300PhysicalWhiteningByte (std::uint16_t& state)
-{
-  std::uint8_t value = 0;
-  for (int bit = 0; bit < 8; ++bit)
-    {
-      std::uint16_t const feedback =
-          static_cast<std::uint16_t> (((state >> 0) ^ (state >> 2)
-                                       ^ (state >> 3) ^ (state >> 5)) & 1u);
-      state = static_cast<std::uint16_t> ((state >> 1) | (feedback << 15));
-      value = static_cast<std::uint8_t> ((value << 1) | (state & 1u));
-    }
-  return value;
-}
-
-bool w2300HeaderRepairedPhysicalPacket (
-    std::vector<std::uint8_t> const& packet,
-    std::vector<std::uint8_t>* repaired)
-{
-  constexpr std::size_t kPhysicalHeaderBytes = 8u;
-  constexpr std::size_t kPhysicalCrcBytes = 2u;
-  if (!repaired || packet.size () < kPhysicalHeaderBytes + kPhysicalCrcBytes)
-    {
-      return false;
-    }
-
-  std::uint16_t const frameLen = static_cast<std::uint16_t> (
-      packet.size () - kPhysicalHeaderBytes - kPhysicalCrcBytes);
-  std::uint8_t expected[kPhysicalHeaderBytes] {
-    'F', '2', 'L', 'P',
-    1u,
-    static_cast<std::uint8_t> (Profile::Wide2300),
-    static_cast<std::uint8_t> ((frameLen >> 8) & 0xffu),
-    static_cast<std::uint8_t> (frameLen & 0xffu)
-  };
-
-  std::uint16_t state = static_cast<std::uint16_t> (
-      0xace1u ^ (static_cast<std::uint16_t> (Profile::Wide2300) * 0x1d0fu));
-  for (std::uint8_t& byte : expected)
-    {
-      byte = static_cast<std::uint8_t> (
-          byte ^ nextW2300PhysicalWhiteningByte (state));
-    }
-
-  bool changed = false;
-  *repaired = packet;
-  for (std::size_t i = 0; i < kPhysicalHeaderBytes; ++i)
-    {
-      if ((*repaired)[i] != expected[i])
-        {
-          (*repaired)[i] = expected[i];
-          changed = true;
-        }
-    }
-  return changed;
-}
-
-std::vector<std::vector<std::uint8_t> > w2300PhysicalRepairPackets (
-    std::vector<std::uint8_t> const& packet,
-    std::vector<double> const& bitConfidences,
-    W2300BurstInfo const& info)
-{
-  if (packet.empty () || bitConfidences.size () != packet.size () * 8u)
-    {
-      return {};
-    }
-
-  std::vector<std::size_t> ranked;
-  ranked.reserve (bitConfidences.size ());
-  double confidenceThreshold = 0.28;
-  std::size_t maxBits = 6u;
-  std::size_t maxVariants = 32u;
-  bool includeTriples = false;
-  switch (info.mode)
-    {
-    case W2300RateMode::Fast:
-      confidenceThreshold = 0.42;
-      maxBits = 6u;
-      maxVariants = 32u;
-      break;
-    case W2300RateMode::Robust:
-      confidenceThreshold = 0.36;
-      maxBits = 8u;
-      maxVariants = 64u;
-      includeTriples = true;
-      break;
-    case W2300RateMode::Weak:
-      confidenceThreshold = 0.32;
-      maxBits = 10u;
-      maxVariants = 96u;
-      includeTriples = true;
-      break;
-    case W2300RateMode::Deep:
-      confidenceThreshold = 0.30;
-      maxBits = 12u;
-      maxVariants = 128u;
-      includeTriples = true;
-      break;
-    case W2300RateMode::Ultra:
-      confidenceThreshold = 0.32;
-      maxBits = 12u;
-      maxVariants = 160u;
-      includeTriples = true;
-      break;
-    default:
-      break;
-    }
-  for (std::size_t i = 0; i < bitConfidences.size (); ++i)
-    {
-      if (bitConfidences[i] <= confidenceThreshold)
-        {
-          ranked.push_back (i);
-        }
-    }
-  std::sort (ranked.begin (), ranked.end (),
-             [&] (std::size_t lhs, std::size_t rhs) {
-               return bitConfidences[lhs] < bitConfidences[rhs];
-             });
-  ranked.resize (std::min<std::size_t> (maxBits, ranked.size ()));
-
-  std::vector<std::vector<std::uint8_t> > repaired;
-  repaired.reserve (maxVariants);
-
-  auto appendPacket = [&] (std::vector<std::uint8_t> variant) {
-    if (repaired.size () >= maxVariants)
+  for (int copy = 0; copy < w2300ModeRepetitionFactor (mode); ++copy)
+    for (std::size_t row = 0; row < rows; ++row)
       {
-        return;
+        std::uint8_t symbol = 0;
+        for (std::size_t bit = 0; bit < 8u; ++bit)
+          {
+            auto const k = codedBitIndex (row, bit, rows, h, copy);
+            symbol |= ((coded[k / 8u] >> (7u - k % 8u)) & 1u) << (7u - bit);
+          }
+        symbols.push_back (symbol);
+        if ((row + 1u) % kWideBlock == 0u || row + 1u == rows)
+          symbols.push_back (kPilotSymbol);
       }
-    repaired.push_back (std::move (variant));
-  };
+  return symbols;
+}
 
-  auto appendVariant = [&] (std::vector<std::uint8_t> const& base,
-                            std::initializer_list<std::size_t> bitIndexes) {
-    if (repaired.size () >= maxVariants)
+BurstHeader decodeBurstHeader (std::vector<double> const& metrics)
+{
+  std::vector<std::uint8_t> header;
+  if (!decodeW2300Convolutional (metrics, &header) || header.size () != 5u
+      || header[0] < 0xd0 || header[0] > 0xd4
+      || crc16Ccitt ({header[0], header[1], header[2]}) != ((header[3] << 8) | header[4]))
+    return {};
+  return {(std::size_t (header[1]) << 8u) | header[2],
+          static_cast<W2300RateMode> (header[0] - 0xd0)};
+}
+
+// Header and payload combining are identical for the symbol API and audio.
+// Each readBlock consumes n data symbols followed by their closing pilot.
+template<typename ReadBlock>
+bool readBurst (std::size_t available, ReadBlock readBlock, BurstHeader& h,
+                std::vector<std::uint8_t>* packet, Frame* checkedFrame = nullptr,
+                std::chrono::steady_clock::time_point deadline =
+                    std::chrono::steady_clock::time_point::max ())
+{
+  std::size_t start = kWideSync.size ();
+  std::vector<double> header (8u * kWideHeader, 0.0);
+  std::array<double, 8u * kWideBlock> metrics {};
+  static_assert (kWideHeader <= kWideBlock, "header must fit a block");
+  for (std::size_t i = 0; i < headerCopies (W2300RateMode::Ultra); ++i)
+    {
+      if (start + kWideHeader >= available)
+        return false;
+      readBlock (start, kWideHeader, metrics.data ());
+      for (std::size_t b = 0; b < header.size (); ++b)
+        header[b] += metrics[b];
+      start += kWideHeader + 1u;
+      if (!h.bytes)
+        h = decodeBurstHeader (header);
+      if (h.bytes && i + 1u >= headerCopies (h.mode))
+        break;
+    }
+  if (!h.bytes || burstSymbols (h) > available
+      || start != kWideSync.size () + headerCopies (h.mode) * (kWideHeader + 1u))
+    return false;
+  auto const rows = codedRows (h);
+  std::vector<double> soft ((2u * h.bytes + 2u) * 8u, 0.0);
+  for (int copy = 0; copy < w2300ModeRepetitionFactor (h.mode); ++copy)
+    for (std::size_t base = 0; base < rows; base += kWideBlock)
       {
-        return;
+        std::size_t const n = std::min (kWideBlock, rows - base);
+        readBlock (start, n, metrics.data ());
+        for (std::size_t i = 0; i < n; ++i)
+          for (std::size_t b = 0; b < 8u; ++b)
+            soft[codedBitIndex (base + i, b, rows, h, copy)] += metrics[i * 8u + b];
+        start += n + 1u;
       }
-    std::vector<std::uint8_t> variant = base;
-    for (std::size_t bitIndex : bitIndexes)
-      {
-        flipPacketBit (&variant, bitIndex);
-      }
-    appendPacket (std::move (variant));
-  };
+  return decodeW2300Convolutional (soft, packet, checkedFrame, deadline);
+}
 
-  std::vector<std::uint8_t> headerRepaired;
-  bool const hasHeaderRepair =
-      w2300HeaderRepairedPhysicalPacket (packet, &headerRepaired);
-  if (hasHeaderRepair)
-    {
-      appendPacket (headerRepaired);
-    }
-  if (ranked.empty ())
-    {
-      return repaired;
-    }
-
-  for (std::size_t i = 0; i < ranked.size (); ++i)
-    {
-      appendVariant (packet, {ranked[i]});
-    }
-  for (std::size_t i = 0; i < ranked.size (); ++i)
-    {
-      for (std::size_t j = i + 1u; j < ranked.size (); ++j)
-        {
-          appendVariant (packet, {ranked[i], ranked[j]});
-        }
-    }
-  if (includeTriples)
-    {
-      std::size_t const tripleBits = std::min<std::size_t> (6u, ranked.size ());
-      for (std::size_t i = 0; i < tripleBits; ++i)
-        {
-          for (std::size_t j = i + 1u; j < tripleBits; ++j)
-            {
-              for (std::size_t k = j + 1u; k < tripleBits; ++k)
-                {
-                  appendVariant (packet, {ranked[i], ranked[j], ranked[k]});
-                }
-            }
-        }
-    }
-
-  if (hasHeaderRepair && repaired.size () < maxVariants)
-    {
-      std::vector<std::size_t> payloadRanked;
-      payloadRanked.reserve (ranked.size ());
-      constexpr std::size_t kPhysicalHeaderBits = 8u * 8u;
-      for (std::size_t bitIndex : ranked)
-        {
-          if (bitIndex >= kPhysicalHeaderBits)
-            {
-              payloadRanked.push_back (bitIndex);
-            }
-        }
-      for (std::size_t i = 0; i < payloadRanked.size (); ++i)
-        {
-          appendVariant (headerRepaired, {payloadRanked[i]});
-        }
-      for (std::size_t i = 0; i < payloadRanked.size (); ++i)
-        {
-          for (std::size_t j = i + 1u; j < payloadRanked.size (); ++j)
-            {
-              appendVariant (headerRepaired,
-                             {payloadRanked[i], payloadRanked[j]});
-            }
-        }
-      if (includeTriples)
-        {
-          std::size_t const tripleBits =
-              std::min<std::size_t> (6u, payloadRanked.size ());
-          for (std::size_t i = 0; i < tripleBits; ++i)
-            {
-              for (std::size_t j = i + 1u; j < tripleBits; ++j)
-                {
-                  for (std::size_t k = j + 1u; k < tripleBits; ++k)
-                    {
-                      appendVariant (
-                          headerRepaired,
-                          {payloadRanked[i], payloadRanked[j],
-                           payloadRanked[k]});
-                    }
-                }
-            }
-        }
-    }
-
-  return repaired;
+bool coherentSymbolsToPacket (std::vector<std::uint8_t> const& symbols,
+                          std::vector<std::uint8_t>* packet)
+{
+  BurstHeader h;
+  return readBurst (symbols.size (), [&] (std::size_t start, std::size_t n, double* out) {
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t b = 0; b < 8u; ++b)
+        out[8u * i + b] = (symbols[start + i] & (0x80u >> b)) ? -1.0 : 1.0;
+  }, h, packet);
 }
 
 double toneFrequency (std::uint8_t symbol, W500WaveformConfig const& config)
@@ -1246,164 +941,6 @@ bool startsWithSymbols (std::vector<std::uint8_t> const& symbols,
 // decided symbol stream and the expected training pattern. The old exact
 // preamble+sync match made one wrong training bit kill acquisition before the
 // physical/logical CRCs could reject false positives.
-std::size_t symbolBitErrors (std::vector<std::uint8_t> const& symbols,
-                             std::size_t offset,
-                             std::vector<std::uint8_t> const& expected,
-                             std::size_t abortAbove)
-{
-  if (symbols.size () < offset + expected.size ())
-    {
-      return abortAbove + 1u;
-    }
-  std::size_t errors = 0;
-  for (std::size_t i = 0; i < expected.size (); ++i)
-    {
-      std::uint8_t diff = static_cast<std::uint8_t> (
-          symbols[offset + i] ^ expected[i]);
-      while (diff != 0u)
-        {
-          errors += static_cast<std::size_t> (diff & 0x01u);
-          diff = static_cast<std::uint8_t> (diff >> 1);
-        }
-      if (errors > abortAbove)
-        {
-          return errors;
-        }
-    }
-  return errors;
-}
-
-std::size_t w2300HeaderMaxBitErrors ()
-{
-  std::size_t const trainingBits =
-      (w2300PreambleSymbols ().size () + w2300SyncSymbols ().size ()) * 8u;
-  return std::max<std::size_t> (32u, trainingBits / 4u);
-}
-
-std::size_t w2300HeaderBitErrors (std::vector<std::uint8_t> const& symbols,
-                                  std::size_t start,
-                                  std::size_t abortAbove)
-{
-  std::size_t const preambleErrors = symbolBitErrors (
-      symbols, start, w2300PreambleSymbols (), abortAbove);
-  if (preambleErrors > abortAbove)
-    {
-      return preambleErrors;
-    }
-  std::size_t const syncErrors = symbolBitErrors (
-      symbols, start + w2300PreambleSymbols ().size (), w2300SyncSymbols (),
-      abortAbove - preambleErrors);
-  return preambleErrors + syncErrors;
-}
-
-bool w2300HeaderMatchesSoft (std::vector<std::uint8_t> const& symbols,
-                             std::size_t start)
-{
-  std::size_t const maxErrors = w2300HeaderMaxBitErrors ();
-  return w2300HeaderBitErrors (symbols, start, maxErrors) <= maxErrors;
-}
-
-bool makeW2300BurstInfoForMode (std::vector<std::uint8_t> const& symbols,
-                                std::size_t start,
-                                W2300RateMode mode,
-                                W2300BurstInfo* info)
-{
-  if (!info)
-    {
-      return false;
-    }
-  int const repetitionFactor = w2300ModeRepetitionFactor (mode);
-  if (repetitionFactor <= 0)
-    {
-      return false;
-    }
-
-  std::size_t const modeOffset = start + w2300PreambleSymbols ().size ()
-      + w2300SyncSymbols ().size ();
-  std::size_t const lengthOffset = modeOffset + kW2300ModeSymbols;
-  std::size_t const lengthSymbols =
-      kW2300LengthSymbols * static_cast<std::size_t> (repetitionFactor);
-  if (symbols.size () < lengthOffset + lengthSymbols)
-    {
-      return false;
-    }
-
-  std::uint16_t const length = static_cast<std::uint16_t> (
-      (static_cast<std::uint16_t> (readRepeatedByte (
-           symbols, lengthOffset, repetitionFactor)) << 8)
-      | static_cast<std::uint16_t> (readRepeatedByte (
-          symbols,
-          lengthOffset + static_cast<std::size_t> (repetitionFactor),
-          repetitionFactor)));
-
-  std::size_t const payloadOffset = lengthOffset + lengthSymbols;
-  std::size_t const requiredSymbols = payloadOffset - start
-      + static_cast<std::size_t> (length)
-          * static_cast<std::size_t> (repetitionFactor);
-  if (symbols.size () < start + requiredSymbols)
-    {
-      return false;
-    }
-
-  info->mode = mode;
-  info->repetitionFactor = repetitionFactor;
-  info->packetLength = length;
-  info->payloadOffset = payloadOffset;
-  info->requiredSymbols = requiredSymbols;
-  return true;
-}
-
-bool parseW2300BurstHeader (std::vector<std::uint8_t> const& symbols,
-                            std::size_t start,
-                            W2300BurstInfo* info,
-                            std::string* error)
-{
-  if (!info)
-    {
-      setError (error, "missing W2300 burst info output");
-      return false;
-    }
-  std::size_t const minimumHeaderSymbols = w2300PreambleSymbols ().size ()
-      + w2300SyncSymbols ().size () + kW2300ModeSymbols + kW2300LengthSymbols;
-  if (symbols.size () < start + minimumHeaderSymbols)
-    {
-      setError (error, "W2300 symbol stream is too short");
-      return false;
-    }
-  // The training header is not protected by repetition, so use a tolerant
-  // match here and let the downstream physical/logical CRCs reject false locks.
-  if (!w2300HeaderMatchesSoft (symbols, start))
-    {
-      setError (error, "W2300 preamble or sync mismatch");
-      return false;
-    }
-
-  std::size_t const modeOffset = start + w2300PreambleSymbols ().size ()
-      + w2300SyncSymbols ().size ();
-  W2300RateMode mode;
-  std::uint8_t const modeSymbol = readRepeatedByte (symbols, modeOffset,
-                                                    static_cast<int> (kW2300ModeSymbols));
-  if (!w2300ModeFromSymbol (modeSymbol, &mode))
-    {
-      setError (error, "W2300 rate mode mismatch");
-      return false;
-    }
-
-  int const repetitionFactor = w2300ModeRepetitionFactor (mode);
-  if (repetitionFactor <= 0)
-    {
-      setError (error, "unsupported W2300 rate mode");
-      return false;
-    }
-
-  if (!makeW2300BurstInfoForMode (symbols, start, mode, info))
-    {
-      setError (error, "W2300 symbol stream is truncated");
-      return false;
-    }
-  return true;
-}
-
 DecodeCandidate extractPacketFromDecisions (std::vector<SymbolDecision> const& decisions,
                                             std::size_t samplePhase,
                                             int nsps,
@@ -1544,235 +1081,6 @@ double wrapPi (double value)
   return value;
 }
 
-std::uint8_t angleToDibit (double angle, double* quality)
-{
-  double const candidatePhases[4] {
-    0.0,
-    kPi * 0.5,
-    -kPi * 0.5,
-    kPi
-  };
-  double bestDistance = 10.0;
-  double secondDistance = 10.0;
-  std::uint8_t best = 0;
-  for (std::uint8_t dibit = 0; dibit < 4; ++dibit)
-    {
-      double const distance = std::fabs (wrapPi (angle - candidatePhases[dibit]));
-      if (distance < bestDistance)
-        {
-          secondDistance = bestDistance;
-          bestDistance = distance;
-          best = dibit;
-        }
-      else if (distance < secondDistance)
-        {
-          secondDistance = distance;
-        }
-    }
-  if (quality)
-    {
-      *quality = clamp01 ((secondDistance - bestDistance) / (kPi * 0.5));
-    }
-  return best;
-}
-
-std::vector<double> const& w2300ResidualCfoSearchHz ()
-{
-  static std::vector<double> const offsets = [] {
-    std::vector<double> values;
-    values.reserve (45);
-    values.push_back (0.0);
-    for (int hz = 1; hz <= 16; ++hz)
-      {
-        values.push_back (static_cast<double> (hz));
-        values.push_back (-static_cast<double> (hz));
-      }
-    for (double hz : {20.0, 25.0, 30.0, 40.0, 50.0, 60.0})
-      {
-        values.push_back (hz);
-        values.push_back (-hz);
-      }
-    return values;
-  } ();
-  return offsets;
-}
-
-std::vector<double> const& w2300DriftSearchHz ()
-{
-  static std::vector<double> const drifts {
-    0.0,
-    3.0, -3.0,
-    5.0, -5.0,
-    10.0, -10.0,
-    15.0, -15.0,
-    25.0, -25.0
-  };
-  return drifts;
-}
-
-unsigned w2300SearchThreadCount (std::size_t phaseCount,
-                                 std::size_t residualOffsetCount,
-                                 bool includeEstimatedOffsets,
-                                 std::size_t driftCount)
-{
-  if (phaseCount < 2u)
-    {
-      return 1u;
-    }
-
-  // Keep live RX serial by default. Parallel W2300 search is useful in corpus
-  // tests, but std::async workers make shutdown fragile if the app is closed
-  // while a deep acquisition scan is active on HF noise. Operators can opt in
-  // with DECODIUM_FT2LINK_W2300_SEARCH_THREADS=1..8.
-  std::size_t const estimatedWork = phaseCount
-      * std::max<std::size_t> (1u,
-                               residualOffsetCount
-                                   + (includeEstimatedOffsets ? 6u : 0u))
-      * std::max<std::size_t> (1u, driftCount);
-  if (estimatedWork < 96u)
-    {
-      return 1u;
-    }
-
-  unsigned available = 1u;
-  if (char const* env = std::getenv ("DECODIUM_FT2LINK_W2300_SEARCH_THREADS"))
-    {
-      char* end = nullptr;
-      unsigned long const requested = std::strtoul (env, &end, 10);
-      if (end != env)
-        {
-          available = static_cast<unsigned> (std::max<unsigned long> (
-              1ul, std::min<unsigned long> (8ul, requested)));
-        }
-    }
-  return static_cast<unsigned> (std::min<std::size_t> (
-      phaseCount, static_cast<std::size_t> (available)));
-}
-
-std::vector<std::uint8_t> w2300HeaderTrainingSymbols ()
-{
-  std::vector<std::uint8_t> symbols;
-  symbols.reserve (w2300PreambleSymbols ().size () + w2300SyncSymbols ().size ());
-  symbols.insert (symbols.end (), w2300PreambleSymbols ().begin (), w2300PreambleSymbols ().end ());
-  symbols.insert (symbols.end (), w2300SyncSymbols ().begin (), w2300SyncSymbols ().end ());
-  return symbols;
-}
-
-bool estimateW2300ResidualCfoFromKnownSymbols (
-    std::vector<W2300SymbolState> const& states,
-    std::size_t decisionStart,
-    std::vector<std::uint8_t> const& expectedSymbols,
-    double symbolRate,
-    W2300CfoEstimate* estimate)
-{
-  if (!estimate || expectedSymbols.empty () || symbolRate <= 0.0
-      || states.size () <= decisionStart + expectedSymbols.size ())
-    {
-      return false;
-    }
-
-  double residualSin = 0.0;
-  double residualCos = 0.0;
-  double weightSum = 0.0;
-  for (std::size_t sym = 0; sym < expectedSymbols.size (); ++sym)
-    {
-      std::uint8_t const byte = expectedSymbols[sym];
-      W2300SymbolState const& previous = states[decisionStart + sym];
-      W2300SymbolState const& current = states[decisionStart + sym + 1u];
-      for (std::size_t carrier = 0; carrier < kW2300Subcarriers; ++carrier)
-        {
-          double const iNow = current.i[carrier];
-          double const qNow = current.q[carrier];
-          double const iPrev = previous.i[carrier];
-          double const qPrev = previous.q[carrier];
-          double const dot = iNow * iPrev + qNow * qPrev;
-          double const cross = qNow * iPrev - iNow * qPrev;
-          double const magNow = std::sqrt (iNow * iNow + qNow * qNow);
-          double const magPrev = std::sqrt (iPrev * iPrev + qPrev * qPrev);
-          if (magNow <= 0.0 || magPrev <= 0.0)
-            {
-              continue;
-            }
-
-          int const shift = static_cast<int> ((kW2300Subcarriers - 1u - carrier) * 2u);
-          std::uint8_t const dibit = static_cast<std::uint8_t> ((byte >> shift) & 0x03u);
-          double const measured = std::atan2 (cross, dot);
-          double const residual = wrapPi (measured - phaseDeltaForDibit (dibit));
-          double const weight = clamp01 (std::sqrt (dot * dot + cross * cross) / (magNow * magPrev));
-          residualSin += weight * std::sin (residual);
-          residualCos += weight * std::cos (residual);
-          weightSum += weight;
-        }
-    }
-
-  if (weightSum <= 0.0)
-    {
-      return false;
-    }
-
-  double const averageResidual = std::atan2 (residualSin, residualCos);
-  double const coherence = std::sqrt (residualSin * residualSin + residualCos * residualCos)
-      / weightSum;
-  estimate->offsetHz = averageResidual * symbolRate / (2.0 * kPi);
-  estimate->quality = clamp01 (coherence);
-  return true;
-}
-
-std::vector<double> w2300EstimatedResidualCfoSearchHz (
-    std::vector<W2300SymbolState> const& states,
-    double symbolRate)
-{
-  static std::vector<std::uint8_t> const training = w2300HeaderTrainingSymbols ();
-  std::vector<W2300CfoEstimate> estimates;
-  if (states.size () <= training.size () + 1u)
-    {
-      return {};
-    }
-
-  for (std::size_t start = 0; start + training.size () < states.size (); ++start)
-    {
-      W2300CfoEstimate estimate;
-      if (!estimateW2300ResidualCfoFromKnownSymbols (
-              states, start, training, symbolRate, &estimate)
-          || estimate.quality < 0.72
-          || std::fabs (estimate.offsetHz) > 120.0)
-        {
-          continue;
-        }
-
-      bool duplicate = false;
-      for (W2300CfoEstimate const& existing : estimates)
-        {
-          if (std::fabs (existing.offsetHz - estimate.offsetHz) < 0.75)
-            {
-              duplicate = true;
-              break;
-            }
-        }
-      if (!duplicate)
-        {
-          estimates.push_back (estimate);
-        }
-    }
-
-  std::sort (estimates.begin (), estimates.end (),
-             [] (W2300CfoEstimate const& lhs, W2300CfoEstimate const& rhs) {
-               return lhs.quality > rhs.quality;
-             });
-  if (estimates.size () > 8u)
-    {
-      estimates.resize (8u);
-    }
-
-  std::vector<double> offsets;
-  offsets.reserve (estimates.size ());
-  for (W2300CfoEstimate const& estimate : estimates)
-    {
-      offsets.push_back (estimate.offsetHz);
-    }
-  return offsets;
-}
-
 W2300SymbolState detectW2300SymbolState (std::vector<float> const& wave,
                                          std::size_t start,
                                          int nsps,
@@ -1811,7 +1119,8 @@ W2300SymbolState detectW2300SymbolState (std::vector<float> const& wave,
 std::vector<W2300SymbolState> detectW2300SymbolStates (std::vector<float> const& wave,
                                                        std::size_t sampleOffset,
                                                        int nsps,
-                                                       SubcarrierBasis const& basis)
+                                                       SubcarrierBasis const& basis,
+                                                       std::chrono::steady_clock::time_point deadline)
 {
   if (nsps <= 0 || sampleOffset >= wave.size ())
     {
@@ -1822,6 +1131,8 @@ std::vector<W2300SymbolState> detectW2300SymbolStates (std::vector<float> const&
   states.reserve (symbolCount);
   for (std::size_t sym = 0; sym < symbolCount; ++sym)
     {
+      if (sym % 1024u == 0u && std::chrono::steady_clock::now () >= deadline)
+        return {};
       states.push_back (detectW2300SymbolState (
           wave,
           sampleOffset + sym * static_cast<std::size_t> (nsps),
@@ -1831,322 +1142,395 @@ std::vector<W2300SymbolState> detectW2300SymbolStates (std::vector<float> const&
   return states;
 }
 
-std::vector<W2300SymbolDecision> differentialW2300Decisions (
-    std::vector<W2300SymbolState> const& states,
-    double phaseCorrectionRadians,
-    double driftCorrectionRadians)
-{
-  std::vector<W2300SymbolDecision> decisions;
-  if (states.size () < 2u)
-    {
-      return decisions;
-    }
-  decisions.reserve (states.size () - 1u);
+using Phasor = std::complex<double>;
+using Carriers = std::array<Phasor, kW2300Subcarriers>;
 
-  double trackedPhaseAdjustment = 0.0;
-  constexpr double kPhaseLoopGain = 0.08;
-  std::size_t const decisionCount = states.size () - 1u;
-  for (std::size_t sym = 1; sym < states.size (); ++sym)
+Phasor referencePhase (std::uint8_t symbol, std::size_t carrier)
+{
+  static constexpr Phasor points[] {{1, 0}, {0, 1}, {0, -1}, {-1, 0}};
+  return points[(symbol >> (6u - 2u * carrier)) & 3u];
+}
+
+struct Alignment
+{
+  std::size_t offset {0};
+  double omega {0.0};
+  double score {0.0};
+  Carriers channel {};
+};
+
+// Correlate known phase changes, invariant to channel phase and common
+// frequency offset. Scan a few sample phases before refining in sample units.
+std::vector<std::size_t> syncStarts (std::vector<float> const& wave,
+                                     int nsps, SubcarrierBasis const& basis,
+                                     Carriers const& advance, bool deep,
+                                     std::chrono::steady_clock::time_point deadline)
+{
+  std::array<Carriers, kWideSync.size () - 1u> pattern {};
+  for (std::size_t i = 0; i < pattern.size (); ++i)
+    for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+      pattern[i][c] = referencePhase (kWideSync[i], c)
+          * std::conj (referencePhase (kWideSync[i + 1u], c) * advance[c]);
+
+  // The differential test tolerates large frequency errors. A second,
+  // short coherent integration is more sensitive near the tuned frequency.
+  // Combine energies, not phases, between groups of eight symbols.
+  constexpr std::size_t group = 8u;
+  static_assert (kWideSync.size () % group == 0u);
+  std::array<Carriers, kWideSync.size ()> refs {};
+  if (deep)
+    for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+      {
+        Phasor rot (1, 0);
+        for (std::size_t i = 0; i < refs.size (); ++i)
+          {
+            refs[i][c] = std::conj (referencePhase (kWideSync[i], c) * rot);
+            rot *= advance[c];
+          }
+      }
+
+  std::vector<std::size_t> starts;
+  for (int p = 0; p < nsps; p += std::max (1, nsps / 4))
     {
-      double const progress = decisionCount > 1u
-          ? double (sym - 1u) / double (decisionCount - 1u)
-          : 0.0;
-      double const trackedPhaseCorrection = wrapPi (
-          phaseCorrectionRadians
-          + driftCorrectionRadians * progress
-          + trackedPhaseAdjustment);
-      std::uint8_t byte = 0;
-      double qualitySum = 0.0;
-      double residualSin = 0.0;
-      double residualCos = 0.0;
-      double residualWeight = 0.0;
-      for (std::size_t carrier = 0; carrier < kW2300Subcarriers; ++carrier)
+      if (std::chrono::steady_clock::now () >= deadline)
+        break;
+      auto const states = detectW2300SymbolStates (wave, p, nsps, basis, deadline);
+      std::vector<Carriers> diffs (states.size ());
+      std::vector<double> power (states.size () + 1u);
+      for (std::size_t i = 0; i < states.size (); ++i)
         {
-          double const iNow = states[sym].i[carrier];
-          double const qNow = states[sym].q[carrier];
-          double const iPrev = states[sym - 1u].i[carrier];
-          double const qPrev = states[sym - 1u].q[carrier];
-          double const dot = iNow * iPrev + qNow * qPrev;
-          double const cross = qNow * iPrev - iNow * qPrev;
-          double const magNow = std::sqrt (iNow * iNow + qNow * qNow);
-          double const magPrev = std::sqrt (iPrev * iPrev + qPrev * qPrev);
-          double angularQuality = 0.0;
-          double const correctedAngle =
-              wrapPi (std::atan2 (cross, dot) - trackedPhaseCorrection);
-          std::uint8_t const dibit = angleToDibit (
-              correctedAngle, &angularQuality);
-          double magnitudeQuality = 0.0;
-          if (magNow > 0.0 && magPrev > 0.0)
+          double energy = 0.0;
+          for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
             {
-              double const normalizedDot = std::sqrt (dot * dot + cross * cross) / (magNow * magPrev);
-              magnitudeQuality = clamp01 (normalizedDot);
+              Phasor const z (states[i].i[c], states[i].q[c]);
+              energy += std::norm (z);
+              if (i)
+                diffs[i - 1u][c] = z * Phasor (states[i - 1u].i[c], -states[i - 1u].q[c]);
             }
-          double const qualityWeight = angularQuality * magnitudeQuality;
-          double const residual = wrapPi (
-              correctedAngle - phaseDeltaForDibit (dibit));
-          residualSin += qualityWeight * std::sin (residual);
-          residualCos += qualityWeight * std::cos (residual);
-          residualWeight += qualityWeight;
-          byte = static_cast<std::uint8_t> ((byte << 2) | dibit);
-          qualitySum += qualityWeight;
+          power[i + 1u] = power[i] + energy;
         }
-      W2300SymbolDecision decision;
-      decision.symbol = byte;
-      decision.quality = qualitySum / double (kW2300Subcarriers);
-      decisions.push_back (decision);
-
-      // Decision-directed residual phase tracking. This is intentionally slow:
-      // acquisition still comes from the known preamble, while the loop follows
-      // small remaining CFO/drift without letting noisy symbols dominate.
-      if (residualWeight > 0.0 && decision.quality >= 0.45)
+      for (std::size_t s = 0; s + kWidePilot < states.size (); ++s)
         {
-          double const residual = std::atan2 (residualSin, residualCos);
-          trackedPhaseAdjustment = wrapPi (
-              trackedPhaseAdjustment + kPhaseLoopGain * residual);
+          if (s % 512u == 0u && std::chrono::steady_clock::now () >= deadline)
+            return {};
+          double const energy = power[s + kWideSync.size ()] - power[s];
+          if (energy <= 1e-16)
+            continue;
+          Phasor sum {};
+          for (std::size_t i = 0; i < pattern.size (); ++i)
+            for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+              sum += diffs[s + i][c] * pattern[i][c];
+          if (std::norm (sum) > 0.225 * 0.225 * energy * energy)
+            starts.push_back (p + s * nsps);
+          else if (deep)
+            {
+              double match = 0.0;
+              for (std::size_t base = 0; base < refs.size (); base += group)
+                {
+                  Phasor v {};
+                  for (std::size_t i = base; i < base + group; ++i)
+                    for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+                      v += Phasor (states[s + i].i[c], states[s + i].q[c]) * refs[i][c];
+                  match += std::norm (v);
+                }
+              if (match > 0.110 * group * kW2300Subcarriers * energy)
+                starts.push_back (p + s * nsps);
+            }
         }
     }
-
-  return decisions;
+  std::sort (starts.begin (), starts.end ());
+  return starts;
 }
 
-std::vector<std::uint8_t> w2300DecisionSymbols (
-    std::vector<W2300SymbolDecision> const& decisions)
+Alignment alignBurst (std::vector<float> const& wave, std::size_t start, int nsps,
+                         SubcarrierBasis const& basis, Carriers const& advance)
 {
-  std::vector<std::uint8_t> symbols;
-  symbols.reserve (decisions.size ());
-  for (W2300SymbolDecision const& decision : decisions)
+  std::array<Carriers, kWideSync.size ()> training {};
+  double energy = 0.0;
+  for (std::size_t i = 0; i < training.size (); ++i)
     {
-      symbols.push_back (decision.symbol);
+      auto const state = detectW2300SymbolState (wave, start + i * nsps, nsps, basis);
+      for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+        {
+          training[i][c] = Phasor (state.i[c], state.q[c])
+              * std::conj (referencePhase (kWideSync[i], c));
+          energy += std::norm (training[i][c]);
+        }
     }
-  return symbols;
+  Alignment a;
+  a.offset = start;
+  if (energy <= 1e-16)
+    return a;
+  // Successively longer baselines unwrap the frequency estimate without
+  // a grid search. Preserve a separate complex response for each carrier.
+  for (int lag : {1, 4, 12})
+    {
+      Phasor sum {};
+      for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+        {
+          Phasor corr {};
+          for (std::size_t i = lag; i < training.size (); ++i)
+            corr += training[i][c] * std::conj (training[i - lag][c]);
+          sum += corr * std::conj (std::pow (advance[c], lag));
+        }
+      a.omega += std::arg (sum * std::polar (1.0, -lag * a.omega)) / lag;
+    }
+  for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+    {
+      Phasor const step = std::conj (advance[c]) * std::polar (1.0, -a.omega);
+      Phasor rot (1, 0);
+      for (auto const& symbol : training)
+        {
+          a.channel[c] += symbol[c] * rot;
+          rot *= step;
+        }
+      a.score += std::norm (a.channel[c]) / (energy * training.size ());
+      a.channel[c] /= double (training.size ());
+    }
+  return a;
 }
 
-double averageW2300DecisionQuality (std::vector<W2300SymbolDecision> const& decisions,
-                                    std::size_t start,
-                                    std::size_t count)
+// Before the header can be read, use adjacent copies to refine common
+// frequency. Unknown header symbols cancel. Stop at a decorrelated block.
+bool refineFromHeader (std::vector<float> const& wave, int nsps, SubcarrierBasis const& basis,
+                       Carriers const& advance, Alignment& a)
 {
-  if (count == 0 || decisions.size () < start + count)
+  constexpr std::size_t span = kWideHeader + 1u;
+  std::array<Carriers, span> last {};
+  Phasor corr {};
+  double power = 0.0;
+  auto const available = (wave.size () - a.offset) / nsps;
+  for (std::size_t block = 0; block < headerCopies (W2300RateMode::Ultra); ++block)
     {
-      return 0.0;
+      if (kWideSync.size () + (block + 1u) * span > available)
+        break;
+      Phasor blockCorr {};
+      double pwr = 0.0;
+      for (std::size_t i = 0; i < span; ++i)
+        {
+          auto const k = kWideSync.size () + block * span + i;
+          auto const z = detectW2300SymbolState (wave, a.offset + k * nsps, nsps, basis);
+          for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+            {
+              auto const v = Phasor (z.i[c], z.q[c]) * std::polar (1.0, -double (k) * std::arg (advance[c]));
+              blockCorr += v * std::conj (last[i][c]);
+              pwr += std::norm (v);
+              last[i][c] = v;
+            }
+        }
+      if (block && std::abs (blockCorr) < 0.10 * pwr)
+        break;
+      corr += blockCorr;
+      if (block)
+        power += pwr;
     }
-  double sum = 0.0;
-  for (std::size_t i = 0; i < count; ++i)
+  if (power <= 0.0 || std::abs (corr) <= 0.14 * power)
+    return false;
+  a.omega += std::arg (corr * std::polar (1.0, -double (span) * a.omega)) / span;
+  a.channel = {};
+  for (std::size_t i = 0; i < kWideSync.size (); ++i)
     {
-      sum += decisions[start + i].quality;
+      auto const z = detectW2300SymbolState (wave, a.offset + i * nsps, nsps, basis);
+      for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+        a.channel[c] += Phasor (z.i[c], z.q[c]) * std::conj (referencePhase (kWideSync[i], c))
+            * std::polar (1.0, -double (i) * (std::arg (advance[c]) + a.omega))
+            / double (kWideSync.size ());
     }
-  return sum / double (count);
+  return true;
 }
 
-std::vector<W2300DecodeCandidate> extractW2300PacketCandidatesFromDecisions (
-    std::vector<W2300SymbolDecision> const& decisions,
-    std::size_t samplePhase,
-    int nsps,
-    bool includePhysicalRepairCandidates,
-    std::string* error)
+// The verified header determines all pilot positions. Unwrap the residual
+// frequency on successively longer baselines, then estimate each channel
+// from the pilots instead of relying on the noisy preamble alone.
+bool refineFromPilots (std::vector<float> const& wave, int nsps, SubcarrierBasis const& basis,
+                       Carriers const& advance, BurstHeader h, Alignment& a)
 {
-  std::vector<W2300DecodeCandidate> candidates;
-  std::vector<std::uint8_t> const symbols = w2300DecisionSymbols (decisions);
-  std::size_t const minimumHeaderSymbols = w2300PreambleSymbols ().size ()
-      + w2300SyncSymbols ().size () + kW2300ModeSymbols + kW2300LengthSymbols;
-  if (symbols.size () < minimumHeaderSymbols)
-    {
-      return candidates;
-    }
-
-  struct HeaderStart
+  struct Pilot
   {
-    std::size_t start {0};
-    std::size_t errors {0};
+    std::size_t symbol;
+    Carriers z;
+    Phasor sum;
   };
-  std::vector<HeaderStart> headerStarts;
-  std::size_t const maxHeaderErrors = w2300HeaderMaxBitErrors ();
-  for (std::size_t start = 0; start + minimumHeaderSymbols <= symbols.size (); ++start)
+  auto const rows = codedRows (h);
+  std::vector<Pilot> pilots;
+  std::size_t k = kWideSync.size () + headerCopies (h.mode) * (kWideHeader + 1u);
+  for (int copy = 0; copy < w2300ModeRepetitionFactor (h.mode); ++copy)
+    for (std::size_t base = 0; base < rows; base += kWideBlock)
+      {
+        k += std::min (kWideBlock, rows - base);
+        auto const state = detectW2300SymbolState (wave, a.offset + k * nsps, nsps, basis);
+        Pilot pilot {k, {}, {}};
+        for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+          {
+            auto const omega = a.omega + std::arg (advance[c]);
+            pilot.z[c] = Phasor (state.i[c], state.q[c]) * std::conj (referencePhase (kPilotSymbol, c))
+                * std::polar (1.0, -double (k) * omega);
+            pilot.sum += pilot.z[c] * std::conj (a.channel[c]);
+          }
+        pilots.push_back (pilot);
+        ++k;
+      }
+  if (pilots.size () < 3u)
+    return false;
+  double residual = 0.0;
+  for (std::size_t lag = 1u; lag * 2u < pilots.size (); lag *= 2u)
     {
-      // Use the tolerant training match as an acquisition filter; internal
-      // early-exit keeps the scan cheap and CRC validation removes false hits.
-      std::size_t const errors = w2300HeaderBitErrors (
-          symbols, start, maxHeaderErrors);
-      if (errors <= maxHeaderErrors)
-        {
-          headerStarts.push_back ({start, errors});
-        }
+      Phasor sum {};
+      for (std::size_t i = lag; i < pilots.size (); ++i)
+        sum += pilots[i].sum * std::conj (pilots[i - lag].sum)
+            * std::polar (1.0, -residual * (pilots[i].symbol - pilots[i - lag].symbol));
+      residual += std::arg (sum) / ((kWideBlock + 1u) * lag);
     }
-
-  std::sort (headerStarts.begin (), headerStarts.end (),
-             [] (HeaderStart const& lhs, HeaderStart const& rhs) {
-               if (lhs.errors != rhs.errors)
-                 {
-                   return lhs.errors < rhs.errors;
-                 }
-               return lhs.start < rhs.start;
-             });
-  if (headerStarts.size () > 6u)
+  a.omega += residual;
+  a.channel = {};
+  for (auto const& pilot : pilots)
     {
-      headerStarts.resize (6u);
+      auto const rot = std::polar (1.0 / pilots.size (), -residual * pilot.symbol);
+      for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+        a.channel[c] += pilot.z[c] * rot;
     }
-
-  for (std::size_t headerIndex = 0; headerIndex < headerStarts.size ();
-       ++headerIndex)
-    {
-      HeaderStart const& headerStart = headerStarts[headerIndex];
-      std::size_t const start = headerStart.start;
-      std::vector<W2300BurstInfo> burstInfos;
-      W2300BurstInfo parsedInfo;
-      std::string headerError;
-      if (parseW2300BurstHeader (symbols, start, &parsedInfo, &headerError))
-        {
-          burstInfos.push_back (parsedInfo);
-        }
-      else
-        {
-          if (!headerError.empty ())
-            {
-              setError (error, headerError.c_str ());
-            }
-          for (W2300RateMode mode : w2300RateModes ())
-            {
-              W2300BurstInfo fallbackInfo;
-              if (makeW2300BurstInfoForMode (
-                      symbols, start, mode, &fallbackInfo))
-                {
-                  burstInfos.push_back (fallbackInfo);
-                }
-            }
-          if (burstInfos.empty ())
-            {
-              continue;
-            }
-        }
-
-      for (W2300BurstInfo const& info : burstInfos)
-        {
-          std::vector<std::uint8_t> packet;
-          std::vector<double> bitConfidences;
-          bool const includeRepairsForStart =
-              includePhysicalRepairCandidates && headerIndex < 2u;
-          if (packetFromW2300BurstInfo (
-                  decisions, info, &packet,
-                  includeRepairsForStart ? &bitConfidences : nullptr))
-            {
-              W2300DecodeCandidate candidate;
-              candidate.ok = true;
-              candidate.packet = packet;
-              candidate.metrics.sampleOffset =
-                  samplePhase + start * static_cast<std::size_t> (nsps);
-              candidate.metrics.symbolOffset = start;
-              candidate.metrics.symbolCount = info.requiredSymbols + 1u;
-              candidate.metrics.packetBytes = packet.size ();
-              candidate.metrics.quality =
-                  averageW2300DecisionQuality (
-                      decisions, start, info.requiredSymbols);
-              candidate.metrics.rateMode = info.mode;
-              candidate.metrics.repetitionFactor = info.repetitionFactor;
-              candidates.push_back (candidate);
-
-              if (includeRepairsForStart)
-                {
-                  std::vector<std::vector<std::uint8_t> > repairedPackets =
-                      w2300PhysicalRepairPackets (packet, bitConfidences, info);
-                  double repairPenalty = 0.0001;
-                  for (std::vector<std::uint8_t>& repairedPacket : repairedPackets)
-                    {
-                      W2300DecodeCandidate repaired = candidate;
-                      repaired.packet = std::move (repairedPacket);
-                      repaired.metrics.quality =
-                          std::max (0.0, repaired.metrics.quality - repairPenalty);
-                      repairPenalty += 0.0001;
-                      candidates.push_back (std::move (repaired));
-                    }
-                }
-            }
-        }
-    }
-
-  std::sort (candidates.begin (), candidates.end (),
-             [] (W2300DecodeCandidate const& lhs,
-                 W2300DecodeCandidate const& rhs) {
-               if (lhs.metrics.sampleOffset != rhs.metrics.sampleOffset)
-                 {
-                   return lhs.metrics.sampleOffset < rhs.metrics.sampleOffset;
-                 }
-               return lhs.metrics.quality > rhs.metrics.quality;
-             });
-  return candidates;
+  return true;
 }
 
-void estimateW2300FrequencyMetrics (std::vector<float> const& wave,
-                                    std::vector<std::uint8_t> const& packet,
-                                    W2300WaveformConfig const& config,
-                                    int nsps,
-                                    W2300DecodeMetrics* metrics)
+bool decodeAlignedBurst (std::vector<float> const& wave, Alignment a,
+                        int nsps, SubcarrierBasis const& basis, Carriers const& advance,
+                        W2300WaveformConfig const& config, bool requireFrame,
+                        std::chrono::steady_clock::time_point deadline, W2300DecodeSearchResult* result)
 {
-  if (!metrics)
-    {
-      return;
-    }
+  std::array<double, kW2300Subcarriers> omega {};
+  for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+    omega[c] = a.omega + std::arg (advance[c]);
+  auto carriers = [&] (std::size_t i) {
+    auto const state = detectW2300SymbolState (wave, a.offset + i * nsps, nsps, basis);
+    Carriers values;
+    for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+      values[c] = Phasor (state.i[c], state.q[c]) * std::conj (a.channel[c])
+          * std::polar (1.0, -double (i) * omega[c]);
+    return values;
+  };
+  auto pilotPhase = [&] (std::size_t i) {
+    auto const values = carriers (i);
+    Phasor sum {};
+    for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+      sum += values[c] * std::conj (referencePhase (kPilotSymbol, c));
+    return std::arg (sum);
+  };
 
-  std::string ignored;
-  std::vector<std::uint8_t> const expectedSymbols = w2300PacketToSymbols (
-      packet, metrics->rateMode, &ignored);
-  if (expectedSymbols.empty ()
-      || wave.size () < metrics->sampleOffset
-          + (expectedSymbols.size () + 1u) * static_cast<std::size_t> (nsps))
+  // With the Gray mapping 1, +j, -j, -1, the signed distances to the
+  // two decision axes are I+Q and I-Q. Keep both through deinterleaving.
+  auto demodulate = [&] (std::size_t i, double phase, double* metrics) {
+    auto const values = carriers (i);
+    Phasor const rot = std::polar (1.0, -phase);
+    for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+      {
+        Phasor const z = values[c] * rot;
+        metrics[c * 2u] = z.real () + z.imag ();
+        metrics[c * 2u + 1u] = z.real () - z.imag ();
+      }
+  };
+  double phase = 0.0;
+  double anchor = (kWideSync.size () - 1) * 0.5;
+  double slope = 0.0;
+  auto readBlock = [&] (std::size_t start, std::size_t n, double* out) {
+    double const span = start + n - anchor;
+    double const prediction = phase + slope * span;
+    double const innovation = wrapPi (pilotPhase (start + n) - prediction);
+    double const next = prediction + 0.72 * innovation;
+    double const increment = (next - phase) / span;
+    for (std::size_t i = 0; i < n; ++i)
+      demodulate (start + i, phase + increment * (start + i - anchor), out + 8u * i);
+    slope += 0.26 * innovation / span;
+    anchor = double (start + n);
+    phase = wrapPi (next);
+  };
+  W2300DecodeSearchResult decoded;
+  auto& candidate = decoded.candidate;
+  BurstHeader h;
+  if (!readBurst ((wave.size () - a.offset) / nsps, readBlock, h, &candidate.packet))
+    return false;
+  if (requireFrame && !decodePhysicalPacket (Profile::Wide2300, candidate.packet, &decoded.frame))
     {
-      metrics->estimatedFrequencyOffsetHz = 0.0;
-      metrics->estimatedCenterFrequencyHz = config.centerFrequencyHz;
-      return;
+      if (!config.deepSearch || h.bytes > profilePayloadCapacity (Profile::Wide2300) + 27u
+          || std::chrono::steady_clock::now () >= deadline
+          || !refineFromPilots (wave, nsps, basis, advance, h, a))
+        return false;
+      for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+        omega[c] = a.omega + std::arg (advance[c]);
+      auto coherent = [&] (std::size_t start, std::size_t n, double* out) {
+        for (std::size_t i = 0; i < n; ++i)
+          demodulate (start + i, 0.0, out + 8u * i);
+      };
+      // Keep the original CRC-validated header and the same frame checks.
+      if (!readBurst ((wave.size () - a.offset) / nsps, coherent, h,
+                      &candidate.packet, &decoded.frame, deadline))
+        return false;
     }
+  decoded.hasFrame = requireFrame;
+  candidate.ok = true;
+  auto& m = candidate.metrics;
+  m.sampleOffset = a.offset;
+  m.symbolOffset = a.offset / nsps;
+  m.symbolCount = burstSymbols (h);
+  m.packetBytes = h.bytes;
+  m.rateMode = h.mode;
+  m.repetitionFactor = w2300ModeRepetitionFactor (h.mode);
+  m.quality = a.score;
+  m.estimatedFrequencyOffsetHz = a.omega * config.symbolRate / (2.0 * kPi);
+  m.estimatedCenterFrequencyHz = config.centerFrequencyHz + m.estimatedFrequencyOffsetHz;
+  m.rawBitRate = config.symbolRate * 8.0;
+  m.payloadBitRate = h.mode == W2300RateMode::Fast ? m.rawBitRate * 2.0 / 3.0
+      : m.rawBitRate / (2.0 * m.repetitionFactor);
+  *result = std::move (decoded);
+  return true;
+}
 
-  SubcarrierBasis const basis = makeSubcarrierBasis (nsps, config);
-  std::vector<W2300SymbolState> const states = detectW2300SymbolStates (
-      wave, metrics->sampleOffset, nsps, basis);
-  if (states.size () < expectedSymbols.size () + 1u)
+bool findCoherentBurst (std::vector<float> const& wave, int nsps,
+                    W2300WaveformConfig const& config, bool requireFrame,
+                    std::chrono::steady_clock::time_point deadline,
+                    W2300DecodeSearchResult* result)
+{
+  auto const basis = makeSubcarrierBasis (nsps, config);
+  Carriers advance;
+  for (std::size_t c = 0; c < kW2300Subcarriers; ++c)
+    advance[c] = std::polar (1.0, 2.0 * kPi * subcarrierFrequency (c, config) / config.symbolRate);
+  auto const starts = syncStarts (wave, nsps, basis, advance, config.deepSearch, deadline);
+  std::size_t const step = std::max (1, nsps / 4);
+  // Finish all sample phases of the earliest candidate first. Returning
+  // a stronger, later packet would discard the earlier samples in the FIFO.
+  for (std::size_t pos = 0; pos < starts.size ();)
     {
-      metrics->estimatedFrequencyOffsetHz = 0.0;
-      metrics->estimatedCenterFrequencyHz = config.centerFrequencyHz;
-      return;
-    }
-
-  double residualSin = 0.0;
-  double residualCos = 0.0;
-  double weightSum = 0.0;
-  for (std::size_t sym = 0; sym < expectedSymbols.size (); ++sym)
-    {
-      std::uint8_t const byte = expectedSymbols[sym];
-      for (std::size_t carrier = 0; carrier < kW2300Subcarriers; ++carrier)
+      auto const first = starts[pos++];
+      while (pos < starts.size () && starts[pos] <= first + std::size_t (nsps))
+        ++pos;
+      std::vector<Alignment> peaks;
+      auto const end = std::min (starts[pos - 1] + step, wave.size () - (kWidePilot + 1u) * nsps);
+      for (std::size_t s = first > step ? first - step : 0u; s <= end; ++s)
         {
-          double const iNow = states[sym + 1u].i[carrier];
-          double const qNow = states[sym + 1u].q[carrier];
-          double const iPrev = states[sym].i[carrier];
-          double const qPrev = states[sym].q[carrier];
-          double const dot = iNow * iPrev + qNow * qPrev;
-          double const cross = qNow * iPrev - iNow * qPrev;
-          double const magNow = std::sqrt (iNow * iNow + qNow * qNow);
-          double const magPrev = std::sqrt (iPrev * iPrev + qPrev * qPrev);
-          if (magNow <= 0.0 || magPrev <= 0.0)
+          if (std::chrono::steady_clock::now () >= deadline)
+            return false;
+          auto const a = alignBurst (wave, s, nsps, basis, advance);
+          if (a.score >= (config.deepSearch ? 0.167 : 0.205))
+            peaks.push_back (a);
+        }
+      std::sort (peaks.begin (), peaks.end (), [] (auto const& a, auto const& b) {
+        return a.score > b.score;
+      });
+      for (auto const& peak : peaks)
+        {
+          if (std::chrono::steady_clock::now () >= deadline)
+            return false;
+          if (decodeAlignedBurst (wave, peak, nsps, basis, advance, config, requireFrame, deadline, result))
+            return true;
+          if (config.deepSearch && peak.score >= 0.19 && std::chrono::steady_clock::now () < deadline)
             {
-              continue;
+              Alignment refined = peak;
+              if (refineFromHeader (wave, nsps, basis, advance, refined)
+                  && decodeAlignedBurst (wave, refined, nsps, basis, advance, config, requireFrame, deadline, result))
+                return true;
             }
-
-          int const shift = static_cast<int> ((kW2300Subcarriers - 1u - carrier) * 2u);
-          std::uint8_t const dibit = static_cast<std::uint8_t> ((byte >> shift) & 0x03u);
-          double const measured = std::atan2 (cross, dot);
-          double const residual = wrapPi (measured - phaseDeltaForDibit (dibit));
-          double const weight = clamp01 (std::sqrt (dot * dot + cross * cross) / (magNow * magPrev));
-          residualSin += weight * std::sin (residual);
-          residualCos += weight * std::cos (residual);
-          weightSum += weight;
         }
     }
-
-  double offset = 0.0;
-  if (weightSum > 0.0)
-    {
-      double const averageResidual = std::atan2 (residualSin, residualCos);
-      offset = averageResidual * config.symbolRate / (2.0 * kPi);
-    }
-  metrics->estimatedFrequencyOffsetHz = offset;
-  metrics->estimatedCenterFrequencyHz = config.centerFrequencyHz + offset;
+  return false;
 }
 
 std::vector<std::uint8_t> narrowPacketFromFrame (Frame const& frame,
@@ -2443,12 +1827,13 @@ std::size_t byteBitErrors (std::vector<std::uint8_t> const& bytes,
   return errors;
 }
 
+constexpr std::size_t kMaxTrainingBitErrors = 8u;
+
 bool narrowTrainingMatchesSoft (std::vector<std::uint8_t> const& bytes,
                                 std::size_t startByte)
 {
   // Keep NARROW acquisition tolerant of small edge/ramp corruption while still
   // relying on the packet magic and CRC below to reject false locks.
-  constexpr std::size_t kMaxTrainingBitErrors = 8u;
   std::size_t const preambleErrors = byteBitErrors (
       bytes, startByte, narrowPreambleBytes (), kMaxTrainingBitErrors);
   if (preambleErrors > kMaxTrainingBitErrors)
@@ -2461,6 +1846,93 @@ bool narrowTrainingMatchesSoft (std::vector<std::uint8_t> const& bytes,
       narrowSyncBytes (),
       kMaxTrainingBitErrors - preambleErrors);
   return preambleErrors + syncErrors <= kMaxTrainingBitErrors;
+}
+
+// During a long data transfer the control receiver usually sees no training
+// sequence. Reuse the two tone sums between adjacent sample phases to reject
+// those windows cheaply. Always run the original detector for a plausible
+// phase, including its quality measurement, sync, packet and CRC checks.
+void narrowTrainingPhases (std::vector<float> const& wave, int nsps,
+                           NarrowToneBasis const& basis, int repetition,
+                           std::vector<std::uint8_t>& decisions,
+                           std::vector<std::uint8_t>& possible)
+{
+  auto const width = static_cast<std::size_t> (nsps);
+  auto const count = wave.size () - width + 1;
+  auto const repeat = static_cast<std::size_t> (repetition);
+  possible.assign (width, 1);
+  if (width < 2 || width > 512 || repeat > 9 || narrowPreambleBytes ().size () != 6
+      || narrowSyncBytes ().size () < 2) return;
+  using Complex = std::complex<double>;
+  Complex step[2], tail[2], sum[2];
+  for (int bit = 0; bit < 2; ++bit)
+    {
+      step[bit] = {basis.i[bit][1], -basis.q[bit][1]};
+      tail[bit] = {basis.i[bit].back (), basis.q[bit].back ()};
+    }
+  decisions.resize (count);
+  double peak = 0.;
+  for (float sample : wave)
+    {
+      if (!std::isfinite (sample)) return;
+      peak = std::max (peak, std::abs (double (sample)));
+    }
+  // Bound round-off by restarting both sums at least every 1024 shifts.
+  // Re-evaluate close decisions with the direct dot products.
+  double const tolerance = 1.e-9 * peak * peak * width * width;
+  std::size_t nonzero = 0;
+  for (std::size_t s = 0; s < count; ++s)
+    {
+      if (s % 1024 == 0)
+        {
+          sum[0] = sum[1] = 0.;
+          nonzero = 0;
+          for (std::size_t i = 0; i < width; ++i)
+            {
+              nonzero += wave[s+i] != 0.f;
+              for (int bit = 0; bit < 2; ++bit)
+                sum[bit] += double (wave[s+i]) * Complex (basis.i[bit][i], basis.q[bit][i]);
+            }
+        }
+      else
+        {
+          double const old = wave[s-1], next = wave[s+width-1];
+          nonzero -= old != 0.;
+          nonzero += next != 0.;
+          for (int bit = 0; bit < 2; ++bit)
+            sum[bit] = (sum[bit] - old) * step[bit] + next * tail[bit];
+        }
+      double const difference = std::norm (sum[1]) - std::norm (sum[0]);
+      decisions[s] = !nonzero ? 0 : std::abs (difference) > tolerance
+          ? static_cast<std::uint8_t> (difference > 0.)
+          : detectNarrowSymbol (wave, s, nsps, basis).bit;
+    }
+
+  // A match of the full 72 training bits with <= 8 errors must also meet
+  // that limit on the first 64. Check every vote offset and bit alignment.
+  std::uint64_t prefix = 0;
+  for (int i = 0; i < 8; ++i)
+    prefix = (prefix << 8) | (i < 6 ? narrowPreambleBytes ()[i] : narrowSyncBytes ()[i-6]);
+  for (std::size_t phase = 0; phase < width; ++phase)
+    {
+      possible[phase] = 0;
+      for (std::size_t r = 0; r < repeat && !possible[phase]; ++r)
+        {
+          std::uint64_t bits = 0;
+          std::size_t seen = 0;
+          for (std::size_t s = phase + r * width; s + (repeat-1)*width < count; s += repeat*width)
+            {
+              std::size_t ones = 0;
+              for (std::size_t i = 0; i < repeat; ++i) ones += decisions[s+i*width];
+              bits = (bits << 1) | (ones > repeat/2);
+              if (++seen >= 64 && std::bitset<64> (bits ^ prefix).count () <= kMaxTrainingBitErrors)
+                {
+                  possible[phase] = 1;
+                  break;
+                }
+            }
+        }
+    }
 }
 
 NarrowDecodeCandidate extractNarrowFrameFromDecisions (
@@ -2923,8 +2395,14 @@ bool decodeNarrowFrameWaveformWithMetrics (
     }
 
   NarrowDecodeCandidate best;
+  std::vector<std::uint8_t> scratch, possible;
   auto searchWithConfig = [&] (NarrowWaveformConfig const& searchConfig) {
     NarrowToneBasis const basis = makeNarrowToneBasis (nsps, searchConfig);
+    // Keep the first pass at the requested centre unchanged. Most valid
+    // control frames need no frequency search.
+    bool const offsetSearch = searchConfig.centerFrequencyHz != config.centerFrequencyHz;
+    if (offsetSearch)
+      narrowTrainingPhases (wave, nsps, basis, searchConfig.bitRepetition, scratch, possible);
     // NARROW control frames must survive arbitrary audio-device and decimator
     // phase.  A coarse 4-sample step was fast but missed clean BlackHole/USB
     // loopback bursts whose symbol boundary fell between probed phases.
@@ -2936,6 +2414,7 @@ bool decodeNarrowFrameWaveformWithMetrics (
           {
             break;
           }
+        if (offsetSearch && !possible[phase]) continue;
         std::vector<NarrowSymbolDecision> const decisions =
             detectNarrowSymbols (wave, phase, nsps, basis);
         NarrowDecodeCandidate candidate = extractNarrowFrameFromDecisions (
@@ -3048,11 +2527,6 @@ std::vector<std::uint8_t> w2300PacketToSymbols (std::vector<std::uint8_t> const&
       setError (error, "W2300 packet is empty");
       return {};
     }
-  if (packet.size () > 0xffffu)
-    {
-      setError (error, "W2300 packet is too large");
-      return {};
-    }
   int const repetitionFactor = w2300ModeRepetitionFactor (mode);
   if (repetitionFactor <= 0)
     {
@@ -3060,19 +2534,12 @@ std::vector<std::uint8_t> w2300PacketToSymbols (std::vector<std::uint8_t> const&
       return {};
     }
 
-  std::vector<std::uint8_t> symbols;
-  symbols.reserve (w2300PreambleSymbols ().size () + w2300SyncSymbols ().size ()
-                   + kW2300ModeSymbols
-                   + kW2300LengthSymbols * static_cast<std::size_t> (repetitionFactor)
-                   + packet.size () * static_cast<std::size_t> (repetitionFactor));
-  symbols.insert (symbols.end (), w2300PreambleSymbols ().begin (), w2300PreambleSymbols ().end ());
-  symbols.insert (symbols.end (), w2300SyncSymbols ().begin (), w2300SyncSymbols ().end ());
-  appendRepeatedByte (symbols, w2300ModeSymbol (mode), static_cast<int> (kW2300ModeSymbols));
-  std::uint16_t const length = static_cast<std::uint16_t> (packet.size ());
-  appendRepeatedByte (symbols, static_cast<std::uint8_t> ((length >> 8) & 0xffu), repetitionFactor);
-  appendRepeatedByte (symbols, static_cast<std::uint8_t> (length & 0xffu), repetitionFactor);
-  appendW2300PayloadSymbols (&symbols, packet, mode, repetitionFactor);
-  return symbols;
+  if (packet.size () > 0xffffu)
+    {
+      setError (error, "W2300 packet is too large");
+      return {};
+    }
+  return coherentSymbols (packet, mode);
 }
 
 bool w2300SymbolsToPacket (std::vector<std::uint8_t> const& symbols,
@@ -3085,19 +2552,16 @@ bool w2300SymbolsToPacket (std::vector<std::uint8_t> const& symbols,
       return false;
     }
 
-  W2300BurstInfo info;
-  if (!parseW2300BurstHeader (symbols, 0, &info, error))
+  if (symbols.size () >= kWideSync.size ()
+      && std::equal (kWideSync.begin (), kWideSync.end (), symbols.begin ()))
     {
+      if (coherentSymbolsToPacket (symbols, packet))
+        return true;
+      setError (error, "invalid or incomplete W2300 burst");
       return false;
     }
-
-  packet->clear ();
-  packet->reserve (info.packetLength);
-  for (std::size_t i = 0; i < info.packetLength; ++i)
-    {
-      packet->push_back (readW2300PayloadByte (symbols, info, i));
-    }
-  return true;
+  setError (error, "W2300 sync not found");
+  return false;
 }
 
 char const* w2300RateModeName (W2300RateMode mode)
@@ -3212,7 +2676,7 @@ std::vector<float> generateW2300Waveform (std::vector<std::uint8_t> const& packe
     }
 
   int const nsps = samplesPerSymbol (config);
-  std::size_t const waveformSymbols = symbols.size () + 1u;
+  std::size_t const waveformSymbols = symbols.size ();
   std::vector<float> wave (waveformSymbols * static_cast<std::size_t> (nsps), 0.0f);
   double phaseOffset[kW2300Subcarriers] {0.0, 0.0, 0.0, 0.0};
   double const carrierGain = config.gain / double (kW2300Subcarriers);
@@ -3220,15 +2684,10 @@ std::vector<float> generateW2300Waveform (std::vector<std::uint8_t> const& packe
 
   for (std::size_t sym = 0; sym < waveformSymbols; ++sym)
     {
-      if (sym > 0)
+      for (std::size_t carrier = 0; carrier < kW2300Subcarriers; ++carrier)
         {
-          std::uint8_t const byte = symbols[sym - 1u];
-          for (std::size_t carrier = 0; carrier < kW2300Subcarriers; ++carrier)
-            {
-              int const shift = static_cast<int> ((kW2300Subcarriers - 1u - carrier) * 2u);
-              std::uint8_t const dibit = static_cast<std::uint8_t> ((byte >> shift) & 0x03u);
-              phaseOffset[carrier] = wrapPi (phaseOffset[carrier] + phaseDeltaForDibit (dibit));
-            }
+          int const shift = static_cast<int> ((kW2300Subcarriers - 1u - carrier) * 2u);
+          phaseOffset[carrier] = phaseDeltaForDibit (symbols[sym] >> shift);
         }
 
       for (int i = 0; i < nsps; ++i)
@@ -3276,359 +2735,18 @@ bool findW2300DecodeCandidate (std::vector<float> const& wave,
       return false;
     }
   int const nsps = samplesPerSymbol (config);
-  std::size_t const headerSymbols = w2300PreambleSymbols ().size ()
-      + w2300SyncSymbols ().size () + kW2300ModeSymbols + kW2300LengthSymbols;
-  if (wave.size () < (headerSymbols + 1u) * static_cast<std::size_t> (nsps))
+  if (wave.size () < (kWidePilot + 1u) * static_cast<std::size_t> (nsps))
     {
       setError (error, "W2300 waveform is too short");
       return false;
     }
-
-  W2300DecodeCandidate best;
-  Frame bestFrame;
-  bool haveBestFrame = false;
-  std::string lastCandidateError;
-  auto const decodeStart = std::chrono::steady_clock::now ();
-  auto const decodeDeadline = config.maxDecodeMillis > 0
-      ? decodeStart + std::chrono::milliseconds {config.maxDecodeMillis}
+  auto const deadline = config.maxDecodeMillis > 0
+      ? std::chrono::steady_clock::now () + std::chrono::milliseconds {config.maxDecodeMillis}
       : std::chrono::steady_clock::time_point::max ();
-  std::atomic_bool decodeTimedOut {false};
-  auto timedOut = [&] {
-    if (config.maxDecodeMillis <= 0)
-      {
-        return false;
-      }
-    if (decodeTimedOut.load ())
-      {
-        return true;
-      }
-    bool const expired = std::chrono::steady_clock::now () >= decodeDeadline;
-    if (expired)
-      {
-        decodeTimedOut.store (true);
-      }
-    return expired;
-  };
-
-  auto considerCandidate = [&] (W2300PhaseSearchOutcome* outcome,
-                                W2300DecodeCandidate candidate) {
-    if (!outcome)
-      {
-        return;
-      }
-    if (!candidate.ok)
-      {
-        return;
-      }
-
-    Frame decodedFrame;
-    if (requirePhysicalFrame)
-      {
-        std::string physicalError;
-        if (!decodePhysicalPacket (Profile::Wide2300, candidate.packet, &decodedFrame, &physicalError))
-          {
-            if (!physicalError.empty ())
-              {
-                outcome->lastError = physicalError;
-              }
-            return;
-          }
-      }
-
-    if (!outcome->candidate.ok
-        || candidate.metrics.quality > outcome->candidate.metrics.quality)
-      {
-        outcome->candidate = candidate;
-        if (requirePhysicalFrame)
-          {
-            outcome->frame = decodedFrame;
-            outcome->hasFrame = true;
-          }
-      }
-  };
-
-  auto mergeOutcome = [&] (W2300PhaseSearchOutcome const& outcome) {
-    if (!outcome.lastError.empty ())
-      {
-        lastCandidateError = outcome.lastError;
-      }
-    if (!outcome.candidate.ok)
-      {
-        return;
-      }
-    if (!best.ok
-        || outcome.candidate.metrics.sampleOffset < best.metrics.sampleOffset
-        || (outcome.candidate.metrics.sampleOffset == best.metrics.sampleOffset
-            && outcome.candidate.metrics.quality > best.metrics.quality))
-      {
-        best = outcome.candidate;
-        if (requirePhysicalFrame)
-          {
-            bestFrame = outcome.frame;
-            haveBestFrame = outcome.hasFrame;
-          }
-      }
-  };
-
-  auto searchWithConfig = [&] (W2300WaveformConfig const& searchConfig,
-                               std::vector<double> const& residualOffsetsHz,
-                               std::vector<double> const& driftSearchHz,
-                               bool includeEstimatedOffsets) {
-    SubcarrierBasis const basis = makeSubcarrierBasis (nsps, searchConfig);
-    std::vector<double> const residualOffsets = residualOffsetsHz;
-    std::vector<double> const driftSearch = driftSearchHz;
-    if (timedOut ())
-      {
-        return;
-      }
-    std::size_t const minimumSamples =
-        (headerSymbols + 1u) * static_cast<std::size_t> (nsps);
-    if (wave.size () < minimumSamples)
-      {
-        return;
-      }
-    std::size_t const phaseCount = std::min<std::size_t> (
-        static_cast<std::size_t> (nsps), wave.size () - minimumSamples + 1u);
-    if (phaseCount == 0u)
-      {
-        return;
-      }
-
-    auto searchPhaseRange = [&, basis, residualOffsets, driftSearch,
-                             searchConfig, includeEstimatedOffsets] (
-                                 std::size_t beginPhase,
-                                 std::size_t endPhase) {
-      W2300PhaseSearchOutcome outcome;
-      for (std::size_t phase = beginPhase; phase < endPhase; ++phase)
-        {
-          if (timedOut ())
-            {
-              return outcome;
-            }
-          std::vector<W2300SymbolState> const states =
-              detectW2300SymbolStates (wave, phase, nsps, basis);
-          std::vector<double> offsetCandidates = residualOffsets;
-          if (includeEstimatedOffsets)
-            {
-              std::vector<double> estimatedOffsets =
-                  w2300EstimatedResidualCfoSearchHz (
-                      states, searchConfig.symbolRate);
-              offsetCandidates.insert (
-                  offsetCandidates.end (), estimatedOffsets.begin (),
-                  estimatedOffsets.end ());
-            }
-          for (double const residualOffsetHz : offsetCandidates)
-            {
-              double const phaseCorrection =
-                  2.0 * kPi * residualOffsetHz / searchConfig.symbolRate;
-              for (double const driftHz : driftSearch)
-                {
-                  double const driftCorrection =
-                      2.0 * kPi * driftHz / searchConfig.symbolRate;
-                  std::vector<W2300SymbolDecision> const decisions =
-                      differentialW2300Decisions (
-                          states, phaseCorrection, driftCorrection);
-                  std::string candidateError;
-                  std::vector<W2300DecodeCandidate> candidates =
-                      extractW2300PacketCandidatesFromDecisions (
-                          decisions, phase, nsps, requirePhysicalFrame,
-                          &candidateError);
-                  if (!candidateError.empty ())
-                    {
-                      outcome.lastError = candidateError;
-                    }
-                  for (W2300DecodeCandidate candidate : candidates)
-                    {
-                      double const totalOffset = searchConfig.centerFrequencyHz
-                          - config.centerFrequencyHz + residualOffsetHz;
-                      candidate.metrics.estimatedFrequencyOffsetHz = totalOffset;
-                      candidate.metrics.estimatedCenterFrequencyHz =
-                          config.centerFrequencyHz + totalOffset;
-                      considerCandidate (&outcome, candidate);
-                      if (outcome.candidate.ok)
-                        {
-                          return outcome;
-                        }
-                    }
-                }
-            }
-        }
-      return outcome;
-    };
-
-    unsigned const threadCount = w2300SearchThreadCount (
-        phaseCount, residualOffsetsHz.size (), includeEstimatedOffsets,
-        driftSearchHz.size ());
-    if (threadCount <= 1u)
-      {
-        mergeOutcome (searchPhaseRange (0u, phaseCount));
-        return;
-      }
-
-    std::vector<std::future<W2300PhaseSearchOutcome> > futures;
-    futures.reserve (threadCount);
-    std::size_t const chunk =
-        (phaseCount + static_cast<std::size_t> (threadCount) - 1u)
-        / static_cast<std::size_t> (threadCount);
-    for (std::size_t begin = 0u; begin < phaseCount; begin += chunk)
-      {
-        std::size_t const end = std::min<std::size_t> (phaseCount, begin + chunk);
-        futures.push_back (std::async (
-            std::launch::async, searchPhaseRange, begin, end));
-      }
-    for (std::future<W2300PhaseSearchOutcome>& future : futures)
-      {
-        mergeOutcome (future.get ());
-      }
-  };
-
-  static std::vector<double> const noResidualCfo {0.0};
-  static std::vector<double> const noDrift {0.0};
-  searchWithConfig (config, noResidualCfo, noDrift, false);
-  if (timedOut ())
-    {
-      setError (error, "W2300 decode timed out");
-      return false;
-    }
-  if (!best.ok)
-    {
-      searchWithConfig (config, w2300ResidualCfoSearchHz (), noDrift, true);
-    }
-  if (timedOut ())
-    {
-      setError (error, "W2300 decode timed out");
-      return false;
-    }
-  if (!best.ok)
-    {
-      searchWithConfig (
-          config, w2300ResidualCfoSearchHz (), w2300DriftSearchHz (), true);
-    }
-  if (timedOut ())
-    {
-      setError (error, "W2300 decode timed out");
-      return false;
-    }
-  if (!best.ok)
-    {
-      for (double offset : {5.0, -5.0, 10.0, -10.0, 15.0, -15.0,
-                            20.0, -20.0, 25.0, -25.0, 30.0, -30.0,
-                            35.0, -35.0, 40.0, -40.0, 45.0, -45.0,
-                            50.0, -50.0, 55.0, -55.0, 60.0, -60.0})
-        {
-          W2300WaveformConfig searchConfig = config;
-          searchConfig.centerFrequencyHz += offset;
-          std::string configError;
-          if (!validateConfig (searchConfig, &configError))
-            {
-              continue;
-            }
-          searchWithConfig (searchConfig, noResidualCfo, noDrift, false);
-          if (best.ok)
-            {
-              break;
-            }
-          if (timedOut ())
-            {
-              break;
-            }
-        }
-    }
-  if (timedOut ())
-    {
-      setError (error, "W2300 decode timed out");
-      return false;
-    }
-  if (!best.ok)
-    {
-      for (double offset : {10.0, -10.0, 20.0, -20.0, 30.0, -30.0,
-                            40.0, -40.0, 50.0, -50.0, 60.0, -60.0})
-        {
-          W2300WaveformConfig searchConfig = config;
-          searchConfig.centerFrequencyHz += offset;
-          std::string configError;
-          if (!validateConfig (searchConfig, &configError))
-            {
-              continue;
-            }
-          searchWithConfig (
-              searchConfig, w2300ResidualCfoSearchHz (), noDrift, true);
-          if (best.ok)
-            {
-              break;
-            }
-          if (timedOut ())
-            {
-              break;
-            }
-        }
-    }
-  if (timedOut ())
-    {
-      setError (error, "W2300 decode timed out");
-      return false;
-    }
-  if (!best.ok)
-    {
-      for (double offset : {10.0, -10.0, 20.0, -20.0, 30.0, -30.0,
-                            40.0, -40.0, 50.0, -50.0, 60.0, -60.0})
-        {
-          W2300WaveformConfig searchConfig = config;
-          searchConfig.centerFrequencyHz += offset;
-          std::string configError;
-          if (!validateConfig (searchConfig, &configError))
-            {
-              continue;
-            }
-          searchWithConfig (
-              searchConfig, w2300ResidualCfoSearchHz (),
-              w2300DriftSearchHz (), true);
-          if (best.ok)
-            {
-              break;
-            }
-          if (timedOut ())
-            {
-              break;
-            }
-        }
-    }
-  if (timedOut ())
-    {
-      setError (error, "W2300 decode timed out");
-      return false;
-    }
-
-  if (best.ok)
-    {
-      double const acquisitionOffsetHz = best.metrics.estimatedFrequencyOffsetHz;
-      double const acquisitionCenterHz = best.metrics.estimatedCenterFrequencyHz;
-      estimateW2300FrequencyMetrics (wave, best.packet, config, nsps, &best.metrics);
-      if (std::fabs (acquisitionOffsetHz) >= 1.0)
-        {
-          best.metrics.estimatedFrequencyOffsetHz = acquisitionOffsetHz;
-          best.metrics.estimatedCenterFrequencyHz = acquisitionCenterHz;
-        }
-      best.metrics.rawBitRate = config.symbolRate * 8.0;
-      best.metrics.payloadBitRate = best.metrics.rawBitRate
-          / double (std::max (1, best.metrics.repetitionFactor));
-      result->candidate = best;
-      if (requirePhysicalFrame)
-        {
-          result->frame = bestFrame;
-          result->hasFrame = haveBestFrame;
-        }
-      return true;
-    }
-
-  if (lastCandidateError.empty ())
-    {
-      setError (error, "W2300 burst not found");
-    }
-  else
-    {
-      setError (error, lastCandidateError.c_str ());
-    }
+  if (findCoherentBurst (wave, nsps, config, requirePhysicalFrame, deadline, result))
+    return true;
+  setError (error, std::chrono::steady_clock::now () >= deadline
+            ? "W2300 decode timed out" : "no complete W2300 burst");
   return false;
 }
 

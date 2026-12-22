@@ -1,168 +1,146 @@
 pragma ComponentBehavior: Bound
 
-import QtQuick.Templates as DecoTemplates
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Templates as T
 
 Item {
     id: root
-
-    property var panel: null
-    readonly property bool panelReady: panel !== null && panel !== undefined
-    readonly property color green: panelReady ? panel.green : "#78d77c"
-    readonly property color cyan: panelReady ? panel.cyan : "#49d7e8"
-    readonly property color amber: panelReady ? panel.amber : "#e7b85c"
-    readonly property color red: panelReady ? panel.red : "#ef6f6c"
-    readonly property color textPrimary: panelReady ? panel.textPrimary : "#e8eef2"
-    readonly property color textSecondary: panelReady ? panel.textSecondary : "#93a7b0"
-    readonly property color panelBg: panelReady ? panel.panelBg : "#071018"
-    readonly property string mono: panelReady ? panel.mono : decodiumMonoFontFamily
-    readonly property int tabSpacing: 6
+    required property var panel
+    readonly property bool popupOpen: menu.visible
     readonly property var tabs: [
-        { id: "CHAT", page: 0,  w: 54 },
-        { id: "FORM", page: 1,  w: 54 },
-        { id: "FILE", page: 2,  w: 54 },
-        { id: "BBS",  page: 3,  w: 48 },
-        { id: "BCAST",page: 4,  w: 62 },
-        { id: "MAIL", page: 5,  w: 54 },
-        { id: "INFO", page: 6,  w: 54 },
-        { id: "CALL", page: 7,  w: 54 },
-        { id: "STAT", page: 10, w: 54 },
-        { id: "RXF",  page: 11, w: 54 },
-        { id: "PATH", page: 9,  w: 54 },
-        { id: "LOG",  page: 12, w: 48 },
-        { id: "DB",   page: 13, w: 40 },
-        { id: "PRE",  page: 14, w: 44 },
-        { id: "FREQ", page: 15, w: 52 },
-        { id: "SAT",  page: 17, w: 44 },
-        { id: "BLK",  page: 16, w: 44 },
-        { id: "CLST", page: 8,  w: 50 }
+        [0, qsTr("Chat"), "chat"], [5, qsTr("Mail"), "mail"],
+        [2, qsTr("Send file"), "file"], [11, qsTr("Received"), "rx"],
+        [4, qsTr("Broadcast"), "broadcast"], [3, qsTr("BBS"), "bbs"],
+        [1, qsTr("Forms"), "form"], [7, qsTr("Contacts"), "person"],
+        [12, qsTr("Logbook"), "log"], [10, qsTr("Statistics"), "stats"],
+        [6, qsTr("Station setup"), "controls"], [9, qsTr("Paths"), "path"],
+        [15, qsTr("Frequencies"), "wave"], [17, qsTr("Satellite"), "sat"],
+        [8, qsTr("Cluster"), "station"], [14, qsTr("Presets"), "chat"],
+        [13, qsTr("Database"), "db"], [16, qsTr("Blocked calls"), "block"]
     ]
-    readonly property real naturalWidth: {
-        var total = 0
-        for (var i = 0; i < tabs.length; ++i)
-            total += Number(tabs[i].w || 54)
-        return total + Math.max(0, tabs.length - 1) * tabSpacing
+    readonly property int count: Math.min(10, Math.max(1, Math.floor((width - 124) / 116)))
+    readonly property var selected: tabs.find(function(t) { return t[0] === panel.toolPageIndex })
+    readonly property bool secondary: tabs.indexOf(selected) >= count
+    implicitHeight: panel.roomy ? 44 : 36
+
+    Connections {
+        target: root.panel
+        function onPoppedOutChanged() { menu.close() }
     }
 
-    implicitHeight: Math.max(32, tabFlow.implicitHeight)
-    implicitWidth: naturalWidth
-
-    function tabLabel(id) {
-        if (!panelReady)
-            return id
-        if (id === "BBS")
-            return Number(panel.bulletinUnreadCount || 0) > 0 ? "BBS*" : "BBS"
-        if (id === "MAIL")
-            return panel.ft2LinkAdapter
-                    && Number(panel.ft2LinkAdapter.mailboxUnreadCount || 0) > 0 ? "MAIL*" : "MAIL"
-        if (id === "RXF")
-            return Number(panel.receivedFileUnreadCount || 0) > 0 ? "RXF*" : "RXF"
-        return id
+    function unread(page) {
+        if (page === 11) return panel.receivedFileUnreadCount
+        if (page === 3) return panel.bulletinUnreadCount
+        if (page === 5 && panel.ft2LinkAdapter) return panel.ft2LinkAdapter.mailboxUnreadCount
+        return 0
     }
 
-    function tabAccent(id) {
-        if (!panelReady)
-            return textSecondary
-        if (id === "CHAT" || id === "MAIL" || id === "STAT" || id === "CLST")
-            return green
-        if (id === "FORM" || id === "BCAST" || id === "CALL" || id === "PATH" || id === "PRE" || id === "SAT")
-            return amber
-        if (id === "DB" || id === "BLK")
-            return red
-        if (id === "BBS")
-            return Number(panel.bulletinUnreadCount || 0) > 0 ? amber : textPrimary
-        if (id === "RXF")
-            return Number(panel.receivedFileUnreadCount || 0) > 0 ? amber : cyan
-        if (id === "LOG")
-            return textPrimary
-        return cyan
+    component Tab: T.Button {
+        id: tab
+        required property var entry
+        property bool inMenu: false
+        property bool more: false
+        readonly property int page: entry[0]
+        readonly property bool current: more ? root.secondary : page === root.panel.toolPageIndex
+        readonly property bool marked: more
+            ? root.tabs.slice(root.count).some(function(t) { return root.unread(t[0]) > 0 })
+            : root.unread(page) > 0
+        objectName: more ? "ft2Tools" : "ft2Page" + page
+        implicitHeight: root.height
+        implicitWidth: more ? 124 : 116
+        text: entry[1]
+        Accessible.name: text + (marked ? qsTr(", unread") : "")
+        hoverEnabled: true
+        onClicked: {
+            if (more) {
+                menu.open()
+            } else {
+                menu.close()
+                root.panel.openToolPage(page)
+            }
+        }
+        background: Rectangle {
+            radius: 5
+            color: tab.current ? "#103846" : (tab.hovered ? "#1b3144" : "transparent")
+            border.color: tab.visualFocus ? root.panel.cyan : "transparent"
+            Rectangle {
+                visible: tab.current && !tab.inMenu
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 2
+                color: root.panel.cyan
+            }
+        }
+        contentItem: RowLayout {
+            spacing: 6
+            FT2LinkIcon {
+                name: tab.entry[2]
+                ink: title.color
+                Layout.leftMargin: tab.inMenu ? 12 : 9
+            }
+            Text {
+                id: title
+                Layout.fillWidth: true
+                Layout.rightMargin: tab.marked ? 0 : 4
+                elide: Text.ElideRight
+                font.pixelSize: root.panel.roomy ? 14 : 13
+                font.weight: Font.DemiBold
+                color: tab.current ? root.panel.cyan : (tab.hovered ? "white" : "#c2cfde")
+                text: tab.text
+            }
+            Rectangle {
+                visible: tab.marked
+                Layout.rightMargin: 5
+                implicitWidth: 7
+                implicitHeight: 7
+                radius: 4
+                color: root.panel.amber
+            }
+        }
+        ToolTip.visible: hovered && (title.truncated || marked)
+        ToolTip.delay: 450
+        ToolTip.text: text + (marked ? qsTr(" • Unread") : "")
     }
 
-    function tabTip(id) {
-        if (id === "BBS" && panelReady && Number(panel.bulletinUnreadCount || 0) > 0)
-            return "Unread BBS bulletins"
-        if (id === "RXF" && panelReady && Number(panel.receivedFileUnreadCount || 0) > 0)
-            return "Unread received files"
-        return ""
+    Row {
+        anchors.fill: parent
+        Repeater {
+            model: root.count
+            Tab {
+                required property int index
+                entry: root.tabs[index]
+            }
+        }
+        Tab {
+            id: tools
+            more: true
+            entry: [-1, qsTr("More"), "tools"]
+        }
     }
 
-    function activateTab(page) {
-        if (!panelReady)
-            return
-        if (typeof panel.openToolPage === "function")
-            panel.openToolPage(Number(page))
-        else
-            panel.toolPageIndex = Number(page)
-    }
-
-    Flow {
-        id: tabFlow
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        spacing: root.tabSpacing
-
+    Popup {
+        id: menu
+        x: Math.max(0, tools.x + tools.width - width)
+        y: root.height + 4
+        margins: 6
+        padding: 8
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 10; color: "#102030"; border.color: "#37546b" }
+        contentItem: Grid {
+            columns: 3
+            spacing: 2
             Repeater {
-                model: root.tabs
-
-                Rectangle {
-                    id: tabButton
-                    required property var modelData
-                    readonly property bool checked: root.panelReady
-                                                   && Number(root.panel.toolPageIndex || 0) === Number(modelData.page)
-                    readonly property color accent: root.tabAccent(String(modelData.id || ""))
-
-                    width: Number(modelData.w || 54)
-                    height: 28
-                    radius: 4
-                    color: !root.panelReady
-                           ? Qt.rgba(1, 1, 1, 0.020)
-                           : (checked ? Qt.rgba(accent.r, accent.g, accent.b, 0.22)
-                                      : (tabMouse.containsMouse
-                                         ? Qt.rgba(accent.r, accent.g, accent.b, 0.14)
-                                         : Qt.rgba(1, 1, 1, 0.035)))
-                    border.color: checked ? accent
-                                           : (root.panelReady
-                                              ? Qt.rgba(accent.r, accent.g, accent.b, 0.58)
-                                              : Qt.rgba(root.textSecondary.r,
-                                                        root.textSecondary.g,
-                                                        root.textSecondary.b,
-                                                        0.18))
-                    border.width: 1
-                    opacity: root.panelReady ? 1.0 : 0.72
-
-                    Text {
-                        anchors.fill: parent
-                        anchors.leftMargin: 4
-                        anchors.rightMargin: 4
-                        text: root.tabLabel(String(tabButton.modelData.id || ""))
-                        color: root.panelReady ? tabButton.accent
-                                               : Qt.rgba(root.textSecondary.r,
-                                                         root.textSecondary.g,
-                                                         root.textSecondary.b,
-                                                         0.52)
-                        font.family: root.mono
-                        font.pixelSize: 10
-                        font.bold: true
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        elide: Text.ElideRight
-                    }
-
-                    MouseArea {
-                        id: tabMouse
-                        anchors.fill: parent
-                        enabled: root.panelReady
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.activateTab(tabButton.modelData.page)
-                    }
-
-                    DecoTemplates.ToolTip.visible: tabMouse.containsMouse
-                                     && root.tabTip(String(tabButton.modelData.id || "")).length > 0
-                    DecoTemplates.ToolTip.text: root.tabTip(String(tabButton.modelData.id || ""))
-                    DecoTemplates.ToolTip.delay: 450
+                model: root.tabs.length - root.count
+                Tab {
+                    required property int index
+                    entry: root.tabs[root.count + index]
+                    inMenu: true
+                    implicitWidth: 158
+                    implicitHeight: 38
+                }
             }
         }
     }

@@ -870,6 +870,21 @@ bool W2300RxAudioBuffer::decodeNext (Frame* frame,
                                      W2300DecodeMetrics* metrics,
                                      std::string* error)
 {
+  return decodeFrame (frame, metrics, error, false);
+}
+
+bool W2300RxAudioBuffer::decodeReadyFrame (Frame* frame,
+                                           W2300DecodeMetrics* metrics,
+                                           std::string* error)
+{
+  return decodeFrame (frame, metrics, error, true);
+}
+
+bool W2300RxAudioBuffer::decodeFrame (Frame* frame,
+                                      W2300DecodeMetrics* metrics,
+                                      std::string* error,
+                                      bool probe)
+{
   if (!frame || !metrics)
     {
       setError (error, "missing W2300 RX decode output");
@@ -883,45 +898,72 @@ bool W2300RxAudioBuffer::decodeNext (Frame* frame,
       return false;
     }
 
-  // Runtime TX/RX paths include a short silent guard before wide bursts.  The
-  // W2300 acquisition is intentionally bounded for CPU reasons, so strip only
-  // clear leading silence.  Keep the resulting start aligned to the decoder's
-  // symbol phase search; cutting into the first symbol makes clean guarded
-  // bursts look like "burst not found".
-  constexpr float kLeadingSilencePeak = 0.000001f;
-  std::size_t firstEnergy = 0u;
-  while (firstEnergy < m_buffer.size ()
-         && std::fabs (m_buffer[firstEnergy]) < kLeadingSilencePeak)
-    {
-      ++firstEnergy;
-    }
   std::size_t const nspsSize = static_cast<std::size_t> (nsps);
-  std::size_t const drop = firstEnergy > nspsSize
-      ? firstEnergy - (firstEnergy % nspsSize)
-      : 0u;
-  if (drop > 0u)
+  using Difference = std::vector<float>::difference_type;
+  W2300WaveformConfig config = m_config;
+  std::size_t start = 0u;
+  std::vector<float> tail;
+  if (probe)
     {
-      m_buffer.erase (
-          m_buffer.begin (),
-          m_buffer.begin ()
-              + static_cast<std::vector<float>::difference_type> (drop));
+      if (config.maxDecodeMillis <= 0 || config.maxDecodeMillis > 40)
+        {
+          config.maxDecodeMillis = 40;
+        }
+      // Include a full 224-byte ULTRA burst (~7.3 s) and the next probe
+      // interval. A shorter tail loses sync while the last copy arrives.
+      std::size_t const limit = samplesForMs (9000u, config.sampleRate);
+      std::size_t const windowSize = std::min (limit, m_buffer.size ());
+      start = std::max (m_probeStart, m_buffer.size () - windowSize);
+      if (start > 0u)
+        {
+          tail.assign (m_buffer.begin () + static_cast<Difference> (start), m_buffer.end ());
+        }
+    }
+  else
+    {
+      // Remove only clear leading silence, aligned to symbol phase. Cutting
+      // into the first symbol makes a clean guarded burst look incomplete.
+      constexpr float kLeadingSilencePeak = 0.000001f;
+      std::size_t firstEnergy = 0u;
+      while (firstEnergy < m_buffer.size ()
+             && std::fabs (m_buffer[firstEnergy]) < kLeadingSilencePeak)
+        {
+          ++firstEnergy;
+        }
+      if (firstEnergy > nspsSize)
+        {
+          std::size_t const drop = firstEnergy - firstEnergy % nspsSize;
+          dropToLastSamples (m_buffer.size () - drop);
+        }
     }
 
   W2300DecodeMetrics decodedMetrics;
   Frame decodedFrame;
   if (!decodeW2300FrameWaveformWithMetrics (
-          m_buffer, &decodedFrame, &decodedMetrics, m_config, error))
+          start ? tail : m_buffer, &decodedFrame, &decodedMetrics, config, error))
     {
       return false;
     }
 
-  std::size_t const consumed = std::min (
-      m_buffer.size (),
-      decodedMetrics.sampleOffset
-          + decodedMetrics.symbolCount * static_cast<std::size_t> (nsps));
-  m_buffer.erase (
-      m_buffer.begin (),
-      m_buffer.begin () + static_cast<std::vector<float>::difference_type> (consumed));
+  if (start > 0u)
+    {
+      decodedMetrics.sampleOffset += start;
+      decodedMetrics.symbolOffset = decodedMetrics.sampleOffset / nspsSize;
+    }
+  std::size_t const end = std::min (
+      m_buffer.size (), decodedMetrics.sampleOffset + decodedMetrics.symbolCount * nspsSize);
+  if (probe && decodedMetrics.sampleOffset > 0u)
+    {
+      // Preserve timing and earlier weak bursts for the final search.
+      // Blank only the validated frame so that search cannot emit it twice.
+      std::fill (m_buffer.begin () + static_cast<Difference> (decodedMetrics.sampleOffset),
+                 m_buffer.begin () + static_cast<Difference> (end), 0.0f);
+      m_probeStart = end;
+    }
+  else
+    {
+      dropToLastSamples (m_buffer.size () - end);
+    }
 
   *frame = decodedFrame;
   *metrics = decodedMetrics;
@@ -936,17 +978,18 @@ std::size_t W2300RxAudioBuffer::bufferedSamples () const
 void W2300RxAudioBuffer::clear ()
 {
   m_buffer.clear ();
+  m_probeStart = 0u;
 }
 
 void W2300RxAudioBuffer::dropToLastSamples (std::size_t maxSamples)
 {
   if (m_buffer.size () > maxSamples)
     {
+      std::size_t const drop = m_buffer.size () - maxSamples;
+      m_probeStart -= std::min (m_probeStart, drop);
       m_buffer.erase (
           m_buffer.begin (),
-          m_buffer.begin ()
-              + static_cast<std::vector<float>::difference_type> (
-                  m_buffer.size () - maxSamples));
+          m_buffer.begin () + static_cast<std::vector<float>::difference_type> (drop));
     }
 }
 

@@ -47,24 +47,31 @@ Payload handshake v0.1:
 | ---: | --- | --- |
 | 0 | magic | `H` |
 | 1 | handshake_version | `1` |
-| 2 | capability_flags | bit 0 `W500`, bit 1 `W2300`, bit 2 `W2300 FAST`, bit 3 `W2300 ROBUST` |
+| 2 | capability_flags | bit 0 `W500`, bit 1 `W2300`, bit 2 `W2300 FAST`, bit 3 `W2300 ROBUST`, bit 4 `W2300 coerente` (`0x10`) |
 | 3 | profile | profilo preferito in `HELLO`, profilo negoziato in `HELLO_ACK` |
-| 4 | w2300_rate_mode | `FAST` o `ROBUST` |
+| 4 | w2300_rate_mode | `0=FAST`, `1=ROBUST`, `2=WEAK`, `3=DEEP`, `4=ULTRA` |
 | 5 | status | `0` offer, `1` accepted, `2` rejected |
 | 6 | call_len | opzionale, presente nei frame identitari |
 | 7.. | call | nominativo ASCII maiuscolo, massimo 12 byte |
 | next | locator_len | opzionale |
 | next.. | locator | locator ASCII maiuscolo, massimo 8 byte |
 
-`HELLO` e `HELLO_ACK` viaggiano in frame `NARROW`. I primi 6 byte restano
-compatibili con i frame v0.1 iniziali; i byte successivi permettono al ricevitore
-RF di ricavare il nominativo anche quando il frame arriva solo dal demodulatore
-audio. La scelta v0.1 e' conservativa:
+`HELLO` e `HELLO_ACK` viaggiano in frame `NARROW`. I primi sei byte
+mantengono la struttura v0.1. I campi facoltativi successivi identificano la
+stazione anche quando il messaggio arriva dal solo demodulatore audio.
 
-- se entrambe le stazioni supportano `W2300`, si sceglie `W2300`;
-- altrimenti, se entrambe supportano `W500`, si sceglie `W500`;
-- per `W2300`, `ROBUST` viene scelto se richiesto o se `FAST` non e' comune;
-- se non esiste profilo wide comune, `HELLO_ACK` risponde `rejected`.
+Il formato coerente sostituisce la precedente forma d'onda `W2300` ed è
+incompatibile con essa. Per negoziarlo entrambe le stazioni devono annunciare
+`W2300` e il bit `0x10`. Se manca il supporto coerente, la stazione che
+riceve `HELLO` sceglie `W500` quando è comune, altrimenti risponde
+`rejected`. Il chiamante rifiuta un `HELLO_ACK` che seleziona `W2300`
+senza il supporto coerente richiesto.
+
+Per `W2300`, se entrambe supportano la famiglia `ROBUST`, prevale la
+preferenza più protetta tra `ULTRA`, `DEEP`, `WEAK` e `ROBUST`.
+In assenza di tali preferenze si usa `FAST` quando è comune, altrimenti
+`ROBUST` se disponibile su entrambi i lati. Il modo concordato è quello
+iniziale. L'intestazione di ogni burst specifica il modo effettivo.
 
 `BEACON` usa lo stesso payload `NARROW` con status `offer`, session id zero e
 non apre sessione. Il bit `FlagEndOfMessage` nel frame comune viene riusato come
@@ -119,17 +126,10 @@ e waterfall/panadapter restano indipendenti e continuano a funzionare. La toolba
 non espone piu' un pulsante separato `D4 Link` e non esiste piu' il toggle
 dashboard dedicato: l'ingresso operativo e' la selezione del modo.
 
-FT2-Link e' protetto da un gate temporaneo finche' il modo non e' pronto per
-uso pubblico. La UI non permette di creare o cambiare password: se la build non
-contiene un salt e un hash PBKDF2-HMAC-SHA256 validi, la selezione di
-`FT2-Link` viene rifiutata e il modo torna a `FT2`. Se il gate e' provisionato,
-la UI chiede la password; `Cancel` o password errata chiudono il dialogo e
-ripristinano `FT2`. La password non viene salvata in chiaro nelle impostazioni
-utente. I parametri si generano localmente con `tools/ft2link_gate_hash.py` e si
-passano a CMake come `DECODIUM_FT2LINK_ACCESS_SALT_B64`,
-`DECODIUM_FT2LINK_ACCESS_HASH_B64` e `DECODIUM_FT2LINK_ACCESS_ITERATIONS`.
-Questo gate serve a bloccare l'accesso nelle build distribuite; non va trattato
-come DRM contro chi modifica o ricompila il sorgente.
+FT2-Link e' sempre disponibile senza password in ogni build Decodium. Il gate
+di accesso e' stato rimosso dal bridge, dalla UI e dalle configurazioni CMake;
+la selezione di `FT2-Link` non richiede credenziali e non puo' essere bloccata
+da un'opzione di compilazione.
 
 Il pannello espone CQ/stazioni, profilo `W500`/`W2300`, `FAST`/`ROBUST`,
 sessioni e chat log usando il context property `ft2Link`. In questa fase e' un
@@ -606,8 +606,8 @@ i messaggi DATA live vengono reinviati in modo conservativo fino a 3 tentativi s
 non arriva un ACK. I retry gia' accodati vengono scartati se nel frattempo arriva
 l'ACK della sessione. La coda usa priorita' FIFO per ACK/control e una selezione
 fair per DATA/RETRY normali, evitando di servire due volte la stessa sessione se
-un'altra sessione e' gia' pronta. Dal secondo tentativo, i retry live `W2300`
-rigenerano il piano audio in modalita' `ROBUST`.
+un'altra sessione e' gia' pronta. Per i retry `W2300` l'adapter rigenera il
+piano audio secondo le regole di adattamento descritte nel profilo.
 
 Il local store viene salvato automaticamente quando cambiano gli storici
 operativi e ancora una volta su chiusura applicazione. Un JSON non valido o con
@@ -712,12 +712,9 @@ non aprono sessioni.
 
 ## Pacchetto fisico wide
 
-`W500` e `W2300` usano un pacchetto fisico binario comune sopra il frame logico.
-Il pacchetto fisico iniziale e' ancora offline/test-only: serve a stabilizzare
-byte ordering, scrambling, FEC/interleaving e controlli di integrita' prima del
-DSP reale.
-
-Struttura plain prima del coding:
+`W500` e `W2300` incapsulano il frame logico nello stesso formato binario.
+I campi a 16 bit sono trasmessi con il byte più significativo per primo.
+La tabella descrive il pacchetto prima della codifica.
 
 | Campo | Byte | Note |
 | --- | ---: | --- |
@@ -728,30 +725,19 @@ Struttura plain prima del coding:
 | frame | N | frame FT2-Link completo di CRC logico |
 | physical_crc16 | 2 | CRC-16/CCITT sul pacchetto fisico senza CRC |
 
-Il pacchetto viene poi:
-
-1. whitened con LFSR deterministico dipendente dal profilo;
-2. convertito in bit;
-3. protetto con ripetizione semplice;
-4. interlacciato con stride coprimo alla lunghezza del blocco;
-5. repackato in byte per il futuro mapper simboli.
-
-Parametri iniziali:
-
-| Profilo | Banda nominale | Symbol rate | Bits/symbol | FEC v0.1 |
-| --- | ---: | ---: | ---: | --- |
-| `W500` | 500 Hz | 125 | 2 | ripetizione 3x + majority decode |
-| `W2300 FAST` | 2300 Hz | 600 | 8 | nessuna ripetizione, CRC/logical retry |
-| `W2300 ROBUST` | 2300 Hz | 600 | 8 | ripetizione simboli 3x + majority decode |
-
-Questi parametri sono intenzionalmente provvisori. `W500` privilegia robustezza,
-`W2300` privilegia throughput e si affida maggiormente ad ARQ/CRC.
+Il trasmettitore applica il whitening con un LFSR deterministico dipendente
+dal profilo e legge i bit dal più significativo al meno significativo.
+Solo `W500` ripete ogni bit tre volte in questa fase e in ricezione usa il
+voto di maggioranza. Entrambi i profili riordinano i bit con un passo coprimo
+alla lunghezza del blocco e li raggruppano in byte. `W2300` protegge il
+pacchetto così ottenuto con un codice convoluzionale e un secondo interleaver
+nel modulatore.
 
 ## Waveform W500 v0.1
 
-Il primo waveform wide implementato offline e' `W500`. Non e' ancora collegato
-alla TX/RX reale dell'applicazione; serve a verificare mapping simboli e audio
-prima di integrare il modem nella pipeline radio.
+`W500` è disponibile sia nella simulazione offline sia nel percorso audio
+dell'applicazione. Permette anche a due stazioni con versioni incompatibili
+di `W2300` di aprire una sessione quando entrambe supportano `W500`.
 
 Parametri iniziali:
 
@@ -834,95 +820,150 @@ automatico -> passaggio a `W500`/`W2300`.
 
 ## Waveform W2300 v0.1
 
-`W2300` e' il profilo wide veloce. Non e' un FT2 allargato: usa quattro
-sottoportanti parallele e modulazione differenziale DQPSK per sfruttare meglio
-la larghezza di banda disponibile.
+### Modulazione e struttura del burst
 
-Parametri iniziali:
+Tutti i modi usano QPSK coerente su quattro sottoportanti a 600, 1200, 1800 e
+2400 Hz, con centro nominale a 1500 Hz. Ogni simbolo trasporta otto bit a
+600 baud, per un totale lordo di 4800 bit/s. Un simbolo occupa 20 campioni
+a 12 kHz o 80 campioni a 48 kHz. Le rampe di ingresso e uscita durano mezzo
+simbolo ciascuna e sono comprese nel burst.
 
-- sample rate: 12000 Hz;
-- centro audio nominale: 1500 Hz;
-- 4 sottoportanti;
-- spacing sottoportanti: 600 Hz;
-- sottoportanti nominali: 600, 1200, 1800, 2400 Hz;
-- symbol rate: 600 baud;
-- DQPSK differenziale per sottoportante;
-- 2 bit per sottoportante, 8 bit per simbolo complessivo;
-- `FAST`: 4800 bit/s raw prima di overhead, CRC, ARQ e pause TX/RX;
-- `ROBUST`: 4800 bit/s raw, 1600 bit/s sui simboli payload dopo ripetizione 3x;
-- envelope globale con mezzo simbolo di ramp in/out.
+Il modulatore assegna i dibit del byte alle sottoportanti in ordine crescente
+di frequenza, partendo dai due bit più significativi. Ogni dibit stabilisce
+direttamente la fase rispetto alla sinusoide di quella portante.
 
-Il burst porta esplicitamente il rate mode. Il ricevitore non deve sapere prima
-se il trasmettitore sta usando `FAST` o `ROBUST`: decodifica il modo dopo sync e
-applica il relativo fattore di ripetizione.
+| Dibit | `00` | `01` | `10` | `11` |
+| --- | ---: | ---: | ---: | ---: |
+| Fase | 0° | +90° | −90° | 180° |
 
-Burst `W2300`:
+Ogni burst inizia con questa sequenza di 24 simboli in esadecimale.
 
-| Campo | Simboli | Note |
-| --- | ---: | --- |
-| reference | 1 | simbolo non informativo per fase differenziale |
-| preambolo | 16 | byte-symbol pattern ad alta transizione |
-| sync | 8 | sequenza byte fissa |
-| mode | 3 | simbolo modo ripetuto 3x, `FAST` o `ROBUST` |
-| length | `2 * R` | lunghezza pacchetto fisico, 16 bit, ripetuta `R` volte |
-| packet | `N * R` | pacchetto fisico, 1 byte per simbolo prima della ripetizione |
+```text
+69 1E 8B C5 77 AA 0D F0 52 E9 84 3F
+B5 1B 70 C2 46 9D FA 24 38 87 5B AE
+```
 
-`R` e' il repetition factor del modo:
+Seguono `H` copie dell'intestazione protetta, ognuna di 12 simboli più
+un simbolo pilota `0x1B`. Poi vengono trasmesse `R` copie del pacchetto
+codificato. Ogni copia viene suddivisa in blocchi da 16 simboli dati. Un
+pilota `0x1B` chiude ogni blocco, compreso l'ultimo anche se più corto.
 
-| Modo | `R` | Bitrate payload-symbol |
-| --- | ---: | ---: |
-| `FAST` | 1 | 4800 bit/s |
-| `ROBUST` | 3 | 1600 bit/s |
+| Modo | Byte modo | Codice dati | Copie intestazione `H` | Copie dati `R` | Bitrate nominale dati |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `FAST` | `0xD0` | 2/3 | 1 | 1 | 3200 bit/s |
+| `ROBUST` | `0xD1` | 1/2 | 2 | 1 | 2400 bit/s |
+| `WEAK` | `0xD2` | 1/2 | 3 | 2 | 1200 bit/s |
+| `DEEP` | `0xD3` | 1/2 | 4 | 4 | 600 bit/s |
+| `ULTRA` | `0xD4` | 1/2 | 5 | 8 | 300 bit/s |
 
-Il decoder offline correla I/Q ogni sottoportante, ricava la rotazione
-differenziale tra simboli consecutivi e ricostruisce un byte per simbolo. Come
-per `W500`, prova tutte le fasi di simbolo dentro uno stream audio e cerca
-`preamble+sync`. In `ROBUST`, ogni byte ripetuto viene recuperato a majority
-decode bit-per-bit.
+### Codifica
 
-Metriche esposte dal decoder `W2300`:
+I cinque byte dell'intestazione contengono il byte modo, la lunghezza
+`N` del pacchetto fisico prima della codifica convoluzionale e il CRC-16/CCITT
+dei primi tre byte. Lunghezza e CRC occupano due byte ciascuno, in ordine
+big-endian. Il CRC usa il polinomio `0x1021` e il valore iniziale `0xFFFF`.
 
-- `sampleOffset`: primo campione del burst, incluso il reference symbol;
-- `symbolOffset`: offset simbolico rispetto alla fase provata;
-- `symbolCount`: simboli totali del burst, incluso il reference symbol;
-- `packetBytes`: byte del pacchetto fisico decodificato;
-- `quality`: confidenza media delle decisioni DQPSK;
-- `estimatedFrequencyOffsetHz`: stima dello scarto dal centro atteso;
-- `estimatedCenterFrequencyHz`: centro audio stimato;
-- `rateMode`: modo rilevato nel burst;
-- `repetitionFactor`: fattore `R`;
-- `rawBitRate`: bitrate lordo DQPSK;
-- `payloadBitRate`: bitrate payload-symbol dopo ripetizione.
+L'intestazione e il pacchetto passano separatamente per il codificatore
+convoluzionale con lunghezza di vincolo `K=7` e tasso 1/2. Il registro parte
+da zero, scorre a sinistra e riceve i bit dal più significativo al meno
+significativo. Le uscite `A` e `B` usano rispettivamente i generatori 171 e
+133 in ottale. Sei bit di ingresso a zero riportano il registro di memoria
+allo stato iniziale. Il codificatore conserva tutti i 12 bit di terminazione
+e completa l'ultimo simbolo con zeri quando necessario.
 
-La stima frequenza `W2300` non usa solo una ricerca per qualita': misura il
-residuo medio di fase rispetto ai simboli gia' decodificati. Questo e' piu'
-adatto a DQPSK, dove il differenziale tollera bene piccoli offset ma nasconde
-parte dell'informazione a una semplice metrica di potenza.
+Solo sui dati `FAST` il modulatore applica il *puncturing*. Per ogni coppia
+di bit in ingresso trasmette `A0 B0 A1`, omettendo `B1`. L'intestazione usa
+sempre il codice completo a tasso 1/2.
 
-Regola adattiva iniziale:
+L'interleaver distribuisce i bit codificati su simboli e portanti diverse.
+Per calcolare l'indice del bit nel codice completo si parte da zero per la
+copia `c`, il simbolo dati `r` e il bit `b` nel simbolo, con `b=0` per il bit
+più significativo. Se `L` è il numero di simboli dati di una copia, esclusi i
+piloti, l'indice è `j = ((b + 3r + 2c) mod 8) × L + r`. In `FAST` diventa
+`j + min(floor(j / 3), 4N)` per saltare le uscite omesse. La rotazione tra
+copie sposta i bit su portanti diverse.
 
-- se ci sono retry, qualita' bassa o offset frequenza elevato, usare `ROBUST`;
-- se qualita' e offset tornano buoni, usare `FAST`;
-- l'ARQ resta comunque l'autorita' finale: CRC/ACK decidono se il frame e'
-  realmente passato.
+### Durata e velocità utile
 
-Il controller TX `W2300` usa due input:
+Per un frame con `P` byte di payload, `N = P + 27`. Il frame logico aggiunge
+17 byte e l'involucro fisico altri 10, inclusi i rispettivi CRC. Il numero di
+simboli e la durata si ricavano dalle formule seguenti. `ceil` arrotonda
+all'intero superiore.
 
-- metriche RX recenti, per aggiornare il modo corrente dei nuovi frame;
-- tentativi ARQ per sequenza, per forzare `ROBUST` sulle ritrasmissioni.
+```text
+L_FAST  = ceil((12 × N + 12) / 8)
+L_altri = 2 × N + 2
+S       = 24 + 13 × H + R × (L + ceil(L / 16))
+T       = S / 600 secondi
+```
 
-Questa separazione evita di mettere il rate mode nel frame logico: lo stesso
-frame `DATA` puo' essere ritrasmesso con una waveform piu' robusta senza
-cambiare sequenza, payload o semantica ACK.
+Il decoder espone `rawBitRate` per il bitrate lordo e `payloadBitRate` per
+il bitrate nominale della tabella, che comprende l'effetto del codice e
+delle copie dati. Per il singolo burst il throughput del payload è `8P / T`
+bit/s. Per esempio, con 200 byte di payload in `FAST` si ottengono 227 byte
+fisici, 342 simboli dati, 22 piloti dati e 401 simboli complessivi, pari a
+circa 0,668 s e 2394 bit/s di payload. Il throughput effettivo della sessione
+include anche silenzi di guardia, attese, ACK, commutazioni TX/RX ed eventuali
+ritrasmissioni.
 
-Direzioni ulteriori per spremere meglio il canale:
+### Ricezione e adattamento
 
-- FEC piu' efficiente della ripetizione brutale;
-- interleaver piu' profondo su burst lunghi;
-- modalita' futura `TURBO`;
-- equalizzazione per portante e stima SNR per decidere rate e retry;
-- futuro profilo coerente QPSK/8PSK o 16-QAM solo quando AFC e timing saranno
-  solidi.
+1. Il ricevitore correla le variazioni di fase note della sequenza iniziale
+   sulle quattro sottoportanti, provando più fasi di campionamento. Raggruppa
+   i candidati vicini, procede in ordine temporale e rifinisce l'allineamento
+   al singolo campione. Nel gruppo corrente prova prima le posizioni con
+   migliore correlazione, così può recuperare il primo frame valido anche
+   in presenza di un burst successivo più forte.
+2. Dalla sequenza nota stima lo scarto di frequenza comune con ritardi di
+   1, 4 e 12 simboli e la risposta complessa di ciascuna sottoportante.
+   Predice la fase del pilota successivo, corregge fase e pendenza con
+   l'errore osservato e interpola la fase tra piloti consecutivi.
+3. Per ogni dibit calcola due metriche con segno, `I+Q` e `I−Q`. I valori
+   positivi favoriscono lo zero. Accumula le metriche delle copie
+   dell'intestazione fino a ricavare modo e lunghezza con CRC valido.
+   Verifica che il burst annunciato sia interamente disponibile.
+4. Inverte l'interleaving, somma le metriche delle copie dati e attribuisce
+   peso zero ai bit omessi in `FAST`. Il decoder Viterbi a 64 stati
+   ricostruisce il pacchetto. Il percorso dei frame verifica il formato e i
+   CRC fisico e logico prima di consegnare il frame all'ARQ.
+
+Con **Deep Search** attiva e **Low CPU** disattivata, il ricevitore W2300
+somma anche le energie di tre correlazioni coerenti da otto simboli.
+Se il primo tentativo fallisce, può affinare la frequenza con le copie
+dell'intestazione. Quando l'intestazione supera il CRC ma il pacchetto
+fallisce, usa tutti i piloti dati per stimare di nuovo frequenza e risposta
+delle quattro portanti. In questa seconda lettura prova al massimo dodici
+percorsi Viterbi alternativi, partendo dalle decisioni con minor margine.
+Ogni percorso deve superare tutti i controlli del pacchetto e del frame.
+
+In una sessione W2300 con rumore continuo il worker esamina fino a nove
+secondi di audio recente, al massimo una volta ogni 400 ms, con un budget
+di 40 ms per tentativo. Conserva l'audio precedente per la ricerca finale
+e azzera solo il tratto già consegnato per evitare duplicati. Questi limiti
+riguardano la ricerca durante la ricezione, separata dalla scansione finale.
+
+Le metriche `sampleOffset` e `symbolOffset` indicano l'inizio della sequenza
+di sincronizzazione in campioni e in simboli interi. `symbolCount` conta
+tutti gli `S` simboli e `packetBytes` riporta `N`. Il campo `quality` misura
+la correlazione coerente normalizzata sulla sequenza nota. Lo scarto dal
+centro configurato e il centro audio stimato sono esposti come
+`estimatedFrequencyOffsetHz` e `estimatedCenterFrequencyHz`. I campi
+`rateMode` e `repetitionFactor` identificano il modo e il valore di `R`.
+
+Il controller aggiorna il modo dei nuovi frame in base alla qualità e allo
+scarto di frequenza. In caso di ritrasmissione può passare a `ROBUST`,
+`WEAK`, `DEEP` e `ULTRA` in funzione del numero di tentativi consentiti.
+L'adapter usa `ROBUST` per le finestre di retry selettivo e limita
+`DEEP` e `ULTRA` a `WEAK` quando Deep Search è disattivata o Low CPU è
+attiva. Il cambio di modo conserva sequenza, payload e regole di conferma
+del frame logico.
+
+Gli ACK live usano tre burst. L'adapter sceglie almeno `ROBUST` e, se
+disponibile, il livello più protetto dell'ultimo DATA della stessa sessione,
+rispettando il limite `WEAK` quando Deep Search è spenta o Low CPU è attiva.
+La simulazione offline consente ancora di impostare il profilo ACK separatamente.
+Le [prove A/B di sensibilità](ft2-link-w2300-ab.md) distinguono i risultati
+del singolo pacchetto da quelli delle conferme.
 
 ## ACK e ritrasmissioni
 
@@ -946,7 +987,8 @@ Parametri iniziali:
 Il modulo offline collega i pezzi gia' implementati:
 
 1. `OutboundTransfer` produce frame `DATA`;
-2. `W2300RateController` sceglie `FAST` o `ROBUST`;
+2. `W2300RateController` sceglie uno dei cinque modi in base alle metriche
+   di ricezione e al numero del tentativo.
 3. il frame viene trasformato in waveform `W2300`;
 4. il decoder RX ricostruisce il frame e produce metriche;
 5. `InboundTransfer` accetta il frame e genera `ACK`;
@@ -956,10 +998,9 @@ Il test offline copre sia lo scambio pulito sia la perdita forzata di un frame:
 il primo invio parte in `FAST`, la ritrasmissione della stessa sequenza passa a
 `ROBUST`, e il messaggio finale viene ricostruito lato RX.
 
-Non e' ancora radio reale: manca audio device, waterfall continuo, PTT,
-listen-before-transmit reale e schedulazione con tempi di canale. Pero' e' gia'
-un end-to-end deterministico utile per non rompere il contratto tra protocollo,
-waveform e ARQ mentre integriamo l'app.
+La simulazione offline verifica in modo deterministico lo scambio tra
+protocollo, forma d'onda e ARQ. La verifica del dispositivo audio, del PTT e
+dei tempi di commutazione della radio richiede una prova separata.
 
 ## Adapter audio W2300
 
@@ -1049,24 +1090,20 @@ reale del profilo usato:
   airtime TX attivo;
 - `channelUtilization`: rapporto tra airtime attivo e durata sessione.
 
-Nel percorso radio live, l'adapter pubblica anche metriche RX `W2300` per
-sessione: modo decodificato, qualita' decisionale, offset di frequenza stimato,
-bitrate lordo/applicativo e prossimo modo consigliato. Queste metriche alimentano
-un rate controller per sessione: il piano TX successivo usa `FAST` quando la
-ricezione e' pulita e passa a `ROBUST` quando qualita' o offset indicano margine
-ridotto.
+Le velocità applicative misurano i byte utili consegnati dopo frammentazione,
+codifica, inserimento dei piloti ed eventuali ritrasmissioni. La simulazione
+include il tempo di trasmissione degli ACK e il tempo di commutazione RX/TX
+quando `modelAckAudio` è attivo.
 
-Queste metriche sono intenzionalmente applicative: misurano quanti byte utili
-arrivano a destinazione dopo frammentazione, overhead fisico, FEC semplice,
-ritrasmissioni, ACK audio e backoff. Non sono il bitrate simbolico lordo. Il
-tempo RF dell'ACK e il turnaround RX/TX sono modellati quando `modelAckAudio` e'
-attivo. Il percorso app ora include anche audio device, CAT/PTT reale, decoder
-RX live narrow/wide, handshake RF `HELLO/HELLO_ACK` e retry RF automatico per i
-messaggi live, beacon CQ one-shot on-air e beacon CQ automatico opzionale con
-guard interval. Il retry live `W2300` passa a `ROBUST` dal secondo tentativo.
-Il rate-control live usa le metriche RX decodificate per scegliere il prossimo
-piano `W2300`. Il listen-before-transmit live usa energia RMS/peak sui campioni
-RX per applicare un breve hold-off software prima di svuotare la coda RF.
+Nel percorso radio l'adapter pubblica per ogni sessione `W2300` il modo
+decodificato, la qualità della sincronizzazione, lo scarto di frequenza
+stimato, i bitrate lordo e nominale dei dati e il prossimo modo consigliato.
+Il controller usa qualità e scarto per scegliere il modo dei nuovi frame.
+L'app gestisce anche il dispositivo audio, il CAT/PTT, la ricezione narrow
+e wide, lo scambio RF `HELLO/HELLO_ACK`, le ritrasmissioni automatiche e i
+beacon CQ singoli o periodici con intervallo di guardia. Prima di svuotare
+la coda RF, il controllo del canale misura il valore efficace e il picco
+dei campioni RX e rinvia brevemente l'invio se il canale risulta occupato.
 
 ## Portabilita' build
 
@@ -1094,7 +1131,8 @@ FT2-Link deve essere conservativo:
 - beacon con intervallo minimo configurabile e default lungo;
 - listen-before-transmit live con hold-off se l'audio RX indica canale occupato;
 - niente retry infinito;
-- retry `W2300` conservativo in `ROBUST` dopo il primo tentativo;
+- ritrasmissioni `W2300` in `ROBUST` o in un modo più protetto secondo la
+  procedura di adattamento.
 - stop automatico se il canale e' occupato o se manca ACK dopo il limite;
 - `W2300` solo su frequenze e segmenti compatibili con emissioni wide data.
 
@@ -1105,9 +1143,9 @@ FT2-Link deve essere conservativo:
 3. Adattatore `NARROW` per discovery su FT2 esistente.
 4. Prototipo waveform `W500`.
 5. Scanner burst e metriche `W500` su stream audio.
-6. Prototipo waveform `W2300` multicarrier DQPSK.
+6. Forma d'onda `W2300` con QPSK coerente su quattro sottoportanti.
 7. Scanner burst e metriche `W2300` su stream audio.
-8. Rate adaptation `W2300` con `FAST`/`ROBUST`.
+8. Adattamento `W2300` con `FAST`, `ROBUST`, `WEAK`, `DEEP` e `ULTRA`.
 9. Pipeline offline `W2300` end-to-end con ACK/retry.
 10. Adapter audio `W2300` con buffer TX/RX e chunking.
 11. Listen-before-transmit e backoff nel modello audio.

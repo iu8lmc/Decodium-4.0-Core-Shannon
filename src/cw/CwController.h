@@ -241,6 +241,7 @@ public:
     // backend, so an already-created CW window can safely be used again.
     Q_INVOKABLE void suspend();
     Q_INVOKABLE void setMacro(int index, const QString& label, const QString& text);
+    Q_INVOKABLE void setMacroShortcut(int index, const QString& shortcut);
     Q_INVOKABLE void addMacro();
     Q_INVOKABLE void removeMacro(int index);
     Q_INVOKABLE void resetMacros();
@@ -251,6 +252,7 @@ signals:
     void txTranscriptChanged();
     void txChanged();
     void sendingChanged();
+    void stopRequested();
     void macrosChanged();
     // Per la barra di stato: cosa e' successo, e quanto e' grave.
     void message(const QString& text, const QString& level);

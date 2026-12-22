@@ -1,4 +1,9 @@
-# Piano di sviluppo FT2-Link (dynamic flow, 9 agenti)
+# Piano storico di sviluppo FT2-Link (dynamic flow, 9 agenti)
+
+> Stato aggiornato a v1.0.1048: il gate password FT2-Link e' stato rimosso
+> definitivamente dall'applicazione e da tutte le build. Le sezioni seguenti
+> sono il piano storico e le voci che prevedono un gate o la sua futura
+> rimozione sono superate.
 ## North Star
 Portare FT2-Link (fork iu8lmc) da modo sperimentale-gated a sottosistema affidabile e validato on-air, con sequenziamento fondato: prima mettere in sicurezza le fondamenta con gli STRUMENTI di misura co-locati (quick-win, CI-gate, test del gate, banco AWGN e smoke path-condiviso), poi la ristrutturazione ad alto rischio (decode fuori dal main thread con contratto di boundary + assert, scheduler TX closed-loop, watchdog, cap CPU worker), quindi robustezza ARQ/modem verso HF reale, validazione loopback e on-air, i18n/UX in parallelo dove indipendente, e solo alla fine — con exit-criteria documentati e CI obbligatoria — l'apertura pubblica rimuovendo il gate PBKDF2. Tutto opt-in/default-OFF, zero regressioni su FT8/FT4/FT2, release solo su iu8lmc.
 

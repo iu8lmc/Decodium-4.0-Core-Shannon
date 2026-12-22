@@ -5,8 +5,6 @@ Requires a C++17 compiler, pkg-config, and Qt6Core/Qt6Multimedia development fil
 Example: python3 tests/run_bridge_refactor_ab.py --base v1.0.737
 """
 import argparse
-import base64
-import hashlib
 import os
 import re
 from pathlib import Path
@@ -979,8 +977,6 @@ def main():
         + section(old_received, 'QString DecodiumBridge::defaultFt2LinkReceivedFilesDirectory()'),
         section(received_source, 'static QString localDialogPath(', 'static QString dialogFilterString(')
         + section(received_source, 'QString DecodiumBridge::defaultFt2LinkReceivedFilesDirectory()'))
-    access_reference = section(baseline, '#ifndef DECODIUM_FT2LINK_ACCESS_SALT_B64',
-                               '// Registro dei QSO:')
     flags = shlex.split(run('pkg-config', '--cflags', '--libs', 'Qt6Core',
                             stdout=subprocess.PIPE).stdout)
     compiler = shlex.split(os.environ.get('CXX', 'c++'))
@@ -1007,7 +1003,7 @@ def main():
                            + section(baseline, '// "decoport" e\' una modalita\'',
                                      '// Il backend "native" (QSerialPort) e\' stato rimosso:')
                            + section(baseline, 'static QString normalizedCatProfileName(',
-                                     '#ifndef DECODIUM_FT2LINK_ACCESS_SALT_B64'))
+                                     'QString DecodiumBridge::activeCatProfile() const'))
         old_cat_methods = section(baseline, 'QString DecodiumBridge::activeCatProfile() const',
                                   'QVariantList DecodiumBridge::detectConnectedRigs() const')
         cat_source = (ROOT / 'src/bridge/DecodiumBridgeCatProfiles.cpp').read_text()
@@ -1973,59 +1969,6 @@ def main():
         if results[0] != results[1]:
             raise SystemExit('remote activity: A/B outputs differ')
         print(f'remote activity: A/B OK\n{results[1]}', end='')
-        # Compile the real extracted translation unit for B, not a copy of it.
-        (d / 'bridge_refactor_under_test.inc').write_text(access_reference)
-        harness = ROOT / 'tests/bridge_refactor_ft2_access_harness.cpp'
-        for config in ('default', 'synthetic'):
-            definitions = [] if config == 'default' else [
-                '-DSYNTHETIC_CONFIG', '-DDECODIUM_FT2LINK_ACCESS_SALT_B64="c2FsdA=="',
-                '-DDECODIUM_FT2LINK_ACCESS_HASH_B64="aGFzaA=="',
-                '-DDECODIUM_FT2LINK_ACCESS_ITERATIONS=12345']
-            results = []
-            for label in ('A', 'B'):
-                exe = d / f'access_{config}_{label}{".exe" if os.name == "nt" else ""}'
-                ref = ['-DBRIDGE_REFERENCE'] if label == 'A' else [str(ROOT / 'src/bridge/Ft2LinkAccessCrypto.cpp')]
-                run(*compiler, '-std=c++17', '-I' + str(d), '-I' + str(ROOT / 'src/bridge'),
-                    *definitions, *ref, str(harness), *flags, '-o', str(exe))
-                results.append(run(str(exe), stdout=subprocess.PIPE).stdout)
-            if results[0] != results[1]:
-                raise SystemExit(f'FT2 access {config}: A/B outputs differ')
-            print(f'FT2 access {config}: A/B OK\n{results[1]}', end='')
-        old_gate = section(baseline, 'bool DecodiumBridge::ft2LinkAccessUnlocked() const',
-                           'void DecodiumBridge::setMode(')
-        bridge = (ROOT / 'src/bridge/DecodiumBridgeFt2Access.cpp').read_text()
-        new_gate = section(bridge, 'bool DecodiumBridge::ft2LinkAccessUnlocked() const', None)
-        if old_gate != new_gate.replace('decodium::ft2_access::', '').replace('decodiumBridgeLogbookLog(', 'bridgeLog('):
-            raise SystemExit('FT2 gate: unexpected code changes')
-        salt = b'0123456789abcdef'
-        digest = hashlib.pbkdf2_hmac('sha256', b'synthetic-password', salt, 10000)
-        b64salt = base64.b64encode(salt).decode()
-        b64hash = base64.b64encode(digest).decode()
-        gate_configs = {
-            'missing': [],
-            'valid': [f'-DDECODIUM_FT2LINK_ACCESS_SALT_B64="{b64salt}"',
-                      f'-DDECODIUM_FT2LINK_ACCESS_HASH_B64="{b64hash}"',
-                      '-DDECODIUM_FT2LINK_ACCESS_ITERATIONS=10000', '-DVALID_GATE'],
-            'weak-iterations': [f'-DDECODIUM_FT2LINK_ACCESS_SALT_B64="{b64salt}"',
-                                f'-DDECODIUM_FT2LINK_ACCESS_HASH_B64="{b64hash}"',
-                                '-DDECODIUM_FT2LINK_ACCESS_ITERATIONS=9999'],
-            'short-salt': ['-DDECODIUM_FT2LINK_ACCESS_SALT_B64="c2FsdA=="',
-                           f'-DDECODIUM_FT2LINK_ACCESS_HASH_B64="{b64hash}"',
-                           '-DDECODIUM_FT2LINK_ACCESS_ITERATIONS=10000'],
-        }
-        gate_harness = ROOT / 'tests/bridge_refactor_ft2_gate_harness.cpp'
-        for config, definitions in gate_configs.items():
-            results = []
-            for label, gate in (('A', old_gate), ('B', new_gate)):
-                (d / 'bridge_refactor_gate_under_test.inc').write_text(gate)
-                exe = d / f'gate_{config}_{label}{".exe" if os.name == "nt" else ""}'
-                ref = ['-DBRIDGE_REFERENCE'] if label == 'A' else [str(ROOT / 'src/bridge/Ft2LinkAccessCrypto.cpp')]
-                run(*compiler, '-std=c++17', '-I' + str(d), '-I' + str(ROOT / 'src/bridge'),
-                    *definitions, *ref, str(gate_harness), *flags, '-o', str(exe))
-                results.append(run(str(exe), stdout=subprocess.PIPE).stdout)
-            if results[0] != results[1]:
-                raise SystemExit(f'FT2 gate {config}: A/B outputs differ')
-            print(f'FT2 gate {config}: A/B OK\n{results[1]}', end='')
 
 
 if __name__ == '__main__':

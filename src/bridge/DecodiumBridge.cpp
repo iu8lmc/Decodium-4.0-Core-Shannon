@@ -39,7 +39,6 @@ using namespace decodium::adif_document;
 
 using namespace decodium::decode_colors;
 #include "DecodeMessageNormalization.h"
-#include "Ft2LinkAccessCrypto.h"
 #if defined(Q_OS_MACOS)
 #include <execinfo.h>
 #include <cstdlib>

@@ -139,6 +139,7 @@ void DecodiumBridge::completeTxPlayback(const QString& reason, bool error)
             restoreFt2LinkSatelliteHalfDuplexRx(reason, error);
             return;
         }
+        QVariantMap const completedPlan = m_pendingFt2LinkPlan;
         qint64 const guardNowMs = QDateTime::currentMSecsSinceEpoch();
         m_ft2LinkPostTxAckGuardUntilMs = guardNowMs + 15000;
         m_ft2LinkTxActive = false;
@@ -152,6 +153,7 @@ void DecodiumBridge::completeTxPlayback(const QString& reason, bool error)
         else       emit statusMessage(QStringLiteral("FT2-Link TX completato"));
         bridgeLog(QStringLiteral("completeTxPlayback: FT2-Link done reason=%1 err=%2")
                       .arg(reason).arg(error ? 1 : 0));
+        emit ft2LinkTxOutcome(completedPlan, !error);
         emit ft2LinkTxFinished();
         return;
     }
