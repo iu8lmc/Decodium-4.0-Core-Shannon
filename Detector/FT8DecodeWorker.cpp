@@ -2785,7 +2785,20 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
           << "refresh_ms=" << refreshHashPrepMs
           << "replay=disabled";
     }
-  ftx_ft8_stage4_set_deadline_ms_c (ft8_stage4_deadline_ms_from_now (request.maxDecodeMs));
+  // PrimeSync V19 (opt-in): riserva il budget del retry dentro maxDecodeMs.
+  // Senza riserva la principale consuma tutta la deadline e recover() non
+  // parte mai (misurato nella prova A/B del 22/12/2026). La deadline
+  // principale si accorcia di 530 ms (500 retry + 30 margine) solo quando
+  // PrimeSync puo' attivarsi; il tempo totale resta entro maxDecodeMs.
+  // Compromesso: la principale perde fino a 530 ms di coda, che in genere
+  // e' la parte meno produttiva; in cambio il retry ha tempo garantito.
+  bool const primeSyncMayRun =
+      qEnvironmentVariableIntValue ("DECODIUM_FT8_PRIMESYNC_V19") == 1
+      && request.nzhsym >= 50 && effectiveDepth >= 4 && !pressureLimitedRequest
+      && request.maxDecodeMs > 1500;
+  int const primeSyncReserveMs = primeSyncMayRun ? 530 : 0;
+  ftx_ft8_stage4_set_deadline_ms_c (
+      ft8_stage4_deadline_ms_from_now (request.maxDecodeMs - primeSyncReserveMs));
   // The promoted C++ Stage4 path still avoids the full JTDX ft8b subpass
   // engine, but a second candidate cycle with RX-frequency sensitivity 2
   // recovers repeatable JTDX-only decodes while staying under the existing
@@ -2945,7 +2958,9 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
     nearRx = nearRx || std::abs (freqs[i] - nfqso) <= 35.0f;
   bool const frequencyRecoveryEnabled = !qEnvironmentVariableIsSet ("DECODIUM_FT_FREQUENCY_RECOVERY")
       || qEnvironmentVariableIntValue ("DECODIUM_FT_FREQUENCY_RECOVERY") > 0;
-  int const recoveryDeadlineMs = request.maxDecodeMs > 0 ? request.maxDecodeMs
+  // PrimeSync: anche il recupero in frequenza resta fuori dalla riserva.
+  int const recoveryDeadlineMs = request.maxDecodeMs > 0
+      ? request.maxDecodeMs - primeSyncReserveMs
       : static_cast<int> (decodeTimer.elapsed ()) + 1800;
   if (frequencyRecoveryEnabled && !nearRx && nfqso >= nfa && nfqso <= nfb
       && request.audio.size () >= 162000 && nzhsym >= 50 && !request.supplemental
@@ -3006,8 +3021,13 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
             }
         }
     }
-  if (selective && !ftx_ft8_stage4_cancelled_c ())
+  if (selective)
     {
+      // La deadline principale (accorciata della riserva) puo' risultare
+      // scaduta: non deve bloccare il retry, il cui budget e' imposto dal
+      // timer interno di recover(). Azzerarla qui e' sicuro: dopo il retry
+      // il worker la azzera comunque prima di uscire.
+      ftx_ft8_stage4_set_deadline_ms_c (0);
       int const remaining = request.maxDecodeMs > 0
           ? request.maxDecodeMs - int (decodeTimer.elapsed ()) - 30 : 500;
       prime8::recover (retry, iwave, nfa, nfb, std::min (500, remaining),
