@@ -4,6 +4,10 @@
 
 > Costas trova il segnale. PrimeSync riprova quelli che Costas aveva quasi trovato.
 
+> **Nota contestuale (22 dicembre 2026).** Il 20 novembre 2026 Levent Alpöge (Anthropic) ha annunciato una dimostrazione dell'ipotesi di Riemann trovata lavorando con Claude, in Lean (~17 milioni di righe); il 21 novembre 2026 Lean FRO e Mathlib Initiative ne hanno dichiarato la correttezza con piena fiducia, ricompilazione indipendente anche al MIT; il metodo coprirebbe anche l'ipotesi generalizzata per funzioni L di Dirichlet. Fonti: [Scientific American](https://www.scientificamerican.com/article/the-ai-riemann-hypothesis-proof-is-almost-certainly-true-independent-mathematicians-attest/), [Techboom](https://techboom.net/ipotesi-riemann-claude/). Un mese dopo, la variante Riemann di PrimeSync porta gli zeri di zeta nel sincronismo FT8 in forma verificabile: contesto e tempismo, nessun legame dimostrato con la dimostrazione.
+>
+> **Context note (22 December 2026).** On 20 November 2026 Levent Alpöge (Anthropic) announced a proof of the Riemann hypothesis found working with Claude, in Lean (~17 million lines); on 21 November 2026 the Lean FRO and Mathlib Initiative stated full confidence in its correctness, with independent recompilation also at MIT; the method would also cover the generalized hypothesis for Dirichlet L-functions. Sources: [Scientific American](https://www.scientificamerican.com/article/the-ai-riemann-hypothesis-proof-is-almost-certainly-true-independent-mathematicians-attest/), [Techboom](https://techboom.net/ipotesi-riemann-claude/). One month later, PrimeSync's Riemann variant brings the zeta zeros into FT8 synchronisation in verifiable form: context and timing, no demonstrated link with the proof.
+
 ## 1. Il sincronismo Costas classico (FT8)
 
 Ogni trasmissione FT8 contiene tre blocchi di sincronismo (inizio, centro, fine). Ogni blocco è la sequenza di 7 toni

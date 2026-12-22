@@ -1,5 +1,10 @@
 # PrimeSync e l'ipotesi di Riemann — nota di ricerca
 
+> **Aggiornamento 22 dicembre 2026 — Novembre 2026: Riemann dimostrato con un'IA.** Il 20 novembre 2026 Levent Alpöge (matematico Anthropic) ha annunciato una dimostrazione dell'ipotesi di Riemann trovata lavorando con Claude, scritta in Lean (~17 milioni di righe). Il 21 novembre 2026 Lean FRO e Mathlib Initiative hanno dichiarato piena fiducia che enunciato e prova siano corretti, con ricompilazione indipendente anche al MIT (Andrew Sutherland); il metodo coprirebbe anche l'ipotesi generalizzata per funzioni L di Dirichlet. Fonti: [Scientific American](https://www.scientificamerican.com/article/the-ai-riemann-hypothesis-proof-is-almost-certainly-true-independent-mathematicians-attest/), [Techboom](https://techboom.net/ipotesi-riemann-claude/). Un mese dopo, PrimeSync porta gli zeri di zeta nel sincronismo FT8 come variante verificabile: contesto e tempismo, nessun merito rivendicato e nessun legame dimostrato con la dimostrazione.
+
+> **Update 22 December 2026 — November 2026: Riemann proved with an AI.** On 20 November 2026 Levent Alpöge (Anthropic mathematician) announced a proof of the Riemann hypothesis found working with Claude, written in Lean (~17 million lines). On 21 November 2026 the Lean FRO and the Mathlib Initiative stated full confidence that statement and proof are correct, with independent recompilation also at MIT (Andrew Sutherland); the method would also cover the generalized hypothesis for Dirichlet L-functions. Sources: [Scientific American](https://www.scientificamerican.com/article/the-ai-riemann-hypothesis-proof-is-almost-certainly-true-independent-mathematicians-attest/), [Techboom](https://techboom.net/ipotesi-riemann-claude/). One month later, PrimeSync brings the zeta zeros into FT8 synchronisation as a verifiable variant: context and timing, no credit claimed and no demonstrated link with the proof.
+
+
 **Martino Merola IU8LMC · Decodium · 22 dicembre 2026**
 **Stato: ipotesi da verificare, NON parte di PrimeSync V19 attuale.**
 
