@@ -11,10 +11,24 @@ retries selected rejected candidates in an isolated decoder process using the
 existing FT8 FEC/CRC path. The standard Start Menu entry and the explicit
 “Decodium PrimeSync V19” entry both use the same default-on behavior.
 
-The PrimeSync results are based on mathematical simulations. Confirmation
-against real FT8 recordings and on-air decoding remains pending.
+PrimeSync V19 is enabled by default for eligible full-slot FT8 decodes (depth
+4 or greater, when the decoder is not under resource pressure). It does not
+change the standard Costas sequence or replace the normal decoder.
+
+An A/B study of 63 public real-world FT8 audio slots reported zero messages
+added by the PrimeSync retry across 126 enabled runs. Decode-count differences
+were attributed to nondeterminism in the primary decoder. That study used an
+earlier retry configuration, so it does not validate this release's updated
+candidate window and deadline reserve. Real-world validation of this exact
+release and on-air use remain open; the simulation results are not a substitute.
 
 ## Italiano
+
+Aggiornamento validazione: uno studio A/B su 63 slot audio FT8 reali pubblici
+ha riportato zero messaggi aggiunti dal retry PrimeSync in 126 esecuzioni
+abilitate. Lo studio usava una configurazione precedente del retry, quindi
+non valida la finestra candidati e la riserva di tempo aggiornate di questa
+release. La verifica di questa versione e l'uso in aria restano aperti.
 
 Questa release IU8LMC parte dalla linea sorgente elisir80 1.0.1048 e include
 le modifiche intermedie a FT2-Link, DecoSync, CW, FreeDV/RADE e compilazione
