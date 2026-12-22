@@ -40,14 +40,6 @@ extern "C" uint32_t nhash2 (void const* key, uint64_t length, uint32_t initval);
 
 namespace
 {
-// PrimeSync V19: nsync Costas (0-21, hard matches sui 3 blocchi x 7 toni)
-// dell'ultimo candidato passato a decode_main_candidate_cpp su questo thread.
-// Esportato via thread_local perche' la raccolta dei candidati scartati per
-// CRC (originalMatches, sotto) avviene nel chiamante, fuori da quella funzione.
-// Definizione coerente con la prova A/B del 22/12/2026: il candidato vero a
-// -21 dB aveva matches=17. Senza questa definizione il ramo non compilava.
-thread_local int g_prime_last_nsync = 0;
-
 constexpr int kFt8NMax {15 * 12000};
 constexpr int kFt8Nn {79};
 constexpr int kFt8Nh1 {1920};
@@ -7560,7 +7552,6 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
           nsync = plain_nsync;
         }
       *newdat = local_newdat;
-      g_prime_last_nsync = nsync;  // PrimeSync: vedi g_prime_last_nsync
 
   float const cq_signature_score = ft8_cq_signature_score (s8.data (), 8);
   float const callback_dt_for_history = xdt - 0.5f;
@@ -9163,7 +9154,6 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                                      &fp_cq_ref, &fp_cg_ref, jseq);
           // PrimeSync V19: riscontri Costas (nsync 0-21) di questo candidato,
           // usati sotto per accodare gli scartati per CRC. Vedi sopra.
-          int const originalMatches = g_prime_last_nsync;
           if (stage4_should_cancel ())
             {
               if (shifted_pass)
