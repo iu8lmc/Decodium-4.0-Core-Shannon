@@ -12,7 +12,7 @@ In FT8 ogni trasmissione contiene tre blocchi di sincronismo, all'inizio, in mez
 
 ## PrimeSync V19: il secondo tentativo
 
-PrimeSync **non cambia la sequenza Costas**. È un secondo tentativo selettivo, spento di default, che si attiva con `DECODIUM_FT8_PRIMESYNC_V19=1` (FT8, profondità ≥ 4):
+PrimeSync **non cambia la sequenza Costas**. È un secondo tentativo selettivo, attivo per impostazione predefinita nelle decodifiche FT8 complete idonee (profondità ≥ 4, senza pressione risorse). La variabile `DECODIUM_FT8_PRIMESYNC_V19` non è necessaria.
 
 1. Durante la decodifica normale raccoglie i candidati scartati perché il CRC non torna, ma con **6–14 riscontri Costas**: segnali che c'erano quasi.
 2. Li ordina per riscontri e punteggio e ne riprova al massimo **48**, entro un budget di circa **500 ms**, in un processo isolato.
@@ -26,7 +26,7 @@ PrimeSync **non cambia la sequenza Costas**. È un secondo tentativo selettivo, 
 | Sequenza toni | 3-1-4-0-6-5-2 | la stessa |
 | Ruolo | trovare tempo e frequenza | recuperare candidati scartati |
 | Punteggio | somma delle potenze dei 3 blocchi | modello coerente di fase tra blocchi |
-| Quando agisce | sempre, per tutti | solo opt-in, solo quasi-decodifiche |
+| Quando agisce | sempre, per tutti | automatico nelle decodifiche idonee, sui candidati quasi decodificati |
 | Rischio | perdere segnali al limite | falsi positivi: da misurare A/B |
 
 ## Come si verifica
@@ -49,7 +49,7 @@ Every FT8 transmission carries three sync blocks, at the start, middle and end. 
 
 ## PrimeSync V19: the second attempt
 
-PrimeSync **does not change the Costas sequence**. It is a selective second attempt, off by default, enabled with `DECODIUM_FT8_PRIMESYNC_V19=1` (FT8, depth ≥ 4):
+PrimeSync **does not change the Costas sequence**. It is a selective second attempt, enabled by default for eligible full-slot FT8 decodes (depth ≥ 4, without resource pressure). `DECODIUM_FT8_PRIMESYNC_V19` is not required.
 
 1. During normal decoding it collects candidates rejected because the CRC failed, but with **6–14 Costas matches**: signals that were almost there.
 2. It ranks them by matches and score and retries at most **48**, within a budget of about **500 ms**, in an isolated process.
@@ -63,7 +63,7 @@ PrimeSync **does not change the Costas sequence**. It is a selective second atte
 | Tone sequence | 3-1-4-0-6-5-2 | the same |
 | Role | find time and frequency | recover rejected candidates |
 | Score | sum of the 3 blocks' power | coherent phase model across blocks |
-| When it acts | always, for everyone | opt-in only, near-misses only |
+| When it acts | always, for everyone | automatic on eligible decodes, for near-miss candidates |
 | Risk | losing borderline signals | false positives: measure with A/B |
 
 ## How to verify

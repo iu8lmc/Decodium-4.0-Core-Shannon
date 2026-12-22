@@ -2793,8 +2793,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   // Compromesso: la principale perde fino a 530 ms di coda, che in genere
   // e' la parte meno produttiva; in cambio il retry ha tempo garantito.
   bool const primeSyncMayRun =
-      qEnvironmentVariableIntValue ("DECODIUM_FT8_PRIMESYNC_V19") == 1
-      && request.nzhsym >= 50 && effectiveDepth >= 4 && !pressureLimitedRequest
+      request.nzhsym >= 50 && effectiveDepth >= 4 && !pressureLimitedRequest
       && request.maxDecodeMs > 1500;
   int const primeSyncReserveMs = primeSyncMayRun ? 530 : 0;
   ftx_ft8_stage4_set_deadline_ms_c (

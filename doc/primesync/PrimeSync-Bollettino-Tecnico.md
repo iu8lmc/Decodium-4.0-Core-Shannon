@@ -30,7 +30,7 @@ Limite: la fase è buttata via. Con deriva di frequenza, fading o fase che ruota
 
 ## 2. PrimeSync V19: secondo tentativo selettivo
 
-PrimeSync **non modifica la sequenza Costas** né il percorso di decodifica normale. È opt-in (`DECODIUM_FT8_PRIMESYNC_V19=1`), attivo solo in FT8 con profondità $\ge 4$ e fuori dalle modalità speciali.
+PrimeSync **non modifica la sequenza Costas** né il percorso di decodifica normale. È attivo per impostazione predefinita nelle decodifiche FT8 complete idonee, con profondità $\ge 4$, senza pressione risorse e fuori dalle modalità speciali. Non richiede variabili d'ambiente.
 
 1. **Raccolta.** Durante la decodifica normale vengono raccolti i candidati scartati per CRC errato con numero di riscontri Costas $m$ nella finestra
 
@@ -169,7 +169,7 @@ Limitation: phase is discarded. Under frequency drift, fading, or phase rotation
 
 ## 2. PrimeSync V19: selective second attempt
 
-PrimeSync **does not change the Costas sequence** or the normal decode path. It is opt-in (`DECODIUM_FT8_PRIMESYNC_V19=1`), FT8 only, depth $\ge 4$, outside special modes.
+PrimeSync **does not change the Costas sequence** or the normal decode path. It is enabled by default for eligible full-slot FT8 decodes, depth $\ge 4$, without resource pressure, and outside special modes. No environment variable is required.
 
 1. **Collection.** During normal decoding, candidates rejected for bad CRC with Costas match count $m$ in the window $6 \le m \le 21$ are collected.
 2. **Selection.** Ranked by $m$ and score; deduplicated within 2 Hz / 0.16 s; excluded within 3 Hz of already decoded frequencies; at most **48 attempts**.
