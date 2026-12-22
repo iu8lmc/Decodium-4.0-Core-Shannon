@@ -1,5 +1,31 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1050] - 2026-12-22
+
+### English (UK)
+
+- Improves FT2-Link turn-taking and adaptive-burst reliability: ACKs reserve their turn immediately, incoming multi-block bursts retain the channel until completion, queued transmissions wait for actual radio TX/TUNE state, and session closure removes stale queued control/data bursts.
+- Makes the FT2-Link bandwidth choice govern advertised data capabilities: selecting 500 Hz no longer negotiates W2300; beacon and CQ control transmissions remain narrow at 1500 Hz.
+- Improves DecoSync clock discipline by treating NTP as authoritative after synchronisation, rebasing on trusted NTP phase steps, and using a monotonic clock for drift prediction.
+- Adds a configurable Hound quick toggle to the main toolbar. It reflects SuperHound when the SuperFox preference is enabled.
+- Restores a maximised Windows window to its saved size and state when it is opened from the system tray.
+- Preserves Decodium settings, legacy registry values and QSO data during Windows uninstall unless the user explicitly confirms removal; silent upgrades retain them.
+- Hardens CW transmit abort and remote-control handling, adds punctuation support, and makes Return in the CW QSO-call field use the same logging action as the button.
+- Carries forward PrimeSync V19 from 1.0.1049 for eligible full-slot FT8 decodes. Real-world validation of the updated retry configuration remains open.
+
+### Italiano
+
+- Migliora l'alternanza dei turni e l'affidabilità dei burst adattivi FT2-Link: gli ACK prenotano subito il proprio turno, i burst multi-blocco in ingresso mantengono il canale fino al completamento, le trasmissioni in coda attendono lo stato TX/TUNE effettivo della radio e la chiusura di una sessione rimuove i vecchi burst di controllo e dati.
+- Fa sì che la larghezza scelta in FT2-Link determini le capacità dati annunciate: selezionando 500 Hz non viene più negoziato W2300; beacon e CQ restano stretti a 1500 Hz.
+- Migliora la sincronizzazione dell'orologio DecoSync: dopo la sincronizzazione NTP è autorevole, i salti di fase NTP attendibili vengono applicati come correzioni e la previsione della deriva usa un clock monotono.
+- Aggiunge alla toolbar principale un comando Hound configurabile. Se la preferenza SuperFox è attiva, il comando mostra SuperHound.
+- Ripristina la finestra Windows con dimensioni e stato massimizzato salvati quando viene riaperta dall'icona nell'area di notifica.
+- Durante la disinstallazione Windows conserva impostazioni Decodium, chiavi legacy del registro e dati QSO, salvo conferma esplicita dell'utente; gli aggiornamenti silenziosi li mantengono.
+- Rafforza l'interruzione della trasmissione CW e il controllo remoto, aggiunge il supporto alla punteggiatura e fa eseguire a Invio nel campo nominativo CW la stessa azione di registrazione del pulsante.
+- Include PrimeSync V19 dalla 1.0.1049 per le decodifiche FT8 complete idonee. La verifica su segnali reali della configurazione aggiornata del retry resta aperta.
+
+Dettagli completi e limiti di validazione: [note bilingui](doc/GITHUB_RELEASE_BODY_1.0.1050.md).
+
 ## [1.0.1049] - 2026-12-22
 
 ### English

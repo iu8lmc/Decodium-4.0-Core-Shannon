@@ -163,6 +163,13 @@ GlassWindow {
         statusText.color = level === "warning" ? cWarn : cDim
         statusTimer.restart()
     }
+    function logCwQso() {
+        if (!win.eng || !callField.text.trim()) return
+        const ok = win.eng.registraQsoCw(callField.text, rstField.text, rcvdField.text,
+                                         nameField.text, "", "")
+        win.say(ok ? qsTr("QSO logged") : qsTr("Nothing to log: enter the call"),
+                ok ? "info" : "warning")
+    }
     function transmitWarningText() {
         if (!cw) return ""
         if (cw.txSetupError.length > 0)
@@ -683,7 +690,7 @@ GlassWindow {
             columnSpacing: 6
             rowSpacing: 4
             Lbl { text: qsTr("Call") }
-            Field { id: callField; Layout.preferredWidth: 120; text: win.eng ? win.eng.dxCall : ""; font.capitalization: Font.AllUppercase }
+            Field { id: callField; objectName: "cwLogCallField"; Layout.preferredWidth: 120; text: win.eng ? win.eng.dxCall : ""; font.capitalization: Font.AllUppercase; onAccepted: win.logCwQso() }
             Lbl { text: qsTr("RST") }
             Field { id: rstField; Layout.preferredWidth: 56; text: "599" }
             Lbl { text: qsTr("Rcvd") }
@@ -695,14 +702,10 @@ GlassWindow {
             Lbl { text: qsTr("Name") }
             Field { id: nameField; Layout.fillWidth: true }
             Btn {
+                objectName: "cwLogQsoButton"
                 label: qsTr("Log QSO")
                 live: !!win.eng && callField.text.trim().length > 0
-                onClicked: {
-                    const ok = win.eng.registraQsoCw(callField.text, rstField.text, rcvdField.text,
-                                                     nameField.text, "", "")
-                    win.say(ok ? qsTr("QSO logged") : qsTr("Nothing to log: enter the call"),
-                            ok ? "info" : "warning")
-                }
+                onClicked: win.logCwQso()
             }
         }
 

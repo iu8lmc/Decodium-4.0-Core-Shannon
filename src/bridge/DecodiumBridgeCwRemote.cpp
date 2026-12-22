@@ -59,7 +59,15 @@ int DecodiumBridge::cwRemoteLeadMs()
 void DecodiumBridge::cwAbortAudio()
 {
     if (m_cwSidetone) m_cwSidetone->clear();
-    if (m_cwTxActive && (m_transmitting || m_tuning))
+    decodiumBridgeAudioLevelLog(
+        QStringLiteral("cwAbortAudio: cwTxActive=%1 transmitting=%2 tuning=%3")
+            .arg(m_cwTxActive ? 1 : 0)
+            .arg(m_transmitting ? 1 : 0)
+            .arg(m_tuning ? 1 : 0));
+    // CW owns its audio TX independently of the visible transmitting/tuning
+    // flags. Stop the bridge whenever that owner is armed; stopTx() also
+    // cancels a start that has not reached the native audio sink yet.
+    if (m_cwTxActive)
         stopTx();
 }
 

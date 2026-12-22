@@ -10,6 +10,12 @@
 #include <cmath>
 #include <cstring>
 
+namespace
+{
+constexpr double kNtpStepNoiseFloorMs = 20.0; // allow filtered NTP measurement jitter
+constexpr double kMaxPlausibleNtpDriftPpm = 100.0; // generous bound for a free-running PC clock
+}
+
 DecoSyncTime::DecoSyncTime(QObject *parent)
     : QObject(parent)
     , m_ntp(new NtpClient(this))
@@ -44,10 +50,7 @@ DecoSyncTime::DecoSyncTime(QObject *parent)
     // I sample da NTP e HTTPS vengono ingeriti nel Kalman che produce
     // l'offset finale predicted con compensazione drift PC.
     connect(m_ntp, &NtpClient::offsetUpdated, this, [this](double offsetMs) {
-        // NTP RTT non e' direttamente esposto, ma il NtpClient gia' fa
-        // sue filtering median+cluster; stimiamo varianza bassa.
-        // Tipico residual jitter ~5 ms su sample filtrato.
-        ingestKalmanSample(offsetMs, /*rttMs*/ 10.0, "ntp");
+        ingestNtpSample(offsetMs);
         recomputeCombinedOffset(QStringLiteral("ntp offset"));
     });
     connect(m_ntp, &NtpClient::lockedOffsetSampleAvailable, this,
@@ -64,6 +67,10 @@ DecoSyncTime::DecoSyncTime(QObject *parent)
 
     connect(m_https, &HttpsTimeSource::offsetUpdated, this,
         [this](double offsetMs, double rttMs, int) {
+            // HTTPS Date is only a coarse fallback. Once UDP NTP is locked,
+            // mixing its one-second-quantised offset into the same estimator
+            // can pull the authoritative state away from NTP.
+            if (m_ntp && m_ntp->isSynced()) return;
             // HTTPS Date risoluzione 1s + RTT half-asym error.
             // Varianza tipica ~ (rtt/2)^2 + (500ms)^2 (risoluzione + jitter)
             ingestKalmanSample(offsetMs, rttMs, "https");
@@ -81,9 +88,10 @@ DecoSyncTime::DecoSyncTime(QObject *parent)
     // 1.0.172 — Kalman tick 2s invece di 1s. Per CPU su PC vecchi: il
     // predict step ogni 2s e' piu' che sufficiente per la stabilita'
     // dell'offset (drift PC tipico < 10ms/min = sub-pixel).
+    m_monotonicClock.start();
+    m_kalmanLastTickElapsedMs = m_monotonicClock.elapsed();
     m_kalmanTickTimer.setInterval(2000);
     connect(&m_kalmanTickTimer, &QTimer::timeout, this, &DecoSyncTime::onKalmanTick);
-    m_kalmanLastTickMs = QDateTime::currentMSecsSinceEpoch();
     m_kalmanTickTimer.start();
 
     // Default time sync enabled; RF decode self-calibration is a separate
@@ -139,6 +147,10 @@ void DecoSyncTime::setEnabled(bool on)
 {
     if (m_enabled == on) return;
     m_enabled = on;
+    if (!on) {
+        m_haveAcceptedNtpSample = false;
+        m_lastAcceptedNtpElapsedMs = 0;
+    }
     if (m_ntp) m_ntp->setEnabled(on);
     if (m_https) m_https->setEnabled(on);
     if (m_selfCal) m_selfCal->setEnabled(on && m_selfCalibrationEnabled);
@@ -220,6 +232,38 @@ void DecoSyncTime::ingestKalmanSample(double offsetMs, double rttMs, char const*
     m_kalman.update(offsetMs, measurementVarianceMs2(rttMs, source));
 }
 
+void DecoSyncTime::ingestNtpSample(double offsetMs)
+{
+    if (!std::isfinite(offsetMs)) return;
+
+    qint64 const nowElapsedMs = m_monotonicClock.elapsed();
+    bool rebaseToNtp = !m_haveAcceptedNtpSample;
+    if (m_haveAcceptedNtpSample && nowElapsedMs > m_lastAcceptedNtpElapsedMs) {
+        double const elapsedSec =
+            static_cast<double>(nowElapsedMs - m_lastAcceptedNtpElapsedMs) / 1000.0;
+        double const maxContinuousChangeMs =
+            std::max(kNtpStepNoiseFloorMs,
+                     elapsedSec * kMaxPlausibleNtpDriftPpm / 1000.0);
+        rebaseToNtp =
+            std::abs(offsetMs - m_lastAcceptedNtpOffsetMs) > maxContinuousChangeMs;
+    }
+
+    double const varianceMs2 = measurementVarianceMs2(10.0, "ntp");
+    if (rebaseToNtp) {
+        // The first trusted NTP lock supersedes any coarse HTTPS bootstrap.
+        // Later confirmed NTP steps are phase corrections, not oscillator
+        // drift. Rebase the state so the measured correction is applied now
+        // and is not extrapolated as a persistent rate by the Kalman model.
+        m_kalman.rebase(offsetMs, varianceMs2);
+    } else {
+        m_kalman.update(offsetMs, varianceMs2);
+    }
+
+    m_haveAcceptedNtpSample = true;
+    m_lastAcceptedNtpElapsedMs = nowElapsedMs;
+    m_lastAcceptedNtpOffsetMs = offsetMs;
+}
+
 double DecoSyncTime::measurementVarianceMs2(double rttMs, char const* source)
 {
     // RTT/2 estimates path asymmetry. The HTTPS Date header adds an
@@ -235,13 +279,14 @@ double DecoSyncTime::measurementVarianceMs2(double rttMs, char const* source)
 
 void DecoSyncTime::onKalmanTick()
 {
-    qint64 const now = QDateTime::currentMSecsSinceEpoch();
-    if (m_kalmanLastTickMs == 0) {
-        m_kalmanLastTickMs = now;
+    qint64 const nowElapsedMs = m_monotonicClock.elapsed();
+    if (m_kalmanLastTickElapsedMs == 0) {
+        m_kalmanLastTickElapsedMs = nowElapsedMs;
         return;
     }
-    double const dtSec = static_cast<double>(now - m_kalmanLastTickMs) / 1000.0;
-    m_kalmanLastTickMs = now;
+    double const dtSec =
+        static_cast<double>(nowElapsedMs - m_kalmanLastTickElapsedMs) / 1000.0;
+    m_kalmanLastTickElapsedMs = nowElapsedMs;
     if (dtSec <= 0.0 || dtSec > 60.0) return;  // skip ticks anomali
     m_kalman.predict(dtSec);
     // Tick propaga lo stato; se Kalman ha lock, lo stato cambia secondo il

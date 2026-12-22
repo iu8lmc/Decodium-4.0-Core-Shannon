@@ -95,7 +95,6 @@ void DecodiumBridge::finishModulatorIdlePlayback(const QString& reason)
         m_pendingFt2LinkText.clear();
         m_pendingFt2LinkWave.clear();
         m_pendingFt2LinkPlan.clear();
-        emit ft2LinkTxFinished();
 
         if (m_tuning) {
             m_tuning = false;
@@ -122,7 +121,10 @@ void DecodiumBridge::finishModulatorIdlePlayback(const QString& reason)
                       .arg(resumeMs)
                       .arg(wasTransmitting ? 1 : 0));
         if (wasBridgeLegacyTx) clearLegacyPttTransition(QStringLiteral("finish-ft2link"));
+        // The adapter can start the next burst synchronously on Finished.
+        // Publish the outcome only after returning to RX, as in completeTxPlayback().
         emit ft2LinkTxOutcome(completedPlan, true);
+        emit ft2LinkTxFinished();
         return;
     }
     // CW is bridge-owned even when the legacy backend supplies other modes.

@@ -46,6 +46,10 @@ public:
     // dal RTT del sample (rtt/2 e' l'incertezza di base sull'half-roundtrip).
     void update(double measuredOffsetMs, double measurementVarianceMs2);
 
+    // Applica una correzione di fase autorevole senza interpretarla come
+    // variazione del drift (ad esempio dopo un salto NTP confermato).
+    void rebase(double measuredOffsetMs, double measurementVarianceMs2);
+
     // Stato stimato corrente.
     double offsetMs()         const { return m_x[0]; }
     double driftMsPerSec()    const { return m_x[1]; }

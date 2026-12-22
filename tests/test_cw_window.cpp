@@ -50,6 +50,7 @@ class CwEngineStub final : public QObject
     Q_PROPERTY(bool catConnected READ catConnected CONSTANT)
     Q_PROPERTY(bool transmitting READ transmitting CONSTANT)
     Q_PROPERTY(bool decoPortUseRemote READ decoPortUseRemote CONSTANT)
+    Q_PROPERTY(QString dxCall MEMBER dxCall NOTIFY dxCallChanged)
 
 public:
     explicit CwEngineStub(CwThemeStub *theme)
@@ -70,6 +71,17 @@ public:
     bool catConnected() const { return false; }
     bool transmitting() const { return false; }
     bool decoPortUseRemote() const { return false; }
+    QString dxCall;
+    int loggedCount = 0;
+    QString lastCall;
+    Q_INVOKABLE bool registraQsoCw(const QString &call, const QString &, const QString &,
+                                   const QString &, const QString &, const QString &)
+    {
+        if (call.trimmed().isEmpty()) return false;
+        lastCall = call.trimmed();
+        ++loggedCount;
+        return true;
+    }
 
     Q_INVOKABLE QVariant getSetting(const QString &key, const QVariant &fallback) const
     {
@@ -83,6 +95,7 @@ public:
 
 signals:
     void cwInAscoltoChanged();
+    void dxCallChanged();
 
 private:
     CwThemeStub *m_theme {};
@@ -96,7 +109,40 @@ class TestCwWindow final : public QObject
 
 private slots:
     void liquidGlassCwSurfaceStaysReadableAndTrafficSplitPersists();
+    void enterLogsLikeButton();
 };
+
+void TestCwWindow::enterLogsLikeButton()
+{
+    CwThemeStub theme;
+    CwEngineStub bridge(&theme);
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("appEngine"), &bridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(DECODIUM_SOURCE_DIR "/qml/decodium/components/CwWindow.qml")));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object != nullptr, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    QVERIFY(window);
+    window->show();
+    auto *call = window->findChild<QQuickItem *>(QStringLiteral("cwLogCallField"));
+    auto *button = window->findChild<QQuickItem *>(QStringLiteral("cwLogQsoButton"));
+    QVERIFY(call && button);
+    call->setProperty("text", QStringLiteral("K1ABC"));
+    call->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(bridge.loggedCount, 1);
+    QCOMPARE(bridge.lastCall, QStringLiteral("K1ABC"));
+    call->setProperty("text", QStringLiteral("K2XYZ"));
+    const QPoint pos = button->mapToScene(QPointF(button->width()/2, button->height()/2)).toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pos);
+    QTRY_COMPARE(bridge.loggedCount, 2);
+    QCOMPARE(bridge.lastCall, QStringLiteral("K2XYZ"));
+    call->setProperty("text", QStringLiteral("   "));
+    call->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Return);
+    QCOMPARE(bridge.loggedCount, 2);
+}
 
 void TestCwWindow::liquidGlassCwSurfaceStaysReadableAndTrafficSplitPersists()
 {

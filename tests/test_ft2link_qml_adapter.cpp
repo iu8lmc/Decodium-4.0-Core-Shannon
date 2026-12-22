@@ -1848,6 +1848,9 @@ private Q_SLOTS:
     QVariantMap plan = spy.takeFirst ()[2].toMap ();
     QVariantMap stale = plan;
     stale.insert (QStringLiteral ("adaptiveAttemptId"), plan.value (QStringLiteral ("adaptiveAttemptId")).toULongLong () + 1);
+    auto const busyUntil = adapter.m_radioTxBusyUntilMs;
+    adapter.notifyRadioTxOutcome (stale, false);
+    QCOMPARE (adapter.m_radioTxBusyUntilMs, busyUntil);
     adapter.notifyRadioTxOutcome (stale, true);
     QVERIFY (state.sender->state () == BurstOutboundState::Queued);
     adapter.notifyRadioTxOutcome (plan, true);
@@ -1991,6 +1994,183 @@ private Q_SLOTS:
     QTRY_COMPARE_WITH_TIMEOUT (radioSpy.size (), 1, 5000);
     QCOMPARE (radioSpy[0][2].toMap ().value ("kind").toString (), QStringLiteral ("ADAPTIVE_ACK"));
     receiver.notifyRadioTxFinished ();
+  }
+
+  void adaptiveChatWaitsForScheduledHelloAck ()
+  {
+    FT2LinkQmlAdapter caller, answerer;
+    caller.setLocalStation ("TESTA", "JM75", "A");
+    answerer.setLocalStation ("TESTB", "FN42", "B");
+    auto now = [] { return static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()); };
+    QVERIFY (caller.observeStation ("TESTB", "FN42", "", true, true, true, true, true, 2, 0, now ()));
+    QByteArray const hello = caller.startSessionHelloBytes ("TESTB", now ());
+    QVERIFY (!hello.isEmpty ());
+    QSignalSpy tx {&answerer, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QVERIFY (answerer.ingestRadioFrameBytes (hello, "TESTA", now (), true));
+    quint16 const session = answerer.activeSessionId ();
+    QVERIFY (answerer.m_model.session (session)->negotiated.adaptiveBurst);
+
+    // The operator sees a connected session while HELLO_ACK is still waiting
+    // for the original caller to switch back to RX.
+    answerer.setRadioTxArmed (true);
+    QVERIFY (answerer.transmitPreparedRadioTxAudio (session, "ciao", now ()));
+    QVariantMap plan;
+    QVERIFY (takeRadioRequest (tx, nullptr, &plan));
+    QCOMPARE (plan.value ("kind").toString (), QStringLiteral ("HELLO_ACK"));
+    QVERIFY (tx.isEmpty ());
+    answerer.notifyRadioTxFinished ();
+    QVERIFY (takeRadioRequest (tx, nullptr, &plan));
+    QCOMPARE (plan.value ("kind").toString (), QStringLiteral ("ADAPTIVE_DATA"));
+    QCOMPARE (plan.value ("sessionId").toUInt (), session);
+    QVERIFY (tx.isEmpty ());
+  }
+
+  void adaptiveAckReservesTurnaroundAheadOfReadyData ()
+  {
+    FT2LinkQmlAdapter adapter;
+    QSignalSpy tx {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    auto now = [] { return static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()); };
+    quint16 const session = 42;
+    QVector<float> const samples (4800, 0.1f);
+    QVariantMap plan {{"sessionId", session}, {"audioSeconds", 0.1}, {"kind", "ADAPTIVE_DATA"}};
+    // Queue an already eligible DATA behind a previous playback. A new ACK
+    // must reserve the channel even during its own mandatory turnaround.
+    adapter.m_radioTxBusyUntilMs = now () + 5000;
+    adapter.enqueueRadioTx ("DATA", samples, plan, 1000, false, session, false);
+    plan.insert ("kind", "ADAPTIVE_ACK");
+    quint64 const receivedAt = now ();
+    adapter.enqueueRadioTx ("ACK", samples, plan, receivedAt, true, session, false);
+    adapter.notifyRadioTxFinished ();
+    QVERIFY (tx.isEmpty ());
+    QVariantMap first;
+    QVERIFY (takeRadioRequest (tx, nullptr, &first));
+    QCOMPARE (first.value ("kind").toString (), QStringLiteral ("ADAPTIVE_ACK"));
+    QVERIFY (now () >= receivedAt + 1200);
+    QVERIFY (tx.isEmpty ());
+    adapter.notifyRadioTxFinished ();
+    QVariantMap second;
+    QVERIFY (takeRadioRequest (tx, nullptr, &second));
+    QCOMPARE (second.value ("kind").toString (), QStringLiteral ("ADAPTIVE_DATA"));
+    QVERIFY (tx.isEmpty ());
+  }
+
+  void adaptiveDataWaitsForBridgeBeyondPlaybackEstimate ()
+  {
+    bool busy = false;
+    FT2LinkQmlAdapter adapter;
+    adapter.setRadioTxBusyProbe ([&busy] { return busy; });
+    QSignalSpy tx {&adapter, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    quint16 const session = 42;
+    QVector<float> const samples (4800, 0.1f);
+    QVariantMap const plan {{"sessionId", session}, {"audioSeconds", 0.1}, {"kind", "ADAPTIVE_DATA"}};
+    adapter.enqueueRadioTx ("first", samples, plan, 1000, false, session, false);
+    QCOMPARE (tx.size (), 1);
+    busy = true;
+    adapter.enqueueRadioTx ("second", samples, plan, 1001, false, session, false);
+    // Expire the fallback estimate while the bridge is still playing audio.
+    adapter.m_radioTxBusyUntilMs = static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()) - 1;
+    adapter.drainRadioTxQueue (0);
+    QCOMPARE (tx.size (), 1);
+    busy = false;
+    adapter.notifyRadioTxFinished ();
+    QTRY_COMPARE_WITH_TIMEOUT (tx.size (), 2, 3000);
+    QCOMPARE (tx.last ()[0].toString (), QStringLiteral ("second"));
+  }
+
+  void adaptiveRetryWaitsForFinalIncomingBlock ()
+  {
+    FT2LinkQmlAdapter a, b;
+    a.setLocalStation ("TESTA", "JM75", "A");
+    b.setLocalStation ("TESTB", "FN42", "B");
+    QVERIFY (a.observeStation ("TESTB", "FN42", "", true, true, true, true, true, 2, 0, 1000));
+    auto hello = a.startSessionHelloBytes ("TESTB", 1001);
+    auto answer = b.answerHelloBytes ("TESTA", hello, 1002);
+    QVERIFY (a.receiveHelloAckBytes (answer, 1003));
+    quint16 const session = a.activeSessionId ();
+    QSignalSpy tx {&a, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QVector<float> const samples (4800, 0.1f);
+    QVariantMap const retry {{"sessionId", session}, {"audioSeconds", 0.1}, {"kind", "ADAPTIVE_DATA"}};
+    // A's previous ACK was lost. While B is sending a multi-block reply
+    // only its ACKs can go out, even with no energy above the LBT floor.
+    a.onAdaptiveWeakReceived (session, {}, samples, false, 1004, false);
+    QCOMPARE (tx.size (), 1);
+    QCOMPARE (tx.takeFirst ()[2].toMap ().value ("kind").toString (), QStringLiteral ("ADAPTIVE_ACK"));
+    a.enqueueRadioTx ("retry", samples, retry, 1005, false, session, false);
+    a.notifyRadioTxFinished ();
+    QVERIFY (tx.isEmpty ());
+    a.onAdaptiveWeakReceived (session, {}, samples, true, 1006, false);
+    QTRY_COMPARE_WITH_TIMEOUT (tx.size (), 1, 1000);
+    QCOMPARE (tx.takeFirst ()[2].toMap ().value ("kind").toString (), QStringLiteral ("ADAPTIVE_ACK"));
+    a.notifyRadioTxFinished ();
+    QVERIFY (tx.isEmpty ());
+    a.onAdaptiveWeakReceived (session, "ciao TESTA", samples, false, 1007, true);
+    QTRY_COMPARE_WITH_TIMEOUT (tx.size (), 1, 1000);
+    QCOMPARE (tx.takeFirst ()[2].toMap ().value ("kind").toString (), QStringLiteral ("ADAPTIVE_ACK"));
+    a.notifyRadioTxFinished ();
+    QCOMPARE (tx.size (), 1);
+    QCOMPARE (tx.takeFirst ()[0].toString (), QStringLiteral ("retry"));
+    QCOMPARE (a.messages (session).size (), 1);
+  }
+
+  void adaptiveChatImmediateReplyThroughAudioChunks ()
+  {
+    FT2LinkQmlAdapter a, b;
+    a.setLocalStation ("TESTA", "JM75", "A");
+    b.setLocalStation ("TESTB", "FN42", "B");
+    auto now = [] { return static_cast<quint64> (QDateTime::currentMSecsSinceEpoch ()); };
+    QVERIFY (a.observeStation ("TESTB", "FN42", "", true, true, true, true, true, 2, 0, now ()));
+    auto const hello = a.startSessionHelloBytes ("TESTB", now ());
+    auto const ack = b.answerHelloBytes ("TESTA", hello, now ());
+    QVERIFY (a.receiveHelloAckBytes (ack, now ()));
+    quint16 const session = a.activeSessionId ();
+    QVERIFY (a.m_model.session (session)->negotiated.adaptiveBurst);
+    a.startDecodeWorker ();
+    b.startDecodeWorker ();
+    QSignalSpy txA {&a, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    QSignalSpy txB {&b, &FT2LinkQmlAdapter::radioTxAudioRequested};
+    auto cross = [&] (QSignalSpy& tx, FT2LinkQmlAdapter& from, FT2LinkQmlAdapter& to, QString const& kind) {
+      QVector<float> audio;
+      QVariantMap plan;
+      QVERIFY (takeRadioRequest (tx, &audio, &plan));
+      QCOMPARE (plan.value ("kind").toString (), kind);
+      QCOMPARE (plan.value ("sessionId").toUInt (), session);
+      QVERIFY (txA.isEmpty () && txB.isEmpty ());
+      from.notifyRadioTxOutcome (plan, true);
+      from.notifyRadioTxFinished ();
+      // 48 kHz mono playback to the other adapter's 12 kHz capture path.
+      // Keep the synthetic signal below the generic busy-channel threshold.
+      QVector<short> pcm;
+      for (qsizetype i = 0; i < audio.size (); i += 4)
+        pcm.append (static_cast<short> (qRound (audio[i] * 8000.0)));
+      pcm.resize (pcm.size () + 6000);
+      for (qsizetype i = 0; i < pcm.size (); i += 1200)
+        to.ingestRxSamples (pcm.mid (i, 1200), {}, now ());
+    };
+
+    a.setRadioTxArmed (true);
+    QVERIFY (a.transmitPreparedRadioTxAudio (session, "ciao", now ()));
+    cross (txA, a, b, "ADAPTIVE_DATA");
+    QTRY_COMPARE_WITH_TIMEOUT (b.messages (session).size (), 1, 5000);
+    QCOMPARE (b.messages (session).first ().toMap ().value ("text").toString (), QStringLiteral ("ciao"));
+    // Reply before the first automatic ACK has finished. The reply must not
+    // replace the ACK, nor must either station restart the previous transfer.
+    b.setRadioTxArmed (true);
+    QVERIFY (b.transmitPreparedRadioTxAudio (session, "ricevuto", now ()));
+    cross (txB, b, a, "ADAPTIVE_ACK");
+    auto delivery = [session] (FT2LinkQmlAdapter& station, int index) {
+      return station.messages (session).value (index).toMap ().value ("deliveryName").toString ();
+    };
+    QTRY_COMPARE_WITH_TIMEOUT (delivery (a, 0), QStringLiteral ("Delivered"), 5000);
+    cross (txB, b, a, "ADAPTIVE_DATA");
+    QTRY_COMPARE_WITH_TIMEOUT (a.messages (session).size (), 2, 5000);
+    QCOMPARE (a.messages (session).last ().toMap ().value ("text").toString (), QStringLiteral ("ricevuto"));
+    cross (txA, a, b, "ADAPTIVE_ACK");
+    QTRY_COMPARE_WITH_TIMEOUT (delivery (b, 1), QStringLiteral ("Delivered"), 5000);
+    QCOMPARE (delivery (b, 0), QStringLiteral ("Received"));
+    QCOMPARE (delivery (a, 1), QStringLiteral ("Received"));
+    QCOMPARE (a.messages (session).size (), 2);
+    QCOMPARE (b.messages (session).size (), 2);
+    QVERIFY (txA.isEmpty () && txB.isEmpty ());
   }
 
   void adaptiveChatRoundTripThroughAudioChunks ()

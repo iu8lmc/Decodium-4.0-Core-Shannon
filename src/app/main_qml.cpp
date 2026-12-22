@@ -3863,6 +3863,9 @@ int main(int argc, char* argv[])
                      [&ft2Link]() {
                          ft2Link.saveLocalStore();
                      });
+    ft2Link.setRadioTxBusyProbe([&bridge] {
+        return bridge.transmitting() || bridge.tuning();
+    });
     QObject::connect(&ft2Link, &FT2LinkQmlAdapter::radioTxAudioRequested,
                      &bridge,
                      [&bridge](QString const& displayMessage,

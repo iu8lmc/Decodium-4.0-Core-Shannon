@@ -529,7 +529,12 @@ Rectangle {
             return
         if (typeof ft2Link.setDeepRateEnabled === "function")
             ft2Link.setDeepRateEnabled(deepRateEnabled)
-        ft2Link.setLocalCapabilities(true, true, true, true,
+        // The 500/2300 control selects the data profile we advertise as
+        // supported.  If 500 is selected, do not negotiate a W2300 session
+        // that may exceed the operator's audio passband.  Beacon/CQ TX itself
+        // remains fixed to the narrow 1500 Hz control waveform.
+        var allowW2300 = preferW2300
+        ft2Link.setLocalCapabilities(true, allowW2300, allowW2300, allowW2300,
                                      preferW2300 ? 2 : 1,
                                      robustMode ? 1 : 0)
     }
@@ -5872,7 +5877,7 @@ Rectangle {
             ActionButton {
                 text: (root.preferW2300 ? "2300" : "500") + (root.compact ? "" : " Hz")
                 accent: root.cyan
-                tip: qsTr("Switch 500 / 2300 Hz bandwidth")
+                tip: qsTr("Select 500 / 2300 Hz data bandwidth. Beacons remain narrow at 1500 Hz.")
                 onClicked: {
                     root.preferW2300 = !root.preferW2300
                     root.applyCapabilities()

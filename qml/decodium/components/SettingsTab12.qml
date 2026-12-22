@@ -77,6 +77,7 @@ SettingsPageScroll {
             { label: "CAT",                          key: "uiBtnCatVisible" },
             { label: qsTr("FlexRadio (when connected)"), key: "uiBtnFlexVisible" },
             { label: qsTr("DX-Pedition (workspace)"), key: "uiBtnDxPedVisible" },
+            { label: qsTr("Hound Mode (quick toggle)"), key: "uiBtnHoundVisible" },
             { label: qsTr("Async FT2 (A)"),          key: "uiAsyncIconVisible" },
             { label: "PSK Reporter",                 key: "uiPskReporterToolbarVisible" },
             { label: qsTr("DX Cluster (toolbar)"),   key: "uiDxClusterToolbarVisible" },

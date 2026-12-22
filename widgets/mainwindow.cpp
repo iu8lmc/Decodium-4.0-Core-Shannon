@@ -14088,6 +14088,12 @@ decodium::ft8::DecodeRequest MainWindow::buildFt8DecodeRequest () const
   request.threadCount = embedded_decode_thread_count ();
   request.emedelay = dec_data.params.emedelay;
   request.ncontest = qBound (0, int (dec_data.params.nexp_decode & 7), 16);
+  // The legacy MainWindow path feeds the same asynchronous worker as the
+  // bridge-owned FT8 queue. Preserve the SuperFox/Hound flags in this audio
+  // snapshot; without them the worker sees an ordinary FT8 request and the
+  // packed even-slot SuperFox reply is never decoded.
+  request.superFoxEnabled = dec_data.params.b_superfox && request.ncontest == 7;
+  request.superFoxTolHz = qBound (1, int (dec_data.params.ntol), 200);
   request.nagain = dec_data.params.nagain ? 1 : 0;
   request.lft8apon = dec_data.params.lft8apon ? 1 : 0;
   request.lmultift8 = dec_data.params.lmultift8 ? 1 : 0;

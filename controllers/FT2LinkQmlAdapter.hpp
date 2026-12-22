@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <utility>
@@ -75,7 +76,7 @@ signals:
                           quint64 nowMs);
   void resyncNeeded ();
   void adaptiveWeakReceived (quint16 sessionId, QByteArray message,
-                             QVector<float> ackAudio, bool duplicate, quint64 nowMs);
+                             QVector<float> ackAudio, bool duplicate, quint64 nowMs, bool complete);
 
 private:
   bool stopRequested () const;
@@ -450,6 +451,8 @@ public:
   // stima-vs-reale; la stima audioSeconds+250ms resta come fallback.
   Q_INVOKABLE void notifyRadioTxFinished ();
   void notifyRadioTxOutcome (QVariantMap const& plan, bool success);
+  // The actual device can still be draining when the estimated burst ends.
+  void setRadioTxBusyProbe (std::function<bool()> probe) { m_radioTxBusyProbe = std::move (probe); }
   Q_INVOKABLE bool ingestRadioFrameBytes (QByteArray const& frameBytes,
                                           QString const& remoteCall,
                                           quint64 nowMs,
@@ -777,7 +780,8 @@ private:
   void ingestAdaptiveAckSamples (QVector<short> const& samples);
   void syncAdaptiveReceivers (std::vector<decodium::ft2link::AppSession> const& sessions);
   void onAdaptiveWeakReceived (quint16 sessionId, QByteArray const& message,
-                               QVector<float> const& ackAudio, bool duplicate, quint64 nowMs);
+                               QVector<float> const& ackAudio, bool duplicate, quint64 nowMs, bool complete);
+  quint64 peerTurnUntilMs (bool priority) const;
   void setLastError (QString const& error);
   void clearLastError ();
   void setTransportState (QString const& state);
@@ -1536,6 +1540,9 @@ private:
   QTimer m_autoBeaconTimer;
   QTimer m_liveChannelTimer;
   quint64 m_radioTxBusyUntilMs {0};
+  std::function<bool()> m_radioTxBusyProbe;
+  quint64 m_peerRxReadyAtMs {0};
+  std::map<quint16, quint64> m_inboundBurstUntilMs;
   quint16 m_lastRadioTxSessionId {0};
   bool m_nextRadioTxStrictLbt {false};
   int m_nextRadioTxStrictLbtCancelMs {24000};

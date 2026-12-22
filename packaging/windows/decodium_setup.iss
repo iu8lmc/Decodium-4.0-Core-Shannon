@@ -157,23 +157,22 @@ chinesesimplified.RebootCountdown=Decodium 已更新。计算机将在 15 秒后
 chinesetraditional.RebootCountdown=Decodium 已更新。電腦將在 15 秒後重新啟動。請儲存正在進行的工作。
 latvian.RebootCountdown=Decodium atjaunināts. Dators tiks restartēts pēc 15 sekundēm. Saglabājiet atvērto darbu.
 dutch.RebootCountdown=Decodium bijgewerkt. De pc wordt over 15 seconden opnieuw opgestart. Sla uw geopende werk op.
-; 1.0.482 — disinstallazione senza residui. Le impostazioni vengono sempre rimosse;
-; i DATI personali (database QSO, cache, log) solo su conferma esplicita. Il default
-; e' NO per non far perdere il log a chi disinstalla per sbaglio. Vedi [Code]/CurUninstallStepChanged.
-english.RemoveDataPrompt=Decodium settings have been removed.%n%nDo you also want to delete your personal data: the QSO log database, caches and logs?%n%nChoose NO to keep your QSO log (recommended if you plan to reinstall Decodium).
-italian.RemoveDataPrompt=Le impostazioni di Decodium sono state rimosse.%n%nVuoi eliminare anche i tuoi dati personali: database del log QSO, cache e log?%n%nScegli NO per conservare il log dei QSO (consigliato se pensi di reinstallare Decodium).
-catalan.RemoveDataPrompt=S'han eliminat els paràmetres de Decodium.%n%nVoleu eliminar també les vostres dades personals: la base de dades del log de QSO, les memòries cau i els registres?%n%nTrieu NO per conservar el log de QSO (recomanat si penseu reinstal·lar Decodium).
-danish.RemoveDataPrompt=Decodiums indstillinger er fjernet.%n%nVil du også slette dine personlige data: QSO-logdatabasen, cache og logfiler?%n%nVælg NEJ for at beholde din QSO-log (anbefales, hvis du vil geninstallere Decodium).
-german.RemoveDataPrompt=Die Einstellungen von Decodium wurden entfernt.%n%nMöchten Sie auch Ihre persönlichen Daten löschen: die QSO-Log-Datenbank, Caches und Protokolle?%n%nWählen Sie NEIN, um Ihr QSO-Log zu behalten (empfohlen, wenn Sie Decodium neu installieren möchten).
-spanish.RemoveDataPrompt=Se han eliminado los ajustes de Decodium.%n%n¿Quieres borrar también tus datos personales: la base de datos del log de QSO, las cachés y los registros?%n%nElige NO para conservar tu log de QSO (recomendado si piensas reinstalar Decodium).
-french.RemoveDataPrompt=Les réglages de Decodium ont été supprimés.%n%nVoulez-vous aussi supprimer vos données personnelles : la base de données du log QSO, les caches et les journaux ?%n%nChoisissez NON pour conserver votre log QSO (recommandé si vous prévoyez de réinstaller Decodium).
-hungarian.RemoveDataPrompt=A Decodium beállításai eltávolítva.%n%nTörölni szeretné a személyes adatait is: a QSO-napló adatbázisát, a gyorsítótárakat és a naplókat?%n%nVálassza a NEM lehetőséget a QSO-napló megtartásához (ajánlott, ha újratelepíti a Decodiumot).
-japanese.RemoveDataPrompt=Decodium の設定を削除しました。%n%n個人データ（QSO ログのデータベース・キャッシュ・ログ）も削除しますか？%n%nQSO ログを残す場合は「いいえ」を選んでください（Decodium を再インストールする予定がある場合におすすめします）。
-russian.RemoveDataPrompt=Настройки Decodium удалены.%n%nУдалить также ваши личные данные: базу данных журнала QSO, кэш и логи?%n%nВыберите НЕТ, чтобы сохранить журнал QSO (рекомендуется, если вы планируете переустановить Decodium).
-chinesesimplified.RemoveDataPrompt=Decodium 的设置已删除。%n%n是否同时删除您的个人数据：QSO 日志数据库、缓存和日志？%n%n选择“否”可保留您的 QSO 日志（如果打算重新安装 Decodium，建议保留）。
-chinesetraditional.RemoveDataPrompt=Decodium 的設定已刪除。%n%n是否同時刪除您的個人資料：QSO 日誌資料庫、快取與日誌？%n%n選擇「否」可保留您的 QSO 日誌（若打算重新安裝 Decodium，建議保留）。
-latvian.RemoveDataPrompt=Decodium iestatījumi ir noņemti.%n%nVai vēlaties dzēst arī savus personiskos datus: QSO žurnāla datubāzi, kešatmiņu un žurnālus?%n%nIzvēlieties NĒ, lai saglabātu savu QSO žurnālu (ieteicams, ja plānojat Decodium instalēt no jauna).
-dutch.RemoveDataPrompt=De instellingen van Decodium zijn verwijderd.%n%nWilt u ook uw persoonlijke gegevens verwijderen: de QSO-logdatabase, caches en logbestanden?%n%nKies NEE om uw QSO-log te behouden (aanbevolen als u Decodium opnieuw wilt installeren).
+; Preserve settings and personal data during uninstall unless the user explicitly
+; confirms their removal. NO is the default so a reinstall keeps the user's setup.
+english.RemoveDataPrompt=Do you want to delete your Decodium settings and personal data: the QSO log database, caches and logs?%n%nChoose NO to keep your settings and QSO log (recommended if you plan to reinstall Decodium).
+italian.RemoveDataPrompt=Vuoi eliminare le impostazioni di Decodium e i tuoi dati personali: database del log QSO, cache e log?%n%nScegli NO per conservare le impostazioni e il log dei QSO (consigliato se pensi di reinstallare Decodium).
+catalan.RemoveDataPrompt=Voleu eliminar els paràmetres de Decodium i les vostres dades personals: la base de dades del log de QSO, les memòries cau i els registres?%n%nTrieu NO per conservar els paràmetres i el log de QSO (recomanat si penseu reinstal·lar Decodium).
+danish.RemoveDataPrompt=Vil du slette Decodiums indstillinger og dine personlige data: QSO-logdatabasen, cache og logfiler?%n%nVælg NEJ for at beholde indstillingerne og din QSO-log (anbefales, hvis du vil geninstallere Decodium).
+german.RemoveDataPrompt=Möchten Sie die Decodium-Einstellungen und Ihre persönlichen Daten löschen: die QSO-Log-Datenbank, Caches und Protokolle?%n%nWählen Sie NEIN, um Ihre Einstellungen und Ihr QSO-Log zu behalten (empfohlen, wenn Sie Decodium neu installieren möchten).
+spanish.RemoveDataPrompt=¿Quieres borrar los ajustes de Decodium y tus datos personales: la base de datos del log de QSO, las cachés y los registros?%n%nElige NO para conservar los ajustes y tu log de QSO (recomendado si piensas reinstalar Decodium).
+french.RemoveDataPrompt=Voulez-vous supprimer les réglages de Decodium et vos données personnelles : la base de données du log QSO, les caches et les journaux ?%n%nChoisissez NON pour conserver vos réglages et votre log QSO (recommandé si vous prévoyez de réinstaller Decodium).
+hungarian.RemoveDataPrompt=Törölni szeretné a Decodium beállításait és személyes adatait: a QSO-napló adatbázisát, a gyorsítótárakat és a naplókat?%n%nVálassza a NEM lehetőséget a beállítások és a QSO-napló megtartásához (ajánlott, ha újratelepíti a Decodiumot).
+japanese.RemoveDataPrompt=Decodium の設定と個人データ（QSO ログのデータベース・キャッシュ・ログ）を削除しますか？%n%n設定と QSO ログを残す場合は「いいえ」を選んでください（Decodium を再インストールする予定がある場合におすすめします）。
+russian.RemoveDataPrompt=Удалить настройки Decodium и личные данные: базу данных журнала QSO, кэш и логи?%n%nВыберите НЕТ, чтобы сохранить настройки и журнал QSO (рекомендуется, если вы планируете переустановить Decodium).
+chinesesimplified.RemoveDataPrompt=是否删除 Decodium 设置和个人数据：QSO 日志数据库、缓存和日志？%n%n选择“否”可保留设置和 QSO 日志（如果打算重新安装 Decodium，建议保留）。
+chinesetraditional.RemoveDataPrompt=是否刪除 Decodium 設定和個人資料：QSO 日誌資料庫、快取與日誌？%n%n選擇「否」可保留設定和 QSO 日誌（若打算重新安裝 Decodium，建議保留）。
+latvian.RemoveDataPrompt=Vai dzēst Decodium iestatījumus un personiskos datus: QSO žurnāla datubāzi, kešatmiņu un žurnālus?%n%nIzvēlieties NĒ, lai saglabātu iestatījumus un QSO žurnālu (ieteicams, ja plānojat Decodium instalēt no jauna).
+dutch.RemoveDataPrompt=Wilt u de instellingen van Decodium en uw persoonlijke gegevens verwijderen: de QSO-logdatabase, caches en logbestanden?%n%nKies NEE om uw instellingen en QSO-log te behouden (aanbevolen als u Decodium opnieuw wilt installeren).
 
 ; 1.0.504 — descrizioni dei tipi di installazione e dei componenti. Erano
 ; ITALIANO FISSO nelle sezioni [Types]/[Components]: un utente inglese si
@@ -446,17 +445,17 @@ begin
   end;
 end;
 
-{ 1.0.482 — Disinstallazione senza residui (richiesta utente: niente valori zombie
-  che sopravvivono alla disinstallazione, come l'uiSpectrumHeight=2808 che rendeva
-  inservibile la barra del waterfall).
+{ Pulizia della disinstallazione: impostazioni, log QSO e dati locali vengono
+  conservati per impostazione predefinita. L'utente puo' chiedere esplicitamente
+  di rimuoverli alla fine della disinstallazione.
 
   ATTENZIONE, TRAPPOLA: questa procedura gira ANCHE durante l'auto-disinstallazione
   che UninstallPreviousVersion esegue a OGNI aggiornamento (con /VERYSILENT). Senza
   la guardia UninstallSilent ogni update azzererebbe impostazioni e log QSO di tutti
   gli utenti. Percio': silenzioso = aggiornamento = non si tocca NULLA.
 
-  Le impostazioni (.ini) vengono rimosse sempre; i DATI personali (database QSO,
-  cache, log) solo se l'utente conferma. Default del MsgBox = NO. }
+  Impostazioni (.ini), registro legacy e DATI personali restano intatti se
+  l'utente non conferma la rimozione. Default del MsgBox = NO. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ResultCode: Integer;
@@ -478,15 +477,8 @@ begin
   if UninstallSilent then
     Exit;
 
-  { Impostazioni: sono la fonte dei valori zombie -> via sempre. }
-  DeleteFile(ExpandConstant('{userappdata}\Decodium\Decodium3.ini'));
-  DeleteFile(ExpandConstant('{userappdata}\Decodium\Decodium.ini'));
-
-  { Registro legacy (pre-1.0.482 le impostazioni stavano qui). }
-  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Decodium');
-  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\IU8LMC');
-
-  { Dati personali: solo su conferma esplicita. }
+  { Settings, legacy registry values and personal data are removed together
+    only after explicit confirmation. }
   if MsgBox(ExpandConstant('{cm:RemoveDataPrompt}'), mbConfirmation,
             MB_YESNO or MB_DEFBUTTON2) = IDYES then
   begin
@@ -498,6 +490,9 @@ begin
     { log sparsi nella radice di %LOCALAPPDATA% (path del log corretto in 1.0.482) }
     DelTree(ExpandConstant('{localappdata}\decodium_*.log'), False, True, False);
     DelTree(ExpandConstant('{localappdata}\decodium_diagnostic*.bak'), False, True, False);
+    { Registro legacy (pre-1.0.482 le impostazioni stavano qui). }
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Decodium');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\IU8LMC');
   end;
 end;
 

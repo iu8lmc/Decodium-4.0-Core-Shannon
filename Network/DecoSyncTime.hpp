@@ -22,6 +22,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include "DecoSyncKalman.hpp"
@@ -97,6 +98,7 @@ private:
 
     void recomputeCombinedOffset(QString const& reason);
     void ingestKalmanSample(double offsetMs, double rttMs, char const* source);
+    void ingestNtpSample(double offsetMs);
     static double measurementVarianceMs2(double rttMs, char const* source);
     void onKalmanTick();
 
@@ -105,7 +107,11 @@ private:
     DecoSyncSelfCal* m_selfCal {nullptr};
     DecoSyncKalman   m_kalman;
     QTimer           m_kalmanTickTimer;
-    qint64           m_kalmanLastTickMs {0};
+    QElapsedTimer    m_monotonicClock;
+    qint64           m_kalmanLastTickElapsedMs {0};
+    bool             m_haveAcceptedNtpSample {false};
+    qint64           m_lastAcceptedNtpElapsedMs {0};
+    double           m_lastAcceptedNtpOffsetMs {0.0};
     bool             m_enabled {true};  // default ON
     bool             m_selfCalibrationEnabled {false};
     bool             m_lastEmittedSynced {false};

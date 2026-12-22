@@ -939,11 +939,21 @@ GlassApplicationWindow {
     }
 
     function showRestoredWindowState() {
-        visible = true
-        if (mainWindowMaximized && typeof showMaximized === "function")
+        // Capture the saved state before showing: changing visible first can
+        // emit Windowed and clear mainWindowMaximized on Windows.
+        var restoreMaximized = mainWindowMaximized
+        if (restoreMaximized && typeof showMaximized === "function")
             showMaximized()
         else
             show()
+    }
+
+    function restoreMainWindowFromTray() {
+        // Plain show() can turn a maximised QWindow into a normal-sized one on
+        // Windows. Restore the persisted presentation state before activating.
+        showRestoredWindowState()
+        raise()
+        requestActivate()
     }
 
     function frequencyDisplayCells(freqHz) {
@@ -1933,18 +1943,14 @@ GlassApplicationWindow {
     Connections {
         target: tray
         function onShowRequested() {
-            mainWindow.show()
-            mainWindow.raise()
-            mainWindow.requestActivate()
+            mainWindow.restoreMainWindowFromTray()
         }
         function onCheckUpdatesRequested() {
-            mainWindow.show()
+            mainWindow.restoreMainWindowFromTray()
             updater.check(false)
         }
         function onNewsRequested() {
-            mainWindow.show()
-            mainWindow.raise()
-            mainWindow.requestActivate()
+            mainWindow.restoreMainWindowFromTray()
             mainWindow.openNewsDialog()
         }
         function onQuitRequested() {
@@ -2513,6 +2519,7 @@ GlassApplicationWindow {
     property bool uiBtnMacroVisible:          settingBool("uiBtnMacroVisible", true)
     property bool uiBtnAstroVisible:          settingBool("uiBtnAstroVisible", true)
     property bool uiBtnCatVisible:            settingBool("uiBtnCatVisible", true)
+    property bool uiBtnHoundVisible:          settingBool("uiBtnHoundVisible", true)
     // 1.0.569 — scorciatoia per entrare nel workspace DX-Pedition (il gemello
     // del pulsante EXIT che c'e' dentro il workspace).
     property bool uiBtnDxPedVisible:          settingBool("uiBtnDxPedVisible", true)
@@ -2520,11 +2527,11 @@ GlassApplicationWindow {
     property bool uiBtnFlexVisible:           settingBool("uiBtnFlexVisible", true)
 
     // === Ordine pulsanti toolbar (drag&drop riordinabile, persistente) ===
-    readonly property string uiToolbarOrderDefault: "setup,rec,wav,sep1,log,macro,astro,layout,history,dxped,sep2,cat,flex"
+    readonly property string uiToolbarOrderDefault: "setup,rec,wav,sep1,log,macro,astro,layout,history,dxped,hound,sep2,cat,flex"
     property var uiToolbarOrder: parseToolbarOrder(String(bridge.getSetting("uiToolbarOrder", "") || ""))
 
     // Tutti gli id validi (pulsanti + separatori). Usato per validare/normalizzare.
-    readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","cat","flex","sep1","sep2"]
+    readonly property var uiToolbarKnownIds: ["setup","rec","wav","log","macro","astro","layout","history","dxped","hound","cat","flex","sep1","sep2"]
 
     function applyFt2LinkModeLayout() {
         applyFt2LinkDecoderSettings()
@@ -2657,6 +2664,7 @@ GlassApplicationWindow {
         case "layout": return uiBtnFooterResetVisible
         case "history": return uiBtnFooterHistoryVisible
         case "dxped": return uiBtnDxPedVisible
+        case "hound": return uiBtnHoundVisible
         case "cat": return uiBtnCatVisible
         case "flex": return uiBtnFlexVisible && !!(bridge && bridge.flexLink && bridge.flexLink.connected)
         case "sep1":
@@ -2676,6 +2684,7 @@ GlassApplicationWindow {
         case "layout": return 64
         case "history": return 68
         case "dxped": return 66
+        case "hound": return 68
         case "cat": return 48
         case "flex": return 58
         case "sep1":
@@ -3889,6 +3898,8 @@ GlassApplicationWindow {
                 mainWindow.uiBtnAstroVisible = mainWindow.coerceBool(value, true)
             else if (key === "uiBtnCatVisible")
                 mainWindow.uiBtnCatVisible = mainWindow.coerceBool(value, true)
+            else if (key === "uiBtnHoundVisible")
+                mainWindow.uiBtnHoundVisible = mainWindow.coerceBool(value, true)
             else if (key === "uiBtnFlexVisible")
                 mainWindow.uiBtnFlexVisible = mainWindow.coerceBool(value, true)
             else if (key === "uiToolbarOrder") {
@@ -6231,6 +6242,7 @@ GlassApplicationWindow {
                                     case "layout": return comp_layout
                                     case "history": return comp_history
                                     case "dxped": return comp_dxped
+                                    case "hound": return comp_hound
                                     case "cat":    return comp_cat
                                     case "flex":   return comp_flex
                                     case "sep1":
@@ -6669,6 +6681,60 @@ GlassApplicationWindow {
                                     font.pixelSize: mainWindow.headerFontSize(9, 10)
                                     font.bold: true
                                     color: headerDxPedColor
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick toggle for the Hound operating activity. Keep
+                    // SuperFox as an independent preference: when it is on,
+                    // enabling Hound correctly selects SuperHound.
+                    Component {
+                        id: comp_hound
+                        Rectangle {
+                            id: houndButton
+                            property bool hovered: false
+                            readonly property bool active: !!bridge && bridge.houndMode
+                            readonly property color stateColor: active ? accentGreen : secondaryCyan
+                            readonly property bool btnVisible: mainWindow.uiBtnHoundVisible
+                            readonly property real prefWidth: 68
+                            readonly property string tip: active
+                                ? (mainWindow.superFoxOptionEnabled
+                                   ? qsTr("Turn off SuperHound mode")
+                                   : qsTr("Turn off Hound mode"))
+                                : (mainWindow.superFoxOptionEnabled
+                                   ? qsTr("Turn on Hound mode (SuperFox is enabled, so this selects SuperHound)")
+                                   : qsTr("Turn on Hound mode"))
+                            function activate(mouse) {
+                                if (!bridge || bridge.transmitting || bridge.tuning)
+                                    return
+                                bridge.houndMode = !bridge.houndMode
+                                mainWindow.persistSettingsDialogIfOpen()
+                            }
+                            radius: 3
+                            opacity: bridge && (bridge.transmitting || bridge.tuning) ? 0.5 : 1.0
+                            color: hovered
+                                   ? Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.18)
+                                   : (active ? Qt.rgba(stateColor.r, stateColor.g, stateColor.b, 0.12) : "transparent")
+                            border.color: active ? stateColor : "transparent"
+                            border.width: active ? 1 : 0
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 3
+                                Text {
+                                    text: "H"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: houndButton.stateColor
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
+                                Text {
+                                    text: houndButton.active && mainWindow.superFoxOptionEnabled
+                                          ? qsTr("S-Hound") : qsTr("Hound")
+                                    font.pixelSize: mainWindow.headerFontSize(9, 10)
+                                    font.bold: houndButton.active
+                                    color: houndButton.stateColor
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                             }

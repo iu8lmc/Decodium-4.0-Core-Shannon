@@ -15,7 +15,7 @@ QByteArray textBytes(const QString& text)
         const char ch = c.toLatin1();
         // Lettere, cifre, spazio e la punteggiatura che il WinKeyer conosce.
         if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == ' '
-            || QByteArrayView("/?.,=+-@:'()\"&!;$").contains(ch))
+            || QByteArrayView("/?.,=+-@:'()\"&!;$_").contains(ch))
             out += ch;
     }
     return out;
