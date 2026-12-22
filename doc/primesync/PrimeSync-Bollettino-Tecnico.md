@@ -35,7 +35,7 @@ PrimeSync **non modifica la sequenza Costas** né il percorso di decodifica norm
 1. **Raccolta.** Durante la decodifica normale vengono raccolti i candidati scartati per CRC errato con numero di riscontri Costas $m$ nella finestra
 
 $$
-6 \le m \le 14 .
+6 \le m \le 21 .
 $$
 
 2. **Selezione.** I candidati sono ordinati per $m$ decrescente e punteggio; deduplica entro 2 Hz / 0,16 s; esclusi quelli entro 3 Hz da frequenze già decodificate; al massimo **48 tentativi**.
@@ -112,14 +112,21 @@ In parole: il punteggio classico chiede "quanta potenza c'è nei toni Costas?"; 
 |---|---|---|
 | Sequenza toni | 3-1-4-0-6-5-2 | la stessa |
 | Punteggio | $\sum |z|^2$ incoerente | log-verosimiglianza coerente di fase |
-| Candidati | tutti | solo scartati CRC con $6 \le m \le 14$ |
+| Candidati | tutti | solo scartati CRC con $6 \le m \le 21$ |
 | Attivazione | sempre | opt-in, FT8, profondità $\ge 4$ |
 | Costo | — | ≤ 48 tentativi, ≤ ~500 ms, processo isolato |
 | Rischio | perdere segnali al limite | falsi positivi (da misurare) |
 
 ## 5. Verifica
 
-Prova A/B sugli stessi audio, unica differenza PrimeSync on/off: decodifiche guadagnate, perse e false, per SNR e con/senza deriva di fase. Il guadagno atteso è sui segnali al limite con deriva/fading, non sui segnali forti. Risultati A/B: in corso (22 dicembre 2026), saranno aggiunti a questo bollettino.
+Prova A/B controllata (22 dicembre 2026), stessi audio sintetici con verità di terra (`CQ IU8LMC JN70`, 1500 Hz, AWGN calibrato, 110 file, SNR −18…−24 dB, deriva ±0,3 Hz/s, solo rumore), unica differenza PrimeSync on/off:
+
+- **Come pushato il ramo non compilava**: `originalMatches` mai dichiarata in `FtxFt8Stage4.cpp`. Corretto definendola come nsync Costas (0–21) del candidato.
+- Con la sola patch di compilazione, `prime_added=0` in tutte le 110 run: il filtro 6–14 escludeva il candidato vero a −21 dB (`matches=17`) e la deadline principale consumava il budget del retry.
+- Test esplorativo (filtro 6–21, deadline azzerata, budget 5 s): a −21 dB PrimeSync ha recuperato **2 decodifiche su 8** perse dalla principale; 0 a −22/−23 dB. **Nessun falso positivo** in nessun test.
+- Correzioni applicate: filtro 6–21 con priorità a matches alti; riserva di 530 ms dentro `maxDecodeMs` per il retry (tempo totale invariato); deadline principale azzerata prima di `recover()`.
+- Riesecuzione sottoinsieme −20/−21 dB con le correzioni e budget di produzione (500 ms) su VM lenta (~1,5 core): i candidati veri ora entrano in coda e il retry parte, ma un tentativo costa 0,59–1,36 s sulla VM, quindi `prime_added=0` per timeout; con budget diagnostico 5 s gli stessi file −21 dB danno **2 recuperi** (t4, t7). Sul PC di stazione il costo per tentativo va rimisurato: se supera ~500 ms, il budget va alzato.
+- Limiti: singolo segnale sintetico, banda stretta, campioni piccoli (8 prove/punto), tempi VM non rappresentativi. Prossimo passo: A/B su catture reali in banda affollata.
 
 ## 6. Riferimenti nel codice
 
@@ -164,7 +171,7 @@ Limitation: phase is discarded. Under frequency drift, fading, or phase rotation
 
 PrimeSync **does not change the Costas sequence** or the normal decode path. It is opt-in (`DECODIUM_FT8_PRIMESYNC_V19=1`), FT8 only, depth $\ge 4$, outside special modes.
 
-1. **Collection.** During normal decoding, candidates rejected for bad CRC with Costas match count $m$ in the window $6 \le m \le 14$ are collected.
+1. **Collection.** During normal decoding, candidates rejected for bad CRC with Costas match count $m$ in the window $6 \le m \le 21$ are collected.
 2. **Selection.** Ranked by $m$ and score; deduplicated within 2 Hz / 0.16 s; excluded within 3 Hz of already decoded frequencies; at most **48 attempts**.
 3. **Budget and isolation.** Time cap $\min(500\,\text{ms},\, T_{\text{remaining}})$; isolated child process (`--ft8-prime-retry`) with timeout.
 4. **Decoding.** LDPC up to 50 iterations, OSD (3,4); accepted only with valid type, final frequency within 6.25 Hz of the candidate, finite SNR; only new messages added.
@@ -220,14 +227,21 @@ In words: the classic score asks "how much power is in the Costas tones?"; V19 a
 |---|---|---|
 | Tone sequence | 3-1-4-0-6-5-2 | the same |
 | Score | incoherent $\sum |z|^2$ | coherent phase log-likelihood |
-| Candidates | all | CRC-rejected only, $6 \le m \le 14$ |
+| Candidates | all | CRC-rejected only, $6 \le m \le 21$ |
 | Activation | always | opt-in, FT8, depth $\ge 4$ |
 | Cost | — | ≤ 48 attempts, ≤ ~500 ms, isolated process |
 | Risk | losing borderline signals | false positives (to be measured) |
 
 ## 5. Verification
 
-A/B test on identical audio, PrimeSync on/off as the only difference: gained, lost and false decodes, by SNR and with/without phase drift. Expected gain is on borderline signals with drift/fading, not on strong signals. A/B results: in progress (22 December 2026), to be appended to this bulletin.
+Controlled A/B test (22 December 2026), identical synthetic audio with ground truth (`CQ IU8LMC JN70`, 1500 Hz, calibrated AWGN, 110 files, SNR −18…−24 dB, ±0.3 Hz/s drift, noise only), PrimeSync on/off as the only difference:
+
+- **As pushed, the branch did not compile**: `originalMatches` was never declared in `FtxFt8Stage4.cpp`. Fixed by defining it as the candidate's Costas nsync (0–21).
+- With only the compile fix, `prime_added=0` in all 110 runs: the 6–14 filter excluded the true candidate at −21 dB (`matches=17`) and the main deadline consumed the retry budget.
+- Exploratory test (6–21 filter, deadline cleared, 5 s budget): at −21 dB PrimeSync recovered **2 of 8** decodes the main path had lost; 0 at −22/−23 dB. **No false positives** in any test.
+- Fixes applied: 6–21 filter with priority to high matches; 530 ms reserved inside `maxDecodeMs` for the retry (total time unchanged); main deadline cleared before `recover()`.
+- Subset re-run at −20/−21 dB with fixes and production budget (500 ms) on a slow VM (~1.5 cores): true candidates now enter the queue and the retry starts, but one attempt costs 0.59–1.36 s on the VM, so `prime_added=0` by timeout; with a diagnostic 5 s budget the same −21 dB files give **2 recoveries** (t4, t7). Per-attempt cost must be re-measured on the station PC: if it exceeds ~500 ms, the budget must be raised.
+- Limits: single synthetic signal, narrow band, small samples (8 trials/point), VM timings not representative. Next step: A/B on real crowded-band captures.
 
 ## 6. Code references
 
