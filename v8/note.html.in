@@ -1,0 +1,30 @@
+﻿<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IU8LMC | PrimeSync V8</title>
+<style>body{max-width:920px;margin:5% auto;padding:0 4%;font:18px/1.55 system-ui;color:#122d48}h1{font-size:2.5em;margin:0}b,h2{color:#006d68}section{background:#edf6f6;padding:1em}table{width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #ccdadd;padding:.3em}td:first-child,th:first-child{text-align:left}img{width:100%}small{display:block}@media print{table,img,section{break-inside:avoid}}</style>
+<b>IU8LMC · NOTA DI RICERCA 04 · 21 DICEMBRE 2026</b>
+<h1>PrimeSync V8</h1>
+<section>Con fase allineata V8 recupera 6,18 punti di rilevamento rispetto a V7. Con pendenza uniforme condivisa cede 1,14 punti. Tutti e tre i criteri del piano locale sono soddisfatti a −6 dB.</section>
+<h2>Probabilità di rilevamento a −6 dB (%)</h2>
+<table><tr><th>Rad/simbolo<th>V6<th>V7<th>V8<th>Max
+<tr><td>0<td>40,35<td>29,42<td>35,60<td>28,02
+<tr><td>0,25<td>29,77<td>29,70<td>32,05<td>28,16
+<tr><td>0,50<td>10,81<td>29,84<td>26,83<td>28,26
+<tr><td>0,90<td>2,32<td>26,41<td>21,85<td>27,26
+<tr><td>Uniforme comune<td>16,25<td>28,84<td>27,70<td>28,01
+<tr><td>Uniforme per blocco<td>15,39<td>21,26<td>21,36<td>18,82
+<tr><td>Fasi casuali per simbolo<td>5,73<td>5,38<td>5,89<td>4,97</table>
+<p>La media uniforme nasconde una perdita di 4,56 punti rispetto a V7 a 0,9 rad/simbolo. A 0,25 V8 supera entrambe le versioni. Max prende il massimo delle nove energie proiettate.</p>
+<h2>Selezione graduale del modello</h2>
+<section>M₈ = log(0,4 exp(M₆) + 0,6 exp(M₇))</section>
+<p>Per i tre blocchi z di sette campioni complessi poniamo P = ‖z‖² e S(ω) = |Σₖ zₖ exp(−iωk)|²/7, con k da 0 a 6. M₆ somma sui blocchi log[(exp(S(0)/2)/2 + (7/8)⁷ exp(P/8))/2]. Per M₇ si somma S(ω) sui blocchi ottenendo T(ω), poi si calcola log[Σω exp(T(ω)/2)/72] su nove pendenze da −1 a 1 a passi di 0,25.</p>
+<p>I due rapporti usano lo stesso modello di rumore. Il peso effettivo di V6 è 0,4 exp(M₆−M₈) e supera metà quando M₆−M₇ &gt; log(1,5). I pesi iniziali sono una scelta progettuale fissata prima della simulazione. La miscela favorisce V7 e lascia spazio a V6 in prossimità dello zero. Nessuna ottimalità è dimostrata per i segnali simulati.</p>
+<h2>Protocollo e decisione</h2>
+<p>Rumore complesso gaussiano circolare indipendente di potenza unitaria. Segnale di ampiezza 10⁽ᵈᴮ⁄²⁰⁾ con fase iniziale zero e incremento fisso o uniforme in [−1,1]. Nell’ultima prova ogni fase è uniforme in [−π,π]. SNR riferito al singolo simbolo in uscita dal correlatore. Per ciascuno dei 20 lotti si calibrano otto soglie al 99° percentile su 50.000 celle comuni e si usano 10.000 nuove celle per condizione. V8 registra 1.998 falsi allarmi su 200.000 celle di controllo (0,999%).</p>
+<p>Intervalli t appaiati su 20 lotti, 19 gradi di libertà, correzione Bonferroni bilaterale al 5% complessivo. Differenze in punti percentuali con limiti arrotondati.</p>
+<table><tr><th>Confronto<th>Δ<th>Intervallo<th>Limite richiesto
+<tr><td>Uniforme · V8 − V6<td>+11,45<td>[11,20 | 11,69]<td>&gt; 0
+<tr><td>Uniforme · V8 − Fixed<td>+11,62<td>[11,23 | 12,01]<td>&gt; 0
+<tr><td>Allineata · V8 − V6<td>−4,75<td>[−5,06 | −4,44]<td>&gt; −10</table>
+<p>Fixed somma (P + S(0))/2 sui blocchi. Gli altri confronti, inclusi quelli con V7, sono esplorativi. Tutti i metodi sono stati ricalcolati sugli stessi nuovi campioni.</p>
+<img src="FIGURE" alt="Curve di rilevamento da −12 a 0 dB nei sette scenari">
+<small>Verifica su 500 ingressi con matrici di covarianza, 400 riepiloghi e 58 controlli analitici su Energy e Coherent. Piano locale in PLAN.md. La simulazione riguarda una singola cella. Restano da misurare i falsi allarmi sull’intera ricerca tempo-frequenza e le decodifiche FT8 su audio reale.</small></html>

@@ -1,0 +1,42 @@
+﻿<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IU8LMC | PrimeSync V12</title>
+<style>body{max-width:920px;margin:5% auto;padding:0 4%;font:18px/1.55 system-ui;color:#122d48}h1{font-size:2.5em;margin:0}b,h2{color:#006d68}section{background:#edf6f6;padding:1em}table{width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #ccdadd;padding:.3em}td:first-child,th:first-child{text-align:left}img{width:100%}small{display:block}@media print{table,img,section{break-inside:avoid}}</style>
+<b>IU8LMC · NOTA DI RICERCA 08 · 21 DICEMBRE 2026</b>
+<h1>PrimeSync V12</h1>
+<section>Sui campioni di validazione il divario massimo dai tre riferimenti scende da 3,40 punti per la V11 a 1,54 per la V12. La V12 supera i tre criteri storici ma resta sotto ciascuno dei tre riferimenti specialistici.</section>
+<h2>Scelta dei pesi sui dati di sviluppo</h2>
+<p>Abbiamo mantenuto le tre componenti e le ampiezze della V11. Per ogni combinazione si misura il ritardo più grande rispetto a tre riferimenti a −6 dB, in punti percentuali. Si sceglie la combinazione con il ritardo più piccolo. A parità prevalgono la somma più alta delle differenze, poi il peso H più basso e infine il peso C più basso.</p>
+<p>La griglia comprende 231 terne a passi del 5% più i pesi originali della V11. Ogni candidato ha una soglia propria per lotto. Su sei lotti di sviluppo (60.000 celle per scenario) il divario massimo scende da 3,45 a 1,47 punti. La scelta è 35% allineata, 30% comune e 35% indipendente. La validazione successiva usa venti lotti nuovi, con sequenze casuali separate.</p>
+<img src="WEIGHTMAP" alt="Divario massimo sui campioni di sviluppo per 232 combinazioni di pesi">
+<p>Ogni vertice assegna il 100% a un modello. I punti chiari indicano un divario minore. Sui dati di sviluppo 214 combinazioni risultano non dominate, cioè nessun’altra migliora almeno un obiettivo senza peggiorarne altri. Questo risultato dipende dalla griglia e dal rumore di campionamento.</p>
+<h2>Tre obiettivi di sviluppo a −6 dB</h2>
+<p>Per ciascuno scenario il piano locale ha fissato come obiettivo raggiungere la probabilità di rilevamento della versione di riferimento. La decisione esplorativa usa la differenza puntuale V12 meno riferimento in punti percentuali. Gli intervalli indicano l’incertezza della differenza e non costituiscono test di equivalenza.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>Δ<th>Inf.<th>Sup.<th>Obiettivo
+TARGETDATA</table></div>
+<h2>Probabilità di rilevamento a −6 dB</h2>
+<p>Per ciascuna condizione tutti i metodi usano le stesse 200.000 celle simulate. Le probabilità sono in percentuale. L’ultima colonna riporta la differenza in punti percentuali calcolata prima degli arrotondamenti.</p>
+<div style="overflow:auto"><table><tr><th>Rad/simbolo<th>V6<th>V7<th>V8<th>V9<th>V10<th>V11<th>V12<th>Δ vs V11
+TABLEDATA</table></div>
+<p>Il guadagno a zero rispetto alla V11 è di 2,06 punti. A 0,9 rad/simbolo la perdita è di 2,38 punti. Questo scenario non rientra fra i tre obiettivi della ricerca. Le differenze riguardano soglie calibrate allo stesso livello nominale e non garantiscono identici tassi di falso allarme osservati.</p>
+<h2>Tre modelli di rotazione</h2>
+<p>Per ciascuno dei tre blocchi di sette simboli complessi si calcola Fᵦ(a,ω) = I₀(2a |Σₖ zᵦₖ exp(−iωk)|), con k da 0 a 6. La funzione di Bessel modificata I₀ deriva dalla media su una fase iniziale uniforme per blocco. Le 17 pendenze vanno da −1 a 1 rad/simbolo con passo 0,125. A ogni ampiezza a si calcolano tre quantità.</p>
+<ul><li><b>Allineata</b> H = ∏ᵦ Fᵦ(a,0). Il modello assegna peso esplicito alla pendenza nulla. Le fasi iniziali dei blocchi restano libere.</li>
+<li><b>Comune</b> C = Σω π(ω) ∏ᵦ Fᵦ(a,ω). Il peso di ciascun passo è 0,80/17 con 0,10 aggiuntivo a ogni estremo.</li>
+<li><b>Indipendente</b> D = ∏ᵦ Σω q(ω) Fᵦ(a,ω). La media uniforme usa la regola dei trapezi con pesi 1/16 interni e 1/32 agli estremi.</li></ul>
+<h2>Ampiezza adattiva</h2>
+<section>L(a) = exp(−21a²) [0,35 H + 0,30 C + 0,35 D]<br>M₁₂ = log Σₐ p(a)L(a)</section>
+<p>Le ampiezze a = 10^(dB/20) corrispondono a −9, −6 e −3 dB con pesi iniziali 25%, 50% e 25%. Il fattore esponenziale conserva la normalizzazione tra ampiezze diverse. La V12 somma le verosimiglianze prima della decisione. La stima accessoria di ampiezza è la media pesata con pesi proporzionali a p(a)L(a).</p>
+<p>La tabella riporta i pesi posteriori medi in percentuale e la stima media dell’ampiezza con la radice dell’errore quadratico medio (RMSE). Include anche i segnali sotto soglia. A −6 dB l’ampiezza vera è 0,5012.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>H (%)<th>C (%)<th>D (%)<th>Ampiezza<th>RMSE
+MODELDATA</table></div>
+<p>Il modello comune include il passo zero. I pesi descrivono il contributo delle componenti e non misurano la precisione di un classificatore. La stima di ampiezza resta compresa fra 0,355 e 0,708 anche agli estremi della curva. La prova varia contemporaneamente i pesi, le componenti e il trattamento dell’ampiezza, quindi non isola il contributo di ciascuna modifica.</p>
+<h2>Criteri primari del protocollo storico</h2>
+<p>A −6 dB il limite inferiore della differenza in punti percentuali deve superare la soglia. Intervalli t bilaterali appaiati su 20 lotti indipendenti, 19 gradi di libertà e correzione Bonferroni al 5% complessivo per i tre test primari. Per i confronti esplorativi si usa lo stesso quantile senza estendere la garanzia simultanea all’intero studio.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>Δ<th>Inf.<th>Sup.<th>Soglia<th>Superato
+TESTDATA</table></div>
+<p>Ogni lotto usa 50.000 celle comuni di rumore gaussiano complesso circolare indipendente di potenza unitaria per calibrare dodici soglie al 99° percentile. Seguono 10.000 nuove celle per condizione. V12 registra 2.126 falsi allarmi su 200.000 controlli (1,063% rispetto al valore nominale di 1%).</p>
+<p>SNR per simbolo all’uscita del correlatore. Il segnale simulato ha ampiezza 10^(SNR/20) e fase iniziale zero. Le pendenze uniformi sono estratte in [−1,1] per cella o per blocco. Nell’ultima condizione ogni simbolo ha fase indipendente uniforme in [−π,π].</p>
+<img src="FIGURE" alt="Probabilità di rilevamento degli dodici metodi fra −12 e 0 dB nei sette scenari">
+<small>Verifiche su 500 ingressi con matrici di covarianza e integrazione numerica della fase, 600 riepiloghi e 58 controlli analitici su Energy e Coherent. Piano locale in PLAN.md. Restano da misurare i falsi allarmi nella ricerca tempo-frequenza completa e la decodifica FT8 su audio reale.</small></html>
+
+

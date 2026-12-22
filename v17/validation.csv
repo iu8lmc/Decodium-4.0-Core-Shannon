@@ -1,0 +1,4 @@
+metric,observed_pct,limit_pct,margin_pp,passed
+independent,21.3335,21.347,-0.0135,0
+worst_gap,5.578,5.6105,0.0325,1
+range,15.6805,15.6485,-0.032,0

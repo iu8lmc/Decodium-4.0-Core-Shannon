@@ -1,0 +1,5 @@
+﻿IU8LMC PrimeSync V11 | Nota 07 | Piano locale prima delle simulazioni
+Protocollo V10, undici metodi. PCG64 [1121122026,lotto,indice]. 20 lotti indipendenti, soglie al quantile 99% higher per metodo su 50000 celle comuni, 10000 controlli e 10000 celle per scenario per lotto. SNR -12..0 passo 2, passi 0,0.25,0.5,0.9, uniforme comune o indipendente per blocco [-1,1], fase casuale per simbolo.
+V11: prior 24% allineata, 40% pendenza comune (80% uniforme discreta su 17 nodi, 10% aggiuntivo per estremo), 36% indipendente come V10. Ampiezza comune marginalizzata su -9,-6,-3 dB con pesi 25%,50%,25%, fattore exp(-21 A^2). Stimatore media posteriore di A. Registrare pesi e RMSE a -6 dB nei tre scenari obiettivo.
+Tre test primari invariati a -6 dB: limiti inferiori t appaiati bilaterali Bonferroni (5% familiare, tre test, 19 gdl) sopra zero contro V6 e Fixed su uniforme comune e sopra -0.10 contro V6 a zero.
+Obiettivi esplorativi sulle stime puntuali a -6 dB: raggiungere V6 a zero, V9 su uniforme comune e V10 su indipendente. Riportare anche il confronto con V10 a 0.9. Nessuna taratura successiva. Nessuna preregistrazione pubblica.

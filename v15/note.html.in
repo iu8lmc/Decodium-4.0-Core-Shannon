@@ -1,0 +1,55 @@
+﻿<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IU8LMC | PrimeSync V15</title>
+<style>body{max-width:920px;margin:5% auto;padding:0 4%;font:18px/1.55 system-ui;color:#122d48}h1{font-size:2.5em;margin:0}b,h2{color:#006d68}section{background:#edf6f6;padding:1em}table{width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #ccdadd;padding:.3em}td:first-child,th:first-child{text-align:left}img{width:100%}small{display:block}@media print{table,img,section{break-inside:avoid}}</style>
+<b>IU8LMC · NOTA DI RICERCA 11 · 22 DICEMBRE 2026</b>
+<h1>PrimeSync V15</h1>
+<section>A −6 dB la V15 recupera 2,62 punti sulla V14 con pendenze indipendenti, superando la V13 di 0,93 punti. Supera i tre test storici e rispetta il limite sul divario massimo. Manca il limite sulla variazione della risposta fra rotazioni fisse.</section>
+<h2>Quando la pendenza cambia fra blocchi</h2>
+<p>Per ciascuna cella la prima pendenza è uniforme fra −1 e 1 rad/simbolo. A ogni passaggio fra blocchi la pendenza rimane invariata con probabilità ρ, altrimenti viene estratta di nuovo. La correlazione fra blocchi adiacenti è ρ e quella tra primo e terzo è ρ². Il ricevitore usa un unico modello parziale con ρ = 0,50 per tutti i segnali. Le tre condizioni intermedie sono riservate alla validazione.</p>
+<div style="overflow:auto"><table><tr><th>ρ<th>V13 %<th>V14 %<th>V15 %<th>Δ vs V14<th>Inf.<th>Sup.
+PARTIALDATA</table></div>
+<img src="PERSISTPLOT" alt="Differenze di rilevamento V15 meno V14 con intervalli esplorativi per cinque probabilità di conservazione della pendenza">
+<p>Con pendenze indipendenti (ρ = 0), la V15 rileva il 22,31% delle celle, contro il 19,70% della V14 e il 21,38% della V13. Il guadagno supera il riferimento storico di 1,78 punti. Per ρ = 0,50 il vantaggio sulla V14 è di 1,56 punti. Con pendenza comune (ρ = 1) la differenza di −0,02 punti ha un intervallo esplorativo che include lo zero. Le differenze e i limiti sono in punti percentuali.</p>
+<h2>Risposta alle rotazioni a −6 dB</h2>
+<p>Per ciascuna rotazione il riferimento è la probabilità di rilevamento più alta osservata fra i 14 metodi precedenti. Il divario è il riferimento meno la probabilità del metodo in esame. Più il divario è piccolo, più il metodo si avvicina al migliore in quel punto. I riferimenti possono cambiare da un punto all’altro.</p>
+<img src="ROTATIONPLOT" alt="Rilevamento e divario dal miglior riferimento per V13, V14 e V15 su 41 rotazioni">
+<p>I cerchi indicano i 20 passi intermedi esclusi dalla scelta dei pesi. Le linee collegano le misure e non garantiscono la risposta fra i punti campionati. Tutte le misure di validazione usano dati nuovi, compresi i 21 passi presenti anche nella ricerca.</p>
+<div style="overflow:auto"><table><tr><th>Metodo<th>Δ 41<th>Δ 20<th>Δ 43<th>Min %<th>Max %<th>Escursione<th>Passo critico
+TARGETDATA</table></div>
+<p>Δ 41 è il massimo divario sui 41 passi da −1 a +1 rad/simbolo a intervalli di 0,05. Δ 20 riguarda solo i passi intermedi. Δ 43 include anche le due pendenze uniformi, comune e indipendente. Minimo, massimo, escursione e passo di massimo divario si riferiscono ai 41 passi. Divari ed escursione sono in punti percentuali.</p>
+<p>Il piano ammette un aumento massimo di 0,50 punti per ciascuna misura rispetto alla V14. Il divario massimo passa da 4,96 a 5,39 punti (+0,43), entro il limite. L’escursione sale da 14,85 a 17,21 punti (+2,36), oltre il limite. La probabilità minima scende dal 23,43% al 20,84%.</p>
+<h2>Come sono stati scelti i pesi</h2>
+<p>Abbiamo provato 1.771 combinazioni a passi del 5% su sei lotti separati dalla validazione. Ciascun lotto usa 50.000 celle di rumore per calibrare ogni soglia e 10.000 celle per ciascuna delle 23 condizioni a −6 dB. Abbiamo richiesto un peso positivo per la nuova componente P e un divario massimo sui 21 passi di sviluppo entro 0,50 punti da quello della V14. Tra i candidati ammessi abbiamo massimizzato il rilevamento sulle pendenze indipendenti, usando i criteri di spareggio in PLAN.md.</p>
+<img src="WEIGHTMAP" alt="Divario sulle pendenze fisse e recupero sulle indipendenti per le 1.771 combinazioni">
+<p>In sviluppo il guadagno sulle pendenze indipendenti è stato di 2,47 punti. Il divario massimo sui 21 passi è passato da 5,12 a 5,59 punti. I pesi scelti sono rimasti fissi nei venti lotti di validazione. Le soglie sono state ricalibrate su rumore nuovo. Il massimo tra più stime può sovrastimare il riferimento. I divari sono descrittivi.</p>
+<h2>Probabilità di rilevamento a −6 dB</h2>
+<p>Per ciascuna condizione tutti i metodi usano le stesse 200.000 celle simulate. Le probabilità sono in percentuale. L’ultima colonna riporta la differenza in punti percentuali calcolata prima degli arrotondamenti.</p>
+<div style="overflow:auto"><table><tr><th>Rad/simbolo<th>V6<th>V7<th>V8<th>V9<th>V10<th>V11<th>V12<th>V13<th>V14<th>V15<th>Δ vs V14
+TABLEDATA</table></div>
+<p>A 0,50 rad/simbolo la V15 guadagna 1,07 punti sulla V14. A 0,90 ne perde 1,80. Per privilegiare una risposta uniforme sulle pendenze fisse la V14 resta preferibile fra le due versioni.</p>
+<h2>Quattro modelli di rotazione</h2>
+<p>Per ciascuno dei tre blocchi di sette simboli complessi si calcola Fᵦ(a,ω) = I₀(2a |Σₖ zᵦₖ exp(−iωk)|), con k da 0 a 6. La funzione di Bessel modificata I₀ deriva dalla media su una fase iniziale uniforme per blocco. Le 17 pendenze vanno da −1 a 1 rad/simbolo con passo 0,125. A ogni ampiezza a si calcolano quattro quantità.</p>
+<ul><li><b>Allineata</b> H = ∏ᵦ Fᵦ(a,0). Il modello assegna peso esplicito alla pendenza nulla. Le fasi iniziali dei blocchi restano libere.</li>
+<li><b>Comune</b> C = Σω π(ω) ∏ᵦ Fᵦ(a,ω). Il peso di ciascun passo è 0,80/17 con 0,10 aggiuntivo a ogni estremo.</li>
+<li><b>Indipendente</b> D = ∏ᵦ Σω q(ω) Fᵦ(a,ω). La media uniforme usa la regola dei trapezi con pesi 1/16 interni e 1/32 agli estremi.</li><li><b>Parzialmente correlata</b> P usa una catena di Markov con distribuzione iniziale q e transizione Tᵢⱼ = 0,5 δᵢⱼ + 0,5 qⱼ. Il punteggio P è la somma di qᵢ Tᵢⱼ Tⱼₖ F₁(a,ωᵢ) F₂(a,ωⱼ) F₃(a,ωₖ) su tutte le terne. Il codice combina i quattro casi di conservazione o rinnovo della pendenza. La verifica indipendente applica la matrice T a ogni passaggio.</li></ul>
+<h2>Ampiezza adattiva</h2>
+<section>L(a) = exp(−21a²) [0,30 H + 0,30 C + 0,10 D + 0,30 P]<br>M₁₅ = log Σₐ p(a)L(a)</section>
+<p>Le ampiezze a = 10^(dB/20) corrispondono a −9, −6 e −3 dB con pesi iniziali 25%, 50% e 25%. Il fattore esponenziale conserva la normalizzazione tra ampiezze diverse. La V15 somma le verosimiglianze prima della decisione. La stima accessoria di ampiezza è la media pesata con pesi proporzionali a p(a)L(a).</p>
+<p>La tabella riporta i pesi posteriori medi in percentuale e la stima media dell’ampiezza con la radice dell’errore quadratico medio (RMSE). Include anche i segnali sotto soglia. A −6 dB l’ampiezza vera è 0,5012.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>H (%)<th>C (%)<th>D (%)<th>P (%)<th>Ampiezza<th>RMSE
+MODELDATA</table></div>
+<p>P sostituisce la componente per rotazioni elevate che aveva peso nullo nella V14. I pesi posteriori descrivono il contributo al punteggio. Il confronto fra versioni include anche le modifiche agli altri pesi, quindi non isola il solo effetto della catena di Markov.</p>
+<h2>Criteri primari del protocollo storico</h2>
+<p>A −6 dB il limite inferiore della differenza in punti percentuali deve superare la soglia. Intervalli t bilaterali appaiati su 20 lotti indipendenti, 19 gradi di libertà e correzione Bonferroni al 5% complessivo per i tre test primari. Per i confronti esplorativi si usa lo stesso quantile senza estendere la garanzia simultanea all’intero studio.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>Δ<th>Inf.<th>Sup.<th>Soglia<th>Superato
+TESTDATA</table></div>
+<p>Ogni lotto usa 50.000 celle comuni di rumore gaussiano complesso circolare indipendente di potenza unitaria per calibrare quindici soglie al 99° percentile. Seguono 10.000 nuove celle per condizione. La V15 registra 2.005 falsi allarmi su 200.000 controlli (1,0025%), contro 1.968 della V14 (0,984%).</p>
+<p>SNR per simbolo all’uscita del correlatore. Il segnale simulato ha ampiezza 10^(SNR/20) e fase iniziale zero. Le pendenze uniformi sono estratte in [−1,1] per cella o per blocco. Nella condizione a fasi casuali ogni simbolo ha fase indipendente uniforme in [−π,π].</p>
+<img src="FIGURE" alt="Probabilità di rilevamento dei quindici metodi fra −12 e 0 dB nei sette scenari">
+<small>Verifiche su 500 ingressi con matrici di covarianza e integrazione numerica della fase, 1.350 riepiloghi e 132 controlli analitici su Energy e Coherent. Su tre campioni di controllo da 50.000 celle (seme 153), le correlazioni osservate tra primo e secondo blocco sono 0,2405, 0,4960 e 0,7484 per valori attesi 0,25, 0,50 e 0,75. Piano locale in PLAN.md. Restano da misurare i falsi allarmi nella ricerca tempo-frequenza completa e la decodifica FT8 su audio reale.</small></html>
+
+
+
+
+
+

@@ -1,0 +1,5 @@
+IU8LMC | Note 04 | Local plan before V8 simulation
+Mix likelihood ratios with fixed prior weights 0.4 V6 and 0.6 V7 to favor the slope bank while allowing aligned evidence to dominate. No tuning. Independent PCG64 seeds [821122026,batch,index].
+Primary endpoint at -6 dB for one continuous random slope uniform on [-1,1] per cell, shared across blocks. Require positive lower bounds for V8 minus both V6 and Fixed, and V8 minus V6 above -0.10 at aligned phase (absolute probability margin). Use paired batch t intervals with two-sided family error 0.05 Bonferroni over three tests. Report max bank as a secondary comparator.
+20 independent batches. Each uses 50000 calibration noise cells, 10000 check noise cells, and 10000 cells per condition. PCG64 seed [821122026,batch,index]. Steps 0, 0.25, 0.5, 0.9, uniform, independent uniform slope per block, independent random phase per symbol. SNRs -12 through 0 by 2 dB. All secondary intervals exploratory. Fixed-cell model as in Note 02. Not a public preregistration.
+Calibrate all eight methods (V7 panel plus V8) separately at 1% using shared noise. V8 minus V7 exploratory.

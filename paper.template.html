@@ -1,0 +1,52 @@
+﻿<!doctype html><html lang="en"><meta charset="utf-8">
+<title>When greater coherence lowers a synchronization score | IU8LMC</title>
+<style>
+body{margin:4rem auto;max-width:820px;padding:0 6%;font:18px/1.58 Georgia,serif;color:#172734}
+header,small,figcaption,table,footer{font:15px/1.5 system-ui,sans-serif}
+header{color:#006b65;letter-spacing:.1em}h1{font-size:2.35em;line-height:1.12;letter-spacing:-.03em}
+h2{font-size:1.34em;color:#006b65;margin-top:1.6em}a{color:#006b65}
+.eq{background:#edf5f4;padding:.8em;text-align:center;font-size:1.07em}
+figure{margin:2em -4%}img{width:100%}table{width:100%;border-collapse:collapse}
+th,td{text-align:right;border-bottom:1px solid #cbd6da;padding:.5em}td:first-child,th:first-child{text-align:left}
+footer{border-top:1px solid #bbb;margin-top:2em;padding-top:1em}
+@media print{body{font-size:11pt;margin:0;padding:0}figure,table,.eq{break-inside:avoid}h2{break-after:avoid}h1{font-size:24pt}figure{margin:1em 0}}
+</style>
+<header>PRIMESYNC RESEARCH &nbsp; / &nbsp; TECHNICAL NOTE 01 &nbsp; / &nbsp; v0.1</header>
+<h1>When greater coherence lowers a synchronization score</h1>
+<p><strong>IU8LMC</strong> &nbsp; · &nbsp; 21 December 2026 &nbsp; · &nbsp; Research draft for author review</p>
+<p><b>Abstract.</b> We examine the reduced PrimeSync V5 score for three groups of seven complex matched-filter outputs, motivated by FT8 synchronization. At fixed energy the score has a minimum at a coherence fraction of 0.161814. Below that value, increasing coherence decreases the score. In a paired simulation at a nominal single-cell false-alarm probability of 1%, an equal-weight combination of coherent and incoherent energy outperformed V5 at all 14 tested signal settings. These findings motivate testing simpler scores before assigning a gain to adaptive weighting in a receiver.</p>
+<h2>1. Question and context</h2>
+<p>Hasselbeck [1] describes an FT8 receiver that searches for Costas patterns and refines timing and frequency through correlation. Energy ratios of coherent and incoherent sums also appear in coherence-factor imaging [2]. Phase evolution is a known challenge in detection with partial integration [3]. We ask whether the particular V5 weighting rewards increasing coherence and whether it improves detection at a fixed hypothesis. We make no priority claim for coherence weighting. The name PrimeSync is a project label. The score studied here uses no prime sequence or zeta zeros.</p>
+<h2>2. Score and exact reduction</h2>
+<p>Let z<sub>k</sub> be the complex output for the expected tone of symbol k within one complete block, k = 0,…,6. Define total energy P, energy S along the constant-phase axis and residual energy per orthogonal dimension I.</p>
+<div class="eq">P = ∑ |z<sub>k</sub>|² &nbsp; &nbsp; S = |∑ z<sub>k</sub>|² / 7 &nbsp; &nbsp; I = (P − S) / 6</div>
+<p>The unit vector with entries 1/√7 gives the projection energy S. Orthogonality gives 0 ≤ S ≤ P. The residual also contains any signal energy outside this axis, including energy from a phase ramp. The reduced V5 score for one block is</p>
+<div class="eq">w = ½ + ½ S/(S + I) &nbsp; &nbsp; M = (1 − w) P + w S.</div>
+<p>We sum M across three blocks. The numerical implementation clips the residual at zero and adds 10⁻³⁰ to the denominator. The analysis uses the ideal expression at P &gt; 0 and assigns M = 0 for silent blocks.</p>
+<p><b>Proposition.</b> For constant positive P, the reduced score decreases strictly up to C<sub>*</sub> = (√396 − 11)/55 and increases strictly thereafter, where C = S/P.</p>
+<p><i>Proof.</i> Substituting I = P(1 − C)/6 gives 1 − w = (1 − C)/[2(1 + 5C)]. Consequently</p>
+<div class="eq">f(C) = M/P = C + (1 − C)² / [2(1 + 5C)]<br>
+f′(C) = (55C² + 22C − 5) / [2(1 + 5C)²].</div>
+<p>The numerator is strictly increasing on [0,1] and changes sign at its only positive root C<sub>*</sub>. This proves the claim. In particular f(0) = 0.5, f(C<sub>*</sub>) ≈ 0.3560 and f(1) = 1. Thus equal-energy blocks with zero coherence can outrank partially coherent blocks. This observation alone does not determine detection probability.</p>
+<p>Under independent unit-variance circular complex Gaussian noise, a unitary rotation separates S and P − S into independent gamma variables of shapes 1 and 6 with unit scale. Hence C has a Beta(1,6) distribution. About 65% of noise blocks fall below the minimum location, since Pr(C &lt; C<sub>*</sub>) = 1 − (1 − C<sub>*</sub>)⁶. This probability describes individual blocks before selection.</p>
+<h2>3. Reproducible detection experiment</h2>
+<p>For each of three independent blocks we generate z<sub>k</sub> = √ρ exp(i k δ) + η<sub>k</sub>, with independent real and imaginary noise components of variance ½. The block phase can be set to zero by rotational invariance. The two phase steps are 0 and 0.5 radians per symbol. We use 10 log₁₀ρ from −12 to 0 dB in 2 dB increments. These are matched-filter output SNRs. They cannot be read as on-air FT8 SNR reports.</p>
+<p>Each detector sums its block scores. The comparators use P, S and (P + S)/2. Each threshold is the upper empirical 99th percentile of 200,000 calibration noise trials. An independent set of 200,000 noise trials measures false alarms. Each of 14 signal conditions uses 200,000 new trials. All four scores share identical observations within each trial. The 3.2 million trials use NumPy PCG64 with seed components 2107125 and the stream index recorded in results.csv.</p>
+<p>For an independent check, twice the summed energy follows a noncentral chi-square distribution with 42 degrees of freedom and noncentrality 42ρ. Twice the summed coherent energy has 6 degrees of freedom and noncentrality 6ρ |∑ exp(i k δ)|² / 7. Both follow by projecting the Gaussian mean and summing squared standardized components. Set ρ = 0 for noise. Across 30 checks at the measured thresholds the largest absolute deviation was 2.11 Monte Carlo standard errors or less.</p>
+<h2>4. Results</h2>
+<table><tr><th>Detector</th><th>Threshold</th><th>False alarm</th><th>−6 dB, δ = 0</th><th>−6 dB, δ = 0.5</th></tr>
+<tr><td>Energy</td><td>33.067</td><td>0.9960%</td><td>11.84%</td><td>11.67%</td></tr>
+<tr><td>Coherent</td><td>8.443</td><td>0.9545%</td><td>43.04%</td><td>8.48%</td></tr>
+<tr><td>Fixed</td><td>19.413</td><td>0.9630%</td><td>28.33%</td><td>13.54%</td></tr>
+<tr><td>Reduced V5</td><td>13.821</td><td>1.0055%</td><td>22.18%</td><td>10.17%</td></tr></table>
+<figure><img alt="Normalized V5 score and two detection curves per method" src="FIGURE"><figcaption>Figure 1. The orange point marks the minimum. In panels B and C each point represents 200,000 fixed-cell trials. Connecting segments guide the eye.</figcaption></figure>
+<p>At −6 dB, V5 minus fixed weighting was −6.15 percentage points with aligned phase (95% interval −6.28 to −6.02) and −3.37 points under the ramp (−3.49 to −3.26). The intervals use the sample standard error of paired detection-indicator differences. They condition on the calibrated thresholds and are pointwise, without correction for multiple comparisons. The CSV also reports exact binomial intervals for each rate. Calibration uncertainty can affect small differences, particularly near saturation.</p>
+<h2>5. Scope and next experiment</h2>
+<p>This experiment measures detection at a specified cell. It omits the search over timing and frequency, conditioning on previous decoding failures, channel coding, multipath, overlapping transmissions and receiver history. The false-alarm rate is per cell. It does not estimate false decoded messages per slot. The results provide no estimate of a sensitivity gain in dB. A selective retry could still recover a different subset of messages from the first pass.</p>
+<p>For a receiver study, freeze the retry budget and selection rules before collecting a new test set. Compare standard retry, fixed weighting and reduced V5 on identical rejected candidates. Measure correct additional messages, false outputs, losses and runtime. Use known transmitted payloads for correctness and independent recordings for external validity. Keep the development recordings separate.</p>
+<h2>References</h2>
+<p>[1] M. Hasselbeck, WB2FKO. <a href="https://www.sportscliche.com/wb2fko/FT8sync.pdf">Synchronization in FT8</a>. Revised 29 July 2019.</p>
+<p>[2] <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC9067166/">Spatial Coherence in Medical Ultrasound: A Review</a>. See the discussion of coherence factors.</p>
+<p>[3] B. Gigleux, F. Vincent, O. Besson and E. Chaumette. <a href="https://doi.org/10.1016/j.sigpro.2023.109195">Improved post detection integration</a>. Signal Processing 213, 109195 (2023).</p>
+<footer>IU8LMC · Draft prepared with AI assistance for mathematical analysis, software and writing. Author review pending. The accompanying archive contains study.py, verify.py, requirements.txt, figure.png and results.csv. No private radio recordings are needed.</footer>
+</html>

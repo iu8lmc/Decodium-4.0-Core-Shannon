@@ -1,0 +1,9 @@
+IU8LMC PrimeSync V17 | Nota 13 | Piano locale prima della ricerca
+Componenti H,C,D,P e ampiezze V15. Pesi non negativi in percentuale a passi di 1 con somma 100, ciascuno entro 5 punti dal centro V16 (30,45,20,5). Sviluppo PCG64 [171,lotto,indice], 6 lotti da 50000 celle di calibrazione e 10000 per condizione. A -6 dB 21 passi da -1 a 1 inclusi a intervalli di 0.10, piu uniforme comune e indipendente. Riferimento per passo: massimo aggregato dei 15 metodi usati nella V16 (fino a V15).
+Vincoli simultanei sulle stime puntuali a -6 dB:
+1. Indipendente almeno V13 e almeno V14 + 1.78 punti percentuali.
+2. Massimo divario sui passi fissi al piu quello della V14 + 0.50 punti.
+3. Escursione max-min sui passi fissi al piu quella della V14 + 0.50 punti.
+Massimizzare il minimo dei tre margini firmati in punti. Se negativo, dichiarare non fattibile sulla griglia e verificare comunque il candidato con minima violazione massima. Spareggi per margine sul recupero, somma dei 23 delta, poi H,C,D minori lessicograficamente. Congelare prima della verifica.
+Validazione PCG64 [172,lotto,indice], 20 lotti indipendenti, soglie al quantile 99% higher per metodo su 50000 celle comuni, 10000 controlli e 10000 celle per scenario per lotto. Protocollo V15 da -12 a 0 dB passo 2, griglia a -6 dB di 41 punti da -1 a 1 ogni 0.05 (20 intermedi esclusi dalla scelta dei pesi). Riferimenti ricalcolati sugli stessi 15 metodi fino a V15, esclusi V16 e V17. A -6 dB anche pendenze uniformi continue [-1,1] con probabilita di conservazione 0.25, 0.50 e 0.75. Verificare i tre vincoli di progetto sui nuovi dati usando tutti i 41 passi.
+Tre test primari storici a -6 dB: limiti inferiori t appaiati bilaterali Bonferroni (5% familiare, tre test, 19 gdl) sopra zero contro V6 e Fixed su uniforme comune e sopra -0.10 contro V6 a zero. I vincoli di progetto sono descrittivi. Nessuna taratura dopo selezione. Nessuna preregistrazione pubblica.

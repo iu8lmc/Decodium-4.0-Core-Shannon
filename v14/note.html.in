@@ -1,0 +1,49 @@
+﻿<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IU8LMC | PrimeSync V14</title>
+<style>body{max-width:920px;margin:5% auto;padding:0 4%;font:18px/1.55 system-ui;color:#122d48}h1{font-size:2.5em;margin:0}b,h2{color:#006d68}section{background:#edf6f6;padding:1em}table{width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #ccdadd;padding:.3em}td:first-child,th:first-child{text-align:left}img{width:100%}small{display:block}@media print{table,img,section{break-inside:avoid}}</style>
+<b>IU8LMC · NOTA DI RICERCA 10 · 21 DICEMBRE 2026</b>
+<h1>PrimeSync V14</h1>
+<section>A −6 dB la V14 riduce il massimo divario sui 41 passi da 8,17 a 5,17 punti rispetto alla V13. Sui 20 passi intermedi il divario scende da 8,17 a 4,78 punti. La V14 supera i tre criteri storici.</section>
+<h2>Risposta alle rotazioni a −6 dB</h2>
+<p>Per ciascuna rotazione il riferimento è la probabilità di rilevamento più alta osservata fra i 13 metodi precedenti. Il divario è il riferimento meno la probabilità del metodo in esame. Più il divario è piccolo, più il metodo si avvicina al migliore in quel punto. I riferimenti possono cambiare da un punto all’altro.</p>
+<img src="ROTATIONPLOT" alt="Rilevamento e divario dal miglior riferimento per V12, V13 e V14 su 41 rotazioni">
+<p>I cerchi indicano i 20 passi intermedi esclusi dalla scelta dei pesi. Le linee collegano le misure e non garantiscono la risposta fra i punti campionati. Tutte le misure di validazione usano dati nuovi, compresi i 21 passi presenti anche nella ricerca.</p>
+<div style="overflow:auto"><table><tr><th>Metodo<th>Δ 41<th>Δ 20<th>Δ 43<th>Min %<th>Max %<th>Escursione<th>Passo critico
+TARGETDATA</table></div>
+<p>Δ 41 è il massimo divario sui 41 passi da −1 a +1 rad/simbolo a intervalli di 0,05. Δ 20 riguarda solo i passi intermedi. Δ 43 include anche le due pendenze uniformi, comune e indipendente. Minimo, massimo, escursione e passo di massimo divario si riferiscono ai 41 passi. Divari ed escursione sono in punti percentuali.</p>
+<p>Il rilevamento minimo sale dal 21,52% al 23,54% e la differenza tra massimo e minimo scende da 16,79 a 14,97 punti. Il maggior ritardo della V14 si osserva a zero contro Coherent (43,68% contro il 38,51% della V14). La V13 ha invece il massimo ritardo a −0,55 rad/simbolo. Il riferimento varia per passo, quindi i divari non sono confrontabili direttamente con quelli della nota V13 basati su quattro riferimenti fissi.</p>
+<h2>Scelta dei pesi sui dati di sviluppo</h2>
+<p>La V14 conserva le quattro componenti della V13. Prima della validazione abbiamo provato 1.771 combinazioni a passi del 5%. Gli obiettivi erano 21 rotazioni fisse a passi di 0,10 rad/simbolo e le due condizioni uniformi. Per ogni combinazione si minimizza il massimo divario dai riferimenti stimati sui sei lotti di sviluppo (60.000 celle per condizione). In caso di parità si preferisce la somma minore dei divari, poi i pesi H, C e D più bassi in ordine lessicografico.</p>
+<p>Il massimo divario sui dati di sviluppo è 6,79 punti per V12, 8,27 per V13 e 4,67 per V14. Sono stati fissati i pesi iniziali H 35%, C 60%, D 5% e R 0%. Il modello comune include anche le rotazioni estreme. Il miglior candidato con R al 5% ha un divario di 4,89 punti. La differenza fra i due candidati dipende dai campioni e dalla griglia dei pesi.</p>
+<img src="WEIGHTMAP" alt="Divario massimo sui dati di sviluppo in funzione del peso delle rotazioni elevate">
+<p>La curva collega il minimo osservato per ciascun peso di R. La validazione usa venti lotti separati. I riferimenti vengono ricalcolati sui dati nuovi senza cambiare i pesi. Scegliere il massimo fra più stime può sovrastimare il riferimento. I divari massimi sono descrittivi e non costituiscono una prova di superiorità statistica.</p>
+<h2>Probabilità di rilevamento a −6 dB</h2>
+<p>Per ciascuna condizione tutti i metodi usano le stesse 200.000 celle simulate. Le probabilità sono in percentuale. L’ultima colonna riporta la differenza in punti percentuali calcolata prima degli arrotondamenti.</p>
+<div style="overflow:auto"><table><tr><th>Rad/simbolo<th>V6<th>V7<th>V8<th>V9<th>V10<th>V11<th>V12<th>V13<th>V14<th>Δ vs V13
+TABLEDATA</table></div>
+<p>La V14 recupera 4,25 punti sulla V13 a 0,50 rad/simbolo, ma perde 0,63 punti a 0,90 e 1,78 punti se la rotazione varia fra blocchi. A zero il vantaggio stimato di 0,19 punti sulla V13 ha un intervallo esplorativo che include lo zero.</p>
+<h2>Quattro modelli di rotazione</h2>
+<p>Per ciascuno dei tre blocchi di sette simboli complessi si calcola Fᵦ(a,ω) = I₀(2a |Σₖ zᵦₖ exp(−iωk)|), con k da 0 a 6. La funzione di Bessel modificata I₀ deriva dalla media su una fase iniziale uniforme per blocco. Le 17 pendenze vanno da −1 a 1 rad/simbolo con passo 0,125. A ogni ampiezza a si calcolano quattro quantità.</p>
+<ul><li><b>Allineata</b> H = ∏ᵦ Fᵦ(a,0). Il modello assegna peso esplicito alla pendenza nulla. Le fasi iniziali dei blocchi restano libere.</li>
+<li><b>Comune</b> C = Σω π(ω) ∏ᵦ Fᵦ(a,ω). Il peso di ciascun passo è 0,80/17 con 0,10 aggiuntivo a ogni estremo.</li>
+<li><b>Indipendente</b> D = ∏ᵦ Σω q(ω) Fᵦ(a,ω). La media uniforme usa la regola dei trapezi con pesi 1/16 interni e 1/32 agli estremi.</li><li><b>Rotazione elevata</b> R è la media di ∏ᵦ Fᵦ(a,ω) per ω pari a −1, −0,875, +0,875 e +1 rad/simbolo.</li></ul>
+<h2>Ampiezza adattiva</h2>
+<section>L(a) = exp(−21a²) [0,35 H + 0,60 C + 0,05 D + 0 R]<br>M₁₄ = log Σₐ p(a)L(a)</section>
+<p>Le ampiezze a = 10^(dB/20) corrispondono a −9, −6 e −3 dB con pesi iniziali 25%, 50% e 25%. Il fattore esponenziale conserva la normalizzazione tra ampiezze diverse. La V14 somma le verosimiglianze prima della decisione. La stima accessoria di ampiezza è la media pesata con pesi proporzionali a p(a)L(a).</p>
+<p>La tabella riporta i pesi posteriori medi in percentuale e la stima media dell’ampiezza con la radice dell’errore quadratico medio (RMSE). Include anche i segnali sotto soglia. A −6 dB l’ampiezza vera è 0,5012.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>H (%)<th>C (%)<th>D (%)<th>R (%)<th>Ampiezza<th>RMSE
+MODELDATA</table></div>
+<p>Il modello comune include il passo zero e le quattro pendenze di R. I pesi descrivono il contributo delle componenti e non misurano la precisione di un classificatore. La stima di ampiezza resta compresa fra 0,355 e 0,708 anche agli estremi della curva. Il peso posteriore di R rimane nullo perché il suo peso iniziale è zero.</p>
+<h2>Criteri primari del protocollo storico</h2>
+<p>A −6 dB il limite inferiore della differenza in punti percentuali deve superare la soglia. Intervalli t bilaterali appaiati su 20 lotti indipendenti, 19 gradi di libertà e correzione Bonferroni al 5% complessivo per i tre test primari. Per i confronti esplorativi si usa lo stesso quantile senza estendere la garanzia simultanea all’intero studio.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>Δ<th>Inf.<th>Sup.<th>Soglia<th>Superato
+TESTDATA</table></div>
+<p>Ogni lotto usa 50.000 celle comuni di rumore gaussiano complesso circolare indipendente di potenza unitaria per calibrare quattordici soglie al 99° percentile. Seguono 10.000 nuove celle per condizione. La V14 registra 2.088 falsi allarmi su 200.000 controlli (1,044%), contro 2.050 per V13 (1,025%).</p>
+<p>SNR per simbolo all’uscita del correlatore. Il segnale simulato ha ampiezza 10^(SNR/20) e fase iniziale zero. Le pendenze uniformi sono estratte in [−1,1] per cella o per blocco. Nell’ultima condizione ogni simbolo ha fase indipendente uniforme in [−π,π].</p>
+<img src="FIGURE" alt="Probabilità di rilevamento dei quattordici metodi fra −12 e 0 dB nei sette scenari">
+<small>Verifiche su 500 ingressi con matrici di covarianza e integrazione numerica della fase, 1.218 riepiloghi e 132 controlli analitici su Energy e Coherent. Piano locale in PLAN.md. Restano da misurare i falsi allarmi nella ricerca tempo-frequenza completa e la decodifica FT8 su audio reale.</small></html>
+
+
+
+
+

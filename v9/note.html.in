@@ -1,0 +1,23 @@
+﻿<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IU8LMC | PrimeSync V9</title>
+<style>body{max-width:920px;margin:5% auto;padding:0 4%;font:18px/1.55 system-ui;color:#122d48}h1{font-size:2.5em;margin:0}b,h2{color:#006d68}section{background:#edf6f6;padding:1em}table{width:100%;font-variant-numeric:tabular-nums}td,th{text-align:right;border-bottom:1px solid #ccdadd;padding:.3em}td:first-child,th:first-child{text-align:left}img{width:100%}small{display:block}@media print{table,img,section{break-inside:avoid}}</style>
+<b>IU8LMC · NOTA DI RICERCA 05 · 21 DICEMBRE 2026</b>
+<h1>PrimeSync V9</h1>
+<section>A −6 dB la V9 supera i tre criteri del piano locale. Il guadagno più ampio rispetto alla V8 si osserva a 0,9 rad/simbolo (+5,17 punti). Se la pendenza varia indipendentemente fra i blocchi, la V8 conserva un vantaggio di 2,26 punti.</section>
+<h2>Rilevamento a −6 dB</h2>
+<p>Probabilità in percentuale. L’ultima colonna riporta V9 meno V8 in punti percentuali, calcolati prima dell’arrotondamento. Tutti i metodi usano gli stessi nuovi campioni.</p>
+<div style="overflow:auto"><table><tr><th>Rad/simbolo<th>V6<th>V7<th>V8<th>V9<th>Δ vs V8
+TABLEDATA</table></div>
+<h2>Come si combinano le rotazioni</h2>
+<p>Per ciascuno dei tre blocchi b di sette simboli complessi, si calcola Rᵦ(ω) = |Σₖ zᵦₖ exp(−iωk)|, k da 0 a 6. Su 17 valori di ω da −1 a 1 a passi di 0,125 rad/simbolo si usa L(ω) = ∏ᵦ I₀(2 A Rᵦ(ω)), con I₀ funzione di Bessel modificata di ordine zero. Il modello integra una fase iniziale uniforme per blocco e omette il fattore comune exp(−21 A²). L’ampiezza di progetto A = 10^(−6/20) resta fissa per tutta la curva.</p>
+<p>Il peso iniziale π vale 0,60/17 per ogni passo, con un’aggiunta di 0,24 a zero e di 0,08 a ciascun estremo. Questa scelta privilegia allineamento e rotazioni ampie. Il punteggio è log Σω π(ω)L(ω). La stima continua è la media dei passi con pesi proporzionali a πL. La stima e il rilevamento usano gli stessi dati. Non si applica una seconda correzione di fase.</p>
+<h2>Precisione della stima</h2>
+<section>Errore quadratico medio in radice, in rad/simbolo<br>ERRORS</section>
+<p>Su tutte le 200.000 celle a pendenza uniforme comune a −6 dB, incluse quelle sotto soglia, il miglioramento rispetto alla media posteriore V7 è piccolo (circa 0,002 rad/simbolo). Max sceglie il picco fra nove passi. La prova non separa gli effetti di griglia, pesi e modello di ampiezza.</p>
+<h2>Decisioni previste dal piano</h2>
+<p>Differenze V9 meno riferimento in punti percentuali. Si confronta il limite inferiore con la soglia. Intervalli t bilaterali appaiati su 20 lotti indipendenti, 19 gradi di libertà, correzione Bonferroni al 5% complessivo per tre confronti. Gli altri risultati, compresi i confronti con V8, sono esplorativi.</p>
+<div style="overflow:auto"><table><tr><th>Scenario<th>Δ<th>Inf.<th>Sup.<th>Soglia<th>Superato
+TESTDATA</table></div>
+<p>Ogni lotto usa 50.000 celle di rumore gaussiano complesso circolare indipendente di potenza unitaria per calibrare separatamente nove soglie al 99° percentile e 10.000 nuove celle per condizione. V9 produce 1.996 falsi allarmi su 200.000 controlli (0,998%). SNR per simbolo all’uscita del correlatore, ampiezza simulata 10^(SNR/20), fase iniziale zero. Le pendenze uniformi sono estratte in [−1,1], le fasi casuali in [−π,π] per simbolo.</p>
+<img src="FIGURE" alt="Probabilità di rilevamento per nove metodi da −12 a 0 dB nei sette scenari">
+<small>Controlli su 500 ingressi con matrici per V6–V8 e integrazione numerica della fase per V9, 450 riepiloghi e 58 verifiche analitiche per Energy e Coherent. Piano locale in PLAN.md. Simulazione di singola cella. Restano da verificare la ricerca tempo-frequenza completa e la decodifica FT8 su audio reale.</small></html>
