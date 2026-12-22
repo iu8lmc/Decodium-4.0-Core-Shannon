@@ -1,3 +1,4 @@
+#include "Ft8PrimeRetry.hpp"
 // -*- Mode: C++ -*-
 #include "wsjtx_config.h"
 #include "commons.h"
@@ -4007,6 +4008,7 @@ struct Ft8Stage4State
 struct Ft8Request
 {
   short const* iwave {};
+  decodium::prime8::Queue* retryQueue {};
   int nqsoprogress {};
   int nfqso {};
   int nftx {};
@@ -9341,6 +9343,9 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                 }
             }
 
+          if (request.retryQueue && nbadcrc != 0 && !locked_known_cq_candidate
+              && !shifted_pass && !stage4_should_cancel ())
+            request.retryQueue->add (candidate.data () + icand * 4, originalMatches, sbase.data ());
           if (nbadcrc == 0)
             {
               msg37 = normalize_resolved_hash_call_tokens (msg37);
@@ -11012,6 +11017,7 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
   request.hiscall = fixed_from_chars<12> (hiscall);
   request.hisgrid = fixed_from_chars<6> (hisgrid);
 
+  request.retryQueue = decodium::prime8::collecting;
   int const requested_ndepth = request.ndepth;
   bool const requested_supplemental = request.supplemental;
   if (requested_supplemental)
