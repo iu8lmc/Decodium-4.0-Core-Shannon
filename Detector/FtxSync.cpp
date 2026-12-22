@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 #include <numeric>
 #if (defined(__linux__) || defined(_WIN32)) && defined(__x86_64__) && defined(__SSE2__) \
     && !defined(__FMA__) && !defined(__FAST_MATH__)
@@ -216,8 +217,63 @@ double log_sum_exp (std::array<double, N> const& values)
   return maximum + std::log (sum);
 }
 
+// PrimeSync "Riemann" variant (opt-in research, off by default).
+//
+// Enabled only when DECODIUM_FT8_PRIMESYNC_RIEMANN=1. It changes nothing
+// else: same 17 slope hypotheses in [-1, 1], same amplitudes, same mixture,
+// same retry machinery. Only the slope grid differs.
+//
+// Default grid: uniform, s = (k - 8) / 8 for k = 0..16.
+// Riemann grid: the 8 positive slopes are the cumulative sums of the first
+// 8 spacings between consecutive non-trivial Riemann zeta zeros
+//   gamma = 14.134725, 21.022040, 25.010858, 30.424876, 32.935062,
+//           37.586178, 40.918719, 43.327073, 48.005151, ...
+//   gaps  = 6.887314, 3.988818, 5.414019, 2.510185,
+//           4.651117, 3.332541, 2.408354, 4.678078
+// normalised so the largest slope is exactly 1, mirrored to negative
+// slopes, with 0 in the middle (index 8, as in the uniform grid).
+// Zeta-zero spacings show level repulsion (GUE statistics): grid points
+// neither cluster nor leave large holes, but the spacing is irregular.
+// Whether that irregularity helps phase-drift estimation at equal grid
+// size is an empirical question, to be settled by A/B measurement; no
+// claim is made here. Prior weights follow the grid cell widths
+// (trapezoidal quadrature), exactly as the uniform weights do.
+bool ft8_v19_riemann_grid ()
+{
+  static bool const enabled = [] {
+    char const* value = std::getenv ("DECODIUM_FT8_PRIMESYNC_RIEMANN");
+    return value != nullptr && value[0] == '1' && value[1] == '\0';
+  }();
+  return enabled;
+}
+
 double ft8_v19_score (Complex const (&z)[3][7])
 {
+  // Slope grids and prior weights. The uniform entries are exactly the
+  // values the original code computed inline, so with the Riemann variant
+  // off the score is bit-for-bit unchanged.
+  static constexpr std::array<double, 17> uniform_slopes {{
+    -1.0, -0.875, -0.75, -0.625, -0.5, -0.375, -0.25, -0.125, 0.0,
+    0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0}};
+  static constexpr std::array<double, 17> riemann_slopes {{
+    -1.0, -0.8618831178491541, -0.7907781873326284, -0.6923873115001455,
+    -0.555066434376609, -0.4809550110012221, -0.3211100008627537,
+    -0.20334301523167872, 0.0,
+    0.20334301523167872, 0.3211100008627537, 0.4809550110012221,
+    0.555066434376609, 0.6923873115001455, 0.7907781873326284,
+    0.8618831178491541, 1.0}};
+  // Cell widths (Voronoi/trapezoidal) of the Riemann grid; they sum to 2,
+  // so width/2 is a prior weight, matching the uniform 1/16 and 0.5/16.
+  static constexpr std::array<double, 17> riemann_cell_widths {{
+    0.06905844107542292, 0.10461090633368586, 0.08474790317450431,
+    0.11785587647800966, 0.10571615024946168, 0.11697821675692766,
+    0.13880599788477171, 0.16055500043137683, 0.20334301523167872,
+    0.16055500043137683, 0.13880599788477171, 0.11697821675692766,
+    0.10571615024946168, 0.11785587647800966, 0.08474790317450431,
+    0.10461090633368586, 0.06905844107542292}};
+  bool const riemann = ft8_v19_riemann_grid ();
+  std::array<double, 17> const& slopes = riemann ? riemann_slopes : uniform_slopes;
+
   constexpr std::array<double, 3> amplitudes {{0.3548133892, 0.5011872336, 0.7079457844}};
   constexpr std::array<double, 3> amplitude_prior {{0.25, 0.50, 0.25}};
   constexpr double rho = 0.50;
@@ -229,7 +285,7 @@ double ft8_v19_score (Complex const (&z)[3][7])
       for (int group = 0; group < 3; ++group)
         for (int slope_index = 0; slope_index < 17; ++slope_index)
           {
-            double const slope = static_cast<double> (slope_index - 8) / 8.0;
+            double const slope = slopes[static_cast<size_t> (slope_index)];
             Complex projection {};
             for (int symbol = 0; symbol < 7; ++symbol)
               {
@@ -247,10 +303,14 @@ double ft8_v19_score (Complex const (&z)[3][7])
       std::array<double, 17> pair12_terms {};
       for (int slope_index = 0; slope_index < 17; ++slope_index)
         {
-          double const log_weight = slope_index == 0 || slope_index == 16
-            ? std::log (0.5 / 16.0) : std::log (1.0 / 16.0);
-          double const common_weight = slope_index == 0 || slope_index == 16
-            ? std::log (0.8 / 17.0 + 0.1) : std::log (0.8 / 17.0);
+          bool const endpoint = slope_index == 0 || slope_index == 16;
+          double const log_weight = riemann
+            ? std::log (riemann_cell_widths[static_cast<size_t> (slope_index)] / 2.0)
+            : std::log (endpoint ? 0.5 / 16.0 : 1.0 / 16.0);
+          double const common_weight = riemann
+            ? std::log (0.8 * riemann_cell_widths[static_cast<size_t> (slope_index)] / 2.0
+                        + (endpoint ? 0.1 : 0.0))
+            : std::log (endpoint ? 0.8 / 17.0 + 0.1 : 0.8 / 17.0);
           double const joint = log_f[0][slope_index] + log_f[1][slope_index] + log_f[2][slope_index];
           common_terms[static_cast<size_t> (slope_index)] = joint + common_weight;
           both_terms[static_cast<size_t> (slope_index)] = joint + log_weight;
