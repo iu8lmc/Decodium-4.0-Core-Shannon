@@ -1,3 +1,4 @@
+#include "Ft8PrimeRetry.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -188,9 +189,112 @@ std::array<std::array<Complex, 32>, 7> const& sync8_patterns ()
   return value;
 }
 
+double log_i0 (double x)
+{
+  // Numerical Recipes approximation of log(I0(x)); the large-x branch is
+  // already scaled, so this stays finite for strong FT8 candidates.
+  x = std::abs (x);
+  if (x < 3.75)
+    {
+      double const y = (x / 3.75) * (x / 3.75);
+      return std::log (1.0 + y * (3.5156229 + y * (3.0899424 + y * (1.2067492
+                 + y * (0.2659732 + y * (0.0360768 + y * 0.0045813))))));
+    }
+  double const y = 3.75 / x;
+  double const scaled = 0.39894228 + y * (0.01328592 + y * (0.00225319
+                        + y * (-0.00157565 + y * (0.00916281 + y * (-0.02057706
+                        + y * (0.02635537 + y * (-0.01647633 + y * 0.00392377)))))));
+  return x - 0.5 * std::log (x) + std::log (scaled);
+}
+
+template <size_t N>
+double log_sum_exp (std::array<double, N> const& values)
+{
+  double const maximum = *std::max_element (values.begin (), values.end ());
+  double sum = 0.0;
+  for (double value : values) sum += std::exp (value - maximum);
+  return maximum + std::log (sum);
+}
+
+double ft8_v19_score (Complex const (&z)[3][7])
+{
+  constexpr std::array<double, 3> amplitudes {{0.3548133892, 0.5011872336, 0.7079457844}};
+  constexpr std::array<double, 3> amplitude_prior {{0.25, 0.50, 0.25}};
+  constexpr double rho = 0.50;
+  std::array<double, 3> amplitude_terms {};
+
+  for (size_t a = 0; a < amplitudes.size (); ++a)
+    {
+      double log_f[3][17] {};
+      for (int group = 0; group < 3; ++group)
+        for (int slope_index = 0; slope_index < 17; ++slope_index)
+          {
+            double const slope = static_cast<double> (slope_index - 8) / 8.0;
+            Complex projection {};
+            for (int symbol = 0; symbol < 7; ++symbol)
+              {
+                double const phase = -symbol * slope;
+                projection += z[group][symbol] * Complex (static_cast<float> (std::cos (phase)),
+                                                          static_cast<float> (std::sin (phase)));
+              }
+            log_f[group][slope_index] = log_i0 (2.0 * amplitudes[a] * std::abs (projection));
+          }
+
+      std::array<double, 17> common_terms {};
+      std::array<double, 17> both_terms {};
+      std::array<double, 17> mean_terms[3] {};
+      std::array<double, 17> pair01_terms {};
+      std::array<double, 17> pair12_terms {};
+      for (int slope_index = 0; slope_index < 17; ++slope_index)
+        {
+          double const log_weight = slope_index == 0 || slope_index == 16
+            ? std::log (0.5 / 16.0) : std::log (1.0 / 16.0);
+          double const common_weight = slope_index == 0 || slope_index == 16
+            ? std::log (0.8 / 17.0 + 0.1) : std::log (0.8 / 17.0);
+          double const joint = log_f[0][slope_index] + log_f[1][slope_index] + log_f[2][slope_index];
+          common_terms[static_cast<size_t> (slope_index)] = joint + common_weight;
+          both_terms[static_cast<size_t> (slope_index)] = joint + log_weight;
+          pair01_terms[static_cast<size_t> (slope_index)] = log_f[0][slope_index]
+            + log_f[1][slope_index] + log_weight;
+          pair12_terms[static_cast<size_t> (slope_index)] = log_f[1][slope_index]
+            + log_f[2][slope_index] + log_weight;
+          for (int group = 0; group < 3; ++group)
+            mean_terms[group][static_cast<size_t> (slope_index)] = log_f[group][slope_index] + log_weight;
+        }
+
+      double const aligned = log_f[0][8] + log_f[1][8] + log_f[2][8];
+      double const common = log_sum_exp (common_terms);
+      double const means[3] = {log_sum_exp (mean_terms[0]), log_sum_exp (mean_terms[1]),
+                               log_sum_exp (mean_terms[2])};
+      double const independent = means[0] + means[1] + means[2];
+      double const both = log_sum_exp (both_terms);
+      double const one = log_sum_exp (std::array<double, 2> {{
+        log_sum_exp (pair01_terms) + means[2], means[0] + log_sum_exp (pair12_terms)}});
+      double const markov = log_sum_exp (std::array<double, 3> {{
+        std::log (rho * rho) + both,
+        std::log (rho * (1.0 - rho)) + one,
+        std::log ((1.0 - rho) * (1.0 - rho)) + independent}});
+      double const mixture = log_sum_exp (std::array<double, 4> {{
+        std::log (0.31) + aligned, std::log (0.48) + common,
+        std::log (0.18) + independent, std::log (0.03) + markov}});
+      amplitude_terms[a] = std::log (amplitude_prior[a]) - 21.0 * amplitudes[a] * amplitudes[a] + mixture;
+    }
+
+  double const log_likelihood = log_sum_exp (amplitude_terms);
+  // sync8 callers initialize their maximum to zero. Softplus preserves the
+  // V19 ranking while keeping a finite, positive sync score for that API.
+  if (log_likelihood > 30.0) return log_likelihood;
+  if (log_likelihood < -30.0) return std::exp (log_likelihood);
+  return std::log1p (std::exp (log_likelihood));
+}
+
 float sync8_metric (Complex const* cd0, int np, int i0, Complex const* ctwk, bool itwk)
 {
   float sync = 0.0f;
+
+  const bool adaptive = decodium::prime8::adaptive;
+  Complex matched[3][7]{};
+  int count[3]{};
   auto const& patterns = sync8_patterns ();
 
   for (int i = 0; i < 7; ++i)
@@ -217,9 +321,25 @@ float sync8_metric (Complex const* cd0, int np, int i0, Complex const* ctwk, boo
           for (int j = 0; j < 32; ++j) z3 += cd0[i3 + j] * std::conj (pattern[static_cast<size_t> (j)]);
         }
 
+      if (adaptive)
+        {
+          Complex const z[3] = {z1,z2,z3};
+          for (int g=0;g<3;++g)
+            {
+              int const start=i1+36*32*g;
+              if (start<0 || start+31>=np) continue;
+              matched[g][i]=z[g];
+              ++count[g];
+            }
+        }
       sync += std::norm (z1) + std::norm (z2) + std::norm (z3);
     }
 
+  if (adaptive)
+    {
+      if (count[0] == 7 && count[1] == 7 && count[2] == 7)
+        return static_cast<float> (ft8_v19_score (matched));
+    }
   return sync;
 }
 

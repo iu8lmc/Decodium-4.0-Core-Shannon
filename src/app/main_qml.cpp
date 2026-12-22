@@ -1,3 +1,5 @@
+#include "Detector/Ft8PrimeRetry.hpp"
+#include <cstring>
 // main_qml.cpp - QML entry point for Decodium3
 
 #include <QApplication>
@@ -1713,6 +1715,8 @@ static bool ensureLegacySqliteDatabase()
 
 int main(int argc, char* argv[])
 {
+    if (argc == 3 && std::strcmp(argv[1], "--ft8-prime-retry") == 0)
+        return decodium::prime8::isolatedMain(argc, argv);
     QElapsedTimer startupTimer;
     startupTimer.start();
     auto profileCheckpoint = [&startupTimer](const char *name) {

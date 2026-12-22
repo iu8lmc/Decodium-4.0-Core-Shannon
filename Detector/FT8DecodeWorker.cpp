@@ -85,6 +85,8 @@ extern "C"
                                       signed char* bits77, char* decodeds, int* nout);
 }
 
+#include "Ft8PrimeRetry.inc"
+
 namespace
 {
   std::atomic_bool g_hashSeedShutdownRequested {false};
@@ -2921,13 +2923,21 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
           });
         }, Qt::QueuedConnection);
     }
-  ftx_ft8_async_decode_stage4_c (iwave, &nqsoprogress, &nfqso, &nftx, &nutc, &nfa, &nfb,
-                                 &nzhsym, &ndepth, &emedelay, &ncontest, &nagain,
-                                 &lft8apon, &ltry_a8, &lapcqonly, &napwid, mycall.constData (),
-                                 hiscall.constData (), hisgrid.constData (), &ldiskdat,
-                                 nullptr,
-                                 &snrs[0], &dts[0], &freqs[0], &naps[0], &quals[0],
-                                 &bits77[0], &decodeds[0], &nout);
+  prime8::Queue retry;
+  bool const selective = nzhsym == 50 && ndepth >= 4 && !effectiveSubpass
+      && !pressureLimitedRequest && !nagain && !ncontest && !request.superFoxEnabled
+      && copyCount == kFt8SampleCount && !emedelay
+      && qEnvironmentVariableIntValue ("DECODIUM_FT8_PRIMESYNC_V19") == 1;
+  {
+    QScopedValueRollback<prime8::Queue*> capture (prime8::collecting, selective ? &retry : nullptr);
+    ftx_ft8_async_decode_stage4_c (iwave, &nqsoprogress, &nfqso, &nftx, &nutc, &nfa, &nfb,
+                                   &nzhsym, &ndepth, &emedelay, &ncontest, &nagain,
+                                   &lft8apon, &ltry_a8, &lapcqonly, &napwid, mycall.constData (),
+                                   hiscall.constData (), hisgrid.constData (), &ldiskdat,
+                                   nullptr,
+                                   &snrs[0], &dts[0], &freqs[0], &naps[0], &quals[0],
+                                   &bits77[0], &decodeds[0], &nout);
+  }
   // Search around the selected RX frequency after the ordinary full-slot decode.
   // Each corrected candidate is decoded by the existing FT8 FEC/CRC path.
   bool nearRx = false;
@@ -2995,6 +3005,13 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
                 }
             }
         }
+    }
+  if (selective && !ftx_ft8_stage4_cancelled_c ())
+    {
+      int const remaining = request.maxDecodeMs > 0
+          ? request.maxDecodeMs - int (decodeTimer.elapsed ()) - 30 : 500;
+      prime8::recover (retry, iwave, nfa, nfb, std::min (500, remaining),
+                       nout, snrs, dts, freqs, naps, quals, bits77, decodeds, kFt8MaxLines);
     }
   qint64 const decodeMs = decodeTimer.elapsed ();
   if (traceDecodeLifecycle)
