@@ -15,7 +15,12 @@ struct Queue {
   std::vector<Candidate> misses;
   std::array<float,1920> noise {};
   void add (const float* c, int matches, const float* floor) {
-    if (matches < 6 || matches > 14 || !std::isfinite(c[0]) ||
+    // Priorita', non esclusione: 6-21 (prima 6-14). La prova A/B del
+    // 22/12/2026 ha misurato il candidato vero scartato per CRC a -21 dB
+    // con matches=17: il tetto a 14 escludeva proprio i quasi veri e
+    // lasciava entrare quasi solo rumore. recover() ordina per matches
+    // decrescenti, quindi i quasi veri entrano per primi nei 48 tentativi.
+    if (matches < 6 || matches > 21 || !std::isfinite(c[0]) ||
         !std::isfinite(c[1]) || !std::isfinite(c[2])) return;
     std::lock_guard<std::mutex> lock(mutex);
     if (misses.empty()) std::copy_n(floor,noise.size(),noise.begin());
