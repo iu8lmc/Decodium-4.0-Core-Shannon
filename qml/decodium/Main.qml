@@ -6565,6 +6565,47 @@ GlassApplicationWindow {
                                 DecoTemplates.ToolTip.text: qsTr("Fast LDPC — vectorized FT2 decoder (NEON on Apple Silicon/ARM64, AVX2 on x86).\nDecodes the same words far quicker than the original decoder,\nfreeing CPU for the rest of the cycle. Falls back to the original\ndecoder automatically when the required SIMD backend is unavailable.\nTurn it off if you see decodes that look wrong.")
                             }
 
+                            DecoTemplates.Button {
+                                id: primeSyncButton
+                                visible: bridge.mode === "FT8"
+                                Layout.preferredWidth: 64
+                                Layout.preferredHeight: 16
+                                text: "PrimeSync"
+                                checkable: true
+                                checked: bridge.primeSyncEnabled
+                                onToggled: bridge.primeSyncEnabled = checked
+                                hoverEnabled: true
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                background: Rectangle {
+                                    color: primeSyncButton.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
+                                    border.color: primeSyncButton.checked ? "#f0ae33" : glassBorder
+                                    border.width: 1
+                                    radius: 2
+                                }
+                                contentItem: Item {
+                                    Row {
+                                        anchors.centerIn: parent
+                                        spacing: 2
+                                        Text {
+                                            text: "⚡"
+                                            font.pixelSize: 8
+                                            color: primeSyncButton.checked ? "#ffd48a" : secondaryCyan
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: primeSyncButton.text
+                                            font.pixelSize: mainWindow.headerFontSize(7, 9)
+                                            font.bold: true
+                                            color: primeSyncButton.checked ? "#ffd48a" : textPrimary
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                }
+                                DecoTemplates.ToolTip.visible: hovered
+                                DecoTemplates.ToolTip.text: checked ? qsTr("PrimeSync FT8 — ON") : qsTr("PrimeSync FT8 — OFF")
+                            }
+
                             Rectangle {
                                 visible: bridge.mode === "CW" || bridge.mode === "JTTY" || bridge.mode === "SSB"
                                 Layout.preferredWidth: bridge.mode === "CW" ? 52 : (bridge.mode === "JTTY" ? 62 : 60)

@@ -444,6 +444,7 @@ class DecodiumBridge : public QObject
     Q_PROPERTY(bool   neuralSyncEnabled    READ neuralSyncEnabled    WRITE setNeuralSyncEnabled    NOTIFY neuralSyncEnabledChanged)
     Q_PROPERTY(bool   turboFeedbackEnabled READ turboFeedbackEnabled WRITE setTurboFeedbackEnabled NOTIFY turboFeedbackEnabledChanged)
     Q_PROPERTY(bool   fastLdpcEnabled     READ fastLdpcEnabled     WRITE setFastLdpcEnabled     NOTIFY fastLdpcEnabledChanged)
+    Q_PROPERTY(bool   primeSyncEnabled    READ primeSyncEnabled    WRITE setPrimeSyncEnabled    NOTIFY primeSyncEnabledChanged)
     // AUTO master: quando ON, le 3 feature si attivano in base a condizioni runtime
     // (decode count rolling, SNR Q65) ignorando i toggle manuali sopra.
     Q_PROPERTY(bool   advAutoModeEnabled   READ advAutoModeEnabled   WRITE setAdvAutoModeEnabled   NOTIFY advAutoModeEnabledChanged)
@@ -1262,7 +1263,9 @@ public:
     bool   turboFeedbackEnabled() const { return m_turboFeedbackEnabled; }
     void   setTurboFeedbackEnabled(bool v) { if (m_turboFeedbackEnabled != v) { m_turboFeedbackEnabled = v; emit turboFeedbackEnabledChanged(); } }
     bool   fastLdpcEnabled() const { return m_fastLdpcEnabled; }
+    bool   primeSyncEnabled() const { return m_primeSyncEnabled; }
     void   setFastLdpcEnabled(bool v) { if (m_fastLdpcEnabled != v) { m_fastLdpcEnabled = v; superldpc_set_enabled_c(v ? 1 : 0); emit fastLdpcEnabledChanged(); } }
+    void   setPrimeSyncEnabled(bool v) { qputenv("DECODIUM_FT8_PRIMESYNC_V19", v ? "1" : "0"); if (m_primeSyncEnabled != v) { m_primeSyncEnabled = v; emit primeSyncEnabledChanged(); } }
     bool   advAutoModeEnabled()   const { return m_advAutoModeEnabled; }
     void   setAdvAutoModeEnabled(bool v);
     bool   advNeuralSyncActive()  const { return m_advNeuralSyncActive; }
@@ -2408,6 +2411,7 @@ signals:
     void neuralSyncEnabledChanged();
     void turboFeedbackEnabledChanged();
     void fastLdpcEnabledChanged();
+    void primeSyncEnabledChanged();
     void advAutoModeEnabledChanged();
     void advNeuralSyncActiveChanged();
     void advTurboFeedbackActiveChanged();
@@ -3530,6 +3534,7 @@ private:
     bool   m_neuralSyncEnabled {false};
     bool   m_turboFeedbackEnabled {false};
     bool   m_fastLdpcEnabled {true};   // decoder LDPC veloce per FT2, acceso di serie
+    bool   m_primeSyncEnabled {qEnvironmentVariable("DECODIUM_FT8_PRIMESYNC_V19") != QStringLiteral("0")};
     bool   m_advAutoModeEnabled {true};
     bool   m_advNeuralSyncActive {false};
     bool   m_advTurboFeedbackActive {false};
