@@ -1,0 +1,16 @@
+SLOT 110645
+PASS 0
+[DECODEMETRIC] mode=FT8 serial=1 wait_ms=0 decode_ms=394 total_ms=396 threads_req=21 threads_active=21 audio=180000 nout=0 depth=2 nfa=200 nfb=4000 ap=0 low=0 subpass=0 cycles=1 requested_low=0 requested_subpass=0 requested_cycles=1 requested_depth=2 supplemental=0 max_ms=4500 constrained=0 hashprep_ms=0 hashreplay=0 candthin=30 thread=0x14644 freqpart=0 pressure_limited=0 ap_storico=0 ap_voci=0 ap_ciclo=13 ap_msg=0 ap_msgmem=0 ap_msgok=0 ap_mycall=0
+PASS 1
+[superldpc] CPU="AMD Ryzen 9 5950X 16-Core Processor" x86=1 ARM64=0 SSE2=1 AVX=1 AVX2=1 FMA=1 OSXSAVE=1 OS_AVX_STATE=1 NEON=0 backend=avx2-fma+sse2-compiled decoder=superldpc-avx2-fma trigger=status reason="none"
+[PrimeSync] wide retries 48 third 96 corrected 18 skipped 47
+[FT8 PrimeSync] attempts 48 added 0 ms 275
+PASS 2
+[DECODEMETRIC] mode=FT8 serial=3 wait_ms=0 decode_ms=5833 total_ms=5834 threads_req=24 threads_active=24 audio=180000 nout=0 depth=4 nfa=200 nfb=4000 ap=1 low=0 subpass=1 cycles=1 requested_low=0 requested_subpass=1 requested_cycles=1 requested_depth=4 supplemental=1 max_ms=6500 constrained=0 hashprep_ms=0 hashreplay=0 candthin=30 thread=0x14644 freqpart=4 pressure_limited=0 ap_storico=0 ap_voci=0 ap_ciclo=15 ap_msg=0 ap_msgmem=0 ap_msgok=0 ap_mycall=1
+SLOT 110700
+PASS 0
+PASS 1
+[PrimeSync] wide retries 48 third 96 corrected 17 skipped 47
+[FT8 PrimeSync] attempts 48 added 0 ms 260
+PASS 2
+[DECODEMETRIC] mode=FT8 serial=6 wait_ms=0 decode_ms=5711 total_ms=5711 threads_req=24 threads_active=24 audio=180000 nout=0 depth=4 nfa=200 nfb=4000 ap=1 low=0 subpass=1 cycles=1 requested_low=0 requested_subpass=1 requested_cycles=1 requested_depth=4 supplemental=1 max_ms=6500 constrained=0 hashprep_ms=0 hashreplay=0 candthin=30 thread=0x14644 freqpart=4 pressure_limited=0 ap_storico=0 ap_voci=0 ap_ciclo=30 ap_msg=0 ap_msgmem=0 ap_msgok=0 ap_mycall=1
