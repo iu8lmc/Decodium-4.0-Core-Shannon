@@ -74,6 +74,7 @@ private slots:
     void jttyUsesNativeManualDispatchAndBlocksGenericStart();
     void modeResetBatchesListAndTxRefreshes();
     void modeSelectorDefersClickWorkAndLabelsItsDelegate();
+    void txPowerWheelUsesHeldRightButtonState();
     void enteringCwPreservesTheOperatorDial();
     void cwExitVerifiesRadioModeAfterStartupCw();
 };
@@ -309,6 +310,18 @@ void TestTxDispatchGuard::modeSelectorDefersClickWorkAndLabelsItsDelegate()
     QVERIFY(selector.contains(QStringLiteral("txPanel.scheduleModeUiRefresh()")));
 
     QVERIFY(combo.contains(QStringLiteral("control.objectName + \".item.\" + index")));
+}
+
+void TestTxDispatchGuard::txPowerWheelUsesHeldRightButtonState()
+{
+    const QString txPanel = readSource(QStringLiteral("qml/decodium/components/TxPanel.qml"));
+    QVERIFY(!txPanel.isEmpty());
+    QVERIFY(txPanel.contains(QStringLiteral("property bool rightButtonHeld: false")));
+    QVERIFY(txPanel.contains(QStringLiteral("rightButtonHeld = true")));
+    QVERIFY(txPanel.contains(QStringLiteral("rightButtonHeld = false")));
+    QVERIFY(txPanel.contains(QStringLiteral("|| (pressedButtons & Qt.RightButton)")));
+    QVERIFY(txPanel.contains(QStringLiteral("|| (wheel.buttons & Qt.RightButton)")));
+    QVERIFY(txPanel.contains(QStringLiteral("txPanel.nudgeTxPwr(deltaY > 0)")));
 }
 
 void TestTxDispatchGuard::enteringCwPreservesTheOperatorDial()

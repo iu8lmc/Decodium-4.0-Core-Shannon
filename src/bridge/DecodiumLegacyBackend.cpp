@@ -668,6 +668,10 @@ DecodiumLegacyBackend::DecodiumLegacyBackend(QObject* parent, QStringList const&
                 this,
                 SIGNAL(rigPttRequested(bool)));
         connect(m_mainWindow,
+                SIGNAL(legacyHoundDecode(QStringList const&)),
+                this,
+                SIGNAL(houndDecode(QStringList const&)));
+        connect(m_mainWindow,
                 SIGNAL(legacyAdifLogged(QByteArray const&)),
                 this,
                 SIGNAL(adifLogged(QByteArray const&)));

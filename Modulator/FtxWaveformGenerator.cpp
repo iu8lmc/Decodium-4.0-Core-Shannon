@@ -168,6 +168,24 @@ char const* morse_pattern_for_char (char ch)
     case 'Y': return "-.--";
     case 'Z': return "--..";
     case '/': return "-..-.";
+    case '?': return "..--..";
+    case ',': return "--..--";
+    case '.': return ".-.-.-";
+    case '=': return "-...-";
+    case '+': return ".-.-.";
+    case '-': return "-....-";
+    case '@': return ".--.-.";
+    case ':': return "---...";
+    case '(': return "-.--.";
+    case ')': return "-.--.-";
+    case '"': return ".-..-.";
+    case '\'': return ".----.";
+    // .-... is also the ITU WAIT prosign; this mapping treats it as '&'.
+    case '&': return ".-...";
+    case '!': return "-.-.--";
+    case ';': return "-.-.-.";
+    case '$': return "...-..-";
+    case '_': return "..--.-";
     case ' ': return "";
     default: return "";
     }

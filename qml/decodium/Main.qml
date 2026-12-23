@@ -143,6 +143,11 @@ GlassApplicationWindow {
     // the main scene.  A QWindow's explicit show() breaks its visible binding,
     // so the guard is also used by the DX Cluster synchroniser below.
     property bool startupPresentationFinished: false
+    // Movable overlays are parented directly to contentItem and have a high z
+    // value.  Keep them out of both startup splash layers until their fades
+    // have finished, then restore their saved positions through onVisibleChanged.
+    readonly property bool startupMovableControlsVisible:
+        startupPresentationFinished && !splashVisible && !splash.visible
     // Persist the native maximised state separately from the last usable
     // windowed geometry.  On Windows QWindow reports the maximised dimensions
     // through width/height; saving those as normal geometry reopens an
@@ -7296,8 +7301,10 @@ GlassApplicationWindow {
 	                    // barra tattica ha gia' il suo orologio UTC.
                     visible: mainWindow.startupPresentationFinished
                              && showWorldClock && !mainWindow.dxPeditionMode
+                             && !mainWindow.splashVisible && !splash.visible
                     width: (mainWindow.startupPresentationFinished
-                            && showWorldClock && !mainWindow.dxPeditionMode) ? compactWidth : 0
+                            && showWorldClock && !mainWindow.dxPeditionMode
+                            && !mainWindow.splashVisible && !splash.visible) ? compactWidth : 0
 	                    height: 80
 	                    readonly property int analogClockWidth: 60
 	                    readonly property int cardMargins: 10
@@ -8095,7 +8102,7 @@ GlassApplicationWindow {
 
                     Rectangle {
                         id: dxClusterTile
-                        visible: dxClusterToolbarVisible
+                        visible: dxClusterToolbarVisible && mainWindow.startupMovableControlsVisible
                         width: dxClusterTileSlot.width
                         height: dxClusterTileSlot.height
                         property bool headerTileDragging: false
@@ -8266,7 +8273,7 @@ GlassApplicationWindow {
                         id: bypassFiltersTile
                         width: 86
                         height: 74
-                        visible: !mainWindow.dxPeditionMode
+                        visible: !mainWindow.dxPeditionMode && mainWindow.startupMovableControlsVisible
                         property bool headerTileDragging: false
                         Component.onCompleted: Qt.callLater(function() {
                             mainWindow.attachHeaderTile(bypassFiltersTile, "uiHeaderTileFilters",
@@ -8695,6 +8702,7 @@ GlassApplicationWindow {
                     Rectangle {
                         id: pskReporterTile
                         visible: pskReporterToolbarVisible && !mainWindow.dxPeditionMode
+                                 && mainWindow.startupMovableControlsVisible
                         width: pskReporterToolbarVisible ? 160 : 0
                         height: 74
                         property bool headerTileDragging: false
@@ -8829,7 +8837,7 @@ GlassApplicationWindow {
                         id: fontScaleTile
                         width: 74
                         height: 74
-                        visible: !mainWindow.dxPeditionMode
+                        visible: !mainWindow.dxPeditionMode && mainWindow.startupMovableControlsVisible
                         property bool headerTileDragging: false
                         Component.onCompleted: Qt.callLater(function() {
                             mainWindow.attachHeaderTile(fontScaleTile, "uiHeaderTileFontScale",

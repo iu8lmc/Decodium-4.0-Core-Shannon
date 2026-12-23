@@ -820,6 +820,7 @@ private:
   Q_SIGNAL void legacyPreferencesRequested () const;
   Q_SIGNAL void legacyQuitRequested () const;
   Q_SIGNAL void legacyPttRequested (bool enabled) const;
+  Q_SIGNAL void legacyHoundDecode (QStringList const& fields) const;
   Q_SIGNAL void legacyAdifLogged (QByteArray const& adif) const;
 
 private:
@@ -1139,9 +1140,9 @@ private:
   bool    m_bFastDone;
   bool    m_bAltV;
   bool    m_bNoMoreFiles;
-  bool    m_bDoubleClicked;
-  bool    m_bCallingCQ;
-  bool    m_autoCQ;
+  bool    m_bDoubleClicked {false};
+  bool    m_bCallingCQ {false};
+  bool    m_autoCQ {false};
   int     m_autoCqBurstCallsPerBurst {0};
   int     m_autoCqMaximum {0};
   int     m_autoCqPauseSeconds {0};
@@ -1271,7 +1272,7 @@ private:
   bool    m_debugLog;             //avt 9/29/25
   bool    m_firstLotwDl;          //avt 9/29/25
 
-  SpecOp  m_specOp;
+  SpecOp  m_specOp {SpecOp::NONE};
 
   QSaveFile sav_file;     //avt 10/2/25
   bool url_valid;         //avt 10/2/25

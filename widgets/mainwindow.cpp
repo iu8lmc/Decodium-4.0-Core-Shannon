@@ -22,8 +22,10 @@
 #include "Modulator/RTTYModulator.hpp"
 #include "Decoder/BaudotDecoder.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include "src/radio/DecodiumProfileSettings.h"
 
+#include <QScopedValueRollback>
 #include <QSoundEffect>
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -4487,10 +4489,10 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
 
   m_specOp=m_config.special_op_id();
 
-  // Starting in FT8 Hound mode needs this initialization
-  if (m_specOp==SpecOp::HOUND) {
-      on_ft8Button_clicked();
-      QTimer::singleShot (50, [=] {ui->houndButton->click();});
+  // Embedded startup already restores the requested activity. A delayed
+  // toggle would undo that selection, possibly after the window is gone.
+  if (!m_embeddedShellMode && m_specOp == SpecOp::HOUND) {
+      on_actionFT8_triggered();
   }
 
   ui->labDXped->setVisible(SpecOp::NONE != m_specOp);
@@ -5869,6 +5871,9 @@ void MainWindow::legacySetDxCall(QString const& call)
   if (ui->dxCallEntry->text() == normalized) {
     return;
   }
+  // This is a bridge selection, not an edit of the standalone widget.
+  QScopedValueRollback<bool> selecting(m_bDoubleClicked,
+      m_bDoubleClicked || (m_embeddedShellMode && m_specOp == SpecOp::HOUND && m_config.superFox()));
   ui->dxCallEntry->setText(normalized);
   on_dxCallEntry_editingFinished();
 }
@@ -5892,6 +5897,8 @@ void MainWindow::legacySetTxMessage(int index, QString const& message)
     return;
   }
 
+  QScopedValueRollback<bool> selecting(m_bDoubleClicked,
+      m_bDoubleClicked || (m_embeddedShellMode && m_specOp == SpecOp::HOUND && m_config.superFox()));
   QString const normalized = message.trimmed().toUpper();
   switch (index) {
   case 1:
@@ -6193,6 +6200,12 @@ void MainWindow::legacySetSpecialOperationActivity(int activity)
       && !foxModeCorrectionNeeded) {
     return;
   }
+  // An activity toggle is not a band change. Re-selecting the default
+  // frequency would also start monitoring on a previously stopped receiver.
+  bool const preserveDial = m_embeddedShellMode && m_mode == "FT8"
+      && (currentActivity == SpecOp::HOUND || m_specOp == SpecOp::HOUND
+          || activityId == static_cast<int>(SpecOp::HOUND));
+  QScopedValueRollback<bool> frequencyGuard(keep_frequency, keep_frequency || preserveDial);
   m_config.setSpecial_Activity(activityId);
   m_specOp = m_config.special_op_id();
 
@@ -10844,7 +10857,7 @@ void MainWindow::statusChanged()
   ++m_statusChangedGeneration;
   m_specOp=m_config.special_op_id();  // update m_specOp
   if (m_specOp==SpecOp::Q65_PILEUP && m_mode != "Q65") on_actionQ65_triggered();
-  QTimer::singleShot (50, [=] {       // only allow Wait & Call where it is appropriate
+  QTimer::singleShot (50, this, [this] {       // only allow Wait & Call where it is appropriate
       if((m_mode.startsWith("JT") or m_mode=="WSPR" or m_mode=="Echo" or m_mode=="FST4W"
          or (m_specOp!=SpecOp::NONE and m_specOp!=SpecOp::HOUND)
          or !ui->cbAutoSeq->isChecked() or m_hisCall=="") && ui->DX_Call_Button->isChecked())
@@ -14746,7 +14759,8 @@ bool MainWindow::prepareDecodedRow (QByteArray line_read, bool bDisplayPoints, D
   }
 
   prepared.rawLine = QString::fromUtf8 (prepared.line_read.constData ());
-  {
+  // An unresolved Fox must not inherit the selected station's identity.
+  if (!(m_mode == "FT8" && m_specOp == SpecOp::HOUND)) {
     auto const activePartnerCall = (!m_hisCall.trimmed ().isEmpty ()
                                     ? m_hisCall
                                     : ui->dxCallEntry->text ()).trimmed ().toUpper ();
@@ -15087,50 +15101,30 @@ void MainWindow::readFromStdout()                             //readFromStdout
           }
 
 #ifdef FOX_OTP
-          if ((SpecOp::HOUND == m_specOp) &&
-               ((m_config.superFox() && (decodedtext0.mid(24, 8) == "$VERIFY$")) || // $VERIFY$ K8R 920749
-               (decodedtext0.mid(24,-1).contains(QRegularExpression{"^[A-Z0-9]{2,6}\\.[0-9]{6}"})))) // K8R.920749
-          {
-            // two cases:
-            // QString test_return = QString{"203630 -12  0.1  775 ~  K8R.920749"};
-            // $VERIFY$ foxcall otp
-            // QString test_return = QString{"203630 -12  0.1  775 ~  $VERIFY$ K8R 920749"};
-            QStringList lineparts;
-            QString callsign, otp;
-            unsigned int hz;
-            lineparts = decodedtext0.string().split(' ', SkipEmptyParts);
-            if (lineparts.length() <= 6) {
-              QStringList otp_parts;
-              // split K8.V920749 into K8R and 920749
-              otp_parts = lineparts[5].split('.', SkipEmptyParts);
-              callsign = otp_parts[0];
-              otp = otp_parts[1];
-              hz = lineparts[3].toInt();
-              if (!m_config.ShowOTP() or decodedtext0.mid(24,-1).contains(" 000000")) filtered = true;
-            } else {
-              // split $VERIFY$ K8R 920749 into K8R and 920749
-              callsign = lineparts[6];
-              otp = lineparts[7];
-              hz = 750; // SF is 750
-              if (!m_config.ShowOTP() or decodedtext0.mid(24,-1).contains(" 000000")) filtered = true;
-            }
-            QDateTime verifyDateTime;
-            if (m_diskData) {
-              verifyDateTime = m_UTCdiskDateTime; // get the date set from reading the wav file
-            } else {
-              verifyDateTime = QDateTime(QDateTime::currentDateTimeUtc().date(),
-                                         QTime::fromString(lineparts[0], "hhmmss"));
-            }
-            if (!decodedtext0.mid(24,-1).contains(" 000000")) {
-              FoxVerifier *fv = new FoxVerifier(MainWindow::userAgent(),
-                                                &m_network_manager,
-                                                m_config.OTPUrl(),
-                                                callsign, // foxcall
-                                                verifyDateTime,
-                                                otp,
-                                                hz); // freq
-              connect(fv, &FoxVerifier::verifyComplete, this, &MainWindow::handleVerifyMsg);
-              m_verifications << fv;
+          if (m_specOp == SpecOp::HOUND) {
+            // Match the payload, not the number of whitespace-separated
+            // columns. An AP suffix adds a column even for a short beacon.
+            static QRegularExpression const verify {
+                QStringLiteral(R"(^\$VERIFY\$\s+([A-Z0-9/]{2,11})\s+([0-9]{6})(?:\s|$))")};
+            static QRegularExpression const beacon {
+                QStringLiteral(R"(^([A-Z0-9]{2,6})\.([0-9]{6})(?:\s|$))")};
+            QString const payload = decodedtext0.mid(24, -1).trimmed();
+            bool const super = m_config.superFox() && payload.startsWith("$VERIFY$");
+            auto const match = (super ? verify : beacon).match(payload);
+            if (match.hasMatch()) {
+              QString const otp = match.captured(2);
+              int const hz = super ? 750 : decodedtext0.frequencyOffset();
+              if (!m_config.ShowOTP() || otp == "000000") filtered = true;
+              QDateTime const verifyDateTime = m_diskData ? m_UTCdiskDateTime
+                  : QDateTime(QDateTime::currentDateTimeUtc().date(),
+                              QTime::fromString(decodedtext0.left(6), "hhmmss"));
+              if (otp != "000000" && verifyDateTime.isValid() && hz > 0) {
+                auto *fv = new FoxVerifier(MainWindow::userAgent(), &m_network_manager,
+                                           m_config.OTPUrl(), match.captured(1), verifyDateTime,
+                                           otp, static_cast<unsigned>(hz));
+                connect(fv, &FoxVerifier::verifyComplete, this, &MainWindow::handleVerifyMsg);
+                m_verifications << fv;
+              }
             }
           }
 #endif
@@ -15156,9 +15150,9 @@ void MainWindow::readFromStdout()                             //readFromStdout
         // Wait & Reply + FT4 NS (NCCC Sprints) reply to incoming RR73 messages
         if ((m_mode=="FT8" or m_mode=="FT2" or m_mode=="FT4" or m_mode=="Q65" or m_mode=="FST4" or m_mode=="JT65" or m_mode=="JT9" or m_mode=="JT4") && m_hisCall!=""
             && text.contains(" " + m_config.my_callsign() + " " + m_hisCall) && ((!text.contains("73 ")
+            && !(m_mode=="FT8" && m_specOp==SpecOp::HOUND)
             && m_config.Wait_features_enabled() && !ui->autoButton->isChecked())
             or ((m_mode=="FT2" or m_mode=="FT4") && SpecOp::NA_VHF==m_specOp && m_config.NCCC_Sprint()))) {
-              if (m_mode=="FT8" && SpecOp::HOUND==m_specOp && (text.mid(4,2).contains("15") or text.mid(4,2).contains("45"))) return;  // ignore stations calling in the wrong time slot
               tx_watchdog (false);
               m_bDoubleClicked = true;
               processMessage(decodedtext0);
@@ -15172,7 +15166,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
 
         // Wait & Call
         if (wait_and_call && (m_mode=="FT8" or m_mode=="FT2" or m_mode=="FT4" or m_mode=="Q65" or m_mode=="FST4" or m_mode=="JT65" or m_mode=="JT9" or m_mode=="JT4") &&
-            m_specOp!=SpecOp::FOX && ui->cbAutoSeq->isChecked() && m_hisCall!="" && !no_wait_and_call &&
+            m_specOp!=SpecOp::FOX && !(m_mode=="FT8" && m_specOp==SpecOp::HOUND)
+            && ui->cbAutoSeq->isChecked() && m_hisCall!="" && !no_wait_and_call &&
             (text.contains("CQ " + m_hisCall)
              || text.contains("CQ DX " + m_hisCall)
              || text.contains("QRZ " + m_hisCall))
@@ -15205,7 +15200,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
                   }
               } else {
                   if (text.contains(";")) {
-                    text2 = tw[3];    // analyze word 4 for filtering of combined messages
+                    text2 = tw.value(3, QStringLiteral("___")); // a combined reply may be truncated
                   } else {
                     text2 = tw[1];    // otherwise analyze word 2 for filtering
                   }
@@ -16247,11 +16242,42 @@ void MainWindow::readFromStdout()                             //readFromStdout
         }
       }
 
-      if((m_mode=="FT8" or m_mode=="FT2") and SpecOp::HOUND==m_specOp) {
+      bool const ft8Hound = m_mode == "FT8" && m_specOp == SpecOp::HOUND;
+      if (ft8Hound && !m_diskData && !m_tune && !decodedtext.isTX ()
+          && !decodedtext.isLowConfidence () && !decodedtext.string ().contains ('?')
+          && decodedtext.timeInSeconds () % 30 == 0) {
+        using namespace decodium::seq;
+        auto const payload = udp_decode_message_text (decodedtext.clean_string ()).trimmed ();
+        auto const local = m_config.my_callsign ();
+        auto const fox = ui->dxCallEntry->text ();
+        auto const exchange = houndExchange (payload, local, fox);
+        if (m_embeddedShellMode) {
+          // The bridge owns both TX selection and logging. The display mirror
+          // can filter the row out or deliver it again after TX was stopped.
+          Q_EMIT legacyHoundDecode ({decodedtext.left (6), QString::number (decodedtext.snr ()),
+                                    QString::number (decodedtext.dt ()),
+                                    QString::number (decodedtext.frequencyOffset ()), payload});
+        } else if (exchange.kind == HoundExchange::Complete && m_QSOProgress == ROGER_REPORT
+                   && houndSentReport (m_currentMessage, local, fox)) {
+          ui->stopTxButton->click ();
+          logQSOTimer.start (0);
+        }
+        // Keep the legacy frequency hopping and TX3 timeout only for an
+        // accepted report. A disabled TX or a HALT must never be rearmed here.
+        if (exchange.kind == HoundExchange::Report && legacyTxEnabled ()
+            && !ui->tx3->text ().isEmpty () && (!m_embeddedShellMode || m_ntx == 3)) {
+          m_rptRcvd = exchange.report;
+          m_rptSent = QString::number (decodedtext.snr ());
+          m_nFoxFreq = decodedtext.frequencyOffset ();
+          hound_reply ();
+        }
+      }
+
+      if (m_mode == "FT2" && m_specOp == SpecOp::HOUND) {
         if(decodedtext.string().contains(";")) {
           QString text = decodedtext.string().remove("<").remove(">");   // needed for Decodium multistream messages
           QStringList w=text.mid(24).split(" ",SkipEmptyParts);
-          QString foxCall=w.at(3);
+          if (w.size() < 5) continue;
           if(w.at(0)==m_config.my_callsign() or w.at(0)==Radio::base_callsign(m_config.my_callsign())) {
             //### Check for ui->dxCallEntry->text()==foxCall before logging! ###
             ui->stopTxButton->click ();
@@ -16283,7 +16309,6 @@ void MainWindow::readFromStdout()                             //readFromStdout
                   m_nFoxFreq=decodedtext.string().mid(16,4).toInt();
                   hound_reply ();
                 } else {
-                  if (m_mode=="FT8" && SpecOp::HOUND==m_specOp && (text.mid(4,2).contains("15") or text.mid(4,2).contains("45"))) return;  // ignore stations calling in the wrong time slot
                   if (text.contains(" " + m_config.my_callsign() + " " + m_hisCall) && !text.contains("73 "))  processMessage(decodedtext0);   // needed for Decodium multistream messages
                 }
               }
@@ -16296,8 +16321,10 @@ void MainWindow::readFromStdout()                             //readFromStdout
       if((m_mode!="FT8" and m_mode!="FT2") or (SpecOp::HOUND != m_specOp) or (SpecOp::HOUND == m_specOp and m_config.superFox())) {
         if(m_mode=="FT8" or m_mode=="FT2" or m_mode=="FT4" or m_mode=="Q65"
            or m_mode=="JT4" or m_mode=="JT65" or m_mode=="JT9" or m_mode=="FST4") {
-          if (m_bDXpedMode) dxpedAutoSequence (decodedtext);
-          auto_sequence (decodedtext, 25, 50);
+          if (!ft8Hound) {
+            if (m_bDXpedMode) dxpedAutoSequence (decodedtext);
+            auto_sequence (decodedtext, 25, 50);
+          }
         }
 
 // find and extract any report for myCall, but save in m_rptRcvd only if it's from DXcall
@@ -22316,7 +22343,7 @@ void MainWindow::mousePressEvent(QMouseEvent *event)    // mouse press events
 void MainWindow::on_dxCallEntry_textChanged (QString const& call)
 {
   auto const previousBase = Radio::base_callsign (m_hisCall).trimmed ().toUpper ();
-  if (SpecOp::HOUND==m_specOp && m_config.superFox() && !(m_bDoubleClicked or (m_hisCall0 != ""
+  if (!call.isEmpty() && SpecOp::HOUND==m_specOp && m_config.superFox() && !(m_bDoubleClicked or (m_hisCall0 != ""
        && (call.left(6).contains(m_hisCall0) or call.right(6).contains(m_hisCall0))))
        && !ui->DX_Call_Button->isChecked()) {  // allow Wait & Call
     clearDX();
@@ -24323,13 +24350,16 @@ void MainWindow::on_actionFT8_triggered()
   transitionTimer.start();
   // SuperFox changes also enter this path. Cancel the deferred UI update
   // if the embedded window is destroyed, or a different mode is selected.
-  QTimer::singleShot (50, this, [this] {
-    if (m_mode != "FT8") return;
-    if(m_specOp!=SpecOp::FOX) ui->TxFreqSpinBox->setValue(m_settings->value("TxFreq_old",1500).toInt());
-    if(m_specOp==SpecOp::FOX && !m_config.superFox()) ui->TxFreqSpinBox->setValue(m_TxFreqFox);
-    if(SpecOp::HOUND == m_specOp && m_config.superFox()) clearDX();
+  QTimer::singleShot (50, this, [this, activity = m_specOp, superFox = m_config.superFox()] {
+    if (m_mode != "FT8" || m_specOp != activity || m_config.superFox() != superFox) return;
+    // The bridge may already have selected a Fox and applied a new TX
+    // frequency. Never clear that QSO from a delayed mode-change callback.
+    if (!(m_embeddedShellMode && activity == SpecOp::HOUND)) {
+      if(activity!=SpecOp::FOX) ui->TxFreqSpinBox->setValue(m_settings->value("TxFreq_old",1500).toInt());
+      if(activity==SpecOp::FOX && !superFox) ui->TxFreqSpinBox->setValue(m_TxFreqFox);
+      ui->cbHoldTxFreq->setChecked (HoldTxFreqStatus);
+    }
     on_sbSubmode_valueChanged(ui->sbSubmode->value());
-    ui->cbHoldTxFreq->setChecked (HoldTxFreqStatus);
   });
   m_mode="FT8";
   m_dtSamples.clear();  // discard stale DT samples from previous mode
@@ -24437,7 +24467,7 @@ void MainWindow::on_actionFT8_triggered()
       m_wideGraph->setRxFreq(ui->RxFreqSpinBox->value());
       m_wideGraph->setTol(ui->sbFtol->value());
       m_wideGraph->setSuperHound(true);
-      clearDX();
+      if (!m_embeddedShellMode) clearDX();
       if(ui->RxFreqSpinBox->value() < 700 or ui->RxFreqSpinBox->value() > 800)
         ui->RxFreqSpinBox->setValue(750);
     } else {
@@ -24487,12 +24517,21 @@ void MainWindow::on_actionFT8_triggered()
 
   if((SpecOp::FOX==m_specOp or SpecOp::HOUND==m_specOp) and !m_config.superFox() and !m_config.split_mode()
      and !m_bWarnedSplit and m_config.rig_name() != "None") {
-    QString errorMsg;
-    MessageBox::critical_message (this,
-       "Operation in FT8 DXpedition mode normally requires\n"
-       " *Split* rig control (either *Rig* or *Fake It* on\n"
-       "the *Settings | Radio* tab.)", errorMsg);
-    m_bWarnedSplit=true;
+    m_bWarnedSplit = true;
+    QString const warning = tr ("Operation in FT8 DXpedition mode normally requires\n"
+                                " *Split* rig control (either *Rig* or *Fake It* on\n"
+                                "the *Settings | Radio* tab.)");
+    if (m_embeddedShellMode) {
+      // Do not run a modal event loop during construction of the hidden
+      // backend. Deliver after its signal connections are installed.
+      QTimer::singleShot (0, this, [this, warning] {
+        if ((m_specOp == SpecOp::FOX || m_specOp == SpecOp::HOUND)
+            && !m_config.superFox() && !m_config.split_mode())
+          legacyRaiseWarning (tr ("Fox/Hound"), warning, QString {});
+      });
+    } else {
+      MessageBox::critical_message (this, warning, QString {});
+    }
   }
   initExternalCtrl();   //avt 1/3/24
   if (ui->labDXped->isVisible()) ui->labDXped->setStyleSheet("QLabel {background-color: red; color: white;}");
@@ -25095,7 +25134,7 @@ void MainWindow::switch_mode (Mode mode)
     ui->rh_decodes_widget->setVisible (false);     // UR disable for AL + widescreen versions
     ui->lh_decodes_title_label->setVisible(false);
   }
-  QTimer::singleShot (500, [=] {
+  QTimer::singleShot (500, this, [this] {
     if (!(m_mode=="Echo" or ((m_mode=="Q65" or m_mode=="JT65") && m_config.decode_at_52s()))
         && ui->actionAstronomical_data->isChecked () && m_config.auto_astro()) ui->actionAstronomical_data->setChecked (false);
   });
@@ -25488,7 +25527,7 @@ void MainWindow::on_bandComboBox_activated (int index)
 void MainWindow::band_changed (Frequency f)
 {
   msk144qsy = false;  // MSK144 QSY
-  QTimer::singleShot (900, [=] {
+  QTimer::singleShot (900, this, [this] {
       restoreMsk144PeriodForCurrentBand();
   });
   // Don't allow a7 decodes during the first period because they can be leftovers from the previous band
@@ -25685,6 +25724,7 @@ void MainWindow::stopTuneATU()
 
 void MainWindow::on_stopTxButton_clicked()                    // Stop Tx
 {
+  if (m_mode == "FT8" && m_specOp == SpecOp::HOUND) TxAgainTimer.stop ();
   // PTT falling after an operator abort is not a completed AutoCQ call.
   m_autoCqBurstPttLatched = false;
   resetRttyTransmissionState();
@@ -27007,7 +27047,7 @@ void MainWindow::on_sbSubmode_valueChanged(int n)
   statusUpdate ();
   check_button_color();
   // save last used parameters
-  QTimer::singleShot (200, [=] {
+  QTimer::singleShot (200, this, [this] {
     if (m_mode=="Q65") m_settings->setValue("SubMode_Q65",ui->sbSubmode->value());
     if (m_mode=="JT65") m_settings->setValue("SubMode_JT65",ui->sbSubmode->value());
     if (m_mode=="JT4") m_settings->setValue("SubMode_JT4",ui->sbSubmode->value());
@@ -30496,7 +30536,7 @@ void MainWindow::on_houndButton_clicked (bool checked)
   } else {
     m_config.setSpecial_None();
     keep_frequency = true;
-    QTimer::singleShot (250, [=] {keep_frequency = false;});
+    QTimer::singleShot (250, this, [] {keep_frequency = false;});
   }
   m_specOp=m_config.special_op_id();
   if(m_mode=="FT2") on_actionFT2_triggered();

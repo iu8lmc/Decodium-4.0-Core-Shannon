@@ -9,6 +9,7 @@
 #include "LegacyHashResolve.h"
 #include "DecodiumBridgeTxPolicy.h"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include "Sequencer/QsoSequencerRules.hpp"
 #include "Network/DecoSyncTime.hpp"
 #include "DxccLookup.h"
@@ -183,9 +184,10 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     // 1.0.304 (#9) — resume-on-reply: se in Halt con partner armato e quello ri-risponde,
     // riprende il QSO (re-ingaggio via processDecodeDoubleClick). Se ha ripreso, salta
     // l'auto-seq su QUESTA batch (più sotto) per evitare doppio advance sullo stesso decode.
-    bool const resumedQso = ft8DeepInTxListOnly ? false : tryResumeQsoOnReply(rows);
+    bool const ft8Hound = m_houndMode && m_mode == QStringLiteral("FT8");
+    bool const resumedQso = !ft8Hound && !ft8DeepInTxListOnly && tryResumeQsoOnReply(rows);
     // DX-watch armato: se il target compare on-air, ARMED -> CALLING. Inerte se non armato.
-    if (!resumedQso && !ft8DeepInTxListOnly) tryArmedWatchSeesTarget(rows);
+    if (!ft8Hound && !resumedQso && !ft8DeepInTxListOnly) tryArmedWatchSeesTarget(rows);
     if (!ft8DeepInTxListOnly) observeTargetCallDecodeRows(rows, serialMode.isEmpty() ? m_mode : serialMode);
 
     if (rows.isEmpty() && serialMode == QStringLiteral("FT2")) {
@@ -333,7 +335,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         && !m_callsign.isEmpty()
         && (m_autoSeq || m_autoCqRepeat);
     bool autoCallStarted = false;
-    if (!ft8DeepInTxListOnly && !resumedQso && m_autoCallEnabled) {
+    if (!ft8Hound && !ft8DeepInTxListOnly && !resumedQso && m_autoCallEnabled) {
         autoCallStarted = tryAutoCallFromRows(rows);
     }
     bool const autoSeqActive =
@@ -343,7 +345,20 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         && ((m_autoSeq && (m_txEnabled || !m_dxCall.isEmpty()))
             || m_autoCqRepeat);
     bool autoSeqGotResponse = false;
-    if (!ft8DeepInTxListOnly && mamMultiStreamSequencerActive()) {
+    if (ft8Hound) {
+        if (!ft8DeepInTxListOnly && !m_dxCall.isEmpty()) {
+            for (QString const& row : std::as_const(rows)) {
+                QStringList fields = parseFt8Row(row);
+                if (fields.size() < 5
+                    || houndExchange(fields[4], m_callsign, m_dxCall).kind == HoundExchange::Ignore)
+                    continue;
+                fields[0] = decodeEntryTimeForRow(fields[0]);
+                autoSequenceStep(fields);
+                autoSeqGotResponse = true;
+                if (m_dxCall.isEmpty()) break;
+            }
+        }
+    } else if (!ft8DeepInTxListOnly && mamMultiStreamSequencerActive()) {
         for (QString const& row : std::as_const(rows)) {
             QStringList const fields = parseFt8Row(row);
             if (fields.size() >= 5) {

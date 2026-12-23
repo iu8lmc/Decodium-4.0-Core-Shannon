@@ -63,6 +63,15 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                 this, &DecodiumBridge::onLegacyWaterfallRow);
         connect(m_legacyBackend, &DecodiumLegacyBackend::audioSamplesReady,
                 this, &DecodiumBridge::onLegacyAudioSamples);
+        // Consume live Hound decodes once, before the display filters and
+        // independently of the ordinary FT8 Auto Seq toggle.
+        connect(m_legacyBackend, &DecodiumLegacyBackend::houndDecode,
+                this, [this](QStringList const& fields) {
+            if (!m_shuttingDown && m_mode == QStringLiteral("FT8") && m_houndMode
+                && usingLegacyBackendForRx()) {
+                autoSequenceStep(fields);
+            }
+        });
         connect(m_legacyBackend, &DecodiumLegacyBackend::adifLogged,
                 this, &DecodiumBridge::mirrorLegacyLoggedAdif);
         connect(m_legacyBackend, &DecodiumLegacyBackend::warningRaised,
@@ -564,7 +573,7 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
         // deve restare vivo per inoltrare LoggedADIF/QSOLogged ai log esterni.
         initUdpMessageClient();
 
-        if (legacyTxBackendRequested() && m_monitoring && !m_transmitting && !m_tuning) {
+        if (usingLegacyBackendForRx() && m_monitoring && !m_transmitting && !m_tuning) {
             migrateActiveMonitoringToLegacyBackend();
         }
     }

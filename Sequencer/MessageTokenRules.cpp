@@ -1,6 +1,7 @@
 // Corpi spostati VERBATIM da DecodiumBridge.cpp (erano static a file scope,
 // step A3 strangler). Qualsiasi modifica alla logica va fatta QUI.
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 
 #include <QRegularExpression>
 
@@ -699,6 +700,9 @@ QStringList normalizedMessageTokens(QString const& message)
 QString decodedDxCallToken(QString const& message)
 
 {
+    if (isFoxCombinedMessage(message)) {
+        return normalizeCallToken(message.simplified().section(QLatin1Char(' '), 3, 3));
+    }
 
     QStringList const tokens = normalizedMessageTokens(message);
 

@@ -2,6 +2,7 @@
 #include "DecodeValidationRules.h"
 #include "Detector/CallsignHash28.h"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include "DxccLookup.h"
 #include "Radio.hpp"
 #include "helper_functions.h"
@@ -130,6 +131,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
         if (testoForma.isEmpty()) {
             testoForma = entry.value(QStringLiteral("message")).toString().trimmed();
         }
+        bool const combinedFox = m_mode == QStringLiteral("FT8") && isFoxCombinedMessage(testoForma);
         static const QRegularExpression locatoreForma {
             QStringLiteral("^[A-R]{2}[0-9]{2}([A-X]{2})?$")};
         for (QString token : testoForma.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
@@ -138,6 +140,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
                 || token == QStringLiteral("DX") || token == QStringLiteral("QRZ")
                 || token == QStringLiteral("73") || token == QStringLiteral("RR73")
                 || token == QStringLiteral("RRR") || token == QStringLiteral("TU")) continue;
+            if (combinedFox && token == QStringLiteral("RR73;")) continue;
             if (locatoreForma.match(token).hasMatch()) continue;
             if (token.startsWith(QStringLiteral("R-")) || token.startsWith(QStringLiteral("R+"))
                 || token.startsWith(QLatin1Char('-')) || token.startsWith(QLatin1Char('+'))) continue;

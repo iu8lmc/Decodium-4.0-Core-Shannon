@@ -1302,6 +1302,9 @@ Item {
                                     property real pressSceneX: 0
                                     property bool moved: false
                                     property bool wheelAdjusted: false
+                                    // Non tutti i backend mouse includono il tasto destro
+                                    // in wheel.buttons (in particolare durante WM_MOUSEWHEEL).
+                                    property bool rightButtonHeld: false
 
                                     Timer {
                                         id: holdTimer
@@ -1321,6 +1324,8 @@ Item {
                                         armed = false
                                         moved = false
                                         wheelAdjusted = false
+                                        if (mouse.button === Qt.RightButton)
+                                            rightButtonHeld = true
                                         pressSceneX = mapToItem(topControlsFlow, mouse.x, mouse.y).x
                                         if (mouse.button === Qt.LeftButton)
                                             holdTimer.start()
@@ -1341,6 +1346,8 @@ Item {
                                     }
 
                                     onReleased: function(mouse) {
+                                        if (mouse.button === Qt.RightButton)
+                                            rightButtonHeld = false
                                         holdTimer.stop()
                                         if (armed) {
                                             var sx = mapToItem(topControlsFlow, mouse.x, mouse.y).x
@@ -1365,6 +1372,8 @@ Item {
 
                                     onCanceled: {
                                         holdTimer.stop()
+                                        rightButtonHeld = false
+                                        wheelAdjusted = false
                                         if (armed) {
                                             txDragGhost.stop()
                                             txCtrlRepeater.dragIndex = -1
@@ -1376,9 +1385,15 @@ Item {
                                     // Tasto destro tenuto + rotellina su un pulsante con
                                     // wheelAdjustsTx (Enable TX): regola la potenza TX (txOutputLevel).
                                     onWheel: function(wheel) {
+                                        var rightHeld = rightButtonHeld
+                                                || (pressedButtons & Qt.RightButton)
+                                                || (wheel.buttons & Qt.RightButton)
+                                        var deltaY = wheel.angleDelta.y
+                                        if (deltaY === 0 && wheel.pixelDelta)
+                                            deltaY = wheel.pixelDelta.y
                                         if (btnLoader.item && btnLoader.item.wheelAdjustsTx === true
-                                                && (wheel.buttons & Qt.RightButton)) {
-                                            txPanel.nudgeTxPwr(wheel.angleDelta.y > 0)
+                                                && rightHeld && deltaY !== 0) {
+                                            txPanel.nudgeTxPwr(deltaY > 0)
                                             wheelAdjusted = true
                                             wheel.accepted = true
                                         } else {

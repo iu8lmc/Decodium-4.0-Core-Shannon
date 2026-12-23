@@ -5,6 +5,7 @@
 // fallire PRIMA che la regressione arrivi in release.
 #include <QtTest>
 #include "Sequencer/Ft2TimerRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 
 #include "Sequencer/QsoSequencerRules.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -44,6 +45,103 @@ class TestQsoSequencerRules final : public QObject
   Q_OBJECT
 
 private slots:
+  void houndReportThenSignoff ()
+  {
+    using namespace decodium::seq;
+    QString const me = QStringLiteral("IK7YCE"), fox = QStringLiteral("DP1POL");
+    for (QString const& text : {QStringLiteral("IK7YCE DP1POL -10"),
+                                QStringLiteral("G0YCE RR73; IK7YCE <DP1POL> -10"),
+                                QStringLiteral("g0yce rr73;  ik7yce dp1pol -10 a3")}) {
+      auto const rx = houndExchange(text, me, fox);
+      QCOMPARE (rx.kind, HoundExchange::Report);
+      QCOMPARE (rx.report, QStringLiteral("-10"));
+    }
+    for (QString const& text : {QStringLiteral("IK7YCE DP1POL RR73"),
+                                QStringLiteral("IK7YCE <DP1POL> RR73 a2"),
+                                QStringLiteral("IK7YCE RR73; G0YCE <DP1POL> -10"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL +00")}) {
+      auto const rx = houndExchange(text, me, fox);
+      QCOMPARE (rx.kind, HoundExchange::Complete);
+      QVERIFY (rx.report.isEmpty());
+    }
+    QCOMPARE (decodedDxCallToken(QStringLiteral("IK7YCE RR73; G0YCE <DP1POL> -10")), fox);
+    QCOMPARE (decodedDxCallToken(QStringLiteral("G0YCE RR73; IK7YCE DP1POL -10")), fox);
+    QVERIFY (houndSentReport(QStringLiteral("DP1POL IK7YCE R-18"), me, fox));
+    QVERIFY (houndSentReport(QStringLiteral("<DP1POL> IK7YCE R+00"), me, fox));
+    for (QString const& text : {QStringLiteral("DP1POL IK7YCE JN81"),
+                                QStringLiteral("DP1POL IK7YCE -18"),
+                                QStringLiteral("DP1POL IK7YCE RR73"),
+                                QStringLiteral("DP1POL IK7YCE R-1"),
+                                QStringLiteral("DP1POL IK7YCE R+99"),
+                                QStringLiteral("DP1POL IK7YCE R-18 TU"),
+                                QStringLiteral("G0YCE IK7YCE R-18"),
+                                QStringLiteral("DP1POL G0YCE R-18"),
+                                QStringLiteral("IK7YCE DP1POL R-18"),
+                                QStringLiteral("<...> IK7YCE R-18")})
+      QVERIFY2 (!houndSentReport(text, me, fox), qPrintable(text));
+  }
+
+  void houndRejectsAmbiguousReplies ()
+  {
+    using namespace decodium::seq;
+    QString const me = QStringLiteral("IK7YCE"), fox = QStringLiteral("DP1POL");
+    for (QString const& text : {QString(), QStringLiteral("IK7YCE RR73;"),
+                                QStringLiteral("IK7YCE RR73; G0YCE"),
+                                QStringLiteral("IK7YCE RR73; IK7YCE <DP1POL> -10"),
+                                QStringLiteral("IK7YCE RR73; IK7YCE/P DP1POL -10"),
+                                QStringLiteral("IK7YCE RR73; DP1POL DP1POL -10"),
+                                QStringLiteral("IK7YCE RR73; CQ DP1POL -10"),
+                                QStringLiteral("IK7YCE RR73; <...> DP1POL -10"),
+                                QStringLiteral("IK7YCE RR73; G0YCE <...> -10"),
+                                QStringLiteral("IK7YCE RR73; G0YCE <DP1POL -10"),
+                                QStringLiteral("IK7YCE 73; G0YCE DP1POL -10"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL -1x"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL -09"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL -32"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL +34"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL -00"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL +00 ? a2"),
+                                QStringLiteral("IK7YCE RR73; G0YCE DP1POL +00 extra")}) {
+      QVERIFY2 (!isFoxCombinedMessage(text), qPrintable(text));
+      QVERIFY2 (houndExchange(text, me, fox).kind == HoundExchange::Ignore, qPrintable(text));
+    }
+    for (QString const& text : {QStringLiteral("IK7YCE DP1POL RR73 ?"),
+                                QStringLiteral("IK7YCE DP1POL RR73? a4"),
+                                QStringLiteral("IK7YCE DP1POL 73"),
+                                QStringLiteral("IK7YCE <...> RR73"),
+                                QStringLiteral("IK7YCE G0YCE RR73"),
+                                QStringLiteral("G0YCE DP1POL RR73"),
+                                QStringLiteral("IK7YCE DP1POL R-10"),
+                                QStringLiteral("IK7YCE DP1POL +50"),
+                                QStringLiteral("IK7YCE RR73; G0YCE <K8R> -10"),
+                                QStringLiteral("W9XYZ RR73; G0YCE DP1POL -10")})
+      QVERIFY2 (houndExchange(text, me, fox).kind == HoundExchange::Ignore, qPrintable(text));
+    QVERIFY (isFoxCombinedMessage(QStringLiteral("IK7YCE RR73; G0YCE <K8R> -10")));
+    QVERIFY (isFoxCombinedMessage(QStringLiteral("IK7YCE RR73; G0YCE <K8R> -30")));
+    QVERIFY (isFoxCombinedMessage(QStringLiteral("IK7YCE RR73; G0YCE <K8R> +32")));
+    QVERIFY (isFoxCombinedMessage(QStringLiteral("W9XYZ RR73; G0YCE DP1POL -10")));
+    QCOMPARE (houndExchange(QStringLiteral("IK7YCE DP1POL RR73"), me, {}).kind, HoundExchange::Ignore);
+  }
+
+  void houndCompoundPartnerIdentity ()
+  {
+    using namespace decodium::seq;
+    QString const me = QStringLiteral("IK7YCE/P"), fox = QStringLiteral("KH1/KH7Z");
+    QCOMPARE (houndExchange(QStringLiteral("IK7YCE RR73; G0YCE <KH1/KH7Z> -12"), me, fox).kind,
+              HoundExchange::Complete);
+    QCOMPARE (houndExchange(QStringLiteral("<IK7YCE/P> KH7Z +03"), me, fox).kind, HoundExchange::Report);
+    QCOMPARE (houndExchange(QStringLiteral("IK7YCE KH7Z RR73"), me, fox).kind, HoundExchange::Complete);
+    QCOMPARE (houndExchange(QStringLiteral("IK7YCE KH2/KH7Z RR73"), me, fox).kind, HoundExchange::Ignore);
+    QCOMPARE (houndExchange(QStringLiteral("IK7YCE/M KH7Z RR73"), me, fox).kind, HoundExchange::Ignore);
+    QVERIFY (houndSentReport(QStringLiteral("<KH1/KH7Z> IK7YCE R-09"), me, fox));
+    QVERIFY (!houndSentReport(QStringLiteral("<KH2/KH7Z> IK7YCE R-09"), me, fox));
+    QVERIFY (!houndSentReport(QStringLiteral("KH7Z IK7YCE/M R-09"), me, fox));
+    QCOMPARE (houndExchange(QStringLiteral("K8R 9H1SR RR73"), QStringLiteral("K8R/QRP"),
+                            QStringLiteral("9H1SR")).kind, HoundExchange::Complete);
+    QVERIFY (houndSentReport(QStringLiteral("K8R G0YCE R-05"), QStringLiteral("G0YCE"),
+                             QStringLiteral("KH1/K8R")));
+  }
+
   void ft2DirectedTuClick ()
   {
     using namespace decodium::seq;

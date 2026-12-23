@@ -2,6 +2,7 @@
 #include "DecodeValidationRules.h"
 #include "SpecialOperationBounds.h"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include "Radio.hpp"
 #include <QDateTime>
 
@@ -22,6 +23,8 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
                                                 QString* reason,
                                                 bool allowUnresolvedPlaceholder) const
 {
+    // Type 0.1 carries the Fox in word four. RR73; is not a callsign.
+    if (m_mode == QStringLiteral("FT8") && isFoxCombinedMessage(message)) return true;
     QStringList const tokens = normalizedMessageTokens(message);
 
     // Il messaggio e' nella forma canonica del tipo 4 ("<IU8LMC> II8IHBC")?

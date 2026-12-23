@@ -928,6 +928,7 @@ public:
     // Audio levels
     double audioLevel() const;
     double sMeter() const;
+    Q_INVOKABLE QVariantMap audioInputDiagnostics() const;
     bool legacyBackendActive() const { return usingLegacyBackendForTx(); }
     double rxInputLevel() const { return m_rxInputLevel; }
     void setRxInputLevel(double v);

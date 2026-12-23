@@ -424,7 +424,7 @@ void DecodiumBridge::startTx()
               " cache=" + QString::number((m_txAudioCache.message == msg.trimmed()) ? 1 : 0));
 
 #if defined(Q_OS_MAC)
-    {
+    if (!(m_decoPortUseRemote && m_houndMode && txMode == QStringLiteral("FT8"))) {
         bool requestedDeviceFound = false;
         QAudioDevice outDev = resolveTxOutputDevice(&requestedDeviceFound);
 
@@ -700,6 +700,15 @@ void DecodiumBridge::startTx()
                       ? QStringLiteral("startTx: TCI audio path selected, skipping local TX audio device")
                       : QStringLiteral("startTx: remote radio selected, skipping local TX audio device"));
     }
+    applyConfiguredCatRigMode(QStringLiteral("startTx"));
+    // The gateway validates the link, keys PTT and queues the first audio
+    // frames. A refusal must not advance retries or create a TX3/log entry.
+    double waveSeconds = 0.0;
+    if (m_decoPortUseRemote && !decoPortSendTxWave(wave, &waveSeconds)) {
+        bridgeLog(QStringLiteral("startTx: DecoPort transmit refused"));
+        return;
+    }
+
     if (m_recordTxEnabled) {
         QString const txRecordPath = buildTxRecordingPath(txMode, false);
         saveTxRecordingAsync(txRecordPath, wave, 48000, QStringLiteral("TX"));
@@ -745,7 +754,6 @@ void DecodiumBridge::startTx()
     m_activeTxMessage = msg.trimmed();
     m_activeTxWasPureAutoCqCq = isAutoCqBurstPureCq(m_activeTxNumber,
                                                      m_activeTxMessage);
-    applyConfiguredCatRigMode(QStringLiteral("startTx"));
     bool const satelliteHalfDuplex = ft2LinkSatelliteHalfDuplexOperationActive();
     bool const voxPtt = activeCatUsesVoxPtt(this, m_hamlibCat, m_catBackend, m_omniRigCat);
     double const startTxDialHz = satelliteHalfDuplex
@@ -770,7 +778,9 @@ void DecodiumBridge::startTx()
         syncActiveCatTxSplitFrequency(QStringLiteral("startTx"));
     }
     int asyncPttAudioDelayMs = 0;
-    if (satelliteHalfDuplex && m_hamlibCat && startTxCanPtt) {
+    if (m_decoPortUseRemote) {
+        // PTT is owned by decoPortSendTxWave, not the local CAT backend.
+    } else if (satelliteHalfDuplex && m_hamlibCat && startTxCanPtt) {
         QElapsedTimer catTimer;
         catTimer.start();
         m_hamlibCat->setRigPtt(true);
@@ -865,16 +875,6 @@ void DecodiumBridge::startTx()
     // va alla radio, che sta da un'altra parte. Tutto il resto della
     // trasmissione — sequencer, log, fine dello slot — resta com'era.
     if (m_decoPortUseRemote) {
-        double waveSeconds = 0.0;
-        if (!decoPortSendTxWave(wave, &waveSeconds)) {
-            m_transmitting = false;
-            emit transmittingChanged();
-            m_txPcmData.clear();
-            m_activeTxNumber = 0;
-            m_activeTxMessage.clear();
-            bridgeLog(QStringLiteral("startTx: DecoPort transmit refused"));
-            return;
-        }
         quint64 const serial = m_txPlaybackSerial;
         int const holdMs = static_cast<int>(waveSeconds * 1000.0)
                            + qMax(200, static_cast<int>(

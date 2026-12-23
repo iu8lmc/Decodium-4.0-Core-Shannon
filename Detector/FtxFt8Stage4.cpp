@@ -1367,9 +1367,48 @@ bool ft8_word_has_valid_punctuation (std::string const& word)
   return !has_report_sign || is_report_token (word);
 }
 
-bool is_plausible_ft8_message_for_emit (FixedChars<kFt8DecodedChars> const& decoded)
+bool is_dxpedition_reply (std::vector<std::string> const& words, signed char const* bits)
+{
+  // Type 0.1 is the only dual reply: H1 RR73; H2 <Fox> report.
+  // The text-only test interface has no bits. On air verify n3=1 and i3=0.
+  if (bits && (bits[71] || bits[72] || bits[73] != 1 || bits[74] || bits[75] || bits[76]))
+    return false;
+
+  auto const valid_call = [] (std::string const& call) {
+    auto const slash = call.find ('/');
+    if (slash != std::string::npos
+        && (slash == 0 || slash + 1 == call.size () || call.find ('/', slash + 1) != std::string::npos))
+      return false;
+    return std::all_of (call.begin (), call.end (), [] (char ch) {
+      return (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '/';
+    }) && (is_standard_call_word (call) || is_resolved_hash_call_word (call));
+  };
+  if (words[1] != "RR73;" || words[0] == words[2]
+      || !valid_call (words[0]) || !valid_call (words[2]))
+    return false;
+
+  std::string const& fox = words[3];
+  if (fox.size () < 5 || fox.front () != '<' || fox.back () != '>')
+    return false;
+  std::string const inner = fox.substr (1, fox.size () - 2);
+  if (inner != "..." && (inner == words[0] || inner == words[2] || !valid_call (inner)))
+    return false;
+
+  // The five-bit field represents even reports from -30 to +32.
+  std::string const& report = words[4];
+  if (report.size () != 3 || (report[0] != '+' && report[0] != '-') || !is_report_token (report))
+    return false;
+  int const magnitude = 10 * (report[1] - '0') + (report[2] - '0');
+  return magnitude % 2 == 0
+      && (report[0] == '-' ? magnitude > 0 && magnitude <= 30 : magnitude <= 32);
+}
+
+bool is_plausible_ft8_message_for_emit (FixedChars<kFt8DecodedChars> const& decoded,
+                                        signed char const* bits)
 {
   std::vector<std::string> const words = split_words (trim_fixed (decoded));
+  if (words.size () == 5)
+    return is_dxpedition_reply (words, bits);
   if (words.size () < 2 || words.size () > 4)
     {
       return false;
@@ -1421,7 +1460,8 @@ FixedChars<kFt8DecodedChars> normalize_resolved_hash_call_tokens (
 {
   std::string const trimmed = trim_fixed (decoded);
   std::vector<std::string> words = split_words (trimmed);
-  if (words.empty ())
+  // The type 0.1 packer requires <Fox> to recognise the dual reply.
+  if (words.empty () || (words.size () == 5 && words[1] == "RR73;"))
     {
       return decoded;
     }
@@ -3271,7 +3311,15 @@ std::vector<std::string> superfox_unpack_lines (
   lines.reserve (kSuperFoxMaxDecodeLines);
 
   int const i3 = static_cast<int> (superfox_read_bits (xdec, 326, 3));
-  std::string foxcall = superfox_unpack_call28 (static_cast<int> (superfox_read_bits (xdec, 0, 28)));
+  // The unimplemented compound exchange (1) and reserved layouts must
+  // never be interpreted as standard RR73s for unrelated stations.
+  if (i3 == 1 || i3 > 3)
+    {
+      return lines;
+    }
+  std::string const foxcall = i3 == 3
+      ? superfox_decode_compound_call (superfox_read_bits (xdec, 0, 58))
+      : superfox_unpack_call28 (static_cast<int> (superfox_read_bits (xdec, 0, 28)));
   int ncq = 0;
 
   if (i3 == 2)
@@ -3282,7 +3330,6 @@ std::vector<std::string> superfox_unpack_lines (
     }
   else if (i3 == 3)
     {
-      foxcall = superfox_decode_compound_call (superfox_read_bits (xdec, 0, 58));
       std::string const grid4 = superfox_unpack_grid15 (static_cast<int> (superfox_read_bits (xdec, 58, 15)));
       lines.push_back ("CQ " + foxcall + (grid4.empty () ? std::string {} : " " + grid4));
 
@@ -3301,19 +3348,15 @@ std::vector<std::string> superfox_unpack_lines (
 
   if (i3 != 3)
     {
-      int report_offset = (i3 == 2) ? 140 : 280;
-      int report_count = 4;
-      std::array<std::string, 5> reports {};
-      for (int i = 0; i < report_count; ++i)
-        {
-          reports[static_cast<size_t> (i)] =
-              superfox_format_report (static_cast<int> (superfox_read_bits (xdec, report_offset + 5 * i, 5)));
-        }
-
-      int const max_calls = (i3 == 2 || i3 == 3) ? 4 : 9;
+      // The first c28 is the Fox. The four reports follow all Hound
+      // fields, including any unused positions. Only type 0 has H1-H5
+      // with implicit RR73 before the four reported calls.
+      int const implicit_rr73 = i3 == 2 ? 0 : 5;
+      int const max_calls = implicit_rr73 + 4;
+      int const report_offset = 28 * (1 + max_calls);
       for (int i = 0; i < max_calls; ++i)
         {
-          int const n28 = static_cast<int> (superfox_read_bits (xdec, 28 * i, 28));
+          int const n28 = static_cast<int> (superfox_read_bits (xdec, 28 * (1 + i), 28));
           if (n28 == 0 || n28 == kSuperFoxNqu1Rks)
             {
               continue;
@@ -3331,17 +3374,14 @@ std::vector<std::string> superfox_unpack_lines (
             {
               ++ncq;
             }
-          else if (i3 == 2)
-            {
-              message += " " + reports[static_cast<size_t> (i)];
-            }
-          else if (i < 5)
+          else if (i < implicit_rr73)
             {
               message += " RR73";
             }
           else
             {
-              message += " " + reports[static_cast<size_t> (i - 5)];
+              int const offset = report_offset + 5 * (i - implicit_rr73);
+              message += " " + superfox_format_report (static_cast<int> (superfox_read_bits (xdec, offset, 5)));
             }
 
           if (ncq <= 1 || !is_cq)
@@ -3665,7 +3705,7 @@ struct AsyncCollector
     (void) sync;
     FixedChars<kFt8DecodedChars> const normalized_decoded =
         normalize_resolved_hash_call_tokens (decoded);
-    if (!is_plausible_ft8_message_for_emit (normalized_decoded))
+    if (!is_plausible_ft8_message_for_emit (normalized_decoded, message77))
       {
         return;
       }
@@ -3819,7 +3859,7 @@ struct AsyncCollector
             FixedChars<kFt8DecodedChars> const normalized_unpacked =
                 normalize_resolved_hash_call_tokens (unpacked);
             if (has_unresolved_hash_placeholder (unpacked)
-                || !is_plausible_ft8_message_for_emit (unpacked))
+                || !is_plausible_ft8_message_for_emit (unpacked, bits))
               {
                 continue;
               }
@@ -8444,7 +8484,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                 }
 	          continue;
 	        }
-	      if (!is_plausible_ft8_message_for_emit (candidate_msg))
+	      if (!is_plausible_ft8_message_for_emit (candidate_msg, message77.data ()))
 	        {
               if (trace_target)
                 {
@@ -9992,7 +10032,7 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
       message = normalize_resolved_hash_call_tokens (message);
       if (!ftx_ft8_validate_candidate_meta_c (hit.word.data (), hit.word.data (), hit.hard_errors,
                                               unpacked, quirky, request.ncontest)
-          || has_malformed_call_word (message) || !is_plausible_ft8_message_for_emit (message))
+          || has_malformed_call_word (message) || !is_plausible_ft8_message_for_emit (message, hit.word.data ()))
         continue;
 
       // For a standard exchange, require direct evidence in both data
@@ -10783,7 +10823,7 @@ extern "C" int ftx_ft8_message_is_plausible_for_emit_c (char const msg37[37])
     }
   FixedChars<kFt8DecodedChars> const normalized =
       normalize_resolved_hash_call_tokens (fixed_from_chars<kFt8DecodedChars> (msg37));
-  return is_plausible_ft8_message_for_emit (normalized) ? 1 : 0;
+  return is_plausible_ft8_message_for_emit (normalized, nullptr) ? 1 : 0;
 }
 
 extern "C" void ftx_ft8_stage4_seed_known_cq_c (char const* call, char const* grid,

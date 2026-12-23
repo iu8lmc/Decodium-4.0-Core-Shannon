@@ -40,9 +40,12 @@ bool DecodiumBridge::advanceQsoState(int txNum)
             }
         }
     }
+    // Hound must call with TX1, then wait for the Fox's RR73 after TX3.
+    // Never substitute TX2 if the operator disabled TX1.
+    bool const ft8Hound = m_houndMode && m_mode == QStringLiteral("FT8");
     // Step A2 strangler: regole di remap estratte in Sequencer/QsoSequencerRules
     // (QuickQSO Ultra2 salta TX1; 1.0.379 fallback Tx1-disabled). Log invariati.
-    {
+    if (!ft8Hound) {
         auto const remap = decodium::seq::remapRequestedTxStep(
             txNum, m_quickQsoEnabled, m_txDisabledMask);
         if (remap.reason == decodium::seq::TxStepRemapReason::QuickQsoSkipTx1) {
@@ -55,7 +58,7 @@ bool DecodiumBridge::advanceQsoState(int txNum)
 
     // Quick QSO (Ultra2): TX3 contiene "R+report TU" → dopo TX3 il QSO e' finito
     // Salta TX4/TX5 e va diretto a SIGNOFF con log automatico
-    if (txNum == 3 && m_quickQsoEnabled) {
+    if (txNum == 3 && m_quickQsoEnabled && !ft8Hound) {
         decodiumBridgeQsoTransitionLog("advanceQsoState: QuickQSO TX3 con TU → SIGNOFF diretto");
         if (!selectCurrentTxIfAllowed(txNum, QStringLiteral("advanceQsoState quick-qso"))) {
             return false;

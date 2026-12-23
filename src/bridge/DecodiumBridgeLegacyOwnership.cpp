@@ -13,6 +13,11 @@ bool DecodiumBridge::usingLegacyBackendForTx() const
         return false;
     }
     QString const normalizedMode = m_mode.trimmed().toUpper();
+    // A remote Hound must send the reply to the same gateway that supplied
+    // the decode. The embedded modulator only drives a local audio device.
+    if (m_decoPortUseRemote && m_houndMode && normalizedMode == QStringLiteral("FT8")) {
+        return false;
+    }
     // The embedded WSJT-X backend understands the base Q65 mode but not the
     // explicit period/submode labels.  Keep Q65-* on the bridge-owned path so
     // the native decoder and TX waveform receive both the period and A-E
@@ -67,7 +72,7 @@ bool DecodiumBridge::usingLegacyBackendForRx() const
 
 bool DecodiumBridge::legacyBackendRequestedForRx() const
 {
-    if (rtlSdrEnabled()) {
+    if (m_decoPortUseRemote || rtlSdrEnabled()) {
         return false;
     }
     // Q65 variants are fully bridge-owned.  In particular on macOS this must

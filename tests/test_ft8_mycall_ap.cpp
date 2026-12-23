@@ -6,6 +6,7 @@
 #include <random>
 
 #include "Detector/FT8DecodeWorker.hpp"
+#include "Decoder/decodedtext.h"
 #include "Modulator/FtxWaveformGenerator.hpp"
 
 extern "C" {
@@ -24,6 +25,24 @@ class TestFt8MyCallAp : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void houndReportRequiresCompleteSecondHalf ()
+  {
+    QString const prefix = QStringLiteral ("004230 -11  0.1  607 ~  ");
+    QString const local = QStringLiteral ("G0YCE");
+    QString const fox = QStringLiteral ("DP1POL");
+    QString report;
+    for (QString const& message : {QStringLiteral ("IK7YCE RR73;"),
+                                   QStringLiteral ("IK7YCE RR73; G0YCE"),
+                                   QStringLiteral ("IK7YCE RR73; G0YCE <DP1POL>")}) {
+      DecodedText const row {prefix + message};
+      QVERIFY (!row.report (local, fox, report));
+      QVERIFY (report.isEmpty ());
+    }
+    DecodedText const complete {prefix + QStringLiteral ("IK7YCE RR73; G0YCE <DP1POL> -10")};
+    QVERIFY (complete.report (local, fox, report));
+    QCOMPARE (report, QStringLiteral ("-10"));
+  }
+
   void eligibility ()
   {
     using decodium::ft8::allowMyCallAp;

@@ -1,5 +1,6 @@
 #include "DecodiumBridge.h"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include "DecodiumLegacyBackend.h"
 
 using decodium::seq::normalizedBaseCall;
@@ -12,6 +13,8 @@ bool decodiumBridgeLooksLikeCallsignToken(const QString&);
 
 QString DecodiumBridge::extractDecodedCallsign(const QString& msg, bool isCQ) const
 {
+    if (decodium::seq::isFoxCombinedMessage(msg))
+        return decodium::seq::decodedDxCallToken(msg);
     QStringList parts = msg.toUpper().split(' ', Qt::SkipEmptyParts);
     if (parts.isEmpty())
         return {};

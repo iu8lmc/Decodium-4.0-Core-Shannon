@@ -167,6 +167,7 @@ void DecodiumBridge::setSpecialOperationActivity(int activity)
     m_forceLegacyTxForSpecialOp = wantLegacyTx;
 
     if (wantLegacyTx) {
+        bool const hadBackend = legacyBackendAvailable();
         if (!ensureLegacyBackendAvailable()) {
             m_forceLegacyTxForSpecialOp = wasForced;
             updateSpecialOperationFromLegacy(kSpecialOpNone);
@@ -180,9 +181,12 @@ void DecodiumBridge::setSpecialOperationActivity(int activity)
             emit errorMessage(QStringLiteral("Fox/Hound non disponibile: backend legacy non avviato"));
             return;
         }
-        syncLegacyBackendDialogState();
-        shutdownUdpMessageClient();
-        if (m_monitoring && !m_transmitting && !m_tuning
+        // Creation already synchronises the dialog and transfers local RX.
+        // Never tear down the new stream twice or replace remote PCM.
+        if (hadBackend) syncLegacyBackendDialogState();
+        if (usingLegacyBackendForTx()) shutdownUdpMessageClient();
+        else if (hadBackend && wasLegacyTx) initUdpMessageClient();
+        if (hadBackend && usingLegacyBackendForRx() && m_monitoring && !m_transmitting && !m_tuning
             && (!wasLegacyRx || !m_legacyBackend->monitoring())) {
             migrateActiveMonitoringToLegacyBackend();
         }
@@ -194,12 +198,13 @@ void DecodiumBridge::setSpecialOperationActivity(int activity)
         syncSpecialOperationToLegacyBackend();
     }
 
+    if (!wasLegacyTx && usingLegacyBackendForTx()) shutdownUdpMessageClient();
     if (wasLegacyTx && wasForced && !m_useLegacyTxBackend) {
         if (m_legacyBackend) {
             m_legacyBackend->setMonitoring(false);
         }
         initUdpMessageClient();
-        if (m_monitoring && !m_transmitting && !m_tuning) {
+        if (wasLegacyRx && m_monitoring && !m_transmitting && !m_tuning) {
             bool const monitoringSnapshot = m_monitoring;
             m_monitoring = false;
             if (monitoringSnapshot) {

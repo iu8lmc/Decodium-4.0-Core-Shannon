@@ -21,8 +21,11 @@ RowLayout {
     }
     ComboBox {
         id: modeCombo
-        Layout.preferredWidth: 124
+        Layout.preferredWidth: 112
+        Layout.preferredHeight: 32
+        implicitHeight: 32
         model: root.modeCodes
+        font.pixelSize: 12
         currentIndex: Math.max(0, root.modeCodes.indexOf(root.currentMode))
         onActivated: (index) => {
             const requestedMode = root.modeCodes[index]

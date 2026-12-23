@@ -388,6 +388,11 @@ void TestLiquidGlassWindows::restoredPopoutsWaitForStartupPresentation()
     QVERIFY(main.contains(QStringLiteral("mainWindow.startupPresentationFinished\n                 && mainWindow.dxClusterPanelVisible")));
     QVERIFY(main.contains(QStringLiteral("mainWindow.finishStartupPresentation()")));
     QVERIFY(main.contains(QStringLiteral("visible: mainWindow.startupPresentationFinished\n                             && showWorldClock")));
+    QVERIFY(main.contains(QStringLiteral("readonly property bool startupMovableControlsVisible")));
+    QVERIFY(main.contains(QStringLiteral("&& !mainWindow.splashVisible && !splash.visible")));
+    QVERIFY(main.contains(QStringLiteral("visible: dxClusterToolbarVisible && mainWindow.startupMovableControlsVisible")));
+    QVERIFY(main.contains(QStringLiteral("visible: !mainWindow.dxPeditionMode && mainWindow.startupMovableControlsVisible")));
+    QVERIFY(main.contains(QStringLiteral("&& mainWindow.startupMovableControlsVisible")));
 }
 
 void TestLiquidGlassWindows::linuxUsesSafeOpaqueGlassFallback()

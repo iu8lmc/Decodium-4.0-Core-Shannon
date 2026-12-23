@@ -274,7 +274,7 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
     auto feedWaitPounceFromEntries = [this](QVariantList const& entries,
                                             QVariantList const& contextEntries,
                                             QString const& source) {
-        if (!m_waitPounceActive) {
+        if (!m_waitPounceActive || (m_houndMode && m_mode == QStringLiteral("FT8"))) {
             return;
         }
 
@@ -292,6 +292,9 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
         }
     };
     auto feedAutoSequenceFromEntries = [this](QVariantList const& entries) {
+        // Hound exchanges arrive directly from the decoder. Replaying a
+        // display row here could restart a just-completed exchange.
+        if (m_houndMode && m_mode == QStringLiteral("FT8")) return;
         bool const autoSeqActive = !m_callsign.isEmpty()
             && ((m_autoSeq && (m_txEnabled || !m_dxCall.isEmpty()))
                 || m_autoCqRepeat);
@@ -392,7 +395,7 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
     // the same rows on macOS/legacy TX as it does on the native decoder path;
     // otherwise the CQ is visible in the UI but can never become TX1.
     auto feedAutoCallFromEntries = [this](QVariantList const& entries) {
-        if (!m_autoCallEnabled || entries.isEmpty()) {
+        if (!m_autoCallEnabled || entries.isEmpty() || (m_houndMode && m_mode == QStringLiteral("FT8"))) {
             return false;
         }
 

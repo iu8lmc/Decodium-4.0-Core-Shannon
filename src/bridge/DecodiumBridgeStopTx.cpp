@@ -130,7 +130,7 @@ void DecodiumBridge::stopTx()
     if (m_soundOutput)
         m_soundOutput->stop();
     m_txPcmData.clear();
-    if (pttReleaseNeeded
+    if (pttReleaseNeeded && !m_decoPortUseRemote
         && activeCatCanPtt(this, m_hamlibCat, m_catBackend, m_omniRigCat, m_legacyBackend)) {
         activeCatSetPtt(this, m_hamlibCat, m_catBackend, false, m_omniRigCat, m_legacyBackend);
     }
@@ -162,7 +162,7 @@ void DecodiumBridge::stopTx()
         m_txPcmBuffer = nullptr;
     }
     m_txPcmData.clear();
-    if (pttReleaseNeeded
+    if (pttReleaseNeeded && !m_decoPortUseRemote
         && activeCatCanPtt(this, m_hamlibCat, m_catBackend, m_omniRigCat, m_legacyBackend)) {
         activeCatSetPtt(this, m_hamlibCat, m_catBackend, false, m_omniRigCat, m_legacyBackend);
     }

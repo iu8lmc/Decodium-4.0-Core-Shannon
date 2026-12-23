@@ -41236,6 +41236,30 @@ Fare clic con il tasto destro per inserire ed eliminare le opzioni.</translation
     <message><source>MON is on. Check whether the RX level and waterfall respond to a signal; a quiet band alone does not indicate a fault.</source><translation>MON è attivo. Verifica che livello RX e waterfall rispondano a un segnale; una banda silenziosa da sola non indica un guasto.</translation></message>
     <message><source>MON is off. Turn on MON to receive and check the RX level and waterfall.</source><translation>MON è spento. Attiva MON per ricevere e controllare il livello RX e il waterfall.</translation></message>
     <message><source>Configured TCI: %1 · receiver: %2</source><translation>TCI configurato: %1 · ricevitore: %2</translation></message>
+    <message><source>RX audio monitoring is off</source><translation>Monitoraggio audio RX disattivato</translation></message>
+    <message><source>RX audio check paused during TX or TUNE</source><translation>Diagnostica audio RX in pausa durante TX o TUNE</translation></message>
+    <message><source>Waiting for RX audio…</source><translation>In attesa dell&apos;audio RX…</translation></message>
+    <message><source>No RX audio source is active</source><translation>Nessuna sorgente audio RX attiva</translation></message>
+    <message><source>No RX audio samples received</source><translation>Nessun campione audio RX ricevuto</translation></message>
+    <message><source>RX stream is present, but its audio level is near zero</source><translation>Il flusso RX è presente, ma il livello audio è quasi nullo</translation></message>
+    <message><source>RX meter is near zero; waveform level is unavailable</source><translation>Il livello RX è quasi nullo; i dati della forma d&apos;onda non sono disponibili</translation></message>
+    <message><source>RX audio appears clipped or overdriven</source><translation>L&apos;audio RX sembra distorto o sovramodulato</translation></message>
+    <message><source>RX audio samples are arriving</source><translation>Arrivano campioni audio RX</translation></message>
+    <message><source>RX audio is arriving; detailed clip metrics are unavailable</source><translation>L&apos;audio RX arriva; le misure dettagliate del clipping non sono disponibili</translation></message>
+    <message><source>RX audio diagnostics are unavailable</source><translation>Diagnostica audio RX non disponibile</translation></message>
+    <message><source>Selected input: %1</source><translation>Ingresso selezionato: %1</translation></message>
+    <message><source>Turn on MON to check the receive input.</source><translation>Attiva MON per controllare l&apos;ingresso di ricezione.</translation></message>
+    <message><source>The receive check resumes when TX or TUNE ends.</source><translation>La verifica della ricezione riprende al termine di TX o TUNE.</translation></message>
+    <message><source>Waiting up to 5 seconds for the selected input to deliver samples.</source><translation>Attendo fino a 5 secondi che l&apos;ingresso selezionato fornisca campioni.</translation></message>
+    <message><source>Check the selected audio device, system audio permissions, radio RX audio routing, and TCI RX audio if used.</source><translation>Controlla il dispositivo audio selezionato, i permessi audio del sistema, l&apos;instradamento audio RX della radio e l&apos;audio RX TCI, se usato.</translation></message>
+    <message><source>No PCM callback arrived after capture started. Check MON, the selected input, device connection, radio USB/ACC audio routing, and TCI receiver selection if used.</source><translation>Dopo l&apos;avvio della cattura non è arrivato alcun campione PCM. Controlla MON, l&apos;ingresso selezionato, il collegamento del dispositivo, l&apos;instradamento audio USB/ACC della radio e il ricevitore TCI, se usato.</translation></message>
+    <message><source>A quiet band or idle virtual cable can be normal. Check with a known signal; if the level stays flat, check mute, radio RX audio routing, and operating-system input gain. Capture is left running.</source><translation>Una banda silenziosa o un cavo virtuale inattivo possono essere normali. Verifica con un segnale noto; se il livello resta piatto, controlla il mute, l&apos;instradamento audio RX della radio e il guadagno d&apos;ingresso del sistema. La cattura resta attiva.</translation></message>
+    <message><source>A quiet band can be normal. Check the RX level with a known signal, then check radio routing and input gain if it remains at zero.</source><translation>Una banda silenziosa può essere normale. Controlla il livello RX con un segnale noto; se resta a zero, verifica l&apos;instradamento audio della radio e il guadagno d&apos;ingresso.</translation></message>
+    <message><source>Lower the radio AF/USB audio or operating-system input gain. Recheck the RX meter and clipping; this concerns receive audio level, not RF transmit power.</source><translation>Riduci l&apos;audio AF/USB della radio o il guadagno d&apos;ingresso del sistema. Ricontrolla il livello RX e il clipping: riguarda l&apos;audio ricevuto, non la potenza RF in trasmissione.</translation></message>
+    <message><source>RMS %1 · peak %2. A quiet decode band alone does not indicate an audio fault.</source><translation>RMS %1 · picco %2. Una banda silenziosa da sola non indica un guasto audio.</translation></message>
+    <message><source>A receive input stream is active. A quiet decode band alone does not indicate an audio fault.</source><translation>Il flusso audio in ricezione è attivo. Una banda silenziosa da sola non indica un guasto audio.</translation></message>
+    <message><source>Samples are present, but this RX path does not expose PCM clipping metrics.</source><translation>I campioni sono presenti, ma questo percorso RX non espone le misure PCM del clipping.</translation></message>
+    <message><source>Check the RX input and enable MON to view live audio health.</source><translation>Controlla l&apos;ingresso RX e attiva MON per vedere lo stato audio in tempo reale.</translation></message>
 </context>
 <context>
     <name>DxCalendar</name>

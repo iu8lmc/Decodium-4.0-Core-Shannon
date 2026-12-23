@@ -2956,6 +2956,44 @@ private:
       }
   }
 
+  Q_SLOT void ft8_dxpedition_dual_reply_survives_emit_filter ()
+  {
+    for (QString const& message : QStringList {
+             QStringLiteral ("IK7YCE RR73; W9XYZ <VP8PJ> -08"),
+             QStringLiteral ("W9XYZ RR73; IK7YCE <VP8PJ> -30"),
+             QStringLiteral ("IK7YCE RR73; W9XYZ <KH1/KH7Z> +32"),
+             QStringLiteral ("IK7YCE RR73; W9XYZ <9H1SR> +00")})
+      {
+        auto const encoded = decodium::txmsg::encodeFt8 (message);
+        QVERIFY2 (encoded.ok, qPrintable (message));
+        QCOMPARE (encoded.i3, 0);
+        QCOMPARE (encoded.n3, 1);
+        decodium::txmsg::Decode77Context context;
+        context.setDxCall (message.section ('<', 1).section ('>', 0, 0));
+        auto const decoded = decodium::txmsg::decode77 (
+            encoded.msgbits, encoded.i3, encoded.n3, &context, true);
+        QVERIFY (decoded.ok);
+        QCOMPARE (QString::fromLatin1 (decoded.msgsent).trimmed (), message);
+        auto const fixed = decoded.msgsent.leftJustified (37, ' ');
+        QVERIFY2 (ftx_ft8_message_is_plausible_for_emit_c (fixed.constData ()), qPrintable (message));
+      }
+  }
+
+  Q_SLOT void ft8_dxpedition_rejects_malformed_dual_replies ()
+  {
+    for (char const* invalid : {
+             "IK7YCE RR73 W9XYZ <VP8PJ> -08", "IK7YCE RR73; W9XYZ VP8PJ -08",
+             "IK7YCE RR73; IK7YCE <VP8PJ> -08", "IK7YCE RR73; W9XYZ <W9XYZ> -08",
+             "IK7YCE RR73; CQ <VP8PJ> -08", "IK7YCE RR73; W9XYZ <VP8PJ/> -08",
+             "IK7YCE RR73; W9XYZ <VP8PJ> R-08", "IK7YCE RR73; W9XYZ <VP8PJ> -09",
+             "IK7YCE RR73; W9XYZ <VP8PJ> -32", "IK7YCE RR73; W9XYZ <VP8PJ> +34",
+             "IK7YCE RR73; W9XYZ <VP8PJ> 73", "IK7YCE RR73; W9XYZ <VP8PJ> -08 TU"})
+      {
+        auto const fixed = QByteArray (invalid).leftJustified (37, ' ');
+        QVERIFY2 (!ftx_ft8_message_is_plausible_for_emit_c (fixed.constData ()), invalid);
+      }
+  }
+
   Q_SLOT void ftx_decode77_updates_recent_calls ()
   {
     decodium::txmsg::Decode77Context context;
@@ -4077,6 +4115,67 @@ private:
                                       .arg (expected, lines.join (QStringLiteral (" | ")))));
           }
       }
+  }
+
+  Q_SLOT void superfox_unpack_four_hounds_with_free_text ()
+  {
+    std::array<unsigned char, 50> payload {};
+    QVERIFY (decodium::txwave::packSuperFoxMessage (
+        QStringLiteral ("VP8PJ IK7YCE W2BBB -18 W3CCC +00 W4DDD +12"),
+        QStringLiteral ("OTP:012345"), true, true, QStringLiteral ("TNX GL"), &payload));
+    std::reverse (payload.begin (), payload.end ());
+    std::array<char, 16 * 64> raw {};
+    int const count = ftx_superfox_unpack_lines_c (payload.data (), 1, raw.data (), 64, 16);
+    QStringList lines;
+    for (int i = 0; i < std::min (count, 16); ++i)
+      lines << QString::fromLatin1 (raw.data () + i * 64, 64).trimmed ();
+    QStringList const expected {
+        QStringLiteral ("TNX GL"), QStringLiteral ("IK7YCE VP8PJ RR73"),
+        QStringLiteral ("W2BBB VP8PJ -18"), QStringLiteral ("W3CCC VP8PJ +00"),
+        QStringLiteral ("W4DDD VP8PJ +12"), QStringLiteral ("CQ VP8PJ"),
+        QStringLiteral ("$VERIFY$ VP8PJ 012345")};
+    QCOMPARE (lines, expected);
+  }
+
+  Q_SLOT void superfox_unsupported_layout_cannot_emit_hound_ack ()
+  {
+    std::array<unsigned char, 50> payload {};
+    QVERIFY (decodium::txwave::packSuperFoxMessage (QStringLiteral ("VP8PJ IK7YCE"),
+                                                    QStringLiteral ("OTP:000000"),
+                                                    false, false, QString {}, &payload));
+    std::reverse (payload.begin (), payload.end ());
+    std::array<char, 16 * 64> raw {};
+    for (int type : {1, 4, 5, 6, 7})
+      {
+        // The unpacker consumes the message bits after the channel CRC check.
+        payload[46] = (payload[46] & 0x78) | type;
+        QCOMPARE (ftx_superfox_unpack_lines_c (payload.data (), 1, raw.data (), 64, 16), 0);
+      }
+  }
+
+  Q_SLOT void superfox_waveform_keeps_all_nine_hounds_in_order ()
+  {
+    // H5 still receives RR73, H6 starts the reports and H9 must survive.
+    auto const wave = make_clean_superfox_wave (
+        QStringLiteral ("VP8PJ W1AAA W2BBB W3CCC W4DDD IK7YCE W6FFF -07 W7GGG +01 W8HHH -11 W9III +09"),
+        QStringLiteral ("OTP:123456"));
+    QVERIFY (!wave.empty ());
+    std::array<char, 16 * 64> raw {};
+    int snr = 0;
+    float freq = 0.0f;
+    float dt = 0.0f;
+    int const count = ftx_superfox_decode_lines_c (wave.data (), 750, 200, raw.data (), 64, 16,
+                                                   &snr, &freq, &dt);
+    QStringList lines;
+    for (int i = 0; i < std::min (count, 16); ++i)
+      lines << QString::fromLatin1 (raw.data () + i * 64, 64).trimmed ();
+    QStringList const expected {
+        QStringLiteral ("W1AAA VP8PJ RR73"), QStringLiteral ("W2BBB VP8PJ RR73"),
+        QStringLiteral ("W3CCC VP8PJ RR73"), QStringLiteral ("W4DDD VP8PJ RR73"),
+        QStringLiteral ("IK7YCE VP8PJ RR73"), QStringLiteral ("W6FFF VP8PJ -07"),
+        QStringLiteral ("W7GGG VP8PJ +01"), QStringLiteral ("W8HHH VP8PJ -11"),
+        QStringLiteral ("W9III VP8PJ +09"), QStringLiteral ("$VERIFY$ VP8PJ 123456")};
+    QCOMPARE (lines, expected);
   }
 
   Q_SLOT void superfox_decode_helper_rejects_null_input ()

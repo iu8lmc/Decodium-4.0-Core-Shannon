@@ -11,6 +11,7 @@
 #include "DecodeUserFilterConfig.h"
 #include "Sequencer/QsoSequencerRules.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include <QDateTime>
 #include <QTimer>
 
@@ -53,6 +54,57 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
     // not happen (T77RN: PA0BTR closed on a "73" he never sent).
     if (msg.endsWith(QLatin1Char('?')) && !decodium::seq::mayFeedRescuedDecodeToSequencer(msg)) {
         bridgeLog(QStringLiteral("autoSequenceStep: low-confidence signoff ignored, it cannot close the QSO: %1").arg(msg));
+        return;
+    }
+    if (m_houndMode && m_mode == QStringLiteral("FT8")) {
+        // The Fox sends first. A combined decode closes the first Hound's
+        // contact and gives a report to the second, never both to one caller.
+        if (m_manualTxHold || m_tuning || m_dxCall.isEmpty() || m_callsign.isEmpty()
+            || m_qsoLogged || m_logPromptOpen || secondsFromUtcDisplayToken(f[0]) % 30 != 0)
+            return;
+        auto const exchange = houndExchange(msg, m_callsign, m_dxCall);
+        if (exchange.kind == HoundExchange::Ignore) return;
+        if (exchange.kind == HoundExchange::Complete) {
+            // TX3 selected is insufficient: require an actual R-report for
+            // this Fox. Never remap an ordinary FT8 courtesy TX5 back to TX1.
+            if (m_lastNtx != 3 || !houndSentReport(m_lastTransmittedMessage, m_callsign, m_dxCall)) {
+                bridgeLog(QStringLiteral("Hound: RR73 without confirmed TX3 to %1, no automatic log").arg(m_dxCall));
+                if (m_txEnabled) {
+                    invalidateDeferredTxRequests(QStringLiteral("Hound: unexpected RR73"));
+                    setTxEnabled(false);
+                    if (usingLegacyBackendForTx()) m_legacyBackend->stopTransmission();
+                    emit statusMessage(tr("Hound: RR73 from %1 without a confirmed TX3. Check the QSO before logging.").arg(m_dxCall));
+                }
+                return;
+            }
+            QString const partner = m_dxCall;
+            QString const reason = QStringLiteral("Hound: RR73 from %1 after TX3, QSO complete").arg(partner);
+            bridgeLog(reason);
+            capturePendingAutoLogSnapshot();
+            m_logAfterOwn73 = false;
+            setTxEnabled(false);
+            if (usingLegacyBackendForTx()) m_legacyBackend->stopTransmission();
+            markWorldMapQsoClosed(partner, reason);
+            rememberCompletedAutoCqPartner(partner, true, reason);
+            logQso();
+            resetQsoStateForNextSequence(false);
+            applyDeferredSpecialOperationActivityIfReady();
+            return;
+        }
+        // A report may advance an armed Hound, never start a new contact.
+        if (!m_txEnabled || m_transmitting || isTxDisabled(3)) return;
+        int const df = f.value(7, f.at(3)).toInt();
+        if (df <= 0 || df > 5000) return;
+        QString const key = f[0] + QLatin1Char('|') + msg;
+        auto const now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (admitAutoSequenceDecode(m_manualTxHold, key, now, 4000, m_lastAutoSeqKey, m_lastAutoSeqMs)
+            != DecodeAdmission::Accepted) return;
+        setReportSent(QString::number(decodeSnrOrDefault(f[1], -10)));
+        setReportReceived(exchange.report);
+        if (!advanceQsoState(3)) return;
+        if (!getSetting(QStringLiteral("SuperFox"), false).toBool()) setTxFrequency(df);
+        bridgeLog(QStringLiteral("Hound: report %1 from %2, TX3 selected").arg(exchange.report, m_dxCall));
         return;
     }
     QString const autoSeqDecodeIdentity =

@@ -7,6 +7,7 @@
 #include "DecodiumLegacyBackend.h"
 #include "FtxMessageHelpers.h"
 #include "Sequencer/MessageTokenRules.hpp"
+#include "Sequencer/HoundExchange.hpp"
 #include "Sequencer/QsoSequencerRules.hpp"
 #include "Radio.hpp"
 #include <QDateTime>
@@ -154,6 +155,20 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
         }
         return QString {};
     };
+    bool const ft8Hound = m_houndMode && m_mode == QStringLiteral("FT8");
+    if (ft8Hound) {
+        // A click on a historical RR73 cannot prove a new contact. Only a
+        // live decode may close the QSO, and it must never become TX1.
+        if (message.contains(QLatin1Char(';'))) {
+            if (!isFoxCombinedMessage(message) || tokenIsMine(0)) return;
+            // Keep the second Hound and the actual Fox, dropping the first
+            // Hound's acknowledgement and any trailing AP annotation.
+            parts = parts.mid(2, 3);
+        } else if (tokenIsMine(0) && parts.size() >= 3
+                   && parts.at(2).startsWith(QStringLiteral("RR73"), Qt::CaseInsensitive)) {
+            return;
+        }
+    }
     bool const incomingDirectedToMe = tokenIsMine(0);
     bool const outgoingFromMe = tokenIsMine(1);
     if (m_mode == QStringLiteral("FT2") && incomingDirectedToMe) {
@@ -371,7 +386,8 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
         return;
     }
     // Quick QSO and disabled TX1 can select TX2 during the transition.
-    newCurrentTx = remapRequestedTxStep(newCurrentTx, m_quickQsoEnabled, m_txDisabledMask).txNum;
+    if (!ft8Hound)
+        newCurrentTx = remapRequestedTxStep(newCurrentTx, m_quickQsoEnabled, m_txDisabledMask).txNum;
     if (newCurrentTx != m_currentTx) {
         decodiumBridgeDecodeFlowLog(QStringLiteral("Decode selection superseded during QSO transition"));
         return;
@@ -477,8 +493,9 @@ void DecodiumBridge::genStdMsgs(const QString& hisCall, const QString& hisGrid)
     // TX3 conferma il report ricevuto e ripete il report che inviamo al DX.
     // Quick QSO (Ultra2): aggiunge "TU" per segnalare QSO completo in 2 messaggi.
     // Formato: "HIS_CALL MY_CALL R+NN TU" — il DX peer risponde con RR73 direttamente.
+    bool const quick = m_quickQsoEnabled && !(m_houndMode && mode == QStringLiteral("FT8"));
     setTx3(standardFtxQsoMessage(3, hisCall, m_callsign, mygr, rptSent,
-                                 m_sendRR73, m_quickQsoEnabled, mode));
+                                 m_sendRR73, quick, mode));
 
     setTx4(standardFtxQsoMessage(4, hisCall, m_callsign, mygr, rptSent,
                                  m_sendRR73, false, mode));           // RR73 o RRR

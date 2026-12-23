@@ -124,7 +124,8 @@ void DecodiumBridge::completeTxPlayback(const QString& reason, bool error)
     if (wasBridgeLegacyTx) {
         requestLegacyPttOffOnce(QStringLiteral("complete:%1").arg(reason));
         clearLegacyPttTransition(QStringLiteral("complete:%1").arg(reason));
-    } else if (activeCatCanPtt(this, m_hamlibCat, m_catBackend, m_omniRigCat, m_legacyBackend)) {
+    } else if (reason != QStringLiteral("decoport-audio-done")
+               && activeCatCanPtt(this, m_hamlibCat, m_catBackend, m_omniRigCat, m_legacyBackend)) {
         activeCatSetPtt(this, m_hamlibCat, m_catBackend, false, m_omniRigCat, m_legacyBackend);
     }
     if (usingTciAudioInput()) {

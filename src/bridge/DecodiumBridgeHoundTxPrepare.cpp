@@ -1,5 +1,6 @@
 #include "DecodiumBridge.h"
 #include "BridgeConfigConstants.h"
+#include <QRandomGenerator>
 
 void decodiumBridgeHoundTxPrepareLog(const QString& message);
 
@@ -9,6 +10,11 @@ bool DecodiumBridge::prepareHoundTxSelectionForStart(const QString& reason)
         return true;
     }
 
+    // Also enforce the second slot on the bridge-owned remote TX path.
+    if (m_mode == QStringLiteral("FT8") && m_decoPortUseRemote) {
+        setTxPeriod(0);
+        setAlt12Enabled(false);
+    }
     int const desiredTx = (m_currentTx == 3) ? 3 : 1;
     if (m_currentTx != desiredTx) {
         decodiumBridgeHoundTxPrepareLog(QStringLiteral("Hound TX: forcing TX%1 before %2 (requested TX%3)")
@@ -35,6 +41,11 @@ bool DecodiumBridge::prepareHoundTxSelectionForStart(const QString& reason)
         badPayload = payload.contains(QStringLiteral("bad message"), Qt::CaseInsensitive);
     }
     if (!payload.isEmpty() && !badPayload) {
+        // A previous classic Hound TX3 may have left us on the Fox frequency.
+        if (m_decoPortUseRemote && m_mode == QStringLiteral("FT8") && desiredTx == 1
+            && m_txFrequency < 1000 && !getSetting(QStringLiteral("SuperFox"), false).toBool()) {
+            setTxFrequency(QRandomGenerator::global()->bounded(1000, 3000));
+        }
         return true;
     }
 
