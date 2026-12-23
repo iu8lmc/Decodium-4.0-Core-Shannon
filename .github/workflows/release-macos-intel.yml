@@ -73,23 +73,24 @@ jobs:
 
       - name: Install build dependencies
         env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
           set -euo pipefail
-          brew update
+          python3 scripts/ci/macos_homebrew.py update
           packages=(cmake pkg-config create-dmg dylibbundler)
           if [[ "${{ matrix.source_deps }}" == "true" ]]; then
             packages+=(autoconf automake libtool)
           else
             packages+=(fftw libusb boost openjpeg)
           fi
-          brew install "${packages[@]}"
+          python3 scripts/ci/macos_homebrew.py install "${packages[@]}"
 
           # The Intel image already provides GCC. Do not upgrade it to an
           # unbottled release: that can spend hours rebuilding the toolchain.
           GFORTRAN="$(find /usr/local/bin -maxdepth 1 -name 'gfortran*' | sort | head -1)"
           if [[ -z "${GFORTRAN}" || ! -x "${GFORTRAN}" ]]; then
-            brew install gcc@14
+            python3 scripts/ci/macos_homebrew.py install gcc@14
             GCC_PREFIX="$(brew --prefix gcc@14)"
             GFORTRAN="${GCC_PREFIX}/bin/gfortran-14"
           fi

@@ -2640,6 +2640,19 @@ namespace
   }
 }
 
+decodium::prime8::RetryPlan decodium::prime8::plan (const ft8::DecodeRequest& request, bool enabled)
+{
+  // The embedded live decoder limits its first pass to depth 3. Its only
+  // depth-4 pass is the OSD follow-up, which can also use subpass search.
+  // A separate harvest after an ordinary depth-4 decode must not retry twice.
+  bool const collect = enabled && request.nzhsym >= 50 && request.ndepth >= 4
+      && (!request.subpass || request.osdFollowup)
+      && !request.cpuPressureLimited && !request.nagain && !request.ncontest
+      && !request.superFoxEnabled && !request.emedelay
+      && request.hasFreshAudio && request.audio.size () >= kFt8SampleCount;
+  return {collect, collect && request.maxDecodeMs > 1500 ? 530 : 0};
+}
+
 namespace decodium
 {
 namespace ft8
@@ -2795,10 +2808,8 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   // Compromesso: la principale perde fino a 530 ms di coda, che in genere
   // e' la parte meno produttiva; in cambio il retry ha tempo garantito.
   bool const primeSyncEnabled = qEnvironmentVariable ("DECODIUM_FT8_PRIMESYNC_V19") != QStringLiteral ("0");
-  bool const primeSyncMayRun = primeSyncEnabled &&
-      request.nzhsym >= 50 && effectiveDepth >= 4 && !pressureLimitedRequest
-      && request.maxDecodeMs > 1500;
-  int const primeSyncReserveMs = primeSyncMayRun ? 530 : 0;
+  auto const primePlan = prime8::plan (request, primeSyncEnabled);
+  int const primeSyncReserveMs = primePlan.reserveMs;
   ftx_ft8_stage4_set_deadline_ms_c (
       ft8_stage4_deadline_ms_from_now (request.maxDecodeMs - primeSyncReserveMs));
   // The promoted C++ Stage4 path still avoids the full JTDX ft8b subpass
@@ -2939,11 +2950,8 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
         }, Qt::QueuedConnection);
     }
   prime8::Queue retry;
-  bool const selective = primeSyncEnabled && nzhsym == 50 && ndepth >= 4 && !effectiveSubpass
-      && !pressureLimitedRequest && !nagain && !ncontest && !request.superFoxEnabled
-      && copyCount == kFt8SampleCount && !emedelay;
   {
-    QScopedValueRollback<prime8::Queue*> capture (prime8::collecting, selective ? &retry : nullptr);
+    QScopedValueRollback<prime8::Queue*> capture (prime8::collecting, primePlan.collect ? &retry : nullptr);
     ftx_ft8_async_decode_stage4_c (iwave, &nqsoprogress, &nfqso, &nftx, &nutc, &nfa, &nfb,
                                    &nzhsym, &ndepth, &emedelay, &ncontest, &nagain,
                                    &lft8apon, &ltry_a8, &lapcqonly, &napwid, mycall.constData (),
@@ -3022,7 +3030,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
             }
         }
     }
-  if (selective)
+  if (primePlan.collect)
     {
       // La deadline principale (accorciata della riserva) puo' risultare
       // scaduta: non deve bloccare il retry, il cui budget e' imposto dal

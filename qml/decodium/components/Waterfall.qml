@@ -38,6 +38,10 @@ Item {
     // 1.0.288 — vincoli rilassati: spettro e cascata ridimensionabili quasi liberamente
     // (decidere quale aprire di più). Spettro 40..(altezza-24), cascata ≥24.
     readonly property bool controlsVisible: showControls && controlsExpanded
+    // The toolbar wraps as the window narrows. Hosts that reserve space
+    // for the spectrum need the actual height of all rows above it.
+    readonly property real controlsHeight: Math.max(0, waterfallLayout.implicitHeight
+                                                      - waterfallDisplay.implicitHeight)
     readonly property int spectrumMinHeight: 40
     // IU8LMC FIX — era un 4000 FISSO: il drag poteva portare spectrumHeight molto oltre
     // l'altezza reale del pannello (es. 2808 salvato con pannello alto 152). Il render
@@ -524,6 +528,7 @@ Item {
     }
 
     ColumnLayout {
+        id: waterfallLayout
         anchors.fill: parent
         spacing: 0
 

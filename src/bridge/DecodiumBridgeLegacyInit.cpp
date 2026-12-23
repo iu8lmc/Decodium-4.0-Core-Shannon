@@ -4,6 +4,9 @@
 #include "Network/UdpClientId.hpp"
 #include "PttTransitionPolicy.h"
 #include "LegacyAudioWindow.h"
+#if defined(Q_OS_MACOS)
+#include "Audio/RepeatedPcmGuard.hpp"
+#endif
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
@@ -63,6 +66,23 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                 this, &DecodiumBridge::onLegacyWaterfallRow);
         connect(m_legacyBackend, &DecodiumLegacyBackend::audioSamplesReady,
                 this, &DecodiumBridge::onLegacyAudioSamples);
+#if defined(Q_OS_MACOS)
+        // Core Audio can replay the same 250 ms with normal levels and callback
+        // cadence. Report it once per incident without interrupting RX or PTT.
+        connect(m_legacyBackend, &DecodiumLegacyBackend::audioSamplesReady, this,
+                [this, guard = decodium::audio::RepeatedPcmGuard{}](const QByteArray& pcm) mutable {
+            if (m_shuttingDown || !m_monitoring || m_transmitting || m_tuning
+                || m_decoPortUseRemote || m_tciAudioCaptureActive
+                || m_mode != QStringLiteral("FT8")) {
+                guard.reset();
+                return;
+            }
+            if (guard.feed(reinterpret_cast<const qint16*>(pcm.constData()), pcm.size() / sizeof(qint16))) {
+                qWarning() << "[RXAUDIO] Repeated 250 ms audio blocks for 3 s, input" << m_audioInputDevice;
+                emit statusMessage(tr("FT8 audio is repeating. Check the audio input and USB connection."));
+            }
+        });
+#endif
         // Consume live Hound decodes once, before the display filters and
         // independently of the ordinary FT8 Auto Seq toggle.
         connect(m_legacyBackend, &DecodiumLegacyBackend::houndDecode,

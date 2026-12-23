@@ -6,6 +6,7 @@
 #include <random>
 
 #include "Detector/FT8DecodeWorker.hpp"
+#include "Detector/Ft8PrimeRetry.hpp"
 #include "Decoder/decodedtext.h"
 #include "Modulator/FtxWaveformGenerator.hpp"
 
@@ -25,6 +26,49 @@ class TestFt8MyCallAp : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void primeSyncLivePasses ()
+  {
+    using decodium::prime8::plan;
+    decodium::ft8::DecodeRequest request;
+    request.audio.fill (0, 180000);
+    request.ndepth = 4;
+    request.maxDecodeMs = 4200;
+    request.supplemental = true;
+    auto skipped = [] (auto const& r, bool enabled = true) {
+      auto const retry = plan (r, enabled);
+      return !retry.collect && retry.reserveMs == 0;
+    };
+    QVERIFY (plan (request, true).collect);
+    QCOMPARE (plan (request, true).reserveMs, 530);
+    request.subpass = true;
+    QVERIFY (skipped (request)); // Separate harvest after an earlier deep pass.
+    request.osdFollowup = true; // Only depth-4 pass in the embedded live decoder.
+    QVERIFY (plan (request, true).collect);
+    QCOMPARE (plan (request, true).reserveMs, 530);
+    QVERIFY (skipped (request, false));
+    auto other = request;
+    other.ndepth = 3;
+    QVERIFY (skipped (other));
+    other = request; other.nzhsym = 47;
+    QVERIFY (skipped (other));
+    other = request; other.cpuPressureLimited = true;
+    QVERIFY (skipped (other));
+    other = request; other.nagain = 1;
+    QVERIFY (skipped (other));
+    other = request; other.ncontest = 7;
+    QVERIFY (skipped (other));
+    other = request; other.superFoxEnabled = true;
+    QVERIFY (skipped (other));
+    other = request; other.emedelay = 2.5f;
+    QVERIFY (skipped (other));
+    other = request; other.hasFreshAudio = false;
+    QVERIFY (skipped (other));
+    other = request; other.audio.resize (120000);
+    QVERIFY (skipped (other));
+    request.maxDecodeMs = 1500;
+    QCOMPARE (plan (request, true).reserveMs, 0);
+  }
+
   void houndReportRequiresCompleteSecondHalf ()
   {
     QString const prefix = QStringLiteral ("004230 -11  0.1  607 ~  ");

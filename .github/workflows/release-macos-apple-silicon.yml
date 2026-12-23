@@ -38,7 +38,9 @@ jobs:
           - runner: macos-26
             compat_macos: "26.0"
             asset_suffix: "macos-tahoe-arm64"
-          - runner: macos-15
+          # Keep the Sequoia deployment target, but use the current macOS 26
+          # Apple Silicon image to avoid relying on the older runner pool.
+          - runner: macos-26
             compat_macos: "15.0"
             asset_suffix: "macos-sequoia-arm64"
 
@@ -57,9 +59,12 @@ jobs:
           echo "Using version: ${VERSION}"
 
       - name: Install dependencies
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
         run: |
-          brew update
-          brew install qt gcc fftw libusb boost openjpeg pkg-config create-dmg dylibbundler
+          python3 scripts/ci/macos_homebrew.py update
+          python3 scripts/ci/macos_homebrew.py install qt gcc fftw libusb boost openjpeg pkg-config create-dmg dylibbundler
 
           GCC_PREFIX="$(brew --prefix gcc)"
           GFORTRAN="$(ls "${GCC_PREFIX}"/bin/gfortran-* 2>/dev/null | head -1 || true)"

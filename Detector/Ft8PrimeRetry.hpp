@@ -5,7 +5,15 @@
 #include <mutex>
 #include <vector>
 
+namespace decodium::ft8 { struct DecodeRequest; }
+
 namespace decodium::prime8 {
+struct RetryPlan {
+  bool collect;
+  int reserveMs;
+};
+RetryPlan plan(const ft8::DecodeRequest& request, bool enabled);
+
 struct Candidate {
   std::array<float,4> values;
   int matches;

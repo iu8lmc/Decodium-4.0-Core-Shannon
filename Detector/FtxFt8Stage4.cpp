@@ -7435,7 +7435,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                 Ft8A7Slot const* sd_hints,
                                 Ft8CqSignalHistoryState* signal_history_state,
                                 Ft8CallGridHistoryState* call_grid_history_state,
-                                int jseq)
+                                int jseq, int* primeMatches = nullptr)
 {
   sync = 0.0f;
   f1 = 0.0f;
@@ -7567,6 +7567,9 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                         nullptr, current_cs.data (),
                                         s8.data (), &nsync, llra.data (), llrb.data (),
                                         llrc.data (), llrd.data (), llre.data ());
+          // Keep the Costas count of the original candidate. Later metric
+          // attempts and nearby companion candidates are independent.
+          if (primeMatches && metric_attempt == 0) *primeMatches = nsync;
           if (trellis_enabled && !equalized_metrics)
             {
               plain_cs = current_cs;
@@ -9181,6 +9184,7 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
               || active_candidate_request->lft8subpass
               || active_candidate_request->nft8cycles > 1
               || active_candidate_request->nft8rxfsens > 1;
+          int originalMatches = 0;
           decode_main_candidate_cpp (fp_dd, &pass_newdat,
                                      *active_candidate_request, ipass,
                                      use_var_downsample, equalized_pipeline, imetric, lsubtract, apsym, aph10,
@@ -9191,9 +9195,7 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                                      dmin, nbadcrc, candidate_pass, iaptype,
                                      msg37, xsnr, itone, message77,
                                      &fp_a7_ref[static_cast<size_t> (jseq)],
-                                     &fp_cq_ref, &fp_cg_ref, jseq);
-          // PrimeSync V19: riscontri Costas (nsync 0-21) di questo candidato,
-          // usati sotto per accodare gli scartati per CRC. Vedi sopra.
+                                     &fp_cq_ref, &fp_cg_ref, jseq, &originalMatches);
           if (stage4_should_cancel ())
             {
               if (shifted_pass)
@@ -9387,8 +9389,6 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
           if (request.retryQueue && nbadcrc != 0 && !locked_known_cq_candidate
               && !shifted_pass && !stage4_should_cancel ())
             {
-              int const originalMatches = static_cast<int> (std::lround (
-                  candidate[static_cast<size_t> (icand * 4 + 2)]));
               request.retryQueue->add (candidate.data () + icand * 4, originalMatches, sbase.data ());
             }
           if (nbadcrc == 0)
@@ -10996,11 +10996,9 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
   // occupa l'intera sequenza pari (nutc%10==0) e non e' un segnale FT8
   // normale -- niente ricerca candidati in parallelo sullo stesso audio
   // (stesso intento del vecchio percorso sincrono in mainwindow.cpp, mai
-  // collegato a questo worker asincrono). Il decoder QPC vero e proprio
-  // (superfox_decode_lines_from_wave) e' verificato correttamente
-  // funzionante dai tool standalone utils/sfrx.cpp/sfoxsim.cpp; qui viene
-  // agganciato per la prima volta alla pipeline live, solo per il ruolo
-  // Hound (ncontest==7 -- il Fox trasmette il pacchetto, non lo riceve).
+  // collegato a questo worker asincrono). Sul ruolo Hound proviamo prima il
+  // pacchetto QPC SuperFox; se il pacchetto non si aggancia, lasciamo
+  // proseguire il decoder FT8 ordinario per non perdere la ricezione del ciclo.
   bool const superfox_wanted =
       (*ncontest == 7)
       && stage4_superfox_enabled ().load (std::memory_order_relaxed)
@@ -11022,7 +11020,8 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
       float dt = 0.0f;
       int const ntol = stage4_superfox_tolerance_hz ().load (std::memory_order_relaxed);
 
-      if (superfox_decode_lines_from_wave (iwave, *nfqso, ntol, lines, nsnr, freq, dt))
+      if (superfox_decode_lines_from_wave (iwave, *nfqso, ntol, lines, nsnr, freq, dt)
+          && !lines.empty ())
         {
           for (std::string const& line : lines)
             {
@@ -11030,8 +11029,8 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
                                 fixed_from_string<kFt8DecodedChars> (line),
                                 0 /* nap */, 1.0f /* qual */, nullptr /* message77 */);
             }
+          return;
         }
-      return;
     }
 
   Ft8Request request;

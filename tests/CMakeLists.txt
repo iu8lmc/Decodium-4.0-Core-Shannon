@@ -97,6 +97,11 @@ if (EXISTS "${DECODIUM_DECOLOG_SOURCE_DIR}/src/core/RigControl.cpp")
   set_tests_properties (test_cat_share_interop PROPERTIES TIMEOUT 60)
 endif ()
 
+add_executable (test_repeated_pcm_guard test_repeated_pcm_guard.cpp)
+target_include_directories (test_repeated_pcm_guard PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (test_repeated_pcm_guard PROPERTIES AUTOMOC OFF CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test (NAME test_repeated_pcm_guard COMMAND $<TARGET_FILE:test_repeated_pcm_guard>)
+
 add_executable (test_qso_waterfall_recovery test_qso_waterfall_recovery.cpp)
 target_compile_definitions (test_qso_waterfall_recovery PRIVATE DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries (test_qso_waterfall_recovery Qt6::Test Qt6::Core)
@@ -1294,6 +1299,7 @@ set (_decodium_regression_test_targets
   test_cat_serial_open_safety
   test_transceiver_base_split
   test_qso_sequencer_rules
+  test_repeated_pcm_guard
   test_ft8_auto_tx_decode_gate
   test_tx_pipeline
   test_ptt_transition_policy

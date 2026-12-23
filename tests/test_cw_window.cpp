@@ -50,6 +50,10 @@ class CwEngineStub final : public QObject
     Q_PROPERTY(bool catConnected READ catConnected CONSTANT)
     Q_PROPERTY(bool transmitting READ transmitting CONSTANT)
     Q_PROPERTY(bool decoPortUseRemote READ decoPortUseRemote CONSTANT)
+    Q_PROPERTY(bool cwMonitorEnabled MEMBER cwMonitorEnabled CONSTANT)
+    Q_PROPERTY(int cwMonitorVolume MEMBER cwMonitorVolume CONSTANT)
+    Q_PROPERTY(int remoteRxVolume MEMBER remoteRxVolume CONSTANT)
+    Q_PROPERTY(int frequency MEMBER frequency NOTIFY frequencyChanged)
     Q_PROPERTY(QString dxCall MEMBER dxCall NOTIFY dxCallChanged)
 
 public:
@@ -71,6 +75,11 @@ public:
     bool catConnected() const { return false; }
     bool transmitting() const { return false; }
     bool decoPortUseRemote() const { return false; }
+    Q_INVOKABLE QVariantList cwMonitorOutputs() const { return {}; }
+    bool cwMonitorEnabled = false;
+    int cwMonitorVolume = 35;
+    int remoteRxVolume = 70;
+    int frequency = 7074000;
     QString dxCall;
     int loggedCount = 0;
     QString lastCall;
@@ -94,6 +103,7 @@ public:
     QVariant setting(const QString &key) const { return m_settings.value(key); }
 
 signals:
+    void frequencyChanged();
     void cwInAscoltoChanged();
     void dxCallChanged();
 
@@ -108,9 +118,135 @@ class TestCwWindow final : public QObject
     Q_OBJECT
 
 private slots:
+    void waterfallOnlyReservesSpaceInIntegratedView();
+    void compactWindowKeepsStopFixedAndTranscriptsReachable();
     void liquidGlassCwSurfaceStaysReadableAndTrafficSplitPersists();
     void enterLogsLikeButton();
 };
+
+void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
+{
+    CwThemeStub theme;
+    CwEngineStub bridge(&theme);
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("appEngine"), &bridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+    QQmlComponent module(&engine);
+    module.setData(R"(
+        import QtQuick
+        QtObject {
+            property bool sending: false
+            property bool canSend: true
+            property bool remoteKey: false
+            property bool decoderOn: true
+            property int toneHz: 700
+            property int wpm: 25
+            property int decoderToneLock: 0
+            property int decoderSpeedLock: 0
+            property string txBackend: "audio"
+            property string effectiveBackend: "rigkey"
+            property string winKeyerPort: ""
+            property string txSetupError: ""
+            property string txText: ""
+            property string decoderText: ""
+            property var decoderCalls: []
+            property var macros: Array.from({length: 12}, () => ({label: "CQ", text: "CQ"}))
+            signal message(string text, string level)
+            signal stopRequested()
+            function ensureStarted() {}
+            function refreshTransmitState() {}
+            function availablePorts() { return [] }
+            function stop() { stopRequested() }
+        }
+    )", QUrl());
+    std::unique_ptr<QObject> cw(module.create());
+    QVERIFY2(cw, qPrintable(module.errorString()));
+    engine.rootContext()->setContextProperty(QStringLiteral("cwModule"), cw.get());
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(
+        DECODIUM_SOURCE_DIR "/qml/decodium/components/CwWindow.qml")));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    QVERIFY(window);
+    auto *viewport = window->findChild<QQuickItem *>(QStringLiteral("cwControlsViewport"));
+    auto *stop = window->findChild<QQuickItem *>(QStringLiteral("cwStopButton"));
+    auto *centre = window->findChild<QQuickItem *>(QStringLiteral("cwAutoCenter"));
+    auto *rx = window->findChild<QQuickItem *>(QStringLiteral("cwRxTranscriptBox"));
+    auto *tx = window->findChild<QQuickItem *>(QStringLiteral("cwTxTranscriptBox"));
+    QVERIFY(viewport && stop && centre && rx && tx);
+    window->resize(640, 620);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    const auto overflow = [&] {
+        return viewport->property("contentHeight").toReal() - viewport->height();
+    };
+    const auto inView = [viewport](QQuickItem *item) {
+        return viewport->boundingRect().contains(item->mapRectToItem(viewport, item->boundingRect()));
+    };
+    QTRY_VERIFY(viewport->height() > 0 && overflow() > 0);
+    QTRY_VERIFY(viewport->property("interactive").toBool());
+    const QPointF stopPos = stop->mapToScene(stop->boundingRect().center());
+    // At the minimum width the VFO and centre button need their own row.
+    const auto centreY = centre->mapToItem(viewport, QPointF()).y();
+    QVERIFY(viewport->setProperty("contentY", qBound(0.0, centreY - viewport->height() / 2,
+                                                    overflow())));
+    QTRY_VERIFY(inView(centre));
+    QVERIFY(viewport->setProperty("contentY", overflow()));
+    QTRY_VERIFY(inView(rx) && inView(tx));
+    QCOMPARE(stop->mapToScene(stop->boundingRect().center()), stopPos);
+    QSignalSpy stopped(cw.get(), SIGNAL(stopRequested()));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, stopPos.toPoint());
+    QTRY_COMPARE(stopped.count(), 1);
+    window->resize(1180, 960);
+    QTRY_VERIFY(!viewport->property("interactive").toBool());
+    QTRY_COMPARE(viewport->property("contentY").toReal(), 0.0);
+    QTRY_VERIFY(inView(centre) && inView(rx) && inView(tx));
+}
+
+void TestCwWindow::waterfallOnlyReservesSpaceInIntegratedView()
+{
+    CwThemeStub theme;
+    CwEngineStub bridge(&theme);
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("appEngine"), &bridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+
+    // Keep the real Loader and layout, without requiring the radio's PanadapterItem.
+    QQmlComponent waterfall(&engine);
+    waterfall.setData("import QtQuick\nItem { property real controlsHeight: 166 }", QUrl());
+    QVERIFY2(waterfall.isReady(), qPrintable(waterfall.errorString()));
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(
+        DECODIUM_SOURCE_DIR "/qml/decodium/components/CwWindow.qml")));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object != nullptr, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    QVERIFY(window);
+    auto *header = window->findChild<QQuickItem *>(QStringLiteral("cwWorkspaceHeader"));
+    auto *loader = window->findChild<QQuickItem *>(QStringLiteral("cwIntegratedWaterfall"));
+    auto *radio = window->findChild<QQuickItem *>(QStringLiteral("cwRadioStatus"));
+    QVERIFY(header && loader && radio);
+    QVERIFY(loader->setProperty("sourceComponent", QVariant::fromValue(&waterfall)));
+    const auto gap = [&] { return radio->y() - (header->y() + header->height()); };
+
+    window->show();
+    QTRY_VERIFY(header->height() > 0 && radio->height() > 0);
+    QTRY_VERIFY(qAbs(gap() - 8.0) <= 1.0);
+    QVERIFY(!loader->isVisible());
+
+    QVERIFY(window->setProperty("integratedLayout", true));
+    QTRY_VERIFY(loader->isVisible() && loader->height() >= 266);
+    QTRY_VERIFY(qAbs(gap() - loader->height() - 16.0) <= 1.0);
+    auto *item = loader->property("item").value<QObject *>();
+    QVERIFY(item);
+    QVERIFY(item->setProperty("controlsHeight", 0.0));
+    QTRY_VERIFY(loader->height() >= 100 && loader->height() <= 190);
+    QTRY_VERIFY(qAbs(gap() - loader->height() - 16.0) <= 1.0);
+
+    QVERIFY(window->setProperty("integratedLayout", false));
+    QTRY_VERIFY(qAbs(gap() - 8.0) <= 1.0);
+    QVERIFY(!loader->isVisible());
+    QVERIFY(bridge.cwInAscolto());
+}
 
 void TestCwWindow::enterLogsLikeButton()
 {
@@ -173,8 +309,11 @@ void TestCwWindow::liquidGlassCwSurfaceStaysReadableAndTrafficSplitPersists()
     // must change the split and commit the result on release.
     auto *divider = window->findChild<QQuickItem *>(QStringLiteral("cwTrafficDivider"));
     QVERIFY(divider != nullptr);
+    // The offscreen display can be smaller than the full desktop at high DPI.
+    // This test must drag the real divider without first scrolling it into view.
+    window->resize(920, 760);
     window->show();
-    QTRY_VERIFY(window->isVisible());
+    QVERIFY(QTest::qWaitForWindowExposed(window));
     QTRY_VERIFY(divider->width() > 0 && divider->height() > 100);
 
     // RX and TX content must belong to their bordered transcript panels.  In

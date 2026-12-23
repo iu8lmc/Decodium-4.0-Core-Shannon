@@ -85,12 +85,13 @@ GlassWindow {
     width: integratedLayout
            ? Math.max(minimumWidth, Math.min(1180, Screen.desktopAvailableWidth - 48)) : 920
     height: integratedLayout
-            ? Math.max(minimumHeight, Math.min(920, Screen.desktopAvailableHeight - 48)) : 760
+            ? Math.max(minimumHeight, Math.min(920, Screen.desktopAvailableHeight - 48))
+            : Math.max(minimumHeight, Math.min(760, Screen.desktopAvailableHeight - 40))
     minimumWidth: integratedLayout
                   ? Math.min(820, Math.max(640, Screen.desktopAvailableWidth - 24)) : 640
     minimumHeight: integratedLayout
                    ? Math.min(660, Math.max(520, Screen.desktopAvailableHeight - 24))
-                   : (width < 820 ? 760 : 620)
+                   : Math.min(620, Math.max(480, Screen.desktopAvailableHeight - 40))
     color: transparentCorners ? "transparent" : glassSurfaceColor
 
     // Le proprieta' Material si attaccano all'albero di UNA finestra: questa e'
@@ -451,8 +452,9 @@ GlassWindow {
                             // host:port visible in this editable ComboBox.
                             editText = serial ? win.cw.keyerPort : win.cw.winKeyerPort
                         }
-                        Component.onCompleted: editText = backendBox.currentIndex === 1
-                                                          ? win.cw.keyerPort : win.cw.winKeyerPort
+                        Component.onCompleted: if (win.cw) {
+                            editText = backendBox.currentIndex === 1 ? win.cw.keyerPort : win.cw.winKeyerPort
+                        }
                     }
                     Btn { label: qsTr("Refresh"); onClicked: portBox.refresh() }
                 }
@@ -603,6 +605,7 @@ GlassWindow {
         spacing: 8
 
         ModeWorkspaceHeader {
+            objectName: "cwWorkspaceHeader"
             currentMode: "CW"
             integratedLayout: win.integratedLayout
             onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
@@ -611,10 +614,14 @@ GlassWindow {
 
         Loader {
             id: integratedWaterfallLoader
+            objectName: "cwIntegratedWaterfall"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.max(120, Math.min(190, win.height * 0.22))
-            Layout.minimumHeight: 100
+            // Reserve room for the plot even when the controls wrap.
+            Layout.minimumHeight: 100 + (item ? item.controlsHeight : 0)
+            Layout.preferredHeight: Math.max(Layout.minimumHeight, 120, Math.min(190, win.height * 0.22))
             active: win.integratedLayout && win.visible
+            // An inactive Loader still reserves a row in ColumnLayout.
+            visible: active
             source: "Waterfall.qml"
         }
         Connections {
@@ -624,6 +631,7 @@ GlassWindow {
         }
 
         RowLayout {
+            objectName: "cwRadioStatus"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             spacing: 8
@@ -657,6 +665,35 @@ GlassWindow {
             Btn { label: qsTr("Macros…"); onClicked: macroEditor.open() }
             Btn { label: qsTr("Setup…"); onClicked: setup.open() }
         }
+
+        // Keep the radio status and Stop accessible even when several rows
+        // of macros and the decoder no longer fit on a small display.
+        Flickable {
+            id: cwControlsViewport
+            objectName: "cwControlsViewport"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumWidth: 0
+            Layout.minimumHeight: 0
+            clip: true
+            contentWidth: width
+            contentHeight: cwControls.height
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+            interactive: contentHeight > height
+            ScrollBar.vertical: ScrollBar {
+                id: cwScroll
+                policy: cwControlsViewport.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            }
+        }
+    }
+
+    ColumnLayout {
+        id: cwControls
+        parent: cwControlsViewport.contentItem
+        width: cwControlsViewport.width - (cwControlsViewport.interactive ? cwScroll.width : 0)
+        height: Math.max(cwControlsViewport.height, implicitHeight)
+        spacing: 8
 
         Text {
             objectName: "cwCatKeyerStopNotice"
@@ -857,77 +894,90 @@ GlassWindow {
         }
 
         // ── Il decodificatore ──────────────────────────────────────────
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: 8
-            Switch {
-                text: qsTr("Decoder")
-                font.pixelSize: win.width < 820 ? 11 : 14
-                checked: win.cw ? win.cw.decoderOn : true
-                onToggled: win.cw.decoderOn = checked
+            readonly property real tuningMinimum: tuningRow.implicitWidth
+                                                  - cwVfo.Layout.preferredWidth + cwVfo.Layout.minimumWidth
+            columns: width < decoderSwitches.implicitWidth + tuningMinimum + columnSpacing ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: 4
+            RowLayout {
+                id: decoderSwitches
+                spacing: 8
+                Switch {
+                    text: qsTr("Decoder")
+                    font.pixelSize: win.width < 820 ? 11 : 14
+                    checked: win.cw ? win.cw.decoderOn : true
+                    onToggled: win.cw.decoderOn = checked
+                }
+                Switch {
+                    text: qsTr("Multi-signal CW (experimental)")
+                    font.pixelSize: win.width < 820 ? 11 : 14
+                    checked: !!win.multiCw && win.multiCw.active
+                    onToggled: if (win.multiCw) win.multiCw.active = checked
+                }
             }
-            Switch {
-                text: qsTr("Multi-signal CW (experimental)")
-                font.pixelSize: win.width < 820 ? 11 : 14
-                checked: !!win.multiCw && win.multiCw.active
-                onToggled: if (win.multiCw) win.multiCw.active = checked
-            }
-            Lbl { text: "VFO" }
-            Field {
-                id: cwVfo
-                objectName: "cwVfoFrequency"
-                MouseArea {
-                    anchors.fill: parent
-                    acceptedButtons: Qt.NoButton
-                    enabled: win.tuneReady
-                    onWheel: (wheel) => {
-                        if (wheel.angleDelta.y !== 0) {
-                            win.cw.tuneBy((wheel.angleDelta.y > 0 ? 1 : -1) * Number(cwStep.currentText))
-                            wheel.accepted = true
+            RowLayout {
+                id: tuningRow
+                spacing: 8
+                Layout.fillWidth: true
+                Lbl { text: "VFO" }
+                Field {
+                    id: cwVfo
+                    objectName: "cwVfoFrequency"
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.NoButton
+                        enabled: win.tuneReady
+                        onWheel: (wheel) => {
+                            if (wheel.angleDelta.y !== 0) {
+                                win.cw.tuneBy((wheel.angleDelta.y > 0 ? 1 : -1) * Number(cwStep.currentText))
+                                wheel.accepted = true
+                            }
                         }
                     }
-                }
-                Layout.fillWidth: true
-                Layout.minimumWidth: 125
-                Layout.preferredWidth: 170
-                font.pixelSize: 18
-                font.bold: true
-                color: win.cAccent
-                enabled: win.tuneReady
-                text: win.eng ? (win.eng.frequency / 1e6).toFixed(6) : "0.000000"
-                validator: DoubleValidator { bottom: 0.001; top: 1000000; decimals: 6; locale: "C" }
-                onAccepted: {
-                    const hz = Number(text.replace(",", ".")) * 1e6
-                    if (acceptableInput && win.cw.tuneTo(hz)) focus = false
-                }
-                Connections {
-                    target: win.eng
-                    function onFrequencyChanged() {
-                        if (!cwVfo.activeFocus) cwVfo.text = (win.eng.frequency / 1e6).toFixed(6)
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 125
+                    Layout.preferredWidth: 170
+                    font.pixelSize: 18
+                    font.bold: true
+                    color: win.cAccent
+                    enabled: win.tuneReady
+                    text: win.eng ? (win.eng.frequency / 1e6).toFixed(6) : "0.000000"
+                    validator: DoubleValidator { bottom: 0.001; top: 1000000; decimals: 6; locale: "C" }
+                    onAccepted: {
+                        const hz = Number(text.replace(",", ".")) * 1e6
+                        if (acceptableInput && win.cw.tuneTo(hz)) focus = false
                     }
+                    Connections {
+                        target: win.eng
+                        function onFrequencyChanged() {
+                            if (!cwVfo.activeFocus) cwVfo.text = (win.eng.frequency / 1e6).toFixed(6)
+                        }
+                    }
+                    onActiveFocusChanged: if (!activeFocus && win.eng) text = (win.eng.frequency / 1e6).toFixed(6)
+                    DecoTemplates.ToolTip.visible: hovered
+                    DecoTemplates.ToolTip.text: qsTr("Frequency in MHz. Press Enter to tune.")
                 }
-                onActiveFocusChanged: if (!activeFocus && win.eng) text = (win.eng.frequency / 1e6).toFixed(6)
-                DecoTemplates.ToolTip.visible: hovered
-                DecoTemplates.ToolTip.text: qsTr("Frequency in MHz. Press Enter to tune.")
-            }
-            Lbl { text: "MHz" }
-            Btn { label: "−"; live: win.tuneReady; onClicked: win.cw.tuneBy(-Number(cwStep.currentText)) }
-            Btn { label: "+"; live: win.tuneReady; onClicked: win.cw.tuneBy(Number(cwStep.currentText)) }
-            ComboBox {
-                implicitHeight: 36
-                id: cwStep
-                implicitWidth: 82
-                model: ["1", "10", "50", "100", "1000"]
-                currentIndex: 1
-                DecoTemplates.ToolTip.visible: hovered
-                DecoTemplates.ToolTip.text: qsTr("VFO step in Hz")
-            }
-            Btn {
-                objectName: "cwAutoCenter"
-                label: qsTr("Center CW")
-                live: win.tuneReady && win.cw.decoderOn
-                onClicked: win.cw.centerSignal()
+                Lbl { text: "MHz" }
+                Btn { label: "−"; live: win.tuneReady; onClicked: win.cw.tuneBy(-Number(cwStep.currentText)) }
+                Btn { label: "+"; live: win.tuneReady; onClicked: win.cw.tuneBy(Number(cwStep.currentText)) }
+                ComboBox {
+                    implicitHeight: 36
+                    id: cwStep
+                    implicitWidth: 82
+                    model: ["1", "10", "50", "100", "1000"]
+                    currentIndex: 1
+                    DecoTemplates.ToolTip.visible: hovered
+                    DecoTemplates.ToolTip.text: qsTr("VFO step in Hz")
+                }
+                Btn {
+                    objectName: "cwAutoCenter"
+                    label: qsTr("Center CW")
+                    live: win.tuneReady && win.cw.decoderOn
+                    onClicked: win.cw.centerSignal()
+                }
             }
         }
         GridLayout {
@@ -1163,7 +1213,8 @@ GlassWindow {
             objectName: "cwTraffic"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.minimumHeight: 100
+            // Account for the 28px title bars, 4px spacing and 70px transcripts.
+            Layout.minimumHeight: 102 + (decodedCallsRow.visible ? 32 : 0)
             Layout.minimumWidth: 0
             readonly property real availablePaneWidth: Math.max(1, width - win.trafficDividerWidth)
             readonly property real effectiveSplitRatio: win.clampTrafficSplitRatio(
@@ -1181,12 +1232,14 @@ GlassWindow {
                     Layout.fillWidth: true
                     Text {
                         text: qsTr("RX / RECEIVED")
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
                         color: win.cOk
                         font.pixelSize: 11
                         font.bold: true
                         font.letterSpacing: 1.0
                     }
-                    Item { Layout.fillWidth: true }
                     Btn { label: qsTr("Clear RX"); onClicked: win.cw.clearDecoder() }
                 }
                 RowLayout {
@@ -1362,12 +1415,14 @@ GlassWindow {
                     Layout.fillWidth: true
                     Text {
                         text: qsTr("TX / TRANSMITTED")
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        elide: Text.ElideRight
                         color: win.cWarn
                         font.pixelSize: 11
                         font.bold: true
                         font.letterSpacing: 1.0
                     }
-                    Item { Layout.fillWidth: true }
                     Btn { label: qsTr("Clear TX"); onClicked: win.cw.clearTxTranscript() }
                 }
                 Rectangle {
