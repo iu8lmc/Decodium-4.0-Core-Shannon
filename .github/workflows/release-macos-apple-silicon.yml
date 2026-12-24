@@ -38,9 +38,9 @@ jobs:
           - runner: macos-26
             compat_macos: "26.0"
             asset_suffix: "macos-tahoe-arm64"
-          # Keep the Sequoia deployment target, but use the current macOS 26
-          # Apple Silicon image to avoid relying on the older runner pool.
-          - runner: macos-26
+          # Build against Sequoia itself so Homebrew dependencies do not raise
+          # the advertised macOS 15 deployment target to macOS 26.
+          - runner: macos-15
             compat_macos: "15.0"
             asset_suffix: "macos-sequoia-arm64"
 
