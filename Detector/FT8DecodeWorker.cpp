@@ -3030,6 +3030,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
             }
         }
     }
+  int const primeInitial = nout;
   if (primePlan.collect)
     {
       // La deadline principale (accorciata della riserva) puo' risultare
@@ -3039,7 +3040,6 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
       ftx_ft8_stage4_set_deadline_ms_c (0);
       int const remaining = request.maxDecodeMs > 0
           ? request.maxDecodeMs - int (decodeTimer.elapsed ()) - 30 : 500;
-      int const primeInitial = nout;
       prime8::recover (retry, iwave, nfa, nfb, std::min (500, remaining),
                        nout, snrs, dts, freqs, naps, quals, bits77, decodeds, kFt8MaxLines);
       if (nout > primeInitial)
@@ -3110,6 +3110,10 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
       return;
     }
   QString const utcPrefix = format_decode_utc (request.nutc);
+  for (int i = primeInitial; i < nout; ++i)
+    Q_EMIT primeRecovery (utcPrefix.rightJustified (6, QLatin1Char ('0')),
+                          QString::fromLatin1 (decodeds + i * kDecodedChars, kDecodedChars).trimmed (),
+                          snrs[i], dts[i], qRound (freqs[i]), quals[i]);
   auto entries = build_entries (utcPrefix, request, nout, snrs, dts, freqs, naps, quals,
                                 decodeds);
   QStringList rows;

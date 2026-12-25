@@ -116,6 +116,7 @@ public:
   void beginShutdown ();
 
 Q_SIGNALS:
+  void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality);
   void decodeReady (quint64 serial, QStringList rows);
   void decodedEntriesReady (quint64 serial, QVector<decodium::ft8::DecodedEntry> entries);
   void neuralSyncHit (double score);

@@ -14306,6 +14306,28 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         }
 
         MenuItem {
+            text: (primeMonitor.visible ? "✓ " : "☐ ") + qsTr("PrimeSync FT8") + "   Ctrl+Shift+P"
+            onTriggered: {
+                    if (primeMonitor.visible && primeMonitor.visibility !== Window.Minimized)
+                        primeMonitor.hide()
+                    else {
+                        primeMonitor.showNormal()
+                        primeMonitor.raise()
+                        primeMonitor.requestActivate()
+                    }
+                }
+            background: Rectangle {
+                color: parent.highlighted ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.2) : "transparent"
+                radius: 6
+            }
+            contentItem: Text {
+                text: parent.text; font.pixelSize: 12
+                color: primeMonitor.visible ? successGreen : textSecondary
+                leftPadding: 10
+            }
+        }
+
+        MenuItem {
             text: qsTr("SSTV - image radio... (BETA)")
             icon.source: ""
             enabled: bridge.sstvAvailable
@@ -18772,6 +18794,133 @@ NumberAnimation {
             ignoreUnknownSignals: true
             function onCloseRequested() {
                 astroPanelVisible = false
+            }
+        }
+    }
+
+    // Keep the session history independent of monitor visibility and decoder state.
+    Shortcut {
+        sequence: "Ctrl+Shift+P"
+        context: Qt.ApplicationShortcut
+        onActivated: {
+            primeMonitor.showNormal()
+            primeMonitor.raise()
+            primeMonitor.requestActivate()
+        }
+    }
+    ListModel { id: primeHistory }
+    Connections {
+        target: bridge
+        function onPrimeRecovery(utc, message, snr, dt, hz, quality) {
+            primeHistory.insert(0, {
+                slotUtc: utc.slice(0,2) + ":" + utc.slice(2,4) + ":" + utc.slice(4),
+                decodedText: message, signalDb: snr, offsetSec: dt, audioHz: hz, score: quality
+            })
+        }
+    }
+
+    Window {
+        id: primeMonitor
+        title: qsTr("PrimeSync FT8 - Decodium")
+        visible: false
+        width: 760
+        height: 410
+        minimumWidth: 650
+        minimumHeight: 220
+        color: mainWindow.bgDeep
+        flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint | Qt.WindowStaysOnTopHint
+        component PrimeRow: Rectangle {
+            required property var cells
+            property bool heading: false
+            height: 30
+            Row {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                Repeater {
+                    model: parent.parent.cells
+                    delegate: Text {
+                        required property int index
+                        required property string modelData
+                        width: index === 1 ? parent.width - 402 : index === 0 ? 90 : 78
+                        height: parent.height
+                        text: modelData
+                        textFormat: Text.PlainText
+                        font.family: "Consolas"
+                        font.pixelSize: 13
+                        font.bold: parent.parent.heading || index === 1
+                        verticalAlignment: Text.AlignVCenter
+                        horizontalAlignment: index < 2 ? Text.AlignLeft : Text.AlignRight
+                        color: parent.parent.heading ? mainWindow.secondaryCyan : mainWindow.textPrimary
+                    }
+                }
+            }
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: 12
+                Text {
+                    text: bridge.primeSyncEnabled ? "PrimeSync  ON" : "PrimeSync  OFF"
+                    color: bridge.primeSyncEnabled ? mainWindow.successGreen : mainWindow.textSecondary
+                    font.bold: true
+                }
+                Item {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    DragHandler { onActiveChanged: if (active) primeMonitor.startSystemMove() }
+                }
+                Text {
+                    text: qsTr("Session recoveries: %1").arg(primeHistory.count)
+                    color: mainWindow.textPrimary
+                }
+                ToolButton {
+                    text: "\u00d7"
+                    Accessible.name: qsTr("Close")
+                    onClicked: primeMonitor.hide()
+                    contentItem: Text {
+                        text: parent.text
+                        color: mainWindow.textPrimary
+                        font.pixelSize: 20
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+            PrimeRow {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 30
+                heading: true
+                color: mainWindow.bgLight
+                cells: ["UTC", qsTr("FT8 message"), "SNR dB", "DT s", "Hz", qsTr("Quality")]
+            }
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: primeHistory
+                ScrollBar.vertical: ScrollBar {}
+                delegate: PrimeRow {
+                    required property int index
+                    required property string slotUtc
+                    required property string decodedText
+                    required property real signalDb
+                    required property real offsetSec
+                    required property real audioHz
+                    required property real score
+                    width: ListView.view.width
+                    color: index % 2 ? mainWindow.bgDeep : mainWindow.bgMedium
+                    cells: [slotUtc, decodedText, String(signalDb), offsetSec.toFixed(2),
+                            String(audioHz), score.toFixed(3)]
+                }
+                Text {
+                    anchors.centerIn: parent
+                    visible: primeHistory.count === 0
+                    text: qsTr("No PrimeSync recoveries this session")
+                    color: mainWindow.textSecondary
+                }
             }
         }
     }

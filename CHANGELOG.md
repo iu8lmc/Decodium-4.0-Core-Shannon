@@ -1,5 +1,12 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1055] - Unreleased
+
+- FT8: optional PrimeSync recovery window with session history (Ctrl+Shift+P).
+- FT8: finestra opzionale dei recuperi PrimeSync con storico della sessione (Ctrl+Maiusc+P).
+
+[Release notes / Note di versione](doc/GITHUB_RELEASE_BODY_1.0.1055.md)
+
 ## [1.0.1051] - 2026-12-22
 
 ### English (UK)

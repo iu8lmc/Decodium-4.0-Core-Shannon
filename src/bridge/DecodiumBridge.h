@@ -2412,6 +2412,7 @@ signals:
     void turboFeedbackEnabledChanged();
     void fastLdpcEnabledChanged();
     void primeSyncEnabledChanged();
+    void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality);
     void advAutoModeEnabledChanged();
     void advNeuralSyncActiveChanged();
     void advTurboFeedbackActiveChanged();

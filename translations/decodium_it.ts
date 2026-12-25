@@ -12918,6 +12918,22 @@ I modelli predefiniti partono come frame nativi compatti.</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Session recoveries: %1</source>
+        <translation>Recuperi nella sessione: %1</translation>
+    </message>
+    <message>
+        <source>FT8 message</source>
+        <translation>Messaggio FT8</translation>
+    </message>
+    <message>
+        <source>Quality</source>
+        <translation>Qualità</translation>
+    </message>
+    <message>
+        <source>No PrimeSync recoveries this session</source>
+        <translation>Nessun recupero PrimeSync in questa sessione</translation>
+    </message>
+    <message>
         <location filename="../qml/decodium/Main.qml" line="+13054"/>
         <source>Decodium RX - terminal receiver...</source>
         <translation>Decodium RX - ricevitore da terminale...</translation>
