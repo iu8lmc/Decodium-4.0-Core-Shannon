@@ -18861,7 +18861,10 @@ NumberAnimation {
             spacing: 0
             RowLayout {
                 Layout.fillWidth: true
-                Layout.margins: 12
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Layout.minimumHeight: 44
+                Layout.maximumHeight: 44
                 Text {
                     text: bridge.primeSyncEnabled ? "PrimeSync  ON" : "PrimeSync  OFF"
                     color: bridge.primeSyncEnabled ? mainWindow.successGreen : mainWindow.textSecondary
@@ -18869,7 +18872,7 @@ NumberAnimation {
                 }
                 Item {
                     Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    Layout.preferredHeight: 40
                     DragHandler { onActiveChanged: if (active) primeMonitor.startSystemMove() }
                 }
                 Text {
@@ -18891,7 +18894,8 @@ NumberAnimation {
             }
             PrimeRow {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 30
+                Layout.minimumHeight: 30
+                Layout.maximumHeight: 30
                 heading: true
                 color: mainWindow.bgLight
                 cells: ["UTC", qsTr("FT8 message"), "SNR dB", "DT s", "Hz", qsTr("Quality")]
@@ -18899,6 +18903,7 @@ NumberAnimation {
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                Layout.minimumHeight: 30
                 clip: true
                 model: primeHistory
                 ScrollBar.vertical: ScrollBar {}

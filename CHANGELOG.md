@@ -1,6 +1,13 @@
 # Changelog / Registro Modifiche
 
-## [1.0.1055] - Unreleased
+## [1.0.1056] - 2026-12-25
+
+- PrimeSync FT8: keep the header at the top and the recovered messages visible when resizing.
+- PrimeSync FT8: intestazione in alto e messaggi recuperati visibili anche ridimensionando la finestra.
+
+[Release notes / Note di versione](doc/GITHUB_RELEASE_BODY_1.0.1056.md)
+
+## [1.0.1055] - 2026-12-25
 
 - FT8: optional PrimeSync recovery window with session history (Ctrl+Shift+P).
 - FT8: finestra opzionale dei recuperi PrimeSync con storico della sessione (Ctrl+Maiusc+P).
