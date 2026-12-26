@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Decodium unified CW workspace concept</title>
+  <desc id="desc">Single Decodium window with a persistent shared waterfall, mode selector, CW decode list and transmit controls.</desc>
+  <defs>
+    <linearGradient id="window" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101d2a"/>
+      <stop offset="1" stop-color="#08111a"/>
+    </linearGradient>
+    <linearGradient id="spectrum" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0c1820"/>
+      <stop offset="1" stop-color="#03070b"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#00b8dd" stop-opacity=".04"/>
+      <stop offset=".65" stop-color="#00d6c3" stop-opacity=".45"/>
+      <stop offset="1" stop-color="#b9ff64" stop-opacity=".9"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <style>
+      text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .muted { fill: #8199ad; }
+      .body { fill: #d7e6f0; }
+      .cyan { fill: #46ddf4; }
+      .green { fill: #41e6b2; }
+      .small { font-size: 13px; }
+      .tiny { font-size: 11px; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- Single application window -->
+  <rect x="12" y="12" width="1576" height="976" rx="20" fill="url(#window)" stroke="#29475a" stroke-width="2"/>
+  <rect x="12" y="12" width="1576" height="66" rx="20" fill="#0e1925"/>
+  <path d="M12 58h1576" stroke="#263c4d" stroke-width="1"/>
+  <rect x="34" y="28" width="34" height="34" rx="9" fill="#123d4a" stroke="#20cbe4"/>
+  <path d="M42 45h18M51 36v18" stroke="#52e7fa" stroke-width="3" stroke-linecap="round"/>
+  <text x="82" y="44" class="body" font-size="19" font-weight="700">DECODIUM 4.0</text>
+  <text x="82" y="61" class="muted tiny">UNIFIED MODE WORKSPACE · CONCEPT</text>
+
+  <rect x="322" y="21" width="310" height="48" rx="10" fill="#071018" stroke="#1c6673" stroke-width="1.5"/>
+  <circle cx="343" cy="45" r="5" fill="#35e4af"/>
+  <text x="361" y="52" fill="#54edb7" font-size="28" font-weight="700" class="mono">7.074000</text>
+  <text x="568" y="50" class="muted small">MHz</text>
+  <rect x="590" y="31" width="32" height="27" rx="6" fill="#103c49" stroke="#24c9e2"/>
+  <text x="606" y="49" text-anchor="middle" class="cyan tiny" font-weight="700">USB</text>
+
+  <text x="693" y="37" class="muted tiny">RX</text>
+  <text x="719" y="37" class="cyan small mono">735 Hz</text>
+  <text x="693" y="57" class="muted tiny">TX</text>
+  <text x="719" y="57" class="green small mono">735 Hz</text>
+  <rect x="811" y="29" width="72" height="31" rx="7" fill="#102a29" stroke="#228b75"/>
+  <text x="847" y="49" text-anchor="middle" class="green tiny" font-weight="700">CAT OK</text>
+  <rect x="895" y="29" width="86" height="31" rx="7" fill="#172432" stroke="#31485a"/>
+  <text x="938" y="49" text-anchor="middle" class="body tiny">AUDIO RX</text>
+  <text x="1517" y="50" text-anchor="end" class="muted small">−　□　×</text>
+
+  <!-- Main navigation -->
+  <rect x="28" y="91" width="1544" height="54" rx="11" fill="#0a141e" stroke="#213747"/>
+  <g font-size="14" font-weight="600" text-anchor="middle">
+    <text x="105" y="124" class="muted">Radio</text>
+    <text x="235" y="124" class="muted">Logbook</text>
+    <text x="373" y="124" class="muted">Contacts</text>
+    <text x="519" y="124" class="muted">Statistics</text>
+    <text x="661" y="124" class="muted">Tools</text>
+  </g>
+  <text x="1178" y="124" class="muted tiny" font-weight="700">LAYOUT</text>
+  <rect x="1230" y="100" width="306" height="36" rx="8" fill="#071018" stroke="#294454"/>
+  <rect x="1234" y="104" width="147" height="28" rx="6" fill="#103d48" stroke="#31d8ec"/>
+  <text x="1307" y="123" text-anchor="middle" class="cyan tiny" font-weight="700">INTEGRATED</text>
+  <text x="1457" y="123" text-anchor="middle" class="body tiny">SEPARATE WINDOWS</text>
+  <rect x="48" y="153" width="1504" height="360" rx="14" fill="#071019" stroke="#225467" stroke-width="1.5"/>
+  <circle cx="72" cy="177" r="5" fill="#37e1b4"/>
+  <text x="88" y="182" class="cyan" font-size="15" font-weight="700">Waterfall</text>
+  <text x="178" y="182" class="muted small">shared with every operating mode</text>
+  <rect x="1274" y="164" width="122" height="27" rx="7" fill="#10212d" stroke="#29485b"/>
+  <text x="1335" y="182" text-anchor="middle" class="body tiny">RX filter 300 Hz</text>
+  <rect x="1406" y="164" width="126" height="27" rx="7" fill="#10212d" stroke="#29485b"/>
+  <text x="1469" y="182" text-anchor="middle" class="body tiny">Peak hold  OFF</text>
+  <rect x="66" y="202" width="1468" height="277" rx="5" fill="url(#spectrum)" stroke="#152a36"/>
+  <g stroke="#28404d" stroke-width="1" opacity=".8">
+    <path d="M66 242h1468M66 282h1468M66 322h1468M66 362h1468M66 402h1468M66 442h1468"/>
+    <path d="M310 202v277M554 202v277M798 202v277M1042 202v277M1286 202v277"/>
+  </g>
+  <path d="M66 446 L100 443 L130 444 L165 441 L197 440 L226 437 L257 440 L284 437 L310 432 L334 431 L356 438 L379 434 L400 431 L423 420 L444 424 L467 417 L487 416 L511 426 L531 422 L554 424 L578 419 L598 424 L619 414 L640 421 L663 410 L683 415 L704 414 L728 420 L749 415 L769 410 L791 414 L809 422 L833 418 L854 421 L876 414 L897 416 L920 418 L944 413 L966 418 L988 420 L1010 414 L1032 417 L1055 425 L1077 421 L1098 424 L1120 420 L1142 423 L1164 418 L1186 425 L1208 422 L1230 420 L1252 424 L1274 418 L1296 424 L1318 420 L1340 425 L1362 421 L1384 424 L1406 419 L1428 422 L1450 425 L1472 421 L1494 423 L1534 420" fill="none" stroke="#64e6c6" stroke-width="2" opacity=".75"/>
+  <path d="M296 446 L326 442 L339 430 L347 367 L354 301 L360 342 L369 427 L383 438 L394 442 L408 433 L422 397 L432 318 L440 343 L449 424 L460 437 L473 439 L486 415 L494 336 L504 360 L514 426 L527 438 L538 442 L548 432 L558 381 L567 321 L575 358 L585 429 L598 438 L610 441 L621 433 L633 402 L644 350 L652 377 L663 429 L676 440 L690 442 L701 430 L711 390 L721 333 L731 359 L741 429 L755 439 L767 442 L779 436 L790 411 L801 369 L810 394 L820 430 L833 438 L846 440 L857 432 L869 401 L880 354 L889 378 L900 428 L913 438 L926 442 L937 432 L949 394 L958 329 L969 359 L979 429 L992 439 L1005 443 L1018 435 L1028 408 L1039 371 L1048 392 L1058 431 L1071 438 L1085 441 L1098 435 L1110 413 L1121 375 L1130 399 L1140 432 L1152 439 L1167 442 L1177 435 L1189 405 L1199 359 L1208 386 L1218 431 L1231 440 L1244 442 L1256 434 L1268 411 L1277 375 L1287 396 L1298 431 L1311 440 L1325 443" fill="url(#signal)" stroke="#a8f663" stroke-width="1.8" opacity=".9"/>
+  <path d="M66 446 L296 446 L326 442 L339 430 L347 367 L354 301 L360 342 L369 427 L383 438 L394 442 L408 433 L422 397 L432 318 L440 343 L449 424 L460 437 L473 439 L486 415 L494 336 L504 360 L514 426 L527 438 L538 442 L548 432 L558 381 L567 321 L575 358 L585 429 L598 438 L610 441 L621 433 L633 402 L644 350 L652 377 L663 429 L676 440 L690 442 L701 430 L711 390 L721 333 L731 359 L741 429 L755 439 L767 442 L779 436 L790 411 L801 369 L810 394 L820 430 L833 438 L846 440 L857 432 L869 401 L880 354 L889 378 L900 428 L913 438 L926 442 L937 432 L949 394 L958 329 L969 359 L979 429 L992 439 L1005 443 L1018 435 L1028 408 L1039 371 L1048 392 L1058 431 L1071 438 L1085 441 L1098 435 L1110 413 L1121 375 L1130 399 L1140 432 L1152 439 L1167 442 L1177 435 L1189 405 L1199 359 L1208 386 L1218 431 L1231 440 L1244 442 L1256 434 L1268 411 L1277 375 L1287 396 L1298 431 L1311 440 L1325 443 L1534 446Z" fill="#10d6bc" opacity=".13"/>
+  <g fill="#7890a3" font-size="11" class="mono">
+    <text x="70" y="470">0</text><text x="294" y="470">500</text><text x="540" y="470">1.0k</text><text x="784" y="470">1.5k</text><text x="1028" y="470">2.0k</text><text x="1272" y="470">2.5k</text><text x="1507" y="470">3.0k Hz</text>
+  </g>
+  <path d="M425 204v274" stroke="#32d9f5" stroke-width="2.5" filter="url(#glow)"/>
+  <rect x="382" y="208" width="86" height="25" rx="6" fill="#0f3f4b" stroke="#32d9f5"/>
+  <text x="425" y="225" text-anchor="middle" class="cyan tiny" font-weight="700">RX 735 Hz</text>
+  <path d="M425 478v14" stroke="#32d9f5" stroke-width="2.5"/>
+  <rect x="387" y="487" width="76" height="19" rx="5" fill="#0d2935" stroke="#278093"/>
+  <text x="425" y="501" text-anchor="middle" class="body tiny">TX 735 Hz</text>
+  <rect x="1067" y="447" width="426" height="25" rx="6" fill="#08151e" stroke="#234353" opacity=".96"/>
+  <text x="1080" y="464" class="green tiny">Click a trace to tune RX</text>
+  <text x="1245" y="464" class="muted tiny">· drag the marker for fine tuning</text>
+
+  <!-- Mode selector remains in this same window -->
+  <rect x="48" y="531" width="1504" height="53" rx="11" fill="#0a151f" stroke="#263c4c"/>
+  <text x="70" y="563" class="muted small" font-weight="700">MODE</text>
+  <g font-size="14" font-weight="650" text-anchor="middle">
+    <rect x="155" y="540" width="78" height="35" rx="7" fill="#101e2a" stroke="#263b4b"/><text x="194" y="563" class="muted">FT8</text>
+    <rect x="241" y="540" width="78" height="35" rx="7" fill="#101e2a" stroke="#263b4b"/><text x="280" y="563" class="muted">FT4</text>
+    <rect x="327" y="540" width="78" height="35" rx="7" fill="#101e2a" stroke="#263b4b"/><text x="366" y="563" class="muted">FT2</text>
+    <rect x="413" y="538" width="92" height="39" rx="8" fill="#103d48" stroke="#31d8ec" stroke-width="1.5"/><text x="459" y="563" class="cyan">CW</text>
+    <rect x="513" y="540" width="92" height="35" rx="7" fill="#101e2a" stroke="#263b4b"/><text x="559" y="563" class="muted">RTTY</text>
+    <rect x="613" y="540" width="92" height="35" rx="7" fill="#101e2a" stroke="#263b4b"/><text x="659" y="563" class="muted">JTTY</text>
+    <rect x="713" y="540" width="92" height="35" rx="7" fill="#101e2a" stroke="#263b4b"/><text x="759" y="563" class="muted">SSTV</text>
+  </g>
+  <text x="1518" y="562" text-anchor="end" class="muted tiny">One window · mode panel changes below</text>
+
+  <!-- CW decode and operations -->
+  <rect x="48" y="600" width="996" height="339" rx="13" fill="#0b1722" stroke="#294252"/>
+  <circle cx="72" cy="629" r="5" fill="#39e1b4"/>
+  <text x="88" y="634" class="body" font-size="16" font-weight="700">CW decoder</text>
+  <rect x="834" y="613" width="78" height="27" rx="6" fill="#102a26" stroke="#227b66"/>
+  <text x="873" y="631" text-anchor="middle" class="green tiny" font-weight="700">LIVE</text>
+  <rect x="921" y="613" width="100" height="27" rx="6" fill="#101e2a" stroke="#2b4353"/>
+  <text x="971" y="631" text-anchor="middle" class="body tiny">Clear list</text>
+  <path d="M68 650h956" stroke="#233847"/>
+  <g class="muted tiny" font-weight="700">
+    <text x="72" y="675">UTC</text><text x="192" y="675">Hz</text><text x="260" y="675">SNR</text><text x="333" y="675">DECODED TEXT</text>
+  </g>
+  <g font-size="14" class="mono">
+    <rect x="66" y="689" width="960" height="45" rx="6" fill="#0e1e2a"/>
+    <text x="80" y="717" class="muted">14:32:18</text><text x="192" y="717" class="cyan">714</text><text x="260" y="717" class="green">−12</text><text x="333" y="717" class="body" font-weight="700">CQ CQ DE IU8LMC K</text>
+    <rect x="66" y="740" width="960" height="45" rx="6" fill="#101a24"/>
+    <text x="80" y="768" class="muted">14:32:16</text><text x="192" y="768" class="cyan">735</text><text x="260" y="768" class="green">−08</text><text x="333" y="768" class="body">DL1ABC DE F4XYZ 5NN</text>
+    <rect x="66" y="791" width="960" height="45" rx="6" fill="#0e1e2a"/>
+    <text x="80" y="819" class="muted">14:32:12</text><text x="192" y="819" class="cyan">801</text><text x="260" y="819" class="green">−17</text><text x="333" y="819" class="body">R 5NN TU</text>
+  </g>
+  <rect x="66" y="855" width="960" height="60" rx="8" fill="#08121b" stroke="#203746"/>
+  <text x="84" y="879" class="muted small">Tip: select a decoded line to move RX to that signal</text>
+  <text x="84" y="899" class="muted tiny">Waterfall selection and decoder selection stay linked.</text>
+
+  <rect x="1060" y="600" width="492" height="339" rx="13" fill="#0b1722" stroke="#294252"/>
+  <circle cx="1085" cy="629" r="5" fill="#42e6b2"/>
+  <text x="1101" y="634" class="body" font-size="16" font-weight="700">CW transmit</text>
+  <rect x="1417" y="613" width="112" height="27" rx="6" fill="#102a26" stroke="#227b66"/>
+  <text x="1473" y="631" text-anchor="middle" class="green tiny">TX DISABLED</text>
+  <path d="M1080 650h452" stroke="#233847"/>
+  <text x="1084" y="679" class="muted small">Speed</text>
+  <rect x="1192" y="658" width="116" height="30" rx="6" fill="#08121b" stroke="#2a4354"/>
+  <text x="1250" y="678" text-anchor="middle" class="body small mono">24 WPM</text>
+  <text x="1334" y="679" class="muted small">Pitch</text>
+  <rect x="1390" y="658" width="138" height="30" rx="6" fill="#08121b" stroke="#2a4354"/>
+  <text x="1459" y="678" text-anchor="middle" class="body small mono">735 Hz</text>
+  <text x="1084" y="720" class="muted small">Message</text>
+  <rect x="1080" y="731" width="452" height="48" rx="7" fill="#08121b" stroke="#2a4354"/>
+  <text x="1096" y="761" class="body small mono">CQ CQ DE IU8LMC</text>
+  <g font-size="12" font-weight="600" text-anchor="middle">
+    <rect x="1080" y="793" width="62" height="29" rx="6" fill="#112832" stroke="#246477"/><text x="1111" y="812" class="cyan">CQ</text>
+    <rect x="1151" y="793" width="62" height="29" rx="6" fill="#112832" stroke="#246477"/><text x="1182" y="812" class="cyan">5NN</text>
+    <rect x="1222" y="793" width="62" height="29" rx="6" fill="#112832" stroke="#246477"/><text x="1253" y="812" class="cyan">TU</text>
+    <rect x="1293" y="793" width="62" height="29" rx="6" fill="#112832" stroke="#246477"/><text x="1324" y="812" class="cyan">73</text>
+  </g>
+  <rect x="1370" y="793" width="162" height="29" rx="6" fill="#12232d" stroke="#2a485a"/>
+  <text x="1451" y="812" text-anchor="middle" class="body tiny">Macros…</text>
+  <rect x="1080" y="839" width="214" height="55" rx="9" fill="#102a26" stroke="#278d72"/>
+  <text x="1187" y="873" text-anchor="middle" class="green" font-size="15" font-weight="700">MONITOR</text>
+  <rect x="1306" y="839" width="226" height="55" rx="9" fill="#3a1c24" stroke="#bd4952"/>
+  <text x="1419" y="873" text-anchor="middle" fill="#ff8990" font-size="15" font-weight="700">TX CW</text>
+
+  <!-- Status strip -->
+  <path d="M30 956h1540" stroke="#203443"/>
+  <circle cx="55" cy="973" r="5" fill="#39e1b4"/><text x="68" y="978" class="green tiny">CAT CONNECTED</text>
+  <circle cx="204" cy="973" r="5" fill="#39e1b4"/><text x="217" y="978" class="green tiny">AUDIO RX</text>
+  <circle cx="329" cy="973" r="5" fill="#788b9b"/><text x="342" y="978" class="muted tiny">PTT IDLE</text>
+  <text x="1540" y="978" text-anchor="end" class="muted tiny mono">CPU 4%　·　14:32:21 UTC</text>
+</svg>

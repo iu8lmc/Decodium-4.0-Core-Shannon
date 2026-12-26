@@ -1,0 +1,159 @@
+#include <QtCore>
+#include <QtNetwork>
+#include <QtTest>
+#include <QtWebSockets/QWebSocket>
+#include <QtWebSockets/QWebSocketServer>
+#include <boost/log/trivial.hpp>
+
+// Exercise the real transport directly without creating a radio or bridge.
+#define private public
+#define protected public
+#include "Transceiver/TCITransceiver.hpp"
+#undef protected
+#undef private
+#include "src/core/commons.h"
+#include "Detector/LegacyAudioTail.hpp"
+#include <iostream>
+
+// The transport owns deinterleaving and block assembly. Sample every fourth
+// frame in place of the FIR so any lost or repeated sample is observable.
+int itone[250] = {};
+int icw[250] = {};
+dec_data_t dec_data = {};
+decodium::legacy::LegacyAudioTail decodium::legacy::mainAudioTail {dec_data};
+extern "C" void fil4_(short* input, int* frames, short* output, int* samples, short*)
+{
+    if (*frames != 4 * *samples) qFatal("Incorrect TCI decimation ratio");
+    for (int i = 0; i < *samples; ++i) output[i] = input[4 * i];
+}
+float gran() { return 0.0f; }
+
+static bool continuousFt8Audio(TCITransceiver& rig)
+{
+    constexpr int framesPerSlot = 15 * 48000;
+    constexpr int totalFrames = 12 * framesPerSlot; // exactly 625 blocks
+    constexpr qint64 startMs = 86400000 - 30000; // also cross UTC midnight
+    auto signal = [](int frame) { return float((frame / 4) % 2048 - 1024) / 2048.0f; };
+    int samples = 0;
+    bool ordered = true;
+    const auto connection = QObject::connect(&rig, &Transceiver::tciPcmSamplesReady,
+        [&](const QVector<short>& pcm) {
+            for (short sample : pcm) {
+                if (sample != short(32767.0f * signal(4 * samples))) ordered = false;
+                ++samples;
+            }
+        });
+    rig.do_audio(true);
+    QVector<float> packet(2048 * 2);
+    for (int first = 0; first < totalFrames; first += 2048) {
+        int const frames = qMin(2048, totalFrames - first);
+        for (int i = 0; i < frames; ++i) packet[2 * i] = signal(first + i);
+        rig.writeAudioData(packet.data(), 2 * frames, startMs + first / 48);
+    }
+    QObject::disconnect(connection);
+    std::cout << "TCI 12 slots: " << samples << " samples, ordered=" << ordered << '\n';
+    if (samples != totalFrames / 4 || !ordered || rig.m_bufferPos != 0) return false;
+
+    // The global legacy write index still wraps even as the stream continues.
+    constexpr qint64 endMs = startMs + totalFrames / 48;
+    rig.writeAudioData(packet.data(), 4096, endMs);
+    if (dec_data.params.kin != 0 || rig.m_bufferPos != 2048) return false;
+    // A busy event loop can delay a packet by 600 ms without a stream break.
+    for (int i = 1; i <= 6; ++i) rig.writeAudioData(packet.data(), 4096, endMs + i * 43);
+    rig.writeAudioData(packet.data(), 4096, endMs + 858);
+    if (dec_data.params.kin != 3456 || rig.m_bufferPos != 2560) return false;
+    // A real gap, a backward clock step or a new stream must drop the tail.
+    rig.writeAudioData(packet.data(), 4096, endMs + 2000);
+    if (dec_data.params.kin != 3456 || rig.m_bufferPos != 2048) return false;
+    rig.writeAudioData(packet.data(), 4096, endMs + 1900);
+    if (dec_data.params.kin != 3456 || rig.m_bufferPos != 2048) return false;
+    rig.do_audio(false);
+    rig.do_audio(true);
+    rig.writeAudioData(packet.data(), 4096, endMs + 1940);
+    if (dec_data.params.kin != 0 || rig.m_bufferPos != 2048) return false;
+    rig.do_period(7.5);
+    if (rig.m_bufferPos != 0) return false;
+    rig.writeAudioData(packet.data(), 4096, endMs + 7480);
+    rig.writeAudioData(packet.data(), 4096, endMs + 7520);
+    if (rig.m_bufferPos != 2048) return false;
+    rig.do_period(15.0);
+    rig.do_blocksize(2048);
+    rig.writeAudioData(packet.data(), 4096, endMs + 14980);
+    rig.writeAudioData(packet.data(), 4096, endMs + 15020);
+    if (rig.m_bufferPos != 2048) return false;
+    rig.do_blocksize(3456);
+    if (rig.m_bufferPos != 0) return false;
+    rig.do_audio(false);
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    QWebSocketServer server("Fake TCI", QWebSocketServer::NonSecureMode);
+    if (!server.listen(QHostAddress::LocalHost, 0)) return 2;
+
+    Transceiver::logger_type logger;
+    TCITransceiver rig(&logger, nullptr, "0",
+                       QString("127.0.0.1:%1").arg(server.serverPort()), true, 0);
+    if (!continuousFt8Audio(rig)) return 11;
+    QStringList messages;
+    QWebSocket *peer = nullptr;
+    int connections = 0;
+    QObject::connect(&server, &QWebSocketServer::newConnection, [&] {
+        peer = server.nextPendingConnection();
+        ++connections;
+        QObject::connect(peer, &QWebSocket::textMessageReceived,
+                         [&](QString const& message) { messages.append(message); });
+        peer->sendTextMessage("start;");
+    });
+    rig.do_start();
+    QElapsedTimer timer;
+    timer.start();
+    while ((!peer || !rig.inConnected || !rig._power_) && timer.elapsed() < 4000)
+        QTest::qWait(10);
+    if (!peer || !rig.inConnected || !rig._power_) return 3;
+    rig.do_poll();
+    QTest::qWait(200);
+    messages.clear();
+
+    // No acknowledgement of ON must never prevent an immediate OFF.
+    rig.do_ptt(true);
+    QTest::qWait(150);
+    rig.do_ptt(false);
+    QTest::qWait(250);
+    if (!messages.contains("trx:0,true;") || !messages.contains("trx:0,false;")) return 4;
+
+    // A server reporting TX after OFF causes a bounded additional OFF.
+    const int before = messages.size();
+    peer->sendTextMessage("trx:0,true;");
+    QTest::qWait(1400);
+    if (messages.size() != before + 1 || messages.last() != "trx:0,false;") return 5;
+
+    const int beforeDisconnect = messages.size();
+    peer->close();
+    QTest::qWait(250);
+    if (rig.inConnected) return 6;
+    QTest::qWait(6500);
+    if (connections != 2 || !rig.ptt_off_pending_ || rig.requested_PTT_) return 7;
+    const QStringList recoveryMessages = messages.mid(beforeDisconnect);
+    if (!recoveryMessages.contains("trx:0,false;")
+        || recoveryMessages.contains("trx:0,true;")) return 8;
+
+    // No new ON until RX is confirmed. A fresh operator request may then key.
+    const int reconnected = messages.size();
+    rig.do_ptt(true);
+    QTest::qWait(250);
+    if (messages.size() != reconnected) return 9;
+    peer->sendTextMessage("trx:0,false;");
+    QTest::qWait(250);
+    rig.do_poll();
+    QTest::qWait(100);
+    rig.do_ptt(true);
+    QTest::qWait(250);
+    if (messages.size() <= reconnected || messages.last() != "trx:0,true;") return 10;
+    rig.do_ptt(false);
+    rig.do_stop();
+    std::cout << "TCI recovery passed\n";
+    return 0;
+}

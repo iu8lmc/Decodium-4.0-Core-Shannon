@@ -1,0 +1,563 @@
+#include "Detector/FtxFt8Coherent.hpp"
+#include "Detector/FtxFastMath.hpp"
+#include "Detector/superldpc/osd_fast.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+extern "C" {
+void ftx_ldpc174_91_tables_c (int*, int*, int*, int*);
+int ftx_encode174_91_message77_c (signed char const*, signed char*);
+}
+
+namespace decodium::ft8_coherent
+{
+namespace
+{
+using C = std::complex<float>;
+using Spectrum = std::array<C, 8>;
+using Frame = std::array<Spectrum, 79>;
+using Scores = std::array<std::array<float, 8>, 58>;
+using Llr = std::array<float, 174>;
+constexpr float tau = 6.283185307179586f;
+constexpr float period = 0.16f;
+constexpr int gray[8] = {0, 1, 3, 2, 5, 6, 4, 7};
+constexpr int data_symbol (int i) { return i < 29 ? i + 7 : i + 14; }
+
+C carrier (float radians)
+{
+  return {std::cos (radians), std::sin (radians)};
+}
+
+using Basis = std::array<std::array<C, 32>, 8>;
+Basis const& basis ()
+{
+  static Basis const table = [] {
+    Basis dft;
+    for (int t = 0; t < 8; ++t)
+      for (int j = 0; j < 32; ++j) dft[t][j] = carrier (-tau * (t * j % 32) / 32);
+    return dft;
+  }();
+  return table;
+}
+
+C correlate (C const* samples, int t)
+{
+  C z {};
+  auto const& ref = basis ()[t];
+  for (int j = 0; j < 32; ++j) z += samples[j] * ref[j];
+  return z;
+}
+
+// The integer modulation index makes the phase at symbol boundaries
+// independent of all preceding data. Search for the timing that maximises
+// coherence *within* each block before resolving the inter-block ambiguity.
+int align (C const* samples, int count, int initial)
+{
+  int best = initial;
+  float high = 0.0f;
+  for (int start = std::max (0, initial - 3);
+       start <= std::min (initial + 3, count - 79 * 32); ++start)
+    {
+      float power = 0.0f;
+      for (int g = 0; g < 3; ++g)
+        {
+          C sum {};
+          for (int k = 0; k < 7; ++k)
+            sum += correlate (samples + start + (g * 36 + k) * 32, costas[k]);
+          power += std::norm (sum);
+        }
+      if (power > high) { best = start; high = power; }
+    }
+  return best;
+}
+
+// A phase model through the three Costas centres. With x=(symbol-39)/36
+// one turn on either side corresponds to a frequency alias of 1/5.76 Hz.
+// A timing error rotates each tone by a different angle.
+struct Track
+{
+  float a, b, c, delay;
+  float phase (float x) const { return a + x * (b + c * x); }
+};
+
+using Vector = std::array<float, 4>;
+struct Fit
+{
+  float a[4][5] {};
+
+  void add (Vector const& h, C z)
+  {
+    for (int i = 0; i < 4; ++i)
+      {
+        for (int j = 0; j < 4; ++j) a[i][j] += h[i] * h[j] * z.real ();
+        a[i][4] += h[i] * z.imag ();
+      }
+  }
+
+  void update (Track& track)
+  {
+    for (int k = 0; k < 4; ++k)
+      {
+        if (!(a[k][k] > 0.001f)) return;
+        float const inv = 1.0f / a[k][k];
+        for (int j = k + 1; j <= 4; ++j) a[k][j] *= inv;
+        for (int i = 0; i < 4; ++i)
+          if (i != k)
+            for (int j = k + 1; j <= 4; ++j) a[i][j] -= a[i][k] * a[k][j];
+      }
+    track.a += std::clamp (a[0][4], -0.5f, 0.5f);
+    track.b += std::clamp (a[1][4], -0.5f, 0.5f);
+    track.c += std::clamp (a[2][4], -0.8f, 0.8f);
+    track.delay = std::clamp (track.delay + a[3][4], -0.35f, 0.35f);
+  }
+};
+
+// Log likelihood with the unknown 8-FSK symbols integrated out. In the
+// optional re-fit each data tone has its posterior probability as weight.
+float evaluate (Frame const& frame, float beta, Track const& track, Scores* scores, Fit* fit)
+{
+  Spectrum dt;
+  for (int t = 0; t < 8; ++t) dt[t] = carrier (-(t - 3) * track.delay);
+  float logp = 0.0f;
+  int i = 0;
+  for (int k = 0; k < 79; ++k)
+    {
+      float const x = (k - 39) / 36.0f;
+      C const rot = carrier (-track.phase (x));
+      if (k % 36 < 7)
+        {
+          int const t = costas[k % 36];
+          C const z = frame[k][t] * rot * dt[t];
+          logp += beta * z.real ();
+          if (fit) fit->add ({1, x, x*x, float (t - 3)}, z);
+        }
+      else
+        {
+          Spectrum obs;
+          float maximum = -1.e30f;
+          float prob[8];
+          for (int t = 0; t < 8; ++t)
+            {
+              obs[t] = frame[k][t] * rot * dt[t];
+              maximum = std::max (maximum, beta * obs[t].real ());
+            }
+          float sum = 0.0f;
+          for (int t = 0; t < 8; ++t)
+            {
+              prob[t] = ftx_expf (beta * obs[t].real () - maximum);
+              sum += prob[t];
+            }
+          logp += maximum + std::log (sum * 0.125f);
+          if (fit)
+            for (int t = 0; t < 8; ++t)
+              fit->add ({1, x, x*x, float (t - 3)}, obs[t] * (prob[t] / sum));
+          if (scores)
+            for (int v = 0; v < 8; ++v)
+              (*scores)[i][v] = std::max (prob[gray[v]], 1.e-12f);
+          ++i;
+        }
+    }
+  return logp;
+}
+
+// Log-domain sum-product, with L = log(P(0)/P(1)) internally. Phi is
+// its own inverse. Below 1/128 the small-argument expansion avoids the
+// singularity of the first interpolation cell. Saturate messages at 16.
+float phi (float x)
+{
+  constexpr int steps = 512;
+  static auto const table = [] {
+    std::array<float, 16 * steps + 1> values {};
+    for (size_t i = 1; i < values.size (); ++i)
+      values[i] = static_cast<float> (-std::log (std::tanh (double (i) / (2 * steps))));
+    return values;
+  }();
+  if (!(x < 16)) return table.back ();
+  if (x < 1.f / 128) return -std::log (std::max (x * 0.5f, 1.12535175e-7f));
+  float const p = x * steps;
+  int const i = static_cast<int> (p);
+  return table[i] + (p - i) * (table[i+1] - table[i]);
+}
+
+struct Graph
+{
+  std::array<int, 83> degree {};
+  std::array<int, 83 * 7> bit {};
+  Code code;
+
+  Graph ()
+  {
+    ftx_ldpc174_91_tables_c (nullptr, bit.data (), degree.data (), nullptr);
+    code.M = 83;
+    code.N = 174;
+    code.row_ptr.push_back (0);
+    for (int check = 0; check < code.M; ++check)
+      {
+        for (int e = 0; e < degree[check]; ++e)
+          {
+            int& column = bit[7 * check + e];
+            --column; // the Fortran-compatible parity tables are one-based
+            code.col_idx.push_back (column);
+          }
+        code.row_ptr.push_back (static_cast<int> (code.col_idx.size ()));
+      }
+  }
+};
+
+// One 8-state factor per data symbol, linked directly to three variables
+// in the (174,91) graph. Each outgoing bit message uses the evidence from
+// the OTHER two bits only. The channel factor is replaced, never added
+// repeatedly, as the parity checks update the posterior.
+void demap (Scores const& scores, Llr& channel, Llr& post)
+{
+  for (int i = 0; i < 58; ++i)
+    {
+      float prior[3][2];
+      for (int b = 0; b < 3; ++b)
+        {
+          int const j = 3*i + b;
+          float const ext = std::clamp (post[j] - channel[j], -16.f, 16.f);
+          prior[b][0] = ftx_expf (std::min (ext, 0.f));
+          prior[b][1] = ftx_expf (std::min (-ext, 0.f));
+        }
+      float marginal[3][2] {};
+      for (int v = 0; v < 8; ++v)
+        {
+          int const x = v >> 2, y = (v >> 1) & 1, z = v & 1;
+          float const p = scores[i][v];
+          marginal[0][x] += p * prior[1][y] * prior[2][z];
+          marginal[1][y] += p * prior[0][x] * prior[2][z];
+          marginal[2][z] += p * prior[0][x] * prior[1][y];
+        }
+      for (int b = 0; b < 3; ++b)
+        {
+          int const j = 3*i + b;
+          float const next = std::clamp (std::log (marginal[b][0] / marginal[b][1]), -16.f, 16.f);
+          post[j] += next - channel[j];
+          channel[j] = next;
+        }
+    }
+}
+
+// Use the original observations, before LDPC feedback, to reject a word
+// that disagrees with the audio. The sum is the log likelihood ratio
+// against a uniform choice of tones. Require support in BOTH payloads;
+// neither a Costas peak nor one clean half can validate the message.
+bool supported (Scores const& scores, Llr const& initial, Decode& result)
+{
+  float evidence[2] {};
+  for (int i = 0; i < 58; ++i)
+    {
+      auto const* bit = result.word.data () + 3*i;
+      int const v = 4*bit[0] + 2*bit[1] + bit[2];
+      float total = 0.0f;
+      for (float p : scores[i]) total += p;
+      evidence[i / 29] += std::log (8 * scores[i][v] / total);
+    }
+  // 77 unconstrained bits cost 77 ln 2 = 53.37 nats. The extra margin
+  // is empirical, not a false-alarm probability for a fitted carrier.
+  if (!(evidence[0] >= 22 && evidence[1] >= 22 && evidence[0] + evidence[1] >= 64))
+    return false;
+
+  float power = 0.0f;
+  result.hard_errors = 0;
+  result.distance = 0.0f;
+  for (int i = 0; i < 174; ++i)
+    {
+      power += initial[i] * initial[i];
+      if (result.word[i] != (initial[i] < 0))
+        {
+          ++result.hard_errors;
+          result.distance += std::abs (initial[i]);
+        }
+    }
+  if (result.hard_errors > 36 || !(power > 0.0f)) return false;
+  result.distance *= 2.83f * std::sqrt (174.0f / power);
+  return true;
+}
+
+bool joint_decode (Scores const& scores, Decode& result, Cancel cancel)
+{
+  static Graph const graph;
+  std::array<float, 83 * 7> feedback {};
+  Llr post {}, channel {}, initial {}, reliability {};
+  constexpr int rounds = 16;
+  for (int iteration = 0; iteration < rounds; ++iteration)
+    {
+      if ((iteration & 7) == 0 && cancel && cancel ()) return false;
+      demap (scores, channel, post);
+      if (iteration == 0) initial = channel;
+      for (int check = 0; check < 83; ++check)
+        {
+          int const n = graph.degree[check], offset = 7 * check;
+          float values[7], terms[7];
+          float total = 0.0f;
+          bool parity = false;
+          for (int e = 0; e < n; ++e)
+            {
+              int const edge = offset + e;
+              float const v = post[graph.bit[edge]] - feedback[edge];
+              values[e] = v;
+              terms[e] = phi (std::abs (v));
+              total += terms[e];
+              parity ^= v < 0;
+            }
+          for (int e = 0; e < n; ++e)
+            {
+              int const edge = offset + e;
+              float const magnitude = phi (total - terms[e]);
+              float const raw = parity != (values[e] < 0) ? -magnitude : magnitude;
+              feedback[edge] += 0.85f * (raw - feedback[edge]);
+              post[graph.bit[edge]] = values[e] + feedback[edge];
+            }
+        }
+      // Keep the channel and parity contributions balanced when the
+      // messages oscillate. OSD will use the mean across the sweeps.
+      for (int j = 0; j < 174; ++j) reliability[j] += post[j] + channel[j];
+      int unsatisfied = 0;
+      for (int check = 0; check < 83; ++check)
+        {
+          bool parity = false;
+          for (int e = 0; e < graph.degree[check]; ++e)
+            parity ^= post[graph.bit[7 * check + e]] < 0;
+          unsatisfied += parity;
+        }
+      if (unsatisfied) continue;
+
+      std::array<signed char, 174> encoded {};
+      for (int i = 0; i < 174; ++i) result.word[i] = post[i] < 0;
+      if (!ftx_encode174_91_message77_c (result.word.data (), encoded.data ())
+          || encoded != result.word) continue;
+      return supported (scores, initial, result);
+    }
+
+  if (cancel && cancel ()) return false;
+  // Same (174,91) ordered-statistics decoder as the SIMD path. CRC is
+  // independent of the reliability ordering. Do not fold it into the basis.
+  thread_local OsdFast osd (graph.code, 3, 91, 64);
+  std::array<int16_t, 174> quantized {};
+  std::array<uint8_t, 174> bits {};
+  for (int j = 0; j < 174; ++j)
+    {
+      float const llr = reliability[j] * (64.0f / (2 * rounds));
+      quantized[j] = static_cast<int16_t> (std::lround (std::clamp (llr, -2047.f, 2047.f)));
+    }
+  if (!osd.decode (quantized.data (), bits.data (), initial.data ())) return false;
+  std::copy (bits.begin (), bits.end (), result.word.begin ());
+  std::array<signed char, 174> encoded {};
+  return ftx_encode174_91_message77_c (result.word.data (), encoded.data ())
+      && encoded == result.word && supported (scores, initial, result);
+}
+
+void estimate (Frame const& frame, float beta, C const* pilots, Track& track, Scores& scores)
+{
+  float const a = std::arg (pilots[1]);
+  float const left = std::arg (pilots[0] * std::conj (pilots[1]));
+  float const right = std::arg (pilots[2] * std::conj (pilots[1]));
+  float best = -1.e30f;
+
+  for (int i = -2; i <= 2; ++i)
+    for (int j = -2; j <= 2; ++j)
+      {
+        float const b = 0.5f * (right - left + tau * (j - i));
+        float const c = 0.5f * (right + left + tau * (j + i));
+        if (std::abs (c) > 6.0f) continue;
+        Track const h {a, b, c, 0.0f};
+        // Weak curvature prior to avoid choosing a whole extra turn
+        // through a pair of otherwise equally likely phase tracks.
+        float const score = evaluate (frame, beta, h, nullptr, nullptr) - 0.35f * c * c;
+        if (score > best) { track = h; best = score; }
+      }
+  for (int i = 0; i < 4; ++i)
+    {
+      Fit fit;
+      evaluate (frame, beta, track, nullptr, &fit);
+      fit.update (track);
+    }
+  evaluate (frame, beta, track, &scores, nullptr);
+}
+
+// Estimate phase and noise separately. A sign reversal, independent gains
+// and local oscillator phase changes between transmissions are normal.
+bool observe (Spectra const& raw, Scores& scores)
+{
+  Frame frame;
+  float noise = 0;
+  C pilots[3] {};
+  for (int k = 0; k < 79; ++k)
+    for (int t = 0; t < 8; ++t) {
+      auto z = raw[8*k+t];
+      if (!std::isfinite(std::norm(z))) return false;
+      frame[k][t] = z;
+      if (k % 36 >= 7) continue;
+      if (t == costas[k % 36]) pilots[k/36] += z;
+      else noise += std::norm(z);
+    }
+  noise /= 147.f;
+  if (!(noise > 0) || !std::isfinite(noise)) return false;
+  float const amplitude2 = (std::norm(pilots[0])+std::norm(pilots[1])+std::norm(pilots[2]))
+                            / (147 * noise) - 1.f / 7;
+  if (!(amplitude2 >= .55f) || !std::isfinite(amplitude2)) return false;
+  float const scale = 1.f/std::sqrt(noise);
+  for (auto& symbol : frame)
+    for (auto& z : symbol) {
+      z *= scale;
+      if (!(std::norm(z) < 1.e12f)) return false;
+    }
+  Track track {};
+  estimate(frame, 2.f*std::clamp(std::sqrt(amplitude2), 1.f, 2.5f), pilots, track, scores);
+  return true;
+}
+
+// The same calls can be followed by different reports. Demand support
+// for the decoded word independently in both data blocks of each slot.
+bool confirms (Scores const& scores, Decode const& hit)
+{
+  float evidence[2] {};
+  for (int i = 0; i < 58; ++i) {
+    auto bit = hit.word.data() + 3*i;
+    int const v = 4*bit[0]+2*bit[1]+bit[2];
+    float sum = 0;
+    for (auto p : scores[i]) sum += p;
+    evidence[i/29] += std::log(8*scores[i][v]/sum);
+  }
+  return evidence[0] >= 12 && evidence[1] >= 12 && evidence[0]+evidence[1] >= 36;
+}
+
+bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
+                  Scores& scores, Cancel cancel)
+{
+  if ((cancel && cancel ()) || !samples || count < 79 * 32 || !std::isfinite (peak.frequency)
+      || !(peak.start >= -0.02f && peak.start < 2.4f)) return false;
+  int const start = align (samples, count, static_cast<int> (std::lround (200 * peak.start)));
+  if (start < 0 || start + 79 * 32 > count) return false;
+
+  Frame frame;
+  float noise = 0.0f;
+  C pilots[3] {};
+  result.sync_hits = 0;
+  for (int k = 0; k < 79; ++k)
+    {
+      int const pilot = k % 36 < 7 ? costas[k % 36] : -1;
+      float strongest = 0.0f;
+      for (int t = 0; t < 8; ++t)
+        {
+          C const z = correlate (samples + start + k * 32, t);
+          frame[k][t] = z;
+          result.magnitudes[k*8 + t] = std::abs (z);
+          if (t == pilot) pilots[k / 36] += z;
+          else if (pilot >= 0)
+            {
+              noise += std::norm (z);
+              strongest = std::max (strongest, std::norm (z));
+            }
+        }
+      if (pilot >= 0 && std::norm (frame[k][pilot]) > strongest) ++result.sync_hits;
+    }
+  noise /= 147.0f;
+  if (!(noise > 0) || !std::isfinite (noise) || result.sync_hits < 6) return false;
+  float const amplitude2 = (std::norm (pilots[0]) + std::norm (pilots[1]) + std::norm (pilots[2]))
+                            / (147 * noise) - 1.f / 7;
+  if (!(amplitude2 >= 1.0f) || !std::isfinite (amplitude2)) return false;
+  float const inverse = 1.f / std::sqrt (noise);
+  for (auto& spectrum : frame)
+    for (auto& z : spectrum)
+      {
+        z *= inverse;
+        if (!(std::norm (z) < 1.e12f)) return false;
+      }
+  float const beta = 2.0f * std::clamp (std::sqrt (amplitude2), 1.2f, 2.5f);
+
+  Track track {};
+  estimate (frame, beta, pilots, track, scores);
+  if (!joint_decode (scores, result, cancel))
+    {
+      if (cancel && cancel ()) return false;
+      // Local phase wander. A data symbol cannot vote for its own phase:
+      // use the soft tone means of its neighbours and the known pilots.
+      std::array<C, 79> residual {};
+      for (int k = 0, i = 0; k < 79; ++k)
+        {
+          if (k % 36 < 7)
+            {
+              int const t = costas[k % 36];
+              residual[k] = frame[k][t] * carrier (-(t - 3) * track.delay);
+            }
+          else
+            {
+              float total = 0.0f;
+              for (int v = 0; v < 8; ++v)
+                {
+                  int const t = gray[v];
+                  residual[k] += frame[k][t] * carrier (-(t - 3) * track.delay) * scores[i][v];
+                  total += scores[i][v];
+                }
+              residual[k] /= total;
+              ++i;
+            }
+          residual[k] *= carrier (-track.phase ((k - 39) / 36.f));
+        }
+      for (int k = 0; k < 79; ++k)
+        {
+          C sum {};
+          for (int n = std::max (0, k - 7); n <= std::min (78, k + 7); ++n)
+            if (n != k) sum += residual[n] * float (8 - std::abs (k - n));
+          C const rot = carrier (-0.85f * std::clamp (std::arg (sum), -0.75f, 0.75f));
+          for (C& z : frame[k]) z *= rot;
+        }
+      evaluate (frame, beta, track, &scores, nullptr);
+      if (!joint_decode (scores, result, cancel)) return false;
+    }
+  result.frequency = std::round (peak.frequency * 16) / 16 + track.b / (tau * 36 * period);
+  result.start = start / 200.f - track.delay * period / tau;
+  return true;
+}
+}
+
+bool decodePair (Spectra const& previous, Spectra const& current, Decode& result)
+{
+  if (previous == current) return false;
+  Scores a, b, joint;
+  if (!observe(previous, a) || !observe(current, b)) return false;
+  for (int k = 0; k < 58; ++k)
+    for (int t = 0; t < 8; ++t)
+      joint[k][t] = std::max(1.e-12f, a[k][t]*b[k][t]);
+  if (!joint_decode(joint, result, nullptr) || !confirms(a, result) || !confirms(b, result))
+    return false;
+  for (size_t i = 0; i < current.size(); ++i)
+    result.magnitudes[i] = std::abs(current[i])*1000.f;
+  return true;
+}
+
+bool decode (C const* samples, int count, Peak const& peak, Decode& result, Cancel cancel)
+{
+  Scores scores;
+  return decode_impl (samples, count, peak, result, scores, cancel);
+}
+
+bool contradicted (C const* samples, int count, Peak const& peak,
+                   std::array<int, 79> const& tones, Cancel cancel)
+{
+  Decode alternative;
+  Scores scores;
+  if (!decode_impl (samples, count, peak, alternative, scores, cancel)
+      || std::abs (alternative.frequency - peak.frequency) > 0.6f
+      || std::abs (alternative.start - peak.start) > 0.02f) return false;
+
+  // Compare only differing symbols at the same time and frequency. Both
+  // hypotheses see the same phase fit and the same pre-LDPC observations.
+  float margin = 0.0f;
+  for (int i = 0; i < 58; ++i)
+    {
+      int const tone = tones[data_symbol (i)];
+      if (tone < 0 || tone > 7) return false;
+      auto const* bit = alternative.word.data () + 3*i;
+      int const v = 4*bit[0] + 2*bit[1] + bit[2];
+      if (gray[v] == tone) continue;
+      int const original = static_cast<int> (std::find (gray, gray + 8, tone) - gray);
+      margin += std::log (scores[i][v] / scores[i][original]);
+    }
+  return margin > 12.0f;
+}
+}
