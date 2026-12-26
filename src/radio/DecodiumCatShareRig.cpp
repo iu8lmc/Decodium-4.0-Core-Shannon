@@ -32,6 +32,7 @@ DecodiumCatShare::Hooks rigHooks(DecodiumTransceiverManager* manager)
     hooks.ptt = [rig](bool on) { if (rig) rig->setRigPtt(on); };
     hooks.morseAvailable = [rig]() { return rig && rig->rigMorseAvailable(); };
     hooks.morseTextLimit = [rig]() { return rig ? rig->rigMorseTextLimit() : 0; };
+    hooks.usesIcomMorseJoins = [rig]() { return rig && rig->usesIcomMorseJoins(); };
     hooks.sendMorse = [rig](const QString& text, DecodiumCatShare::Completion done) {
         if (!rig || !rig->rigMorseAvailable()) { done(-11); return; }
         // Zero means preserve the radio's actual speed, read/set separately

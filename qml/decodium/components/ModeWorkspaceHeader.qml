@@ -15,17 +15,20 @@ RowLayout {
     implicitHeight: 38
     spacing: 8
 
+    component WorkspaceCombo: ComboBox {
+        Layout.preferredWidth: 112
+        Layout.preferredHeight: 32
+        implicitHeight: 32
+        font.pixelSize: 12
+    }
+
     Label {
         text: qsTr("Mode")
         opacity: 0.75
     }
-    ComboBox {
-        id: modeCombo
-        Layout.preferredWidth: 112
-        Layout.preferredHeight: 32
-        implicitHeight: 32
+    WorkspaceCombo {
+        objectName: "workspaceModeCombo"
         model: root.modeCodes
-        font.pixelSize: 12
         currentIndex: Math.max(0, root.modeCodes.indexOf(root.currentMode))
         onActivated: (index) => {
             const requestedMode = root.modeCodes[index]
@@ -41,10 +44,16 @@ RowLayout {
         text: qsTr("View")
         opacity: 0.75
     }
-    ComboBox {
+    WorkspaceCombo {
         id: layoutCombo
-        Layout.preferredWidth: 190
+        objectName: "workspaceLayoutCombo"
         model: [qsTr("Integrated"), qsTr("Separate windows")]
+        displayText: currentIndex === 1 ? qsTr("Separate") : currentText
+        // Material reserves 40 px for the arrow, clipping "Integrated".
+        rightPadding: mirrored ? 0 : 28
+        // Keep the full descriptions readable when the compact selector opens.
+        popup.width: 190
+        popup.x: layoutCombo.mirrored ? 0 : layoutCombo.width - layoutCombo.popup.width
         currentIndex: root.integratedLayout ? 0 : 1
         onActivated: (index) => root.layoutRequested(index === 0)
         Accessible.name: qsTr("Workspace layout")

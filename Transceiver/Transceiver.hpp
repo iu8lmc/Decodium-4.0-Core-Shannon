@@ -299,6 +299,7 @@ public:
   // hide controls that the wrapped backend supports.
   virtual bool supports_morse () const noexcept {return false;}
   virtual int morse_text_limit () const noexcept {return 0;}
+  virtual bool uses_icom_morse_joins () const noexcept {return false;}
   virtual int morse_speed (bool /*write*/, int& /*wpm*/) {return -11;}
   virtual int stop_morse_checked () noexcept {return -11;}
   virtual QString send_morse_checked (QString const&, int)

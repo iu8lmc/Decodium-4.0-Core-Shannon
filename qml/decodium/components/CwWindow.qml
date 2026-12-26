@@ -281,6 +281,11 @@ GlassWindow {
         color: win.cDim
         font.pixelSize: 11
     }
+    component CwCombo: ComboBox {
+        implicitHeight: 36
+        implicitWidth: 108
+        font.pixelSize: 12
+    }
     component Btn: Rectangle {
         id: btn
         property string label: ""
@@ -664,7 +669,7 @@ GlassWindow {
             Layout.minimumWidth: 0
             spacing: 8
             Rectangle {
-                width: 10; height: 10; radius: 5
+                implicitWidth: 10; implicitHeight: 10; radius: 5
                 color: win.canSend ? win.cOk : win.cDim
             }
             Text {
@@ -807,9 +812,12 @@ GlassWindow {
         // ── Le macro: tasti tutti uguali, tasto destro per cambiarli ────
         GridLayout {
             Layout.fillWidth: true
-            columns: win.width > 860 ? 8 : 4
+            objectName: "cwMacroGrid"
+            Layout.minimumWidth: 0
+            // Keep the twelve standard macros on one row when they fit.
+            columns: Math.max(1, Math.min(12, Math.floor((cwControls.width + columnSpacing) / 110)))
             columnSpacing: 6
-            rowSpacing: 6
+            rowSpacing: 4
             Repeater {
                 id: macroKeys
                 model: win.cw ? win.cw.macros : []
@@ -820,7 +828,9 @@ GlassWindow {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     Layout.minimumWidth: 0
-                    implicitHeight: 30
+                    objectName: "cwMacroKey" + index
+                    Layout.maximumWidth: 174
+                    implicitHeight: 23
                     readonly property bool active: !!win.cw && win.cw.activeMacroIndex === index
                     Rectangle {
                         anchors.fill: parent
@@ -833,7 +843,7 @@ GlassWindow {
                         border.color: keyItem.active ? win.cAccent : win.cBorder
                         Text {
                             anchors.fill: parent
-                            anchors.margins: 4
+                            anchors.margins: 3
                             text: keyItem.modelData.label.trim().length > 0 ? keyItem.modelData.label : "F" + (keyItem.index + 1)
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
@@ -857,133 +867,40 @@ GlassWindow {
                     }
                     DecoTemplates.ToolTip.visible: keyMA.containsMouse
                     DecoTemplates.ToolTip.delay: 600
-                    DecoTemplates.ToolTip.text: keyItem.modelData.text + "\n" + qsTr("Right click: change it")
+                    DecoTemplates.ToolTip.text: keyItem.modelData.label + "\n" + keyItem.modelData.text + "\n" + qsTr("Right click: change it")
                 }
             }
         }
 
-        RowLayout {
-            Layout.fillWidth: true
-            Lbl { text: qsTr("Speed") }
-            SpinBox {
-                objectName: "cwKeySpeed"
-                from: 5; to: 60; stepSize: 1
-                value: win.cw ? win.cw.wpm : 20
-                editable: true
-                onValueModified: if (win.cw) win.cw.wpm = value
-                textFromValue: function(value) { return value + " WPM" }
-                valueFromText: function(text) { return parseInt(text) || 5 }
-            }
-            Item { Layout.fillWidth: true }
-        }
-
-        // ── Il decodificatore ──────────────────────────────────────────
-        GridLayout {
+        // Keep labelled controls together when the operator narrows the window.
+        // On wide screens all controls, including VFO tuning, share one row.
+        Flow {
+            objectName: "cwOperatingControls"
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            readonly property real tuningMinimum: tuningRow.implicitWidth
-                                                  - cwVfo.Layout.preferredWidth + cwVfo.Layout.minimumWidth
-            columns: width < decoderSwitches.implicitWidth + tuningMinimum + columnSpacing ? 1 : 2
-            columnSpacing: 8
-            rowSpacing: 4
-            RowLayout {
-                id: decoderSwitches
-                spacing: 8
-                Switch {
-                    text: qsTr("Multi-signal CW (experimental)")
-                    font.pixelSize: win.width < 820 ? 11 : 14
-                    checked: !!win.multiCw && win.multiCw.active
-                    onToggled: if (win.multiCw) win.multiCw.active = checked
+            spacing: 8
+            ColumnLayout {
+                id: targetGroup
+                spacing: 1
+                Lbl {
+                    objectName: "cwCenterTargetLabel"
+                    text: qsTr("Center target (RX)")
                 }
-            }
-            RowLayout {
-                id: tuningRow
-                spacing: 8
-                Layout.fillWidth: true
-                Lbl { text: "VFO" }
-                Field {
-                    id: cwVfo
-                    objectName: "cwVfoFrequency"
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.NoButton
-                        enabled: win.tuneReady
-                        onWheel: (wheel) => {
-                            if (wheel.angleDelta.y !== 0) {
-                                win.cw.tuneBy((wheel.angleDelta.y > 0 ? 1 : -1) * Number(cwStep.currentText))
-                                wheel.accepted = true
-                            }
-                        }
-                    }
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 125
-                    Layout.preferredWidth: 170
-                    font.pixelSize: 18
-                    font.bold: true
-                    color: win.cAccent
-                    enabled: win.tuneReady
-                    text: win.eng ? (win.eng.frequency / 1e6).toFixed(6) : "0.000000"
-                    validator: DoubleValidator { bottom: 0.001; top: 1000000; decimals: 6; locale: "C" }
-                    onAccepted: {
-                        const hz = Number(text.replace(",", ".")) * 1e6
-                        if (acceptableInput && win.cw.tuneTo(hz)) focus = false
-                    }
-                    Connections {
-                        target: win.eng
-                        function onFrequencyChanged() {
-                            if (!cwVfo.activeFocus) cwVfo.text = (win.eng.frequency / 1e6).toFixed(6)
-                        }
-                    }
-                    onActiveFocusChanged: if (!activeFocus && win.eng) text = (win.eng.frequency / 1e6).toFixed(6)
+                CwCombo {
+                    objectName: "cwCenterTarget"
+                    readonly property var tones: [400, 500, 550, 600, 650, 700, 750, 800, 900, 1000]
+                    model: tones.map(v => v + " Hz")
+                    currentIndex: win.cw ? tones.indexOf(win.cw.toneHz) : 5
+                    onActivated: (i) => win.cw.toneHz = tones[i]
                     DecoTemplates.ToolTip.visible: hovered
-                    DecoTemplates.ToolTip.text: qsTr("Frequency in MHz. Press Enter to tune.")
+                    DecoTemplates.ToolTip.text: qsTr("Target received audio frequency for Center CW. That button retunes the VFO; this setting does not control the radio's CW pitch/sidetone.")
                 }
-                Lbl { text: "MHz" }
-                Btn { label: "−"; live: win.tuneReady; onClicked: win.cw.tuneBy(-Number(cwStep.currentText)) }
-                Btn { label: "+"; live: win.tuneReady; onClicked: win.cw.tuneBy(Number(cwStep.currentText)) }
-                ComboBox {
-                    implicitHeight: 36
-                    id: cwStep
-                    implicitWidth: 82
-                    model: ["1", "10", "50", "100", "1000"]
-                    currentIndex: 1
-                    DecoTemplates.ToolTip.visible: hovered
-                    DecoTemplates.ToolTip.text: qsTr("VFO step in Hz")
-                }
-                Btn {
-                    objectName: "cwAutoCenter"
-                    label: qsTr("Center CW")
-                    live: win.tuneReady && win.cw.decoderOn
-                    onClicked: win.cw.centerSignal()
-                }
-            }
-        }
-        GridLayout {
-            Layout.fillWidth: true
-            columns: win.width < 820 ? 4 : 7
-            columnSpacing: 8
-            rowSpacing: 4
-            Lbl {
-                objectName: "cwCenterTargetLabel"
-                text: qsTr("Center target (RX)")
-            }
-            ComboBox {
-                objectName: "cwCenterTarget"
-                implicitHeight: 36
-                implicitWidth: 120
-                readonly property var tones: [400, 500, 550, 600, 650, 700, 750, 800, 900, 1000]
-                model: tones.map(v => v + " Hz")
-                currentIndex: win.cw ? tones.indexOf(win.cw.toneHz) : 5
-                onActivated: (i) => win.cw.toneHz = tones[i]
-                DecoTemplates.ToolTip.visible: hovered
-                DecoTemplates.ToolTip.text: qsTr("Target received audio frequency for Center CW. That button retunes the VFO; this setting does not control the radio's CW pitch/sidetone.")
             }
             ColumnLayout {
                 spacing: 1
                 Lbl { text: qsTr("CW receive sideband") }
-                ComboBox {
-                    implicitHeight: 36
-                    implicitWidth: 96
+                CwCombo {
+                    objectName: "cwReceiveSideband"
                     model: ["CW-U", "CW-L"]
                     currentIndex: win.cw && win.cw.tuningLowerSideband ? 1 : 0
                     onActivated: (i) => win.cw.tuningLowerSideband = i === 1
@@ -994,10 +911,8 @@ GlassWindow {
             ColumnLayout {
                 spacing: 1
                 Lbl { text: qsTr("Decoder tone") }
-                ComboBox {
-                implicitHeight: 36
-                    id: toneBox
-                    implicitWidth: 120
+                CwCombo {
+                    objectName: "cwDecoderTone"
                     readonly property var choices: [0, 400, 500, 550, 570, 575, 600, 610, 615, 620, 625, 630, 650, 700, 800, 1000]
                     model: choices.map(hz => hz === 0 ? qsTr("Auto") : hz + " Hz")
                     currentIndex: win.cw ? choices.indexOf(win.cw.decoderToneLock) : 0
@@ -1007,18 +922,118 @@ GlassWindow {
             ColumnLayout {
                 spacing: 1
                 Lbl { text: qsTr("Decoder speed") }
-                ComboBox {
-                implicitHeight: 36
-                    id: speedBox
-                    implicitWidth: 116
+                CwCombo {
+                    objectName: "cwDecoderSpeed"
                     readonly property var choices: [0, 10, 12, 15, 16, 17, 18, 19, 20, 22, 25, 27, 30, 35, 40, 45, 50]
                     model: choices.map(w => w === 0 ? qsTr("Auto") : w + " WPM")
                     currentIndex: win.cw ? choices.indexOf(win.cw.decoderSpeedLock) : 0
                     onActivated: (row) => win.cw.decoderSpeedLock = choices[row]
                 }
             }
+            ColumnLayout {
+                spacing: 1
+                Lbl { text: qsTr("Key speed") }
+                SpinBox {
+                    objectName: "cwKeySpeed"
+                    implicitHeight: 36
+                    font.pixelSize: 12
+                    from: 5; to: 60; stepSize: 1
+                    value: win.cw ? win.cw.wpm : 20
+                    editable: true
+                    onValueModified: if (win.cw) win.cw.wpm = value
+                    textFromValue: function(value) { return value + " WPM" }
+                    valueFromText: function(text) { return parseInt(text) || 5 }
+                }
+            }
+            Switch {
+                objectName: "cwMultiSignal"
+                height: targetGroup.implicitHeight
+                padding: 0
+                topPadding: height - 36
+                spacing: 4
+                text: qsTr("Multi-signal CW (experimental)")
+                font.pixelSize: 11
+                checked: !!win.multiCw && win.multiCw.active
+                onToggled: if (win.multiCw) win.multiCw.active = checked
+            }
+            Item {
+                implicitWidth: tuningRow.implicitWidth
+                implicitHeight: targetGroup.implicitHeight
+                RowLayout {
+                    id: tuningRow
+                    anchors.bottom: parent.bottom
+                    spacing: 6
+                    Lbl { text: "VFO" }
+                    Field {
+                        id: cwVfo
+                        objectName: "cwVfoFrequency"
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.NoButton
+                            enabled: win.tuneReady
+                            onWheel: (wheel) => {
+                                if (wheel.angleDelta.y !== 0) {
+                                    win.cw.tuneBy((wheel.angleDelta.y > 0 ? 1 : -1) * Number(cwStep.currentText))
+                                    wheel.accepted = true
+                                }
+                            }
+                        }
+                        Layout.preferredWidth: 160
+                        font.pixelSize: text.length > 11 ? 15 : 18
+                        font.bold: true
+                        color: win.cAccent
+                        enabled: win.tuneReady
+                        text: win.eng ? (win.eng.frequency / 1e6).toFixed(6) : "0.000000"
+                        validator: DoubleValidator { bottom: 0.001; top: 1000000; decimals: 6; locale: "C" }
+                        onAccepted: {
+                            const hz = Number(text.replace(",", ".")) * 1e6
+                            if (acceptableInput && win.cw.tuneTo(hz)) focus = false
+                        }
+                        Connections {
+                            target: win.eng
+                            function onFrequencyChanged() {
+                                if (!cwVfo.activeFocus) cwVfo.text = (win.eng.frequency / 1e6).toFixed(6)
+                            }
+                        }
+                        onActiveFocusChanged: if (!activeFocus && win.eng) text = (win.eng.frequency / 1e6).toFixed(6)
+                        DecoTemplates.ToolTip.visible: hovered
+                        DecoTemplates.ToolTip.text: qsTr("Frequency in MHz. Press Enter to tune.")
+                    }
+                    Lbl { text: "MHz" }
+                    Btn { label: "−"; live: win.tuneReady; onClicked: win.cw.tuneBy(-Number(cwStep.currentText)) }
+                    Btn { label: "+"; live: win.tuneReady; onClicked: win.cw.tuneBy(Number(cwStep.currentText)) }
+                    CwCombo {
+                        id: cwStep
+                        implicitWidth: 88
+                        model: ["1", "10", "50", "100", "1000"]
+                        currentIndex: 1
+                        DecoTemplates.ToolTip.visible: hovered
+                        DecoTemplates.ToolTip.text: qsTr("VFO step in Hz")
+                    }
+                    Btn {
+                        objectName: "cwAutoCenter"
+                        label: qsTr("Center CW")
+                        live: win.tuneReady && win.cw.decoderOn
+                        onClicked: win.cw.centerSignal()
+                    }
+                }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 8
             Text {
+                objectName: "cwCenterTargetHelp"
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                wrapMode: Text.Wrap
+                color: win.cDim
+                font.pixelSize: 11
+                text: qsTr("Center target does not read or change the radio's CW pitch/sidetone. Set it to match the radio (e.g. 600 Hz).")
+            }
+            Text {
+                Layout.maximumWidth: parent.width * 0.35
                 readonly property var info: win.cw ? win.cw.decoderScope : null
                 readonly property bool readingNow: !!info && info.reading === true
                 visible: !!win.cw && win.cw.decoderOn
@@ -1039,20 +1054,12 @@ GlassWindow {
             }
             Btn { label: qsTr("Clear"); onClicked: win.cw.clearDecoder() }
         }
-        Text {
-            objectName: "cwCenterTargetHelp"
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            color: win.cDim
-            font.pixelSize: 11
-            text: qsTr("Center target does not read or change the radio's CW pitch/sidetone. Set it to match the radio (e.g. 600 Hz).")
-        }
 
         ListView {
             id: multiCwList
             Layout.fillWidth: true
-            Layout.preferredHeight: 125
-            visible: !!win.multiCw && win.multiCw.active
+            Layout.preferredHeight: Math.min(125, Math.max(28, contentHeight))
+            visible: !!win.multiCw && win.multiCw.active && count > 0
             clip: true
             model: win.multiCw ? win.multiCw.channels : []
             ScrollBar.vertical: ScrollBar { }
@@ -1087,7 +1094,8 @@ GlassWindow {
         Rectangle {
             id: scope
             Layout.fillWidth: true
-            Layout.preferredHeight: 92
+            // Leave room for both transcripts with the waterfall and channel list open.
+            Layout.preferredHeight: win.integratedLayout && multiCwList.visible ? 64 : 92
             visible: !!win.cw && win.cw.decoderOn
             color: win.cReadSurface
             border.color: win.cBorder
@@ -1183,6 +1191,62 @@ GlassWindow {
             }
         }
 
+        RowLayout {
+            id: decodedCallsRow
+            Layout.fillWidth: true
+            Layout.preferredHeight: 28
+            Layout.maximumHeight: 28
+            spacing: 6
+            visible: !!(win.cw && win.cw.decoderCalls && win.cw.decoderCalls.length > 0)
+
+            Text {
+                text: qsTr("Stations")
+                color: win.cDim
+                font.pixelSize: 10
+                font.bold: true
+            }
+            ListView {
+                id: decodedCallsView
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                orientation: ListView.Horizontal
+                spacing: 4
+                clip: true
+                model: win.cw ? win.cw.decoderCalls : []
+
+                delegate: Rectangle {
+                    width: decodedCallText.implicitWidth + 16
+                    height: 24
+                    radius: 4
+                    color: callMouse.containsMouse
+                           ? Qt.rgba(win.cAccent.r, win.cAccent.g, win.cAccent.b, 0.22)
+                           : Qt.rgba(win.cAccent.r, win.cAccent.g, win.cAccent.b, 0.10)
+                    border.width: 1
+                    border.color: win.cAccent
+
+                    Text {
+                        id: decodedCallText
+                        anchors.centerIn: parent
+                        text: modelData
+                        color: win.cAccent
+                        font.family: win.mono
+                        font.pixelSize: 11
+                        font.bold: true
+                    }
+                    MouseArea {
+                        id: callMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: win.useDecodedCall(modelData)
+                    }
+                    DecoTemplates.ToolTip.visible: callMouse.containsMouse
+                    DecoTemplates.ToolTip.delay: 500
+                    DecoTemplates.ToolTip.text: qsTr("Click to load %1 into Call and CW macros; no TX").arg(modelData)
+                }
+            }
+        }
+
         // ── Scrivere a mano quello che non sta in una macro ─────────────
         RowLayout {
             Layout.fillWidth: true
@@ -1190,7 +1254,10 @@ GlassWindow {
             spacing: 6
             Field {
                 id: freeText
+                objectName: "cwFreeText"
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.minimumHeight: 42
                 font.capitalization: Font.AllUppercase
                 placeholderText: qsTr("write here and press Enter: it goes out in CW")
                 enabled: win.canSend || (win.transmitWhileTyping && win.cw && win.cw.sending)
@@ -1217,8 +1284,10 @@ GlassWindow {
             objectName: "cwTraffic"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            // Account for the 28px title bars, 4px spacing and 70px transcripts.
-            Layout.minimumHeight: 120 + (decodedCallsRow.visible ? 32 : 0)
+            // Switch and CheckBox have different native sizes. Share one
+            // header height and let both transcripts use all remaining space.
+            readonly property real headerHeight: Math.max(rxHeader.implicitHeight, txHeader.implicitHeight)
+            Layout.minimumHeight: headerHeight + 4 + 70
             Layout.minimumWidth: 0
             readonly property real availablePaneWidth: Math.max(1, width - win.trafficDividerWidth)
             readonly property real effectiveSplitRatio: win.clampTrafficSplitRatio(
@@ -1233,7 +1302,9 @@ GlassWindow {
                 height: cwTraffic.height
                 spacing: 4
                 RowLayout {
+                    id: rxHeader
                     Layout.fillWidth: true
+                    Layout.preferredHeight: cwTraffic.headerHeight
                     Text {
                         text: qsTr("RX / RECEIVED")
                         Layout.fillWidth: true
@@ -1246,66 +1317,13 @@ GlassWindow {
                     }
                     Switch {
                         text: qsTr("Decoder")
+                        implicitHeight: 32
                         font.pixelSize: 10
                         spacing: 2
                         checked: win.cw ? win.cw.decoderOn : true
                         onToggled: if (win.cw) win.cw.decoderOn = checked
                     }
                     Btn { label: qsTr("Clear RX"); onClicked: win.cw.clearDecoder() }
-                }
-                RowLayout {
-                    id: decodedCallsRow
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 28
-                    spacing: 6
-                    visible: !!(win.cw && win.cw.decoderCalls && win.cw.decoderCalls.length > 0)
-
-                    Text {
-                        text: qsTr("Stations")
-                        color: win.cDim
-                        font.pixelSize: 10
-                        font.bold: true
-                    }
-                    ListView {
-                        id: decodedCallsView
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        orientation: ListView.Horizontal
-                        spacing: 4
-                        clip: true
-                        model: win.cw ? win.cw.decoderCalls : []
-
-                        delegate: Rectangle {
-                            width: decodedCallText.implicitWidth + 16
-                            height: 24
-                            radius: 4
-                            color: callMouse.containsMouse
-                                   ? Qt.rgba(win.cAccent.r, win.cAccent.g, win.cAccent.b, 0.22)
-                                   : Qt.rgba(win.cAccent.r, win.cAccent.g, win.cAccent.b, 0.10)
-                            border.width: 1
-                            border.color: win.cAccent
-
-                            Text {
-                                id: decodedCallText
-                                anchors.centerIn: parent
-                                text: modelData
-                                color: win.cAccent
-                                font.family: win.mono
-                                font.pixelSize: 11
-                                font.bold: true
-                            }
-                            MouseArea {
-                                id: callMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: win.useDecodedCall(modelData)
-                            }
-                            DecoTemplates.ToolTip.visible: callMouse.containsMouse
-                            DecoTemplates.ToolTip.delay: 500
-                            DecoTemplates.ToolTip.text: qsTr("Click to load %1 into Call and CW macros; no TX").arg(modelData)
-                        }
-                    }
                 }
                 // Keep the transcript content physically inside a dedicated,
                 // clipped panel.  A TextArea used as ScrollView content does
@@ -1425,7 +1443,9 @@ GlassWindow {
                 height: cwTraffic.height
                 spacing: 4
                 RowLayout {
+                    id: txHeader
                     Layout.fillWidth: true
+                    Layout.preferredHeight: cwTraffic.headerHeight
                     Text {
                         text: qsTr("TX / TRANSMITTED")
                         Layout.fillWidth: true
@@ -1437,19 +1457,20 @@ GlassWindow {
                         font.letterSpacing: 1.0
                     }
                     CheckBox {
-                text: qsTr("TX while typing")
-                font.pixelSize: 10
-                spacing: 2
-                checked: win.transmitWhileTyping
-                DecoTemplates.ToolTip.visible: hovered
-                DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
-                onToggled: {
-                    win.transmitWhileTyping = checked
-                    win.queuedTypedText = ""
-                    win.lastTypedPosition = freeText.text.length
-                    win.lastTypedText = freeText.text
-                }
-            }
+                        text: qsTr("TX while typing")
+                        implicitHeight: 32
+                        font.pixelSize: 10
+                        spacing: 2
+                        checked: win.transmitWhileTyping
+                        DecoTemplates.ToolTip.visible: hovered
+                        DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
+                        onToggled: {
+                            win.transmitWhileTyping = checked
+                            win.queuedTypedText = ""
+                            win.lastTypedPosition = freeText.text.length
+                            win.lastTypedText = freeText.text
+                        }
+                    }
                     Btn { label: qsTr("Clear TX"); onClicked: win.cw.clearTxTranscript() }
                 }
                 Rectangle {
@@ -1498,6 +1519,7 @@ GlassWindow {
 
         Text {
             id: statusText
+            visible: text.length > 0
             Layout.fillWidth: true
             color: win.cDim
             font.pixelSize: 11

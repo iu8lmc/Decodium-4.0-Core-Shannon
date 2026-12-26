@@ -230,6 +230,7 @@ public:
     Q_INVOKABLE void setRigMode(const QString& mode);
     bool rigMorseAvailable() const;
     int rigMorseTextLimit() const;
+    bool usesIcomMorseJoins() const;
     bool sendRigMorse(const QString& text, int wpm,
                       std::function<void(const QString&)> completion = {});
     void stopRigMorse(std::function<void(int)> completion = {});

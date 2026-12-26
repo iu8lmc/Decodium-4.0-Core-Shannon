@@ -1,4 +1,5 @@
 #include "CwController.h"
+#include "CwCatText.h"
 #include <QKeySequence>
 
 #include <algorithm>
@@ -22,6 +23,8 @@ constexpr int kKeyerRetryLimit = 120;
 // reached the downstream rig. Keep the watchdog finite, but allow the CAT
 // chain to finish instead of cancelling a valid first macro after start-up.
 constexpr int kRigDispatchWatchdogMs = 30000;
+// Allow for Hamlib's FIFO polling, CAT latency and some keyer speed drift.
+constexpr int kIcomRefillLeadMs = 1500;
 const char kGroup[] = "CW";
 
 bool looksLikeCwCallsign(const QString& token)
@@ -95,6 +98,7 @@ CwController::CwController(QObject* parent)
     , m_macros(defaultMacros())
 {
     m_audioDone.setSingleShot(true);
+    m_audioDone.setTimerType(Qt::PreciseTimer);
     m_keyTimer.setSingleShot(true);
     m_keyerRetryTimer.setSingleShot(true);
     connect(&m_keyerRetryTimer, &QTimer::timeout, this, [this] {
@@ -825,21 +829,38 @@ void CwController::sendExpanded(const QString& ready)
 void CwController::sendNextRigChunk()
 {
     const int limit = m_hooks.rigMorseTextLimit ? m_hooks.rigMorseTextLimit() : 0;
-    const int count = limit > 0 ? qMin(limit, int(m_rigQueuedText.size())) : int(m_rigQueuedText.size());
+    const int count = m_hooks.usesIcomMorseJoins && m_hooks.usesIcomMorseJoins()
+        ? icomMorseChunkLength(m_rigQueuedText)
+        : limit > 0 ? qMin(limit, int(m_rigQueuedText.size())) : int(m_rigQueuedText.size());
     const QString chunk = m_rigQueuedText.left(count);
     m_rigQueuedText.remove(0, count);
     const int duration = CwKeyer::millisFor(chunk, m_wpm);
-    const int tail = qMax(100, (3600 + m_wpm / 2) / m_wpm);
+    const int letterGap = (3600 + m_wpm / 2) / m_wpm;
+    const int tail = qMax(100, letterGap);
+    const bool icom = limit == icomTextLimit;
+    // millisFor counts a word gap on either side of a split space, but
+    // two separately timed chunks omit the gap between adjacent letters.
+    const int boundaryGap = !m_rigQueuedText.isEmpty() && !chunk.endsWith(QLatin1Char(' '))
+        && !m_rigQueuedText.startsWith(QLatin1Char(' ')) ? letterGap : 0;
     const quint64 generation = ++m_rigGeneration;
     m_rigWaiting = true;
     m_audioDone.start(kRigDispatchWatchdogMs);
     QPointer<CwController> self(this);
-    auto completed = [self, generation, duration, tail](const QString& error) {
+    auto completed = [self, generation, duration, tail, icom, boundaryGap](const QString& error) {
         if (!self || !self->m_rigActive || generation != self->m_rigGeneration) return;
         self->m_rigWaiting = false;
         if (!error.isEmpty()) {
             self->finishRigKey(true);
             emit self->message(error, QStringLiteral("warning"));
+        } else if (icom) {
+            // CI-V accepts 30 characters at a time. Refill before the last
+            // mark drains (#111), but never dump the whole macro into the
+            // finite FIFO (#109). Carry the unplayed part across ACKs so
+            // the lead does not accumulate and the final mark is protected.
+            const int drain = int(self->m_icomDrain.remainingTime()) + duration + boundaryGap;
+            self->m_icomDrain = QDeadlineTimer(drain, Qt::PreciseTimer);
+            const int lead = qMin(kIcomRefillLeadMs, duration / 2);
+            self->m_audioDone.start(self->m_rigQueuedText.isEmpty() ? drain + tail : drain - lead);
         } else {
             self->m_audioDone.start(duration + tail);
         }
@@ -858,6 +879,7 @@ void CwController::finishRigKey(bool disarm)
     ++m_rigGeneration; // invalidate acknowledgements from an earlier send
     m_rigActive = false;
     m_rigWaiting = false;
+    m_icomDrain = QDeadlineTimer{};
     m_rigQueuedText.clear();
     m_audioDone.stop();
     if (m_rigPttOwned && m_hooks.rigPtt) m_hooks.rigPtt(false);

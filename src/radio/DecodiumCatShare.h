@@ -54,6 +54,7 @@ public:
         std::function<void(bool)> ptt;
         std::function<bool()> morseAvailable;
         std::function<int()> morseTextLimit;
+        std::function<bool()> usesIcomMorseJoins;
         std::function<void(const QString&, Completion)> sendMorse;
         std::function<void(bool, int, SpeedCompletion)> morseSpeed;
         std::function<void(Completion)> stopMorse;

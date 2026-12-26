@@ -10,6 +10,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
+import "ModeLabels.js" as ModeLabels
 
 Item {
     id: workspace
@@ -652,7 +653,7 @@ Item {
                     Text {
                         id: modeLbl
                         anchors.centerIn: parent
-                        text: (workspace.bridge && workspace.bridge.mode ? String(workspace.bridge.mode) : "FT8")
+                        text: ModeLabels.workspace(workspace.bridge && workspace.bridge.mode ? workspace.bridge.mode : "FT8")
                         color: workspace.cAccent
                         font.pixelSize: 10; font.bold: true
                         font.family: decodiumMonoFontFamily

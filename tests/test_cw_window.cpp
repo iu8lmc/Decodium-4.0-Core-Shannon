@@ -202,6 +202,11 @@ void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
     QTRY_VERIFY(inView(centre));
     QVERIFY(viewport->setProperty("contentY", overflow()));
     QTRY_VERIFY(inView(rx) && inView(tx));
+    const auto aligned = [rx, tx] {
+        return rx->mapToScene(QPointF()).y() == tx->mapToScene(QPointF()).y()
+            && rx->height() == tx->height();
+    };
+    QTRY_VERIFY(aligned());
     QCOMPARE(stop->mapToScene(stop->boundingRect().center()), stopPos);
     QSignalSpy stopped(cw.get(), SIGNAL(stopRequested()));
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, stopPos.toPoint());
@@ -210,6 +215,13 @@ void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
     QTRY_VERIFY(!viewport->property("interactive").toBool());
     QTRY_COMPARE(viewport->property("contentY").toReal(), 0.0);
     QTRY_VERIFY(inView(centre) && inView(rx) && inView(tx));
+    QTRY_VERIFY(aligned());
+    const auto previousHeight = rx->height();
+    QVERIFY(cw->setProperty("decoderCalls", QStringList{"YI1CW"}));
+    QTRY_VERIFY(rx->height() < previousHeight && aligned());
+    QVERIFY(window->setProperty("transmitWhileTyping", true));
+    QTRY_VERIFY(inView(rx) && inView(tx) && aligned());
+    QVERIFY(window->setProperty("transmitWhileTyping", false));
     auto *call = window->findChild<QQuickItem *>(QStringLiteral("cwLogCallField"));
     QVERIFY(call);
     window->requestActivate();
@@ -271,11 +283,17 @@ void TestCwWindow::waterfallOnlyReservesSpaceInIntegratedView()
 
     window->show();
     QTRY_VERIFY(header->height() > 0 && radio->height() > 0);
+    auto *mode = header->findChild<QQuickItem *>("workspaceModeCombo");
+    auto *view = header->findChild<QQuickItem *>("workspaceLayoutCombo");
+    QVERIFY(mode && view);
+    QTRY_COMPARE(mode->size(), QSizeF(112, 32));
+    QTRY_COMPARE(view->size(), mode->size());
     QTRY_VERIFY(qAbs(gap() - 8.0) <= 1.0);
     QVERIFY(!loader->isVisible());
 
     QVERIFY(window->setProperty("integratedLayout", true));
     QTRY_VERIFY(loader->isVisible() && loader->height() >= 266);
+    QCOMPARE(view->size(), mode->size());
     QTRY_VERIFY(qAbs(gap() - loader->height() - 16.0) <= 1.0);
     auto *item = loader->property("item").value<QObject *>();
     QVERIFY(item);

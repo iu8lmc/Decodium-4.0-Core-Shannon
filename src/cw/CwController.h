@@ -27,6 +27,7 @@
 #include "CwTiming.h"
 #include "WinKeyer.h"
 
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QSettings>
@@ -121,6 +122,7 @@ public:
         using MorseCompletion = std::function<void(const QString&)>;
         std::function<bool(const QString&, int, MorseCompletion)> sendRigMorseAsync;
         std::function<int()> rigMorseTextLimit;
+        std::function<bool()> usesIcomMorseJoins;
         // Most radios let their native CW keyer own the PTT/break-in timing.
         // The application supplies false for the CAT path so inter-character
         // and inter-word gaps are not held inside one explicit PTT interval.
@@ -327,6 +329,7 @@ private:
     bool m_sending {false};
     int m_activeMacro {-1};
     QTimer m_audioDone;   // completion timer / CAT dispatch watchdog
+    QDeadlineTimer m_icomDrain;  // estimated end of text already in the keyer
     QString m_rigQueuedText;
     bool m_rigActive {false};
     bool m_rigWaiting {false};

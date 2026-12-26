@@ -176,15 +176,17 @@ private slots:
         c.start(&s);
         QVERIFY(c.canSend());
         c.setWpm(25);
+        // F3 is initially blank. Use a user macro to exercise {NR}.
+        c.setMacro(2, QStringLiteral("Exchange"), QStringLiteral("{CALL} 5NN {NR}"));
 
         c.sendMacro(0, {});
-        QCOMPARE(sent, QString("CQ TEST IU8LMC IU8LMC TEST"));
+        QCOMPARE(sent, QString("CQ CQ CQ DE IU8LMC IU8LMC IU8LMC K"));
         QCOMPARE(sentWpm, 25);
         QVERIFY(c.sending());
         QCOMPARE(c.activeMacroIndex(), 0);
 
         c.sendMacro(1, {});                                    // {CALL} dal gancio
-        QCOMPARE(sent, QString("DL1ABC"));
+        QCOMPARE(sent, QString("DL1ABC DE IU8LMC"));
         c.sendMacro(2, {{"nr", "042"}});                       // {NR} dalla finestra
         QCOMPARE(sent, QString("DL1ABC 5NN 042"));
 

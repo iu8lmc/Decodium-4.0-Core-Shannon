@@ -14083,8 +14083,8 @@ Ausschalten, falls Dekodierungen falsch aussehen.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/Main.qml" line="13008"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - PC-Mikrofon und Funkgerätesteuerung...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14095,8 +14095,8 @@ Ausschalten, falls Dekodierungen falsch aussehen.</translation>
         <translation>JTTY ZEIGEN</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>SSB ZEIGEN</translation>
+        <source>SHOW VOICE</source>
+        <translation>VOICE ZEIGEN</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14107,8 +14107,8 @@ Ausschalten, falls Dekodierungen falsch aussehen.</translation>
         <translation>JTTY-Fenster anzeigen</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>SSB-Fenster anzeigen</translation>
+        <source>Show the Voice window</source>
+        <translation>Voice-Fenster anzeigen</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31300,8 +31300,8 @@ Verursacht zusätzliche CPU-Last während QSOs. Standard: EIN.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — PC-Mikrofon</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="183"/>
@@ -31330,8 +31330,8 @@ Verursacht zusätzliche CPU-Last während QSOs. Standard: EIN.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="202"/>
-        <source>Activate SSB</source>
-        <translation>SSB aktivieren</translation>
+        <source>Activate Voice</source>
+        <translation>Voice aktivieren</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="206"/>

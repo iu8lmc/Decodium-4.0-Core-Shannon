@@ -12,6 +12,7 @@ import QtQuick.Layouts
 import QtQuick.Window
 // import Qt.labs.settings 1.1  // non disponibile in questa build Qt
 import "components"
+import "components/ModeLabels.js" as ModeLabels
 
 GlassApplicationWindow {
     id: mainWindow
@@ -132,7 +133,8 @@ GlassApplicationWindow {
     readonly property string dxpeditionModeLabel: !bridge || bridge.mode !== "FT8" ? ""
         : bridge.houndMode ? (superFoxOptionEnabled ? "SuperHound" : "Hound")
         : bridge.foxMode ? (superFoxOptionEnabled ? "SuperFox" : "Fox") : ""
-    title: "Decodium 4.0 — " + (bridge ? bridge.mode : "")
+    readonly property string currentModeLabel: bridge ? ModeLabels.workspace(bridge.mode) : ""
+    title: "Decodium 4.0 — " + currentModeLabel
         + (dxpeditionModeLabel ? " [" + dxpeditionModeLabel + "]" : "")
         + " — " + (bridge ? bridge.callsign : "")
     property bool integratedModeLayout: settingBool("uiIntegratedModeLayout", false)
@@ -6608,7 +6610,8 @@ GlassApplicationWindow {
 
                             Rectangle {
                                 visible: bridge.mode === "CW" || bridge.mode === "JTTY" || bridge.mode === "SSB"
-                                Layout.preferredWidth: bridge.mode === "CW" ? 52 : (bridge.mode === "JTTY" ? 62 : 60)
+                                Layout.preferredWidth: Math.max(bridge.mode === "CW" ? 52 : 62,
+                                                                showModeWindowLabel.implicitWidth + 10)
                                 Layout.preferredHeight: 16
                                 radius: 2
                                 color: showModeWindowMouse.containsMouse
@@ -6616,9 +6619,10 @@ GlassApplicationWindow {
                                        : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
                                 border.color: secondaryCyan
                                 Text {
+                                    id: showModeWindowLabel
                                     anchors.centerIn: parent
                                     text: bridge.mode === "CW" ? qsTr("SHOW CW")
-                                          : (bridge.mode === "JTTY" ? qsTr("SHOW JTTY") : qsTr("SHOW SSB"))
+                                          : (bridge.mode === "JTTY" ? qsTr("SHOW JTTY") : qsTr("SHOW VOICE"))
                                     font.pixelSize: mainWindow.headerFontSize(7, 8)
                                     font.bold: true
                                     color: secondaryCyan
@@ -6635,7 +6639,7 @@ GlassApplicationWindow {
                                 DecoTemplates.ToolTip.visible: showModeWindowMouse.containsMouse
                                 DecoTemplates.ToolTip.text: bridge.mode === "CW" ? qsTr("Show the CW window")
                                               : (bridge.mode === "JTTY" ? qsTr("Show the JTTY window")
-                                                                          : qsTr("Show the SSB window"))
+                                                                          : qsTr("Show the Voice window"))
                             }
                         }
 
@@ -14464,7 +14468,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         }
 
         MenuItem {
-            text: qsTr("SSB - PC microphone and radio controls...")
+            text: qsTr("Voice (%1)…").arg(ModeLabels.voiceModes(typeof freeDvRade !== "undefined" ? freeDvRade : null))
             icon.source: ""
             onTriggered: mainWindow.openSsbWindow()
 
@@ -15942,7 +15946,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                         spacing: 16
 
                         Text {
-                            text: "Mode: " + bridge.mode + (mainWindow.dxpeditionModeLabel ? " · " + mainWindow.dxpeditionModeLabel : "")
+                            text: "Mode: " + mainWindow.currentModeLabel + (mainWindow.dxpeditionModeLabel ? " · " + mainWindow.dxpeditionModeLabel : "")
                             font.pixelSize: 11
                             color: secondaryCyan
                         }

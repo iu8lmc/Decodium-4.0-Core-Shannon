@@ -1,3 +1,4 @@
+#include <QFont>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -13,6 +14,7 @@ class TestSsbWindowFocus final : public QObject
 private slots:
     void init();
     void cleanup();
+    void voiceWindowReflectsAvailableModes();
     void mouseOpensMenuWithoutPtt_data();
     void mouseOpensMenuWithoutPtt();
     void selectingAgcSendsValueWithoutPtt();
@@ -40,18 +42,48 @@ private:
     QObject *m_bridge {};
 };
 
+void TestSsbWindowFocus::voiceWindowReflectsAvailableModes()
+{
+    auto *rade = m_harness->property("freeDvRade").value<QObject *>();
+    QVERIFY(rade);
+    QCOMPARE(m_window->title(), QStringLiteral("Voice — SSB / FreeDV"));
+    QVERIFY(item("radeMode") && item("radeMode")->isVisible());
+    QVERIFY(rade->setProperty("available", false));
+    QCOMPARE(m_window->title(), QStringLiteral("Voice — SSB"));
+    QVERIFY(!item("radeMode")->isVisible());
+    QCOMPARE(m_bridge->property("mode").toString(), QStringLiteral("SSB"));
+    QCOMPARE(m_voice->property("startCalls").toInt(), 0);
+}
+
 void TestSsbWindowFocus::radeSnrShowsOnlySynchronizedReception()
 {
     auto *indicator = item("radeSnrIndicator");
     auto *rade = m_harness->property("freeDvRade").value<QObject *>();
     QVERIFY(indicator && rade);
+    m_window->resize(m_window->minimumSize());
+    QTRY_VERIFY(indicator->isVisible() && indicator->width() > 0);
+    const auto font = indicator->property("font").value<QFont>();
+    QVERIFY(font.bold() && font.pixelSize() >= 24);
     QCOMPARE(indicator->property("text").toString(), QStringLiteral("SNR —"));
+    const auto reservedWidth = indicator->width();
     rade->setProperty("receiving", true);
     rade->setProperty("snr", 7.3);
     rade->setProperty("synced", true);
     QTRY_COMPARE(indicator->property("text").toString(), QStringLiteral("SNR 7.3 dB"));
+    rade->setProperty("snr", -12.8);
+    QTRY_COMPARE(indicator->property("text").toString(), QStringLiteral("SNR -12.8 dB"));
+    QTRY_VERIFY(indicator->width() >= indicator->implicitWidth());
+    QCOMPARE(indicator->width(), reservedWidth);
+    QVERIFY(indicator->mapToScene(QPointF(indicator->width(), 0)).x() <= m_window->width());
+    rade->setProperty("snr", qQNaN());
+    QCOMPARE(indicator->property("text").toString(), QStringLiteral("SNR —"));
+    rade->setProperty("snr", 0.0);
+    QCOMPARE(indicator->property("text").toString(), QStringLiteral("SNR 0.0 dB"));
     rade->setProperty("synced", false);
     QTRY_COMPARE(indicator->property("text").toString(), QStringLiteral("SNR —"));
+    rade->setProperty("receiving", false);
+    rade->setProperty("synced", true);
+    QCOMPARE(indicator->property("text").toString(), QStringLiteral("SNR —"));
 }
 
 void TestSsbWindowFocus::init()

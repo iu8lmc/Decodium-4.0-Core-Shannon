@@ -28,13 +28,13 @@ template <typename Caps>
 void useDefaultMorseQueueSize(Caps&, long) {}
 
 // Real Hamlib FIFO, dummy backend only.  The model rejects commands when a
-// finite, 60-character keyer buffer is full, draining at 20 WPM.  This is a
+// finite, 60-character keyer buffer is full at the requested speed. This is a
 // simulated failure condition, not a claim about every Icom's buffer size.
 class BufferedKeyer {
 public:
     static constexpr int wpm = 20;
 
-    BufferedKeyer()
+    explicit BufferedKeyer(int speed = wpm) : m_speed(speed)
     {
         rig_set_debug(RIG_DEBUG_NONE);
         m_rig = rig_init(RIG_MODEL_DUMMY);
@@ -75,6 +75,19 @@ public:
         return m_rejects;
     }
 
+    qint64 longestUnderrunMs()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_underrunMs;
+    }
+
+    qint64 remainingMs()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_pending.empty() ? 0
+            : std::chrono::duration_cast<std::chrono::milliseconds>(m_pending.back() - Clock::now()).count();
+    }
+
 private:
     using Clock = std::chrono::steady_clock;
     inline static BufferedKeyer* s_instance = nullptr;
@@ -85,12 +98,19 @@ private:
     std::deque<Clock::time_point> m_pending;
     QString m_accepted;
     int m_rejects = 0;
+    int const m_speed;
+    qint64 m_underrunMs = 0;
 
     static int send(RIG*, vfo_t, const char* text)
     {
         auto& self = *s_instance;
         std::lock_guard<std::mutex> lock(self.m_mutex);
         const auto now = Clock::now();
+        if (!self.m_pending.empty() && now > self.m_pending.back()) {
+            const auto late = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - self.m_pending.back()).count();
+            self.m_underrunMs = qMax<qint64>(self.m_underrunMs, late);
+        }
         while (!self.m_pending.empty() && self.m_pending.front() <= now)
             self.m_pending.pop_front();
         const QString chunk = QString::fromLatin1(text);
@@ -101,9 +121,9 @@ private:
         auto end = self.m_pending.empty() ? now : self.m_pending.back();
         for (QChar c : chunk) {
             // Each letter includes a 3-dot gap; a space extends it to 7.
-            const int duration = c == QLatin1Char(' ') ? 4 * (1200 / wpm)
-                : CwKeyer::millisFor(QString(c), wpm) + 3 * (1200 / wpm);
-            end += std::chrono::milliseconds(duration);
+            // Count units at 60 WPM (exactly 20 ms per dot) before scaling.
+            const int units = c == QLatin1Char(' ') ? 4 : CwKeyer::millisFor(QString(c), 60) / 20 + 3;
+            end += std::chrono::microseconds(units * 1200000 / self.m_speed);
             self.m_pending.push_back(end);
         }
         self.m_accepted += chunk;
@@ -124,6 +144,57 @@ private:
 class TestCwIcomBuffer : public QObject {
     Q_OBJECT
 private slots:
+    void issue111ContinuousAcrossIcomBoundary_data()
+    {
+        QTest::addColumn<int>("macroIndex");
+        QTest::addColumn<QString>("text");
+        QTest::newRow("before-K") << 0 << QStringLiteral("CQ CQ CQ DE YI1CW YI1CW YI1CW K");
+        QTest::newRow("inside-call") << 6 << QStringLiteral("9H1SR 9H1SR 9H1SR DE YI1CW YI1CW YI1CW KN");
+    }
+
+    void issue111ContinuousAcrossIcomBoundary()
+    {
+        QFETCH(int, macroIndex);
+        QFETCH(QString, text);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings settings(dir.filePath("cw.ini"), QSettings::IniFormat);
+        BufferedKeyer keyer(18);
+        QVERIFY(keyer.ready());
+        QCOMPARE(rig_set_mode(keyer.rig(), RIG_VFO_CURR, RIG_MODE_CW, 500), RIG_OK);
+        QTest::qWait(150);
+        CwController controller;
+        CwController::Hooks hooks;
+        hooks.myCall = [] { return QStringLiteral("YI1CW"); };
+        hooks.hisCall = [] { return QStringLiteral("9H1SR"); };
+        hooks.rigKeyerAvailable = [] { return true; };
+        hooks.rigMorseTextLimit = [] { return catMorseTextLimit("Icom", false); };
+        hooks.rigCwRequiresExplicitPtt = [] { return false; };
+        int commands = 0;
+        hooks.sendRigMorseAsync = [&](const QString& chunk, int speed, auto done) {
+            if (speed != 18 || chunk.size() > icomTextLimit) return false;
+            // A busy CAT worker delays delivery of the continuation.
+            QTimer::singleShot(++commands == 1 ? 0 : 450, &controller, [&, chunk, done] {
+                int rc = rig_send_morse(keyer.rig(), RIG_VFO_CURR, chunk.toLatin1().constData());
+                done(rc == RIG_OK ? QString{} : QStringLiteral("CAT send failed"));
+            });
+            return true;
+        };
+        controller.setHooks(hooks);
+        controller.start(&settings);
+        controller.setWpm(18);
+        controller.setTxBackend("audio");
+        QCOMPARE(controller.effectiveBackend(), QStringLiteral("rigkey"));
+        controller.sendMacro(macroIndex, {});
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.sending(), 40000);
+        QCOMPARE(commands, 2);
+        QCOMPARE(keyer.accepted(), text);
+        QCOMPARE(keyer.rejects(), 0);
+        // The last mark must be finished. The FIFO includes a final three-dot gap.
+        QVERIFY(keyer.remainingMs() <= 200);
+        QCOMPARE(keyer.longestUnderrunMs(), 0);
+    }
+
     void issue109KeepsTheWholeMessageThroughTheRealHamlibFifo()
     {
         QTemporaryDir dir;
@@ -167,6 +238,8 @@ private slots:
         QCOMPARE(submissions.join(QString()), text);
         QTRY_COMPARE_WITH_TIMEOUT(keyer.accepted(), text, 1000);
         QCOMPARE(keyer.rejects(), 0);
+        QVERIFY(keyer.remainingMs() <= 180);
+        QCOMPARE(keyer.longestUnderrunMs(), 0);
         QVERIFY(messages.isEmpty());
         QVERIFY(ptt.isEmpty());
     }

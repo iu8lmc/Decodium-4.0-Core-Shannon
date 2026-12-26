@@ -328,13 +328,14 @@ add_executable (test_hamlib_release_contract test_hamlib_release_contract.cpp)
 target_link_libraries (test_hamlib_release_contract Qt6::Test Qt6::Core Hamlib::Hamlib)
 add_test (NAME test_hamlib_release_contract COMMAND $<TARGET_FILE:test_hamlib_release_contract>)
 
-# Issue #109: the real Hamlib FIFO feeds a simulated finite CW keyer only.
+# Issues #109 and #111: the real Hamlib FIFO feeds a simulated finite CW keyer.
 # No serial port, network radio, audio device or RF transmission is used.
 add_executable (test_cw_icom_buffer test_cw_icom_buffer.cpp)
 target_link_libraries (test_cw_icom_buffer PRIVATE decodium_cw Qt6::Test Hamlib::Hamlib)
 set_target_properties (test_cw_icom_buffer PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test (NAME test_cw_icom_buffer COMMAND $<TARGET_FILE:test_cw_icom_buffer>)
-set_tests_properties (test_cw_icom_buffer PROPERTIES TIMEOUT 120)
+# Three real-time macros at 18 and 20 WPM take about 96 seconds.
+set_tests_properties (test_cw_icom_buffer PROPERTIES TIMEOUT 160)
 
 add_executable (test_cat_configuration_snapshot test_cat_configuration_snapshot.cpp)
 target_link_libraries (test_cat_configuration_snapshot Qt6::Test Qt6::Core)

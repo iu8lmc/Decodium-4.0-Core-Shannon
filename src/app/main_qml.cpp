@@ -6176,6 +6176,10 @@ int main(int argc, char* argv[])
             auto* cat = bridge.hamlibCat();
             return cat ? cat->rigMorseTextLimit() : 0;
         };
+        h.usesIcomMorseJoins = [&bridge] {
+            auto* cat = bridge.hamlibCat();
+            return cat && cat->usesIcomMorseJoins();
+        };
         // Native CAT CW owns its own break-in/PTT timing. Keeping CAT PTT
         // high here would turn every word gap into a continuous carrier,
         // unlike the 1.17.02 DecoDXLog path.

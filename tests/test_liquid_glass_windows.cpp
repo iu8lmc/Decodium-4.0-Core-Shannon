@@ -64,9 +64,13 @@ void TestLiquidGlassWindows::cwFunctionKeysOverrideDashboardShortcuts()
 
     QVERIFY(main.contains(QStringLiteral("cwFunctionKeyWindowActive")));
     QVERIFY(main.contains(QStringLiteral("enabled: !mainWindow.cwFunctionKeyWindowActive")));
-    QVERIFY(cw.contains(QStringLiteral("context: Qt.WindowShortcut")));
-    QVERIFY(cw.contains(QStringLiteral("sequence: \"F\" + (index + 1)")));
-    QVERIFY(cw.contains(QStringLiteral("win.cw.sendMacro(index, win.ctx())")));
+    // Test the configurable macro shortcut itself. Escape has its own scope.
+    const int sequence = cw.indexOf(QStringLiteral("sequence: modelData.shortcut"));
+    const int activation = cw.indexOf(QStringLiteral("onActivated: win.cw.sendMacro(index, win.ctx())"));
+    QVERIFY(sequence >= 0 && activation > sequence);
+    const QString shortcut = cw.mid(sequence, activation - sequence);
+    QVERIFY(shortcut.contains(QStringLiteral("context: Qt.WindowShortcut")));
+    QVERIFY(shortcut.contains(QStringLiteral("win.active && win.canSend")));
 }
 
 void TestLiquidGlassWindows::classicThemeRestoresOpaqueSurface()
@@ -464,7 +468,8 @@ void TestLiquidGlassWindows::closedCwAndSsbPopoutsReleaseTheirSceneGraphs()
     QVERIFY(!sstv.isEmpty());
     QVERIFY(sstv.contains(QStringLiteral("signal releaseRequested()")));
     QVERIFY(sstv.contains(QStringLiteral("onClosing: function(close)")));
-    QCOMPARE(main.count(QStringLiteral("mainWindow.releaseLoadedWindow(")), 3);
+    QCOMPARE(main.count(QStringLiteral("mainWindow.releaseLoadedWindow(")), 4);
+    QVERIFY(main.contains(QStringLiteral("mainWindow.releaseLoadedWindow(packetWindowLoader)")));
     QVERIFY(main.contains(QStringLiteral("mainWindow.releaseLoadedWindow(cwWindowLoader)")));
     QVERIFY(main.contains(QStringLiteral("mainWindow.releaseLoadedWindow(ssbWindowLoader)")));
     QVERIFY(main.contains(QStringLiteral("mainWindow.releaseLoadedWindow(sstvWorkspaceLoader)")));
@@ -501,10 +506,15 @@ void TestLiquidGlassWindows::closedCwAndSsbPopoutsReleaseTheirSceneGraphs()
         "&cwModule, &decodium::cw::CwController::suspend")));
     QVERIFY(main.contains(QStringLiteral("cwModule.ensureStarted()")));
 
-    // Closing CW must also stop its invisible decoder/scope workload.
+    // Packet can keep the shared audio tap open. Both CW consumers must
+    // still stop feeding their decoders when the CW window closes.
     const QString audioSink = readSource(QStringLiteral("src/bridge/DecodiumBridgeAudioSink.cpp"));
-    QVERIFY(audioSink.contains(QStringLiteral(
-        "const bool cwTap = m_cwInAscolto && !m_transmitting && !m_tuning;")));
+    QVERIFY(audioSink.simplified().contains(QStringLiteral(
+        "const bool cwTap = (m_cwInAscolto || property(\"packetRxActive\").toBool()) && !m_transmitting && !m_tuning;")));
+    QVERIFY(startup.simplified().contains(QStringLiteral(
+        "if (cwModule.started () && bridge.cwInAscolto()) cwModule.feedRxAudio")));
+    QVERIFY(startup.simplified().contains(QStringLiteral(
+        "if (bridge.cwInAscolto()) multiCwModule.feed")));
 }
 
 QTEST_APPLESS_MAIN(TestLiquidGlassWindows)

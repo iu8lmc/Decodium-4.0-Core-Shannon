@@ -1,4 +1,5 @@
 #include "CwCatText.h"
+#include "CwKeyer.h"
 #include <QTest>
 
 using namespace decodium::cw;
@@ -23,6 +24,46 @@ private slots:
         QCOMPARE(ft991MorsePayload("2"), QStringLiteral("2}"));
         QCOMPARE(ft991MorsePayload("V}"), QStringLiteral("V}"));
         QCOMPARE(ft991MorsePayload(" K "), QStringLiteral(" K }"));
+    }
+
+    void ic7100JoinedLettersProduceTheRequestedMorse()
+    {
+        const QString symbols = QStringLiteral("&$!_;");
+        const QStringList expected{".-...", "...-..-", "-.-.--", "..--.-", "-.-.-."};
+        for (int i = 0; i < symbols.size(); ++i) {
+            const QString wire = icomMorsePayload(symbols.mid(i, 1));
+            QCOMPARE(wire.size(), 3);
+            QCOMPARE(wire.at(0), QLatin1Char('^'));
+            const auto joined = CwKeyer::morseOf(wire.at(1)) + CwKeyer::morseOf(wire.at(2));
+            QCOMPARE(joined, expected.at(i));
+            QCOMPARE(joined, CwKeyer::morseOf(symbols.at(i)));
+        }
+        const QString plain = QStringLiteral("YI1CW /?.,=+-@:'()\" 599");
+        QCOMPARE(icomMorsePayload(plain), plain);
+        QCOMPARE(icomMorseChunkLength(QString(31, 'E')), 30);
+    }
+
+    void ic7100JoinsNeverCrossHamlibOrCivBoundaries()
+    {
+        for (int prefix = 0; prefix <= 61; ++prefix) {
+            const QString letters(prefix, 'E');
+            QString remaining = letters + QStringLiteral("&$!_;A & $ ! _ ; K");
+            QString wire;
+            while (!remaining.isEmpty()) {
+                const int count = icomMorseChunkLength(remaining);
+                QVERIFY(count > 0 && count <= remaining.size());
+                const auto part = icomMorsePayload(remaining.left(count));
+                QVERIFY(part.size() <= icomTextLimit);
+                for (int i = 0; i < part.size(); ++i) {
+                    if (part.at(i) != '^') continue;
+                    QVERIFY(i + 2 < part.size() && i + 2 < 20);
+                    QVERIFY(i + 3 == part.size() || part.at(i + 3) == ' ');
+                }
+                wire += part;
+                remaining.remove(0, count);
+            }
+            QCOMPARE(wire, letters + QStringLiteral("^AS^SX^KW^UK^KRA ^AS ^SX ^KW ^UK ^KR K"));
+        }
     }
     void memoryLimitReservesTheEndMarker()
     {
