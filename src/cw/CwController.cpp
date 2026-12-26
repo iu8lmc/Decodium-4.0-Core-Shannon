@@ -1,4 +1,5 @@
 #include "CwController.h"
+#include <QKeySequence>
 
 #include <algorithm>
 #include <cmath>
@@ -254,6 +255,7 @@ void CwController::setDecoderToneLock(int hz)
     if (m_decoderToneLock == clean)
         return;
     m_decoderToneLock = clean;
+    m_waterfallToken.clear();
     m_decoder.setTone(clean);
     m_decoder.reset();
     save();
@@ -282,6 +284,8 @@ void CwController::setTuningLowerSideband(bool lower)
 
 void CwController::invalidateTuningSignal()
 {
+    m_waterfallToken.clear();
+    emit decodedStationsCleared();
     m_decoder.reset();
     m_scope.clear();
     m_lastRxClock.invalidate();
@@ -330,6 +334,8 @@ bool CwController::centerSignal()
 
 void CwController::clearDecoder()
 {
+    m_waterfallToken.clear();
+    emit decodedStationsCleared();
     m_decoderText.clear();
     m_decoderCalls.clear();
     m_decoder.reset();
@@ -371,6 +377,22 @@ void CwController::feedRxAudio(const QVector<short>& samples, int sampleRate)
         m_decoderLogSamples = 0;
     }
     if (!text.isEmpty()) {
+        for (const QChar ch : text.toUpper()) {
+            if (ch.isLetterOrNumber() || ch == QLatin1Char('/')) {
+                const int hz = qRound(m_decoder.scope().pitch);
+                if (m_waterfallToken.isEmpty()) m_waterfallTokenHz = hz;
+                if (std::abs(hz - m_waterfallTokenHz) > 25) {
+                    m_waterfallToken.clear();
+                    m_waterfallTokenHz = hz;
+                }
+                if (m_waterfallToken.size() < 24) m_waterfallToken += ch;
+            } else {
+                if (looksLikeCwCallsign(m_waterfallToken)
+                    && m_waterfallTokenHz >= 100 && m_waterfallTokenHz <= 3000)
+                    emit decodedStation(m_waterfallToken, m_waterfallTokenHz);
+                m_waterfallToken.clear();
+            }
+        }
         m_decoderText += text;
         // Non si tiene una giornata di CW in memoria: gli ultimi 4000
         // caratteri bastano e avanzano.
@@ -1011,6 +1033,18 @@ void CwController::setMacroShortcut(int index, const QString& shortcut)
     m_macros[index].shortcut = normalized;
     save();
     emit macrosChanged();
+}
+
+int CwController::macroForKey(int key, int modifiers) const
+{
+    const int mask = Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+    const QKeySequence pressed(key | (modifiers & mask));
+    for (int i = 0; i < m_macros.size(); ++i) {
+        const QKeySequence binding = QKeySequence::fromString(m_macros[i].shortcut, QKeySequence::PortableText);
+        if (!binding.isEmpty() && binding.count() == 1 && binding == pressed)
+            return i;
+    }
+    return -1;
 }
 
 void CwController::addMacro()

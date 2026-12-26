@@ -1,10 +1,15 @@
 #include "DecodiumBridge.h"
 #include "DecodiumBridgeDecodeUiFlags.h"
 #include "DecodeListModel.h"
+#include "Detector/FT8DecodeWorker.hpp"
 #include <utility>
 
 void DecodiumBridge::initialiseDecodeModels()
 {
+    const auto invalidatePrime = [] { ++decodium::ft8::primeSession; };
+    connect(this, &DecodiumBridge::primeSyncEnabledChanged, this, invalidatePrime);
+    connect(this, &DecodiumBridge::modeChanged, this, invalidatePrime);
+    connect(this, &DecodiumBridge::frequencyChanged, this, invalidatePrime);
     m_bandActivityModel = new DecodeListModel(this);
     m_bandActivityModel->setObjectName(QStringLiteral("bandActivity"));
     // Both views expose the same filtered and ordered rows. Sharing one model

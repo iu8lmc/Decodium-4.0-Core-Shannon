@@ -671,6 +671,12 @@ DecodiumLegacyBackend::DecodiumLegacyBackend(QObject* parent, QStringList const&
                 SIGNAL(legacyHoundDecode(QStringList const&)),
                 this,
                 SIGNAL(houndDecode(QStringList const&)));
+        connect(m_mainWindow, &MainWindow::legacyPrimeRecovery,
+                this, &DecodiumLegacyBackend::primeRecovery);
+        connect(m_mainWindow, &MainWindow::legacyPrimeLateRecovery,
+                this, &DecodiumLegacyBackend::primeLateRecovery);
+        connect(m_mainWindow, &MainWindow::legacyPrimePass,
+                this, &DecodiumLegacyBackend::primePass);
         connect(m_mainWindow,
                 SIGNAL(legacyAdifLogged(QByteArray const&)),
                 this,

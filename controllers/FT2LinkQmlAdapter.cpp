@@ -89,6 +89,9 @@ constexpr double kFt2LinkBusyPeakThreshold = 0.014;
 // observed floor so RX noise does not hold the CQ slot sniffer busy forever.
 constexpr double kFt2LinkLbtBusyRmsThreshold = 0.22;
 constexpr double kFt2LinkLbtBusyPeakThreshold = 0.36;
+// Ignore isolated clicks when the average signal level is low. A sustained
+// burst remains busy through either its RMS or its peak with supporting RMS.
+constexpr double kFt2LinkLbtPeakMinRms = 0.10;
 constexpr quint64 kFt2LinkBusyHoldMs = 750u;
 constexpr quint64 kFt2LinkPreTxCcaMinMs = 280u;
 constexpr quint64 kFt2LinkPreTxCcaJitterMs = 720u;
@@ -21423,7 +21426,7 @@ void FT2LinkQmlAdapter::applyObservedRxEnergy (double rms,
   bool const energyBusy = rms >= kFt2LinkBusyRmsThreshold
       || peak >= kFt2LinkBusyPeakThreshold;
   bool const lbtEnergyBusy = rms >= kFt2LinkLbtBusyRmsThreshold
-      || peak >= kFt2LinkLbtBusyPeakThreshold;
+      || (peak >= kFt2LinkLbtBusyPeakThreshold && rms >= kFt2LinkLbtPeakMinRms);
   quint64 const previousBusyUntil = m_liveChannelBusyUntilMs;
   bool const previousBusy = isLiveChannelBusy (nowMs);
   quint64 const previousLbtBusyUntil = m_liveChannelLbtBusyUntilMs;

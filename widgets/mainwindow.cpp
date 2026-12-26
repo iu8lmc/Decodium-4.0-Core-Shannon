@@ -4134,6 +4134,12 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   connect (&m_ft8DecodeThread, &QThread::finished, m_ft8DecodeWorker, &QObject::deleteLater);
   connect (m_ft8DecodeWorker, &decodium::ft8::FT8DecodeWorker::decodedEntriesReady,
            this, &MainWindow::processFt8DecodedEntries, Qt::QueuedConnection);
+  connect (m_ft8DecodeWorker, &decodium::ft8::FT8DecodeWorker::primeRecovery,
+           this, &MainWindow::legacyPrimeRecovery, Qt::QueuedConnection);
+  connect (m_ft8DecodeWorker, &decodium::ft8::FT8DecodeWorker::primeLateRecovery,
+           this, &MainWindow::legacyPrimeLateRecovery, Qt::QueuedConnection);
+  connect (m_ft8DecodeWorker, &decodium::ft8::FT8DecodeWorker::primePass,
+           this, &MainWindow::legacyPrimePass, Qt::QueuedConnection);
   if (auto * bridge = qApp ? qApp->property ("decodiumBridge").value<QObject*> () : nullptr) {
     connect (m_ft8DecodeWorker, SIGNAL (neuralSyncHit (double)),
              bridge, SLOT (notifyNeuralSyncHit (double)), Qt::QueuedConnection);
@@ -14087,6 +14093,9 @@ static bool ft8HasApTarget (QByteArray const& hiscall)
 decodium::ft8::DecodeRequest MainWindow::buildFt8DecodeRequest () const
 {
   decodium::ft8::DecodeRequest request;
+  request.primeDialHz = static_cast<qint64> (m_freqNominal);
+  if (!m_diskData && m_mode == "FT8" && m_dateTimeSeqStart.isValid ())
+    request.primeSlot = m_dateTimeSeqStart.toMSecsSinceEpoch () / 15000;
   int constexpr kFt8SlotSamples {15 * RX_SAMPLE_RATE};
   request.audio.resize (kFt8SlotSamples);
   std::fill (request.audio.begin (), request.audio.end (), 0);

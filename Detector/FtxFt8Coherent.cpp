@@ -350,6 +350,81 @@ bool joint_decode (Scores const& scores, Decode& result, Cancel cancel)
       && encoded == result.word && supported (scores, initial, result);
 }
 
+void estimate (Frame const& frame, float beta, C const* pilots, Track& track, Scores& scores)
+{
+  float const a = std::arg (pilots[1]);
+  float const left = std::arg (pilots[0] * std::conj (pilots[1]));
+  float const right = std::arg (pilots[2] * std::conj (pilots[1]));
+  float best = -1.e30f;
+
+  for (int i = -2; i <= 2; ++i)
+    for (int j = -2; j <= 2; ++j)
+      {
+        float const b = 0.5f * (right - left + tau * (j - i));
+        float const c = 0.5f * (right + left + tau * (j + i));
+        if (std::abs (c) > 6.0f) continue;
+        Track const h {a, b, c, 0.0f};
+        // Weak curvature prior to avoid choosing a whole extra turn
+        // through a pair of otherwise equally likely phase tracks.
+        float const score = evaluate (frame, beta, h, nullptr, nullptr) - 0.35f * c * c;
+        if (score > best) { track = h; best = score; }
+      }
+  for (int i = 0; i < 4; ++i)
+    {
+      Fit fit;
+      evaluate (frame, beta, track, nullptr, &fit);
+      fit.update (track);
+    }
+  evaluate (frame, beta, track, &scores, nullptr);
+}
+
+// Estimate phase and noise separately. A sign reversal, independent gains
+// and local oscillator phase changes between transmissions are normal.
+bool observe (Spectra const& raw, Scores& scores)
+{
+  Frame frame;
+  float noise = 0;
+  C pilots[3] {};
+  for (int k = 0; k < 79; ++k)
+    for (int t = 0; t < 8; ++t) {
+      auto z = raw[8*k+t];
+      if (!std::isfinite(std::norm(z))) return false;
+      frame[k][t] = z;
+      if (k % 36 >= 7) continue;
+      if (t == costas[k % 36]) pilots[k/36] += z;
+      else noise += std::norm(z);
+    }
+  noise /= 147.f;
+  if (!(noise > 0) || !std::isfinite(noise)) return false;
+  float const amplitude2 = (std::norm(pilots[0])+std::norm(pilots[1])+std::norm(pilots[2]))
+                            / (147 * noise) - 1.f / 7;
+  if (!(amplitude2 >= .55f) || !std::isfinite(amplitude2)) return false;
+  float const scale = 1.f/std::sqrt(noise);
+  for (auto& symbol : frame)
+    for (auto& z : symbol) {
+      z *= scale;
+      if (!(std::norm(z) < 1.e12f)) return false;
+    }
+  Track track {};
+  estimate(frame, 2.f*std::clamp(std::sqrt(amplitude2), 1.f, 2.5f), pilots, track, scores);
+  return true;
+}
+
+// The same calls can be followed by different reports. Demand support
+// for the decoded word independently in both data blocks of each slot.
+bool confirms (Scores const& scores, Decode const& hit)
+{
+  float evidence[2] {};
+  for (int i = 0; i < 58; ++i) {
+    auto bit = hit.word.data() + 3*i;
+    int const v = 4*bit[0]+2*bit[1]+bit[2];
+    float sum = 0;
+    for (auto p : scores[i]) sum += p;
+    evidence[i/29] += std::log(8*scores[i][v]/sum);
+  }
+  return evidence[0] >= 12 && evidence[1] >= 12 && evidence[0]+evidence[1] >= 36;
+}
+
 bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
                   Scores& scores, Cancel cancel)
 {
@@ -394,30 +469,8 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
       }
   float const beta = 2.0f * std::clamp (std::sqrt (amplitude2), 1.2f, 2.5f);
 
-  float const a = std::arg (pilots[1]);
-  float const left = std::arg (pilots[0] * std::conj (pilots[1]));
-  float const right = std::arg (pilots[2] * std::conj (pilots[1]));
-  float best = -1.e30f;
   Track track {};
-  for (int i = -2; i <= 2; ++i)
-    for (int j = -2; j <= 2; ++j)
-      {
-        float const b = 0.5f * (right - left + tau * (j - i));
-        float const c = 0.5f * (right + left + tau * (j + i));
-        if (std::abs (c) > 6.0f) continue;
-        Track const h {a, b, c, 0.0f};
-        // Weak curvature prior to avoid choosing a whole extra turn
-        // through a pair of otherwise equally likely phase tracks.
-        float const score = evaluate (frame, beta, h, nullptr, nullptr) - 0.35f * c * c;
-        if (score > best) { track = h; best = score; }
-      }
-  for (int i = 0; i < 4; ++i)
-    {
-      Fit fit;
-      evaluate (frame, beta, track, nullptr, &fit);
-      fit.update (track);
-    }
-  evaluate (frame, beta, track, &scores, nullptr);
+  estimate (frame, beta, pilots, track, scores);
   if (!joint_decode (scores, result, cancel))
     {
       if (cancel && cancel ()) return false;
@@ -460,6 +513,21 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
   result.start = start / 200.f - track.delay * period / tau;
   return true;
 }
+}
+
+bool decodePair (Spectra const& previous, Spectra const& current, Decode& result)
+{
+  if (previous == current) return false;
+  Scores a, b, joint;
+  if (!observe(previous, a) || !observe(current, b)) return false;
+  for (int k = 0; k < 58; ++k)
+    for (int t = 0; t < 8; ++t)
+      joint[k][t] = std::max(1.e-12f, a[k][t]*b[k][t]);
+  if (!joint_decode(joint, result, nullptr) || !confirms(a, result) || !confirms(b, result))
+    return false;
+  for (size_t i = 0; i < current.size(); ++i)
+    result.magnitudes[i] = std::abs(current[i])*1000.f;
+  return true;
 }
 
 bool decode (C const* samples, int count, Peak const& peak, Decode& result, Cancel cancel)

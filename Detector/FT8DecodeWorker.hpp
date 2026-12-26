@@ -13,6 +13,8 @@
 
 #include "Decoder/decodedtext.h"
 
+namespace decodium::prime8 { class RetryHelper; }
+
 namespace decodium
 {
 namespace ft8
@@ -34,6 +36,10 @@ inline bool allowMyCallAp (bool decodingFile, bool transmittingMessage,
       || (lastMessageTxMs > 0 && nowMs >= lastMessageTxMs
           && nowMs - lastMessageTxMs < 180000);
 }
+
+// Shared by the native and embedded FT8 request producers. A queued
+// snapshot retains its original generation even after a mode switch.
+inline std::atomic<quint64> primeSession {1};
 
 struct DecodeRequest
 {
@@ -76,6 +82,9 @@ struct DecodeRequest
   QByteArray mycall;
   QByteArray hiscall;
   QByteArray hisgrid;
+  qint64 primeDialHz {0};
+  qint64 primeSlot {-1}; // Absolute 15-second UTC index, live FT8 only.
+  quint64 primeGeneration {primeSession.load ()};
 };
 
 // Immutable transport produced by the DSP worker.  Keep the raw legacy row
@@ -116,13 +125,16 @@ public:
   void beginShutdown ();
 
 Q_SIGNALS:
-  void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality);
+  void primePass(QString utc, int attempts, int elapsedMs, QString outcome);
+  void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, bool combined);
+  void primeLateRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, qint64 dialHz);
   void decodeReady (quint64 serial, QStringList rows);
   void decodedEntriesReady (quint64 serial, QVector<decodium::ft8::DecodedEntry> entries);
   void neuralSyncHit (double score);
   void turboIterations (int itersUsed);
 
 private:
+  prime8::RetryHelper* m_primeHelper {nullptr}; // QObject child, created on the decoder thread
   std::atomic<quint64> m_latestDecodeSerial {0};
   std::atomic<bool> m_shuttingDown {false};
 };

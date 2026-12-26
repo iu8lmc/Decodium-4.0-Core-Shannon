@@ -26,7 +26,7 @@ void DecodiumBridge::publishRemoteActivityEntries(QVariantList const& entries)
 
 void DecodiumBridge::publishRemoteActivityEntry(QVariantMap const& entry)
 {
-    if (!m_remoteServer || !m_remoteServer->isRunning()) {
+    if (!m_remoteServer || !m_remoteServer->isRunning() || NativeDecodeSecondaryWork::isListOnly(entry)) {
         return;
     }
 

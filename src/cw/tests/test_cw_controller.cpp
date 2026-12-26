@@ -1021,11 +1021,25 @@ private slots:
         QVERIFY(c.decoderTone() > 600 && c.decoderTone() < 800);
     }
 
+    void configuredMacroKeysMatchModifiers()
+    {
+        CwController c;
+        c.setMacroShortcut(0, QStringLiteral("Ctrl+Z"));
+        c.setMacroShortcut(1, QStringLiteral("Ctrl+C"));
+        c.setMacroShortcut(2, QStringLiteral("Ctrl+L"));
+        QCOMPARE(c.macroForKey(Qt::Key_Z, Qt::ControlModifier), 0);
+        QCOMPARE(c.macroForKey(Qt::Key_C, Qt::ControlModifier), 1);
+        QCOMPARE(c.macroForKey(Qt::Key_L, Qt::ControlModifier), 2);
+        QCOMPARE(c.macroForKey(Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier), -1);
+    }
+
     void decoderExposesClickableCallsigns()
     {
         QSettings s(iniPath(), QSettings::IniFormat);
         CwController c;
         c.start(&s);
+        QSignalSpy stations(&c, &CwController::decodedStation);
+        QSignalSpy cleared(&c, &CwController::decodedStationsCleared);
         const QVector<short> audio = morseAudio("CQ DE IU8LMC K1ABC", 20, 700, 12000);
         for (int i = 0; i < audio.size(); i += 240)
             c.feedRxAudio(audio.mid(i, 240), 12000);
@@ -1034,8 +1048,17 @@ private slots:
         QVERIFY2(calls.contains(QStringLiteral("IU8LMC")), qPrintable(c.decoderText()));
         QVERIFY2(calls.contains(QStringLiteral("K1ABC")), qPrintable(c.decoderText()));
         QVERIFY(!calls.contains(QStringLiteral("CQ")));
+        bool found = false;
+        for (const auto& event : stations) {
+            if (event.at(0).toString() == QStringLiteral("IU8LMC")) {
+                found = true;
+                QVERIFY(event.at(1).toInt() > 600 && event.at(1).toInt() < 800);
+            }
+        }
+        QVERIFY(found);
 
         c.clearDecoder();
+        QCOMPARE(cleared.size(), 1);
         QVERIFY(c.decoderCalls().isEmpty());
     }
 

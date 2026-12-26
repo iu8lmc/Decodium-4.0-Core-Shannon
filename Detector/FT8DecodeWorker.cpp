@@ -2800,15 +2800,15 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
           << "refresh_ms=" << refreshHashPrepMs
           << "replay=disabled";
     }
-  // PrimeSync V19: riserva il budget del retry dentro maxDecodeMs.
-  // Senza riserva la principale consuma tutta la deadline e recover() non
-  // parte mai (misurato nella prova A/B del 22/12/2026). La deadline
-  // principale si accorcia di 530 ms (500 retry + 30 margine) solo quando
-  // PrimeSync puo' attivarsi; il tempo totale resta entro maxDecodeMs.
-  // Compromesso: la principale perde fino a 530 ms di coda, che in genere
-  // e' la parte meno produttiva; in cambio il retry ha tempo garantito.
+  // Keep the existing 530 ms reservation. Overlap helper startup with
+  // Stage4 and never extend the main decode deadline for a late reply.
   bool const primeSyncEnabled = qEnvironmentVariable ("DECODIUM_FT8_PRIMESYNC_V19") != QStringLiteral ("0");
   auto const primePlan = prime8::plan (request, primeSyncEnabled);
+  if (primePlan.collect)
+    {
+      if (!m_primeHelper) m_primeHelper = new prime8::RetryHelper (this);
+      m_primeHelper->warm ();
+    }
   int const primeSyncReserveMs = primePlan.reserveMs;
   ftx_ft8_stage4_set_deadline_ms_c (
       ft8_stage4_deadline_ms_from_now (request.maxDecodeMs - primeSyncReserveMs));
@@ -3030,49 +3030,16 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
             }
         }
     }
-  int const primeInitial = nout;
-  if (primePlan.collect)
+  if (primePlan.collect && !m_shuttingDown.load (std::memory_order_relaxed))
     {
-      // La deadline principale (accorciata della riserva) puo' risultare
-      // scaduta: non deve bloccare il retry, il cui budget e' imposto dal
-      // timer interno di recover(). Azzerarla qui e' sicuro: dopo il retry
-      // il worker la azzera comunque prima di uscire.
       ftx_ft8_stage4_set_deadline_ms_c (0);
       int const remaining = request.maxDecodeMs > 0
-          ? request.maxDecodeMs - int (decodeTimer.elapsed ()) - 30 : 500;
-      prime8::recover (retry, iwave, nfa, nfb, std::min (500, remaining),
+          ? request.maxDecodeMs - int (decodeTimer.elapsed ()) - 30 : 1000;
+      // The soft limit only determines whether we can merge into this batch.
+      // In live operation, continue in the helper even with no spare time.
+      prime8::recover (*m_primeHelper, *this, format_decode_utc (request.nutc).rightJustified (6, QLatin1Char ('0')),
+                       request, retry, iwave, nfa, nfb, qBound (0, remaining, 1000),
                        nout, snrs, dts, freqs, naps, quals, bits77, decodeds, kFt8MaxLines);
-      if (nout > primeInitial)
-        {
-          // PrimeLive: registra i messaggi recuperati, non solo i contatori.
-          // AppLocalDataLocation su Windows = ...\AppData\Local\Decodium\Decodium,
-          // la stessa cartella che contiene PrimeLive\.
-          QString const dir = QStandardPaths::writableLocation (QStandardPaths::AppLocalDataLocation)
-                              + QStringLiteral ("/PrimeLive");
-          QDir ().mkpath (dir);
-          QDateTime const now = QDateTime::currentDateTimeUtc ();
-          QFile log (dir + QLatin1Char ('/') + now.toString (QStringLiteral ("yyyy-MM-dd"))
-                     + QStringLiteral (".jsonl"));
-          if (log.open (QIODevice::Append | QIODevice::Text))
-            {
-              for (int i = primeInitial; i < nout; ++i)
-                {
-                  QJsonObject event;
-                  event.insert (QStringLiteral ("observed_utc"),
-                                now.toString (QStringLiteral ("yyyy-MM-ddTHH:mm:ss+00:00")));
-                  event.insert (QStringLiteral ("type"), QStringLiteral ("recovered"));
-                  event.insert (QStringLiteral ("message"),
-                                QString::fromLatin1 (QByteArray (decodeds + i * kDecodedChars,
-                                                                 kDecodedChars).trimmed ()));
-                  event.insert (QStringLiteral ("freq_hz"), freqs[i]);
-                  event.insert (QStringLiteral ("snr"), snrs[i]);
-                  event.insert (QStringLiteral ("dt"), dts[i]);
-                  event.insert (QStringLiteral ("quality"), quals[i]);
-                  log.write (QJsonDocument (event).toJson (QJsonDocument::Compact));
-                  log.write ("\n");
-                }
-            }
-        }
     }
   qint64 const decodeMs = decodeTimer.elapsed ();
   if (traceDecodeLifecycle)
@@ -3110,10 +3077,6 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
       return;
     }
   QString const utcPrefix = format_decode_utc (request.nutc);
-  for (int i = primeInitial; i < nout; ++i)
-    Q_EMIT primeRecovery (utcPrefix.rightJustified (6, QLatin1Char ('0')),
-                          QString::fromLatin1 (decodeds + i * kDecodedChars, kDecodedChars).trimmed (),
-                          snrs[i], dts[i], qRound (freqs[i]), quals[i]);
   auto entries = build_entries (utcPrefix, request, nout, snrs, dts, freqs, naps, quals,
                                 decodeds);
   QStringList rows;
@@ -3184,6 +3147,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
 
 void FT8DecodeWorker::resetDecoderState ()
 {
+  ++primeSession;
   static bool const profileMode = qEnvironmentVariableIntValue ("DECODIUM_MODE_PROFILE") > 0;
   QElapsedTimer timer;
   if (profileMode) timer.start ();

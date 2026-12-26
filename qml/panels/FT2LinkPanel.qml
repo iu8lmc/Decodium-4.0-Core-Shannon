@@ -2735,8 +2735,12 @@ Rectangle {
     }
 
     function cqTxButtonText() {
-        if (slotSnifferActive() && slotSnifferAction === "CQ")
-            return "SNIFF " + slotSnifferRemainingSeconds() + "s"
+        if (slotSnifferActive() && slotSnifferAction === "CQ") {
+            var reason = slotSnifferBusyReason(slotSnifferRequireSlotClear,
+                                               slotSnifferAction, slotSnifferPayload)
+            return reason.length > 0 ? "SNIFF " + reason
+                                     : "SNIFF " + slotSnifferRemainingSeconds() + "s"
+        }
         if (cqSlotWaitRemainingSeconds() > 0)
             return "WAIT " + cqSlotWaitRemainingSeconds() + "s"
         return "CQ TX"
@@ -4388,7 +4392,7 @@ Rectangle {
     function slotSnifferRemainingSeconds() {
         if (!slotSnifferActive())
             return 0
-        return Math.max(0, Math.ceil((slotSnifferUntilMs - nowMs()) / 1000))
+        return Math.max(0, Math.ceil((slotSnifferUntilMs - Date.now()) / 1000))
     }
 
     function slotSnifferBusyReason(requireSlotClear, action, payload) {
@@ -4449,7 +4453,7 @@ Rectangle {
         slotSnifferLabel = String(label || slotSnifferAction)
         slotSnifferRequireSlotClear = !!requireSlotClear
         slotSnifferPayload = payload || ({})
-        var now = nowMs()
+        var now = Date.now()
         slotSnifferUntilMs = now + slotSnifferSeconds * 1000
         slotSnifferDeadlineMs = now + Math.max(slotSnifferSeconds * 3, 24) * 1000
         slotSnifferStatus = "SNIFF " + slotSnifferLabel
@@ -4460,7 +4464,7 @@ Rectangle {
     function continueSlotSniffer() {
         if (!slotSnifferActive())
             return
-        var now = nowMs()
+        var now = Date.now()
         var reason = slotSnifferBusyReason(slotSnifferRequireSlotClear,
                                            slotSnifferAction,
                                            slotSnifferPayload)

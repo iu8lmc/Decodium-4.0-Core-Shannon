@@ -242,12 +242,15 @@ public:
     Q_INVOKABLE void suspend();
     Q_INVOKABLE void setMacro(int index, const QString& label, const QString& text);
     Q_INVOKABLE void setMacroShortcut(int index, const QString& shortcut);
+    Q_INVOKABLE int macroForKey(int key, int modifiers) const;
     Q_INVOKABLE void addMacro();
     Q_INVOKABLE void removeMacro(int index);
     Q_INVOKABLE void resetMacros();
 
 signals:
     void decoderChanged();
+    void decodedStation(QString call, int audioHz);
+    void decodedStationsCleared();
     void decoderScopeChanged();
     void txTranscriptChanged();
     void txChanged();
@@ -284,6 +287,8 @@ private:
     CwDecoder m_decoder {12000};
     QString m_decoderText;
     QStringList m_decoderCalls;
+    QString m_waterfallToken;
+    int m_waterfallTokenHz {0};
     QString m_txText;
     bool m_decoderOn {true};
     int m_decoderToneLock {0};

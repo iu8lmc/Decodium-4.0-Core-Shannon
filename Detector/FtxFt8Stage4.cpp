@@ -1,4 +1,4 @@
-#include "Ft8PrimeRetry.hpp"
+#include "Ft8PrimeCombine.hpp"
 // -*- Mode: C++ -*-
 #include "wsjtx_config.h"
 #include "commons.h"
@@ -4076,6 +4076,16 @@ struct Ft8Request
   FixedChars<6> hisgrid {blank_fixed<6> ()};
 };
 
+void load_stage4_options (Ft8Request& request)
+{
+  request.ncandthin = stage4_candidate_thin ().load (std::memory_order_relaxed);
+  request.nft8cycles = stage4_decode_cycles ().load (std::memory_order_relaxed);
+  request.nft8rxfsens = stage4_rx_freq_sensitivity ().load (std::memory_order_relaxed);
+  request.lft8lowth = stage4_low_threshold_requested ().load (std::memory_order_relaxed);
+  request.lft8subpass = stage4_subpass_requested ().load (std::memory_order_relaxed);
+  request.supplemental = stage4_supplemental_requested ().load (std::memory_order_relaxed);
+}
+
 Ft8Stage4State& stage4_state ()
 {
   static Ft8Stage4State state;
@@ -7435,7 +7445,9 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                 Ft8A7Slot const* sd_hints,
                                 Ft8CqSignalHistoryState* signal_history_state,
                                 Ft8CallGridHistoryState* call_grid_history_state,
-                                int jseq, int* primeMatches = nullptr)
+                                int jseq, int* primeMatches = nullptr,
+                                decodium::prime8::Baseband const* prepared = nullptr,
+                                decodium::prime8::Observation* capture = nullptr)
 {
   sync = 0.0f;
   f1 = 0.0f;
@@ -7472,7 +7484,8 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                sbase, sbase_size, &sync, &f1, &xdt, &xbase);
   bool const locked_known_cq_candidate = candidate_cq_flag >= 2.9f;
 
-  std::array<std::complex<float>, kFt8A7DownsampleSize> cd0 {};
+  std::array<std::complex<float>, kFt8A7DownsampleSize> localSamples {};
+  auto const& cd0 = prepared ? prepared->samples : localSamples;
   std::array<float, 8 * kFt8Nn> s8 {};
   std::array<float, 174> llra {};
   std::array<float, 174> llrb {};
@@ -7482,32 +7495,42 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
   std::array<std::complex<float>, kFt8Nn * 8> current_cs {};
 
   int local_newdat = *newdat;
-  downsample_ft8_stage4_candidate (dd0, &local_newdat, decode_pass,
-                                   use_var_downsample, sync, f1, cd0);
-  *newdat = local_newdat;
-  if (stage4_should_cancel ())
-    {
-      return false;
-    }
-
   int ibest = 0;
-  float delfbest = 0.0f;
-  ftx_ft8_a7_search_initial_c (cd0.data (), kFt8A7Np2, kFt8A7Fs2, xdt, &ibest, &delfbest);
-  if (!locked_known_cq_candidate)
+  if (prepared)
     {
-      f1 += delfbest;
+      ibest = prepared->start;
+      sync = prepared->score;
+      f1 += prepared->offset;
+      xdt = static_cast<float> (ibest - 1) / kFt8A7Fs2 - 0.5f;
     }
-
-  int second_pass_newdat = 0;
-  downsample_ft8_stage4_candidate (dd0, &second_pass_newdat, decode_pass,
-                                   use_var_downsample, sync, f1, cd0);
-  if (stage4_should_cancel ())
+  else
     {
-      return false;
-    }
+      downsample_ft8_stage4_candidate (dd0, &local_newdat, decode_pass,
+                                       use_var_downsample, sync, f1, localSamples);
+      *newdat = local_newdat;
+      if (stage4_should_cancel ())
+        {
+          return false;
+        }
 
-  ftx_ft8_a7_refine_search_c (cd0.data (), kFt8A7Np2, kFt8A7Fs2, ibest,
-                              &ibest, &sync, &xdt);
+      float delfbest = 0.0f;
+      ftx_ft8_a7_search_initial_c (cd0.data (), kFt8A7Np2, kFt8A7Fs2, xdt, &ibest, &delfbest);
+      if (!locked_known_cq_candidate)
+        {
+          f1 += delfbest;
+        }
+
+      int second_pass_newdat = 0;
+      downsample_ft8_stage4_candidate (dd0, &second_pass_newdat, decode_pass,
+                                       use_var_downsample, sync, f1, localSamples);
+      if (stage4_should_cancel ())
+        {
+          return false;
+        }
+
+      ftx_ft8_a7_refine_search_c (cd0.data (), kFt8A7Np2, kFt8A7Fs2, ibest,
+                                  &ibest, &sync, &xdt);
+    }
   xdt += 0.5f;
 
   bool const live_weak_bitmetrics =
@@ -7569,6 +7592,13 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                         llrc.data (), llrd.data (), llre.data ());
           // Keep the Costas count of the original candidate. Later metric
           // attempts and nearby companion candidates are independent.
+          if (metric_attempt == 0 && capture)
+            {
+              capture->hz = f1;
+              capture->dt = xdt - .5f;
+              capture->sync = nsync;
+              capture->spectra = current_cs;
+            }
           if (primeMatches && metric_attempt == 0) *primeMatches = nsync;
           if (trellis_enabled && !equalized_metrics)
             {
@@ -8860,12 +8890,7 @@ extern "C" void ftx_ft8_decode_candidate_stage4_c (
   request.lapcqonly = *lapcqonly;
   request.napwid = *napwid;
   request.ldiskdat = 0;
-  request.ncandthin = stage4_candidate_thin ().load (std::memory_order_relaxed);
-  request.nft8cycles = stage4_decode_cycles ().load (std::memory_order_relaxed);
-  request.nft8rxfsens = stage4_rx_freq_sensitivity ().load (std::memory_order_relaxed);
-  request.lft8lowth = stage4_low_threshold_requested ().load (std::memory_order_relaxed);
-  request.lft8subpass = stage4_subpass_requested ().load (std::memory_order_relaxed);
-  request.supplemental = stage4_supplemental_requested ().load (std::memory_order_relaxed);
+  load_stage4_options (request);
   request.mycall = fixed_from_chars<12> (mycall12);
   request.hiscall = fixed_from_chars<12> (hiscall12);
   request.hisgrid = blank_fixed<6> ();
@@ -10391,6 +10416,100 @@ void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& reques
 
 } // namespace
 
+// The retry always has blank calls, no AP and no signal subtraction. This
+// makes its two timing searches independent across RF candidates. Keep the
+// decoder and hash-table operations in exactly the original candidate order.
+void decodium::prime8::retryCandidates (Packet& packet, float* audio, Window* capture, Batch batch)
+{
+  Ft8Request request;
+  request.nfqso = request.nftx = 1500;
+  request.ndepth = 4;
+  request.nzhsym = 50;
+  request.napwid = 5;
+  load_stage4_options (request);
+  std::array<int, 58> apsym {};
+  std::array<int, 10> aph {};
+  ftx_prepare_ft8_ap_c (request.mycall.data (), request.hiscall.data (), 0, apsym.data (), aph.data ());
+  std::vector<Baseband> group;
+  if (batch.search && packet.count >= batch.width) group.resize (batch.width);
+  int fresh = 1;
+  for (int first = 0; first < packet.count;)
+    {
+      bool const vectorised = batch.search && first + batch.width <= packet.count;
+      int const count = vectorised ? batch.width : 1;
+      if (vectorised)
+        {
+          for (int j = 0; j < count; ++j)
+            {
+              auto const& c = packet.attempts[first+j].values;
+              auto& lane = group[j];
+              lane.start = static_cast<int> (std::lround ((c[1]+.5f) * kFt8A7Fs2));
+              downsample_ft8_stage4_candidate (audio, &fresh, 1, false, c[2], c[0], lane.samples);
+            }
+          batch.search (group.data (), false);
+          for (int j = 0; j < count; ++j)
+            {
+              auto const& c = packet.attempts[first+j].values;
+              auto& lane = group[j];
+              if (lane.offset != 0.f)
+                downsample_ft8_stage4_candidate (audio, &fresh, 1, false, c[2], c[0]+lane.offset, lane.samples);
+            }
+          batch.search (group.data (), true);
+        }
+      for (int j = 0; j < count; ++j)
+        {
+          auto const& c = packet.attempts[first+j].values;
+          int hard, bad, pass, type;
+          float sync, f, dt, base, distance, snr;
+          std::array<int, 79> tones;
+          Hit hit;
+          Observation obs;
+          decode_main_candidate_cpp (audio, &fresh, request, 1, false, false, 1, 0,
+                                     apsym, aph, c.data (), 0.f, packet.noise.data (),
+                                     int (packet.noise.size ()), sync, f, dt, base, hard, distance,
+                                     bad, pass, type, hit.message, snr, tones, hit.bits,
+                                     nullptr, nullptr, nullptr, -1, nullptr,
+                                     vectorised ? &group[j] : nullptr, capture ? &obs : nullptr);
+          if (bad && capture && obs.sync >= 7 && std::abs (obs.hz-c[0]) <= 6.25f)
+            capture->misses.push_back (obs);
+          if (bad || type || !(std::abs (f-c[0]) <= 6.25f) || !std::isfinite (snr)) continue;
+          hit.frequency = f;
+          ftx_ft8_finalize_main_result_c (snr, dt-.5f, 0, hard, distance, &hit.snr, &hit.dt, &hit.quality);
+          packet.hits[packet.recovered++] = hit;
+        }
+      first += count;
+    }
+}
+
+bool decodium::prime8::combine(const Observation& previous, const Observation& current, Hit& result)
+{
+  if (!nearby(previous, current)) return false;
+  ft8_coherent::Decode hit;
+  if (!ft8_coherent::decodePair(previous.spectra, current.spectra, hit)) return false;
+  auto const& word = hit.word;
+  int const format = 4*word[74] + 2*word[75] + word[76];
+  if (format != 1 && format != 2) return false;
+  std::array<int,79> tones {};
+  float snr = 0;
+  if (!ftx_ft8_message77_to_itone_c(word.data(), tones.data())
+      || !ftx_ft8_compute_snr_c(hit.magnitudes.data(), 8, 79, tones.data(), 0, 0,
+                                current.sync, &snr) || !std::isfinite(snr)) return false;
+  int quirky = 0;
+  auto msg = blank_fixed<kFt8DecodedChars>();
+  int const ok = legacy_pack77_unpack77bits_c(word.data(), 1, msg.data(), &quirky);
+  if (!ftx_ft8_validate_candidate_meta_c(word.data(), word.data(), hit.hard_errors, ok, quirky, 0)
+      || !is_strict_standard_ft8_message(msg) || has_malformed_call_word(msg)
+      || !is_plausible_ft8_message_for_emit(msg, word.data())
+      || !check_ft8_message(Ft8Request{}, word.data(), 0, msg)) return false;
+  result.message = msg;
+  std::copy_n(word.begin(), result.bits.size(), result.bits.begin());
+  result.frequency = current.hz;
+  ftx_ft8_finalize_main_result_c(snr, current.dt, 0, hit.hard_errors, hit.distance,
+                                 &result.snr, &result.dt, &result.quality);
+  result.combined = true;
+  return true;
+}
+
 extern "C" void ftx_ft8_a7d_c (float* dd0, int* newdat, char const call_1[12],
                                char const call_2[12], char const grid4[4], float* xdt,
                                float* f1, float* xbase, int* nharderrors,
@@ -11051,12 +11170,7 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
   request.lapcqonly = *lapcqonly;
   request.napwid = *napwid;
   request.ldiskdat = *ldiskdat;
-  request.ncandthin = stage4_candidate_thin ().load (std::memory_order_relaxed);
-  request.nft8cycles = stage4_decode_cycles ().load (std::memory_order_relaxed);
-  request.nft8rxfsens = stage4_rx_freq_sensitivity ().load (std::memory_order_relaxed);
-  request.lft8lowth = stage4_low_threshold_requested ().load (std::memory_order_relaxed);
-  request.lft8subpass = stage4_subpass_requested ().load (std::memory_order_relaxed);
-  request.supplemental = stage4_supplemental_requested ().load (std::memory_order_relaxed);
+  load_stage4_options (request);
   request.mycall = fixed_from_chars<12> (mycall);
   request.hiscall = fixed_from_chars<12> (hiscall);
   request.hisgrid = fixed_from_chars<6> (hisgrid);

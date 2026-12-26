@@ -18,6 +18,7 @@ void DecodiumBridge::invalidateDecodeSession()
 {
     m_retiredDecodeSerial = m_decodeSerial;
     ++m_decodeSessionId;
+    ++decodium::ft8::primeSession;
     if (m_q65Worker) {
         m_q65Worker->retireThrough(m_retiredDecodeSerial);
     }
@@ -58,6 +59,10 @@ void DecodiumBridge::ensureDecodeWorkerForMode(const QString& mode)
                 this, &DecodiumBridge::onFt8DecodeReady);
         connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::primeRecovery,
                 this, &DecodiumBridge::primeRecovery, Qt::QueuedConnection);
+        connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::primeLateRecovery,
+                this, &DecodiumBridge::onPrimeLateRecovery, Qt::QueuedConnection);
+        connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::primePass,
+                this, &DecodiumBridge::primePass, Qt::QueuedConnection);
         connect(m_workerThread, &QThread::finished, m_ft8Worker, &QObject::deleteLater);
         m_workerThread->start(QThread::LowPriority);
         workerName = QStringLiteral("FT8");

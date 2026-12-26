@@ -155,6 +155,9 @@ Q_SIGNALS:
                         QString const& details) const;
     void rigPttRequested(bool enabled) const;
     void houndDecode(QStringList const& fields) const;
+    void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, bool combined);
+    void primeLateRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, qint64 dialHz);
+    void primePass(QString utc, int attempts, int elapsedMs, QString outcome);
     void adifLogged(QByteArray const& adif) const;
 
 private:

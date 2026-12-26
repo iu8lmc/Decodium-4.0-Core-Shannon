@@ -16,6 +16,7 @@
 extern "C" {
 void ftx_ft8_downsample_c (float const*, int*, float, fftwf_complex*);
 void encode174_91_nocrc_ (signed char*, signed char*);
+int ftx_encode174_91_message77_c (signed char const*, signed char*);
 }
 
 namespace
@@ -126,6 +127,47 @@ void check_carrier (int start, float frequency, float drift)
   require (search (audio.data (), n, 200, 3200, cancel).empty (), "search cancellation");
 }
 
+Spectra observation (Tones const& tx, float gain, unsigned seed)
+{
+  Spectra raw {};
+  std::mt19937 rng (seed);
+  auto noise = [&] { return float (rng () >> 8) / 16777216.0f - 0.5f; };
+  for (auto& z : raw) z = {noise (), noise ()};
+  for (int k = 0; k < 79; ++k)
+    if (tx[k] >= 0) raw[8*k+tx[k]] += gain;
+  return raw;
+}
+
+void check_pairs ()
+{
+  Decode hit;
+  auto a = observation (tones (), 2.f, 18);
+  auto b = observation (tones (), -3.f, 37);
+  require (decodePair (a, b, hit) && hit.word == word (), "opposite phases");
+  require (!decodePair (a, a, hit), "same spectrum used twice");
+  require (!decodePair (a, {}, hit), "silent second slot");
+  auto no_data = b;
+  for (int i = 0; i < 29; ++i)
+    std::fill_n (no_data.begin () + 8*data (i), 8, 0.f);
+  require (!decodePair (a, no_data, hit), "missing second-slot payload block");
+  require (!decodePair (observation (wrong_crc (), 2.f, 61),
+                        observation (wrong_crc (), -2.f, 62), hit), "repeated bad CRC");
+  auto bits = word ();
+  bits[68] ^= 1;
+  Word changed {};
+  require (ftx_encode174_91_message77_c (bits.data (), changed.data ()), "encode changed report");
+  auto other = tones ();
+  for (int i = 0; i < 58; ++i)
+    other[data (i)] = gray[4*changed[3*i]+2*changed[3*i+1]+changed[3*i+2]];
+  require (!decodePair (a, observation (other, -3.f, 37), hit), "changed report");
+  // Leave alternating symbols in the two slots, with both data blocks represented.
+  for (int i = 0; i < 58; ++i)
+    std::fill_n ((i % 2 ? a : b).begin () + 8*data (i), 8, 0.f);
+  require (decodePair (a, b, hit) && hit.word == word (), "complementary erasures");
+  a[33] = {std::numeric_limits<float>::quiet_NaN (), 0.f};
+  require (!decodePair (a, b, hit), "non-finite sample");
+}
+
 void check_rejections ()
 {
   Decode result;
@@ -153,5 +195,6 @@ int main ()
   check_carrier (6007, 2501.2f, -0.37f);
   check_carrier (25109, 411.7f, 0.0f);
   check_rejections ();
+  check_pairs ();
   return EXIT_SUCCESS;
 }

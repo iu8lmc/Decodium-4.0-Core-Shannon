@@ -66,6 +66,12 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                 this, &DecodiumBridge::onLegacyWaterfallRow);
         connect(m_legacyBackend, &DecodiumLegacyBackend::audioSamplesReady,
                 this, &DecodiumBridge::onLegacyAudioSamples);
+        connect(m_legacyBackend, &DecodiumLegacyBackend::primeRecovery,
+                this, &DecodiumBridge::primeRecovery);
+        connect(m_legacyBackend, &DecodiumLegacyBackend::primeLateRecovery,
+                this, &DecodiumBridge::onPrimeLateRecovery);
+        connect(m_legacyBackend, &DecodiumLegacyBackend::primePass,
+                this, &DecodiumBridge::primePass);
 #if defined(Q_OS_MACOS)
         // Core Audio can replay the same 250 ms with normal levels and callback
         // cadence. Report it once per incident without interrupting RX or PTT.

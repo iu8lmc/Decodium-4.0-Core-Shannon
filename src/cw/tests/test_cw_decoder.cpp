@@ -77,6 +77,14 @@ private slots:
         QCOMPARE(charToMorse(QLatin1Char('5')), QStringLiteral("....."));
         QCOMPARE(morseToChar(QStringLiteral("-.-")), QStringLiteral("K"));
         QCOMPARE(morseToChar(QStringLiteral("...-.-")), QStringLiteral("<SK>"));
+        const QList<QPair<QChar, QString>> punctuation {
+            {'&', ".-..."}, {'!', "-.-.--"}, {';', "-.-.-."},
+            {'$', "...-..-"}, {'_', "..--.-"}, {'"', ".-..-."}, {'\'', ".----."}
+        };
+        for (const auto& entry : punctuation) {
+            QCOMPARE(charToMorse(entry.first), entry.second);
+            QCOMPARE(morseToChar(entry.second), QString(entry.first));
+        }
         QVERIFY(morseToChar(QStringLiteral("........")).isEmpty());
     }
 
@@ -86,6 +94,13 @@ private slots:
         QVERIFY2(text.contains(QStringLiteral("CQ")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("TEST")), qPrintable(text));
         QVERIFY2(text.contains(QStringLiteral("IU8LMC")), qPrintable(text));
+    }
+
+    void readsExtendedPunctuationFromAudio()
+    {
+        const QString text = decode(morseAudio(QStringLiteral("CQ TEST & ! ; $ _ \" ' TEST"), 20));
+        for (const QChar ch : QStringLiteral("&!;$_\"'"))
+            QVERIFY2(text.contains(ch), qPrintable(text));
     }
 
     void followsTheSpeed()

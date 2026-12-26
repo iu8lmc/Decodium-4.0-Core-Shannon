@@ -1,9 +1,16 @@
 #include <QtTest>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <random>
+#include <cstdio>
+#include <cstring>
+#include <QSharedMemory>
+#include <QStandardPaths>
+#include "Detector/Ft8PrimeCombine.hpp"
+#include "Detector/Ft8PrimeProjection.hpp"
 
 #include "Detector/FT8DecodeWorker.hpp"
 #include "Detector/Ft8PrimeRetry.hpp"
@@ -11,6 +18,8 @@
 #include "Modulator/FtxWaveformGenerator.hpp"
 
 extern "C" {
+void ftx_ft8_a7_search_initial_c (std::complex<float> const*, int, float, float, int*, float*);
+void ftx_ft8_a7_refine_search_c (std::complex<float> const*, int, float, int, int*, float*, float*);
 void ftx_ft8_set_ap_mycall_enabled_c (int enabled);
 int ftx_ft8_ap_mycall_enabled_c ();
 int ftx_ft8_prepare_ap_pass_c (int ipass, int progress, int cqonly, int contest,
@@ -67,6 +76,209 @@ private Q_SLOTS:
     QVERIFY (skipped (other));
     request.maxDecodeMs = 1500;
     QCOMPARE (plan (request, true).reserveMs, 0);
+  }
+
+  void primeProjectionMatchesScalar ()
+  {
+    using namespace decodium::prime8::projection;
+    std::array<double, 17> slopes {};
+    for (int k = 0; k < 17; ++k) slopes[k] = (k - 8) * 0.125;
+    Rotations const rotations (slopes);
+    std::mt19937 rng (6317);
+    std::uniform_real_distribution<float> sample (-2.f, 2.f);
+    for (int trial = 0; trial < 400; ++trial)
+      {
+        Symbols z;
+        for (auto& group : z)
+          for (auto& symbol : group)
+            symbol = {sample (rng), sample (rng)};
+        Magnitudes actual;
+        calculate (z, rotations, actual);
+        for (int g = 0; g < 3; ++g)
+          for (int k = 0; k < 17; ++k)
+            QVERIFY (actual[g][k] == scalar (z[g], rotations, k));
+      }
+  }
+
+  void primeBatchMatchesSingleCandidate ()
+  {
+    using namespace decodium::prime8;
+    auto const batch = syncBatch ();
+    if (!batch.search) QSKIP ("Single-candidate build");
+    QVERIFY (batch.width == 4 || batch.width == 8);
+    QScopedValueRollback<bool> usePrime (adaptive, true);
+    std::vector<Baseband> group (batch.width);
+    std::mt19937 rng (481);
+    // Include partial symbols, the last full 79-symbol window and ties.
+    constexpr int positions[] = {-2304, -10, -1, 0, 10, 87, 100, 284, 285, 941};
+    for (int trial = 0; trial < 32; ++trial) {
+      for (int j = 0; j < batch.width; ++j) {
+        auto& lane = group[j];
+        lane.start = trial < 10 ? positions[(trial+j)%10] : 10 + int (rng () % 260);
+        auto sample = [&] { return float (rng () >> 8) / 8388608.f - 1.f; };
+        for (auto& z : lane.samples)
+          z = trial ? std::complex<float> (sample (), sample ()) : std::complex<float> {};
+      }
+      auto reference = group;
+      batch.search (group.data (), false);
+      for (int j = 0; j < batch.width; ++j) {
+        auto& ref = reference[j];
+        ftx_ft8_a7_search_initial_c (ref.samples.data (), 2812, 200.f, ref.start/200.f-.5f,
+                                     &ref.start, &ref.offset);
+        QCOMPARE (group[j].start, ref.start);
+        QVERIFY (group[j].offset == ref.offset);
+      }
+      batch.search (group.data (), true);
+      for (int j = 0; j < batch.width; ++j) {
+        auto& ref = reference[j];
+        ftx_ft8_a7_refine_search_c (ref.samples.data (), 2812, 200.f, ref.start,
+                                    &ref.start, &ref.score, nullptr);
+        QCOMPARE (group[j].start, ref.start);
+        QVERIFY (group[j].score == ref.score);
+      }
+    }
+  }
+
+  void primeBatchTail ()
+  {
+    using namespace decodium::prime8;
+    auto const batch = syncBatch ();
+    QScopedValueRollback<bool> usePrime (adaptive, true);
+    std::vector<float> audio (180000);
+    std::mt19937 rng (841);
+    for (auto& sample : audio) sample = float (int (rng () % 401) - 200);
+    for (int j = 0; j < 2; ++j) {
+      std::array<int, 79> tones {};
+      std::array<signed char, 174> bits {};
+      std::array<char, 37> text {};
+      auto const msg = QByteArray (j ? "CQ F5XYZ JN18" : "CQ K1ABC FN42").leftJustified (37, ' ');
+      QVERIFY (ftx_encode_ft8_candidate_c (msg.constData (), text.data (), tones.data (), bits.data ()));
+      auto const wave = decodium::txwave::generateFt8Wave (
+          tones.data (), 79, 1920, 2.f, 12000.f, 1000.f + j*1000.f);
+      QVERIFY (!wave.isEmpty () && wave.size () + 6000 <= int (audio.size ()));
+      for (int i = 0; i < wave.size (); ++i) audio[i+6000] += 2000.f * wave[i];
+    }
+    // Put the second station in the remainder after a complete batch.
+    auto packet = std::make_unique<Packet> ();
+    packet->count = batch.width + 1;
+    packet->noise.fill (1.f);
+    for (int i = 0; i < packet->count; ++i)
+      packet->attempts[i].values = {300.f + 45.f*i, 0.f, 3.f, 0.f};
+    packet->attempts[0].values[0] = 1001.f;
+    packet->attempts[batch.width].values[0] = 2000.f;
+    auto reference = std::make_unique<Packet> (*packet);
+    retryCandidates (*reference, audio.data (), nullptr, {1, nullptr, "scalar"});
+    retryCandidates (*packet, audio.data (), nullptr, batch);
+    QCOMPARE (reference->recovered, 2);
+    QCOMPARE (packet->recovered, reference->recovered);
+    for (int i = 0; i < packet->recovered; ++i) {
+      auto const& a = reference->hits[i];
+      auto const& b = packet->hits[i];
+      QVERIFY (a.message == b.message && a.bits == b.bits);
+      QVERIFY (a.snr == b.snr && a.dt == b.dt && a.frequency == b.frequency && a.quality == b.quality);
+    }
+  }
+
+  void primeCombineWindows ()
+  {
+    using namespace decodium::prime8;
+    Window old;
+    old.slot = 5759;
+    old.dialHz = 7074000;
+    old.session = 4;
+    Window next = old;
+    next.slot += 2; // The following turn, across UTC midnight.
+    QVERIFY (!next.follows (old)); // A frozen audio buffer.
+    next.samples[0] = 123;
+    QVERIFY (next.follows (old));
+    for (int delta : {-2, 0, 1, 3, 4, 5762}) {
+      next.slot = old.slot + delta;
+      QVERIFY (!next.follows (old));
+    }
+    next.slot = old.slot + 2;
+    next.dialHz = 14074000;
+    QVERIFY (!next.follows (old));
+    next.dialHz = old.dialHz;
+    ++next.session;
+    QVERIFY (!next.follows (old));
+    Observation a {}, b {};
+    a.hz = 1087; b.hz = 1089;
+    a.sync = b.sync = 7;
+    b.dt = .1f;
+    QVERIFY (nearby (a, b));
+    b.dt = .13f;
+    QVERIFY (!nearby (a, b));
+    b.dt = 0; b.hz = 1090;
+    QVERIFY (!nearby (a, b));
+    b.hz = a.hz; b.sync = 6;
+    QVERIFY (!nearby (a, b));
+  }
+
+  void primeLateDelivery_data ()
+  {
+    QTest::addColumn<bool> ("combined");
+    QTest::newRow ("ordinary-late") << false;
+    QTest::newRow ("combined-on-time") << true;
+  }
+
+  void primeLateDelivery ()
+  {
+    using namespace decodium::ft8;
+    QFETCH (bool, combined);
+    QByteArray const previous = qgetenv ("DECODIUM_FT8_PRIMESYNC_V19");
+    QByteArray const previousCombine = qgetenv ("DECODIUM_FT8_PRIME_COMBINE");
+    auto const restore = qScopeGuard ([previous, previousCombine] {
+      if (previous.isNull ()) qunsetenv ("DECODIUM_FT8_PRIMESYNC_V19");
+      else qputenv ("DECODIUM_FT8_PRIMESYNC_V19", previous);
+      if (previousCombine.isNull ()) qunsetenv ("DECODIUM_FT8_PRIME_COMBINE");
+      else qputenv ("DECODIUM_FT8_PRIME_COMBINE", previousCombine);
+    });
+    qputenv ("DECODIUM_FT8_PRIMESYNC_V19", "1");
+    qputenv ("DECODIUM_FT8_PRIME_COMBINE", "1");
+    FT8DecodeWorker worker;
+    QSignalSpy pass (&worker, &FT8DecodeWorker::primePass);
+    QSignalSpy monitor (&worker, &FT8DecodeWorker::primeRecovery);
+    QSignalSpy late (&worker, &FT8DecodeWorker::primeLateRecovery);
+    QSignalSpy ordinary (&worker, &FT8DecodeWorker::decodeReady);
+    DecodeRequest req;
+    req.serial = 1;
+    req.nutc = 45;
+    req.primeSlot = combined ? 3 : -1;
+    req.primeDialHz = 7074000;
+    req.audio.resize (180000);
+    std::mt19937 rng (101);
+    std::normal_distribution<float> noise (0.f, 240.f);
+    for (auto& sample : req.audio) sample = short (noise (rng));
+    req.availableSamples = req.audio.size ();
+    req.ndepth = 4;
+    req.nfa = 0; req.nfb = 5000;
+    req.nfqso = req.nftx = 1500;
+    req.maxDecodeMs = combined ? 8000 : 1800;
+    req.subpass = req.supplemental = req.osdFollowup = true;
+    worker.markLatestDecodeSerial (req.serial);
+    worker.decode (req);
+    QCOMPARE (ordinary.size (), 1);
+    QCOMPARE (pass.size (), 1);
+    if (!combined) {
+      QCOMPARE (pass.first ().at (3).toString (), QStringLiteral ("pending"));
+      QVERIFY (monitor.isEmpty () && late.isEmpty ());
+      // Simulate the following slot, and overwrite all original input data.
+      worker.markLatestDecodeSerial (++req.serial);
+      req.primeDialHz = 14074000;
+      req.nutc = 100;
+      req.audio.clear ();
+      QTRY_COMPARE_WITH_TIMEOUT (pass.size (), 2, 10000);
+    }
+    QCOMPARE (pass.last ().at (3).toString (), QStringLiteral ("completed"));
+    QCOMPARE (monitor.size (), 1);
+    QCOMPARE (monitor.first ().at (6).toBool (), combined);
+    QVERIFY (!ordinary.first ().at (1).toStringList ().join ('\n').contains (QStringLiteral ("CQ K1ABC FN42")));
+    QTRY_COMPARE (late.size (), 1);
+    QCOMPARE (late.first ().at (0).toString (), QStringLiteral ("000045"));
+    QCOMPARE (late.first ().at (1).toString (), QStringLiteral ("CQ K1ABC FN42"));
+    QCOMPARE (late.first ().at (4).toInt (), 2107);
+    QCOMPARE (late.first ().at (6).toLongLong (), 7074000);
+    QCOMPARE (ordinary.size (), 1);
   }
 
   void houndReportRequiresCompleteSecondHalf ()
@@ -273,5 +485,45 @@ private Q_SLOTS:
   void cleanupTestCase () { decodium::ft8::shutdownHashSeedWorker (); }
 };
 
-QTEST_GUILESS_MAIN (TestFt8MyCallAp)
+// Exercise the real IPC and worker without relying on a particular weak
+// signal decoding. Only the test executable returns these artificial hits.
+static int primeTestChild ()
+{
+  char line[64];
+  if (!std::fgets (line, sizeof (line), stdin)) return 1;
+  QByteArray const key = QByteArray (line).trimmed ();
+  QSharedMemory memory (QString::fromLatin1 (key));
+  using decodium::prime8::Packet;
+  if (!memory.attach () || memory.size () < qsizetype (sizeof (Packet))) return 2;
+  auto packet = std::make_unique<Packet> ();
+  std::memcpy (packet.get (), memory.constData (), sizeof (Packet));
+  if (packet->count < 2) return 3;
+  bool const combined = packet->slot == 3;
+  if (!combined) QThread::msleep (1400);
+  packet->recovered = 2;
+  auto& hit = packet->hits[0];
+  hit.combined = combined;
+  hit.frequency = 2107;
+  hit.snr = -18;
+  hit.quality = .4f;
+  hit.message.fill (' ');
+  QByteArray const message ("CQ K1ABC FN42");
+  std::copy (message.cbegin (), message.cend (), hit.message.begin ());
+  packet->hits[1] = hit; // Duplicate must not be delivered twice.
+  std::memcpy (memory.data (), packet.get (), sizeof (Packet));
+  std::printf ("PRIME %s 0 %d\n", key.constData (), combined ? 0 : 1400);
+  std::fflush (stdout);
+  return 0;
+}
+
+int main (int argc, char** argv)
+{
+  QCoreApplication app (argc, argv);
+  QStandardPaths::setTestModeEnabled (true);
+  if (argc == 3 && !std::strcmp (argv[1], "--ft8-prime-retry")
+      && !std::strcmp (argv[2], "--serve"))
+    return primeTestChild ();
+  TestFt8MyCallAp test;
+  return QTest::qExec (&test, argc, argv);
+}
 #include "test_ft8_mycall_ap.moc"

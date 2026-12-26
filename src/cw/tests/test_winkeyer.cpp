@@ -17,6 +17,7 @@ private slots:
         QCOMPARE(winkeyer::speed(200), QByteArray("\x02\x63", 2));   // al massimo 99
         QCOMPARE(winkeyer::clearBuffer(), QByteArray("\x0a", 1));
         QCOMPARE(winkeyer::textBytes("cq test iu8lmc/p 5nn?"), QByteArray("CQ TEST IU8LMC/P 5NN?"));
+        QCOMPARE(winkeyer::textBytes("&!;$_\"'"), QByteArray("&!;$_\"'"));
         // Quello che il WinKeyer non conosce non passa: niente comandi per sbaglio.
         QCOMPARE(winkeyer::textBytes(QString::fromUtf8("à\x01{B}")), QByteArray("B"));
     }

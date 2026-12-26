@@ -920,6 +920,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
         }
         // Fallback a FT8
         decodium::ft8::DecodeRequest req;
+        req.primeDialHz = qRound64(m_frequency);
         req.serial = serial; req.audio = audioSnapshot;
         req.nutc = nutc; req.nqsoprogress = decodeQsoProgress;
         req.nfqso = nfqso; req.nftx = nftx;

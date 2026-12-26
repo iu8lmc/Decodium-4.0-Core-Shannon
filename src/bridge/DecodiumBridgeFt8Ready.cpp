@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QStandardPaths>
 #include <cstdlib>
@@ -37,6 +38,99 @@ int decodiumBridgeAdaptiveInteractiveFtThreadCount(int);
 #define decodeDedupKey decodiumBridgeDedupKey
 #define decodeMirrorSemanticKey decodiumBridgeMirrorSemanticKey
 #define adaptiveInteractiveFtThreadCount decodiumBridgeAdaptiveInteractiveFtThreadCount
+
+void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, double dt,
+                                         int hz, double quality, qint64 dialHz)
+{
+    // Both late and two-slot recoveries are display-only. Keep them out of
+    // the sequencer, secondary work queue and legacy ALL.TXT import.
+    if (shouldIgnoreDecodeCallbacks() || m_modeTransitionResetBatch || !m_primeSyncEnabled
+        || m_mode != QStringLiteral("FT8") || dialHz <= 0 || qRound64(m_frequency) != dialHz)
+        return;
+#if DECODIUM_HAS_SSTV
+    if (m_sstvWorkspaceActive) return;
+#endif
+    QTime const slot = QTime::fromString(utc, QStringLiteral("HHmmss"));
+    if (!slot.isValid() || hz < 0 || hz > 6000 || !qIsFinite(dt) || !qIsFinite(quality))
+        return;
+
+    QString aptype;
+    message = stripDecodeApAnnotation(message, &aptype);
+    if (!isValidDecode(message, snr, aptype, float(quality))
+        || !shouldAcceptDecodedMessage(message, nullptr, true))
+        return;
+
+    ensureNativeDecodeDedupIndex();
+    for (int delta = -kNativeDecodeDedupFreqToleranceHz;
+         delta <= kNativeDecodeDedupFreqToleranceHz; ++delta) {
+        if (m_nativeDecodeDedupKeys.contains(decodeDedupKey(utc, QString::number(hz + delta), message)))
+            return;
+    }
+    // Legacy widget deltas go straight into the visible history and do not
+    // necessarily populate the native decoder's deduplication index.
+    bool const legacy = usingLegacyBackendForTx();
+    if (legacy) {
+        QString const canonical = canonicalDecodeMessage(message);
+        for (auto it = m_decodeList.crbegin(); it != m_decodeList.crend(); ++it) {
+            QVariantMap const other = it->toMap();
+            if (other.value("time").toString() == utc && !other.value("isTx").toBool()
+                && qAbs(other.value("freq").toInt() - hz) <= kNativeDecodeDedupFreqToleranceHz
+                && canonicalDecodeMessage(other.value("message").toString()) == canonical)
+                return;
+        }
+    }
+
+    QString const freq = QString::number(hz);
+    QString const db = QString::number(snr);
+    QString const offset = QString::number(dt, 'f', 1);
+    QString const score = QString::number(quality);
+    {
+        // Consult the normal conflict guard without making a late report
+        // suppress a future live exchange.
+        QScopedValueRollback savedTimes(m_recentDirectedReportDecodeMs);
+        QScopedValueRollback savedMessages(m_recentDirectedReportDecodeMessage);
+        if (shouldSuppressConflictingDirectedReportDecode(
+                {utc, db, offset, freq, message, aptype, score, freq}, QStringLiteral("prime-late")))
+            return;
+    }
+
+    QVariantMap entry;
+    entry["time"] = utc;
+    entry["db"] = db;
+    entry["dt"] = offset;
+    entry["freq"] = freq;
+    entry["message"] = message;
+    entry["aptype"] = aptype;
+    entry["quality"] = score;
+    entry["mode"] = m_mode;
+    entry["isTx"] = false;
+    entry["isMyCall"] = messageMentionsLocalCall(message) || isDirectedToLocalHashFromActivePartner(message);
+    entry["hasUnresolvedPeer"] = message.contains(QStringLiteral("<...>"));
+    entry["ft8ListOnly"] = true;
+    entry["decodeSessionId"] = static_cast<qulonglong>(m_decodeSessionId);
+    entry["timestamp"] = static_cast<qulonglong>(
+        decodeEntryTimestampMsecs(utc, QDateTime::currentMSecsSinceEpoch()));
+    enrichDecodeEntry(entry);
+    if ((m_hideGhostDecodes && looksLikeGhostDecode(entry))
+        || !shouldAcceptDecodeEntryByUserFilters(entry, readDecodeUserFilterConfig(), false, nullptr))
+        return;
+
+    if (!m_filtersBypassed
+        && ((m_filterCqOnly && !passesCqFilter(entry.value("isCQ").toBool(), message))
+            || (m_filterMyCallOnly && !entry.value("isMyCall").toBool()))) {
+        rememberDecodeDedupEntry(entry);
+        persistDecodeHistoryEntry(entry);
+        return;
+    }
+
+    appendDecodeMapToList(entry);
+    if (legacy) {
+        // A pending append-only delta cannot place a late row in its slot.
+        rebuildBandActivityModel();
+        m_skipNextLegacyBandModelSnapshot = true;
+    }
+    emitDecodeListChangedThrottled();
+}
 
 void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
 {

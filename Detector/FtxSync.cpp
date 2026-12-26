@@ -1,4 +1,6 @@
 #include "Ft8PrimeRetry.hpp"
+#include "Ft8PrimeProjection.hpp"
+#include "Ft8PrimeBatch.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -272,7 +274,12 @@ double ft8_v19_score (Complex const (&z)[3][7])
     0.10571615024946168, 0.11785587647800966, 0.08474790317450431,
     0.10461090633368586, 0.06905844107542292}};
   bool const riemann = ft8_v19_riemann_grid ();
-  std::array<double, 17> const& slopes = riemann ? riemann_slopes : uniform_slopes;
+  // The grid is process-wide. All three amplitude hypotheses use the
+  // same projection magnitudes for this set of matched Costas symbols.
+  static decodium::prime8::projection::Rotations const rotations (
+    riemann ? riemann_slopes : uniform_slopes);
+  decodium::prime8::projection::Magnitudes magnitudes;
+  decodium::prime8::projection::calculate (z, rotations, magnitudes);
 
   constexpr std::array<double, 3> amplitudes {{0.3548133892, 0.5011872336, 0.7079457844}};
   constexpr std::array<double, 3> amplitude_prior {{0.25, 0.50, 0.25}};
@@ -284,17 +291,7 @@ double ft8_v19_score (Complex const (&z)[3][7])
       double log_f[3][17] {};
       for (int group = 0; group < 3; ++group)
         for (int slope_index = 0; slope_index < 17; ++slope_index)
-          {
-            double const slope = slopes[static_cast<size_t> (slope_index)];
-            Complex projection {};
-            for (int symbol = 0; symbol < 7; ++symbol)
-              {
-                double const phase = -symbol * slope;
-                projection += z[group][symbol] * Complex (static_cast<float> (std::cos (phase)),
-                                                          static_cast<float> (std::sin (phase)));
-              }
-            log_f[group][slope_index] = log_i0 (2.0 * amplitudes[a] * std::abs (projection));
-          }
+          log_f[group][slope_index] = log_i0 (2.0 * amplitudes[a] * magnitudes[group][slope_index]);
 
       std::array<double, 17> common_terms {};
       std::array<double, 17> both_terms {};
@@ -690,6 +687,175 @@ void sync8var_four (float const* s,int nh1,int i,int j,float* scores,signed char
 #endif
 
 }
+
+namespace decodium::prime8 {
+namespace {
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__FAST_MATH__) \
+  && ((defined(__aarch64__) && defined(__ARM_NEON) && defined(__clang__)) \
+      || (defined(__x86_64__) && defined(__SSE2__) && !defined(__FMA__)))
+using Patterns = std::array<std::array<Complex, 32>, 7>;
+
+// Same 11 frequency probes as ftx_ft8_a7_search_initial_c, always at 200 Hz.
+auto const& frequencyPatterns ()
+{
+  static auto const table = [] {
+    std::array<Patterns, 11> result;
+    for (int step = -5; step <= 5; ++step)
+      {
+        std::array<Complex, 32> tweak;
+        float const increment = 2.f * kPi * (step * .5f) * (1.f / 200.f);
+        float phase = 0;
+        for (auto& sample : tweak)
+          {
+            sample = {std::cos (phase), std::sin (phase)};
+            phase = std::fmod (phase + increment, 2.f * kPi);
+          }
+        for (int s = 0; s < 7; ++s)
+          result[step+5][s] = apply_tweak (sync8_patterns ()[s], tweak.data (), true);
+      }
+    return result;
+  }();
+  return table;
+}
+
+constexpr int validSamples = 2812;
+constexpr int blockStride = 36 * 32;
+
+float scoreLane (projection::Symbols const& z, int start)
+{
+  if (start >= 0 && start + 79*32 <= validSamples)
+    return static_cast<float> (ft8_v19_score (z));
+
+  // sync8_metric omits the entire 32-sample symbol at a partial edge.
+  float sum = 0;
+  for (int i = 0; i < 7; ++i)
+    {
+      float power[3] {};
+      for (int g = 0; g < 3; ++g)
+        {
+          int const first = start + g*blockStride + 32*i;
+          if (first >= 0 && first+32 <= validSamples)
+            power[g] = std::norm (z[g][i]);
+        }
+      sum += power[0] + power[1] + power[2];
+    }
+  return sum;
+}
+
+// Each vector lane follows one candidate through all 32 complex products.
+// Transpose only the three Costas blocks and their timing margins. A separate
+// pack for the frequency search follows each lane's own winning time.
+template<typename V>
+__attribute__((always_inline)) inline void searchLanes (Baseband* group, bool refine)
+{
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+  constexpr int width = sizeof (V) / sizeof (float);
+  struct Samples { V re, im; };
+  Samples data[3][7*32 + 20];
+  for (int phase = 0; phase < (refine ? 1 : 2); ++phase)
+    {
+      bool const frequency = phase == 1;
+      int const radius = frequency ? 5 : (refine ? 4 : 10);
+      int const pad = frequency ? 0 : radius;
+      int centre[width], best[width] {};
+      float maximum[width] {};
+      for (int lane = 0; lane < width; ++lane)
+        {
+          centre[lane] = group[lane].start;
+          if (refine) best[lane] = centre[lane];
+        }
+      for (int g = 0; g < 3; ++g)
+        for (int j = 0; j < 7*32 + 2*pad; ++j)
+          {
+            V real {}, imag {};
+            for (int lane = 0; lane < width; ++lane)
+              {
+                int const index = centre[lane] + g*blockStride + j - pad;
+                if (index >= 0 && index < validSamples)
+                  {
+                    auto const z = group[lane].samples[index];
+                    real[lane] = z.real ();
+                    imag[lane] = z.imag ();
+                  }
+              }
+            data[g][j] = {real, imag};
+          }
+
+      for (int step = -radius; step <= radius; ++step)
+        {
+          int const lag = frequency ? 0 : step;
+          auto const& patterns = frequency ? frequencyPatterns ()[step+5] : sync8_patterns ();
+          projection::Symbols matched[width];
+          for (int i = 0; i < 7; ++i)
+            {
+              V re[3] {}, im[3] {};
+              for (int j = 0; j < 32; ++j)
+                {
+                  float const c = patterns[i][j].real (), s = -patterns[i][j].imag ();
+                  for (int g = 0; g < 3; ++g)
+                    {
+                      auto const& x = data[g][i*32 + pad + lag + j];
+                      re[g] += x.re*c - x.im*s;
+                      im[g] += x.im*c + x.re*s;
+                    }
+                }
+              for (int lane = 0; lane < width; ++lane)
+                for (int g = 0; g < 3; ++g)
+                  matched[lane][g][i] = Complex (re[g][lane], im[g][lane]);
+            }
+          for (int lane = 0; lane < width; ++lane)
+            {
+              int const start = centre[lane] + lag;
+              float const score = scoreLane (matched[lane], start);
+              if (score > maximum[lane])
+                {
+                  maximum[lane] = score;
+                  best[lane] = frequency ? step : start;
+                }
+            }
+        }
+      for (int lane = 0; lane < width; ++lane)
+        {
+          if (frequency) group[lane].offset = best[lane] * .5f;
+          else group[lane].start = best[lane];
+          if (refine) group[lane].score = maximum[lane];
+        }
+    }
+}
+
+using Float4 = float __attribute__((vector_size(16)));
+void search4 (Baseband* group, bool refine) { searchLanes<Float4> (group, refine); }
+
+#if defined(__x86_64__)
+using Float8 = float __attribute__((vector_size(32)));
+__attribute__((target("avx"))) void searchAvx (Baseband* group, bool refine)
+{
+  searchLanes<Float8> (group, refine);
+}
+__attribute__((target("avx2"))) void searchAvx2 (Baseband* group, bool refine)
+{
+  searchLanes<Float8> (group, refine);
+}
+#endif
+#endif
+} // namespace
+
+Batch syncBatch ()
+{
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__FAST_MATH__)
+#if defined(__x86_64__) && defined(__SSE2__) && !defined(__FMA__)
+  if (__builtin_cpu_supports ("avx2")) return {8, searchAvx2, "AVX2"};
+  if (__builtin_cpu_supports ("avx")) return {8, searchAvx, "AVX"};
+  return {4, search4, "SSE2"};
+#elif defined(__aarch64__) && defined(__ARM_NEON) && defined(__clang__)
+  return {4, search4, "NEON"};
+#endif
+#endif
+  return {1, nullptr, "scalar"};
+}
+} // namespace decodium::prime8
 
 extern "C" void ftx_sync2d_c (Complex const* cd0, int np, int i0,
                                Complex const* ctwk, int itwk, float* sync)

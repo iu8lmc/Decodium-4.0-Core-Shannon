@@ -36,6 +36,9 @@ std::vector<Peak> search (float const* audio, int count, int low, int high, Canc
 bool decode (std::complex<float> const* baseband, int count, Peak const& peak,
              Decode& result, Cancel cancel);
 
+using Spectra = std::array<std::complex<float>, 79 * 8>;
+bool decodePair (Spectra const& previous, Spectra const& current, Decode& result);
+
 // Check marginal legacy decodes before subtracting them from the audio.
 // The competing word must be decoded without any hints from the candidate.
 bool contradicted (std::complex<float> const* baseband, int count, Peak const& peak,

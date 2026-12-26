@@ -78,6 +78,32 @@ GlassWindow {
     readonly property int trafficDividerWidth: 14
 
     readonly property bool canSend: !!(cw && cw.canSend)
+    function macroKeyIndex(event) {
+        if (!cw || !win.active || !canSend || macroEditor.visible || setup.visible
+                || typeof cw.macroForKey !== "function" || event.isAutoRepeat
+                || event.key === Qt.Key_Escape)
+            return -1
+        return cw.macroForKey(event.key, event.modifiers)
+    }
+    function overrideMacroKey(event) {
+        if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier && cw && cw.sending) {
+            event.accepted = true
+            return
+        }
+        if (macroKeyIndex(event) >= 0) event.accepted = true
+    }
+    function handleMacroKey(event) {
+        if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier && cw && cw.sending) {
+            event.accepted = true
+            stopSending()
+            return
+        }
+        var index = macroKeyIndex(event)
+        if (index >= 0) {
+            event.accepted = true
+            cw.sendMacro(index, win.ctx())
+        }
+    }
     readonly property bool tuneReady: !!(eng && eng.catConnected && !eng.transmitting && cw && !cw.sending)
     readonly property bool remote: !!(eng && eng.decoPortUseRemote)
 
@@ -288,6 +314,8 @@ GlassWindow {
         }
     }
     component Field: TextField {
+        Keys.onShortcutOverride: function(event) { win.overrideMacroKey(event) }
+        Keys.onPressed: function(event) { win.handleMacroKey(event) }
         color: win.cText
         placeholderTextColor: win.cDim
         selectByMouse: true
@@ -1322,6 +1350,8 @@ GlassWindow {
                         background: Item { }
                         TextArea {
                             id: decoded
+                            Keys.onShortcutOverride: function(event) { win.overrideMacroKey(event) }
+                            Keys.onPressed: function(event) { win.handleMacroKey(event) }
                             objectName: "cwRxTranscriptText"
                             width: decodedScroll.availableWidth
                             height: Math.max(decodedScroll.availableHeight, implicitHeight)
@@ -1446,6 +1476,8 @@ GlassWindow {
                         background: Item { }
                         TextArea {
                             id: transmitted
+                            Keys.onShortcutOverride: function(event) { win.overrideMacroKey(event) }
+                            Keys.onPressed: function(event) { win.handleMacroKey(event) }
                             objectName: "cwTxTranscriptText"
                             width: txScroll.availableWidth
                             height: Math.max(txScroll.availableHeight, implicitHeight)
@@ -1477,6 +1509,15 @@ GlassWindow {
         }
     }
 
+    // The local stop owns Escape while this window is active. The dashboard
+    // disables its application shortcut in that case to avoid ambiguity.
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.WindowShortcut
+        enabled: win.active && !!win.cw
+        onActivated: win.stopSending()
+    }
+
     // Shortcut configurabili delle macro, quando la finestra ha il fuoco.
     Repeater {
         model: win.cw ? win.cw.macros : []
@@ -1489,7 +1530,9 @@ GlassWindow {
                 // shortcuts.  This window-local scope is what makes the
                 // CW macro win whenever the operator is working in CW.
                 context: Qt.WindowShortcut
-                enabled: !!modelData.shortcut && win.active && win.canSend && !macroEditor.visible && !setup.visible
+                enabled: !!modelData.shortcut && String(modelData.shortcut).toLowerCase() !== "esc"
+                         && String(modelData.shortcut).toLowerCase() !== "escape"
+                         && win.active && win.canSend && !macroEditor.visible && !setup.visible
                 onActivated: win.cw.sendMacro(index, win.ctx())
             }
         }

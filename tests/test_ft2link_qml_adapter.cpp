@@ -5479,6 +5479,11 @@ private Q_SLOTS:
     QVERIFY (adapter.liveChannelBusy ());
     QVERIFY (!adapter.liveChannelLbtBusy ());
 
+    QVector<short> clicks (1200, 1000);
+    clicks[20] = 20000;
+    QVERIFY (!adapter.ingestRxSamples (clicks, "", nowMs + 1u));
+    QVERIFY (!adapter.liveChannelLbtBusy ());
+
     QVector<short> strongBurst;
     strongBurst.reserve (1200);
     for (int i = 0; i < 1200; ++i)

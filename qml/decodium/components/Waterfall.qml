@@ -25,6 +25,7 @@ Item {
     property bool syncingZoom: false
     property bool showDecodeCallsigns: true
     property var spectrumDecodeLabels: []
+    property var cwDecodeLabels: []
     property bool dxClusterRefreshPending: false
     readonly property bool ft2LinkMode: bridge && String(bridge.mode || "").toUpperCase() === "FT2-LINK"
     // Il cursore RX esisteva gia' per i modi FT/JTTY.  In CW il decoder ha
@@ -296,7 +297,7 @@ Item {
             var a = previous[i], b = labels[i]
             same = a.call === b.call && a.freq === b.freq && a.snr === b.snr
                     && a.isCQ === b.isCQ && a.isMyCall === b.isMyCall
-                    && a.color === b.color
+                    && a.color === b.color && a.noSnr === b.noSnr
         }
         if (!same)
             spectrumDecodeLabels = labels
@@ -359,6 +360,17 @@ Item {
             return
         }
 
+        if (cwModeActive) {
+            var fresh = []
+            var now = Date.now()
+            for (var c = 0; c < cwDecodeLabels.length; ++c)
+                if (now - cwDecodeLabels[c].at < 120000)
+                    fresh.push(cwDecodeLabels[c])
+            cwDecodeLabels = fresh
+            updateSpectrumDecodeLabels(fresh)
+            waterfallDisplay.setDecodeLabels([])
+            return
+        }
         var labels = []
         var seen = {}
         var nativeModel = (bridge && bridge.bandActivityModel)
@@ -1404,7 +1416,10 @@ Item {
                 console.log("[Waterfall] decode label click → engage", call, "@", audioFreqHz, "Hz")
                 if (!waterfallPanel.isValidClickableAudioFreq(audioFreqHz))
                     return
-                bridge.engageDxClusterSpot(call, audioFreqHz)
+                if (waterfallPanel.cwModeActive) {
+                    waterfallPanel.selectReceiveSignal(audioFreqHz)
+                    bridge.dxCall = call
+                } else bridge.engageDxClusterSpot(call, audioFreqHz)
             }
 
             Item {
@@ -1648,7 +1663,7 @@ Item {
                         var x = xForFreq(freq)
                         if (x < 0 || x >= width)
                             continue
-                        var text = call + " " + Number(d.snr || 0)
+                        var text = d.noSnr ? call : call + " " + Number(d.snr || 0)
                         var effectiveLabelFontSize = Math.max(10, waterfallDisplay.labelFontSize)
                         items.push({
                             x: Math.round(x),
@@ -2563,6 +2578,40 @@ Item {
         }
     }
 
+    Connections {
+        target: typeof cwModule !== "undefined" ? cwModule : null
+        ignoreUnknownSignals: true
+        function onDecodedStation(call, audioHz) {
+            if (!waterfallPanel.cwModeActive || !waterfallPanel.isValidClickableAudioFreq(audioHz)) return
+            var labels = waterfallPanel.cwDecodeLabels.filter(function(item) { return item.call !== call })
+            labels.push({call: call, freq: audioHz, noSnr: true, at: Date.now()})
+            while (labels.length > 16) labels.shift()
+            waterfallPanel.cwDecodeLabels = labels
+            waterfallPanel.refreshDecodeLabels()
+        }
+        function onDecodedStationsCleared() {
+            waterfallPanel.cwDecodeLabels = []
+            waterfallPanel.refreshDecodeLabels()
+        }
+    }
+    Timer {
+        interval: 10000
+        repeat: true
+        running: waterfallPanel.cwModeActive && waterfallPanel.cwDecodeLabels.length > 0
+        onTriggered: waterfallPanel.refreshDecodeLabels()
+    }
+    Connections {
+        target: bridge
+        ignoreUnknownSignals: true
+        function onModeChanged() {
+            waterfallPanel.cwDecodeLabels = []
+            waterfallPanel.refreshDecodeLabels(0)
+        }
+        function onFrequencyChanged() {
+            waterfallPanel.cwDecodeLabels = []
+            if (waterfallPanel.cwModeActive) waterfallPanel.refreshDecodeLabels(0)
+        }
+    }
     Connections {
         target: (bridge && bridge.bandActivityModel) ? bridge.bandActivityModel : null
         ignoreUnknownSignals: true

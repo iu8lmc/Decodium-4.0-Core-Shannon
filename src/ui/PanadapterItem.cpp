@@ -3565,7 +3565,7 @@ void PanadapterItem::renderSpectrum()
             int lx = fToX(freq);
             if (lx < 0 || lx >= w) continue;
 
-            QString text = call + " " + QString::number(snr);
+            QString text = d.value("noSnr").toBool() ? call : call + " " + QString::number(snr);
             int textW = fm.horizontalAdvance(text);
 
             // 1.0.131: WSJT-X palette cascade highlight passed from QML
@@ -4278,7 +4278,7 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
             if (x < 0 || x >= w)
                 continue;
 
-            QString const text = call + QLatin1Char(' ') + QString::number(d.value(QStringLiteral("snr")).toInt());
+            QString const text = d.value(QStringLiteral("noSnr")).toBool() ? call : call + QLatin1Char(' ') + QString::number(d.value(QStringLiteral("snr")).toInt());
             QColor color(d.value(QStringLiteral("color")).toString());
             if (!color.isValid()) {
                 if (m_labelUseCustomColor)

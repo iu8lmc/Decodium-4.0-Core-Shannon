@@ -153,10 +153,19 @@ void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
             property var macros: Array.from({length: 12}, () => ({label: "CQ", text: "CQ"}))
             signal message(string text, string level)
             signal stopRequested()
+            signal macroSent(int index)
             function ensureStarted() {}
             function refreshTransmitState() {}
             function availablePorts() { return [] }
             function stop() { stopRequested() }
+            function macroForKey(key, modifiers) {
+                if (modifiers !== Qt.ControlModifier) return -1
+                if (key === Qt.Key_Z) return 0
+                if (key === Qt.Key_C) return 1
+                if (key === Qt.Key_L) return 2
+                return -1
+            }
+            function sendMacro(index, context) { macroSent(index) }
         }
     )", QUrl());
     std::unique_ptr<QObject> cw(module.create());
@@ -201,6 +210,38 @@ void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
     QTRY_VERIFY(!viewport->property("interactive").toBool());
     QTRY_COMPARE(viewport->property("contentY").toReal(), 0.0);
     QTRY_VERIFY(inView(centre) && inView(rx) && inView(tx));
+    auto *call = window->findChild<QQuickItem *>(QStringLiteral("cwLogCallField"));
+    QVERIFY(call);
+    window->requestActivate();
+    QTRY_VERIFY(window->isActive());
+    call->forceActiveFocus();
+    QTRY_VERIFY(call->hasActiveFocus());
+    QSignalSpy sent(cw.get(), SIGNAL(macroSent(int)));
+    for (int i = 0; i < 10; ++i) {
+        QTest::keyClick(window, Qt::Key_Z, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+    }
+    QCOMPARE(sent.size(), 30);
+    QCOMPARE(sent.at(0).at(0).toInt(), 0);
+    QCOMPARE(sent.at(1).at(0).toInt(), 1);
+    QCOMPARE(sent.at(2).at(0).toInt(), 2);
+    auto *received = window->findChild<QQuickItem *>(QStringLiteral("cwRxTranscriptText"));
+    QVERIFY(received);
+    received->forceActiveFocus();
+    QTRY_VERIFY(received->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+    QCOMPARE(sent.size(), 31);
+    QCOMPARE(sent.last().at(0).toInt(), 1);
+    QVERIFY(cw->setProperty("sending", true));
+    QVERIFY(window->setProperty("queuedTypedText", QStringLiteral("QUEUED")));
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(stopped.count(), 2);
+    QCOMPARE(window->property("queuedTypedText").toString(), QString());
+    call->forceActiveFocus();
+    QTRY_VERIFY(call->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Escape);
+    QCOMPARE(stopped.count(), 3);
 }
 
 void TestCwWindow::waterfallOnlyReservesSpaceInIntegratedView()

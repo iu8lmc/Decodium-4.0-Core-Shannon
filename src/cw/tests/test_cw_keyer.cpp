@@ -22,6 +22,13 @@ private slots:
         QCOMPARE(CwKeyer::morseOf('5'), QString("....."));
         QCOMPARE(CwKeyer::morseOf('/'), QString("-..-."));
         QCOMPARE(CwKeyer::morseOf('?'), QString("..--.."));
+        QCOMPARE(CwKeyer::morseOf('&'), QString(".-..."));
+        QCOMPARE(CwKeyer::morseOf('!'), QString("-.-.--"));
+        QCOMPARE(CwKeyer::morseOf(';'), QString("-.-.-."));
+        QCOMPARE(CwKeyer::morseOf('$'), QString("...-..-"));
+        QCOMPARE(CwKeyer::morseOf('_'), QString("..--.-"));
+        QCOMPARE(CwKeyer::morseOf('"'), QString(".-..-."));
+        QCOMPARE(CwKeyer::morseOf('\''), QString(".----."));
         // Le minuscole valgono come le maiuscole.
         QCOMPARE(CwKeyer::morseOf('k'), CwKeyer::morseOf('K'));
         // Quello che non si sa mandare non si manda: niente, non un errore.

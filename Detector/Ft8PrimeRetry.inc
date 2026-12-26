@@ -1,83 +1,304 @@
-#include "Ft8PrimeRetry.hpp"
+#include "Ft8PrimeCombine.hpp"
 #include <QProcess>
 #include <QSharedMemory>
 #include <QUuid>
 #include <QScopedValueRollback>
 #include <cstring>
+#include <cstdio>
 
 namespace decodium::prime8 {
-struct Hit {
-  std::array<char,37> message {};
-  std::array<signed char,77> bits {};
-  float frequency {}, dt {}, quality {};
-  int snr {};
-};
-struct Packet {
-  std::array<short,180000> audio {};
-  std::array<float,1920> noise {};
-  std::array<Candidate,48> attempts {};
-  std::array<Hit,48> hits {};
-  int count {}, recovered {};
-};
-extern "C" {
-  void ftx_ft8_finalize_main_result_c(float,float,float,int,float,int*,float*,float*);
-  void ftx_prepare_ft8_ap_c(const char*,const char*,int,int*,int*);
-  void ftx_ft8_decode_candidate_stage4_c(float*,int*,int*,int*,int*,int*,int*,int*,int*,int*,int*,
-      int*,int*,int*,const char*,const char*,const float*,const float*,int*,const int*,const int*,
-      float*,float*,float*,float*,int*,float*,int*,int*,int*,char*,float*,int*,signed char*);
+extern "C" void legacy_pack77_reset_context_c();
+
+static int processPacket(const QString& key, std::array<Window,2>& history)
+{
+  QSharedMemory memory(key);
+  if (!memory.attach() || memory.size()<qsizetype(sizeof(Packet))) return 2;
+  auto packet=std::make_unique<Packet>();
+  std::memcpy(packet.get(),memory.constData(),sizeof(Packet));
+  if (packet->count<1 || packet->count>48 || packet->recovered) return 3;
+  // The only signal history is a bounded set of blind spectra. Never reuse
+  // decoded calls, fresh-slot flags or a pack77 context from another capture.
+  ftx_ft8_stage4_reset_c();
+  legacy_pack77_reset_context_c();
+  std::vector<float> audio(packet->audio.begin(),packet->audio.end());
+  ftx_ft8_stage4_set_decode_options_c(0,0,2,2,100);
+  ftx_ft8_stage4_set_ldpc_max_iter_c(50);
+  ftx_ft8_stage4_set_ldpc_osd_c(3,4);
+  QScopedValueRollback<bool> usePrime (adaptive, true);
+  Window current;
+  current.slot = packet->slot;
+  current.dialHz = packet->dialHz;
+  current.session = packet->session;
+  bool const collect = current.slot >= 0 && current.dialHz > 0;
+  if (collect) {
+    for (size_t i = 0; i < current.samples.size(); ++i)
+      current.samples[i] = packet->audio[12000 + i*2303];
+    current.misses.reserve(packet->count);
+  }
+  for (int i = 0; i < packet->count; ++i) {
+    auto const& c = packet->attempts[i].values;
+    if (!(c[0]>=0 && c[0]<=5000 && std::abs(c[1])<10 && std::isfinite(c[2]))) return 4;
+  }
+  static const Batch batch = [] {
+    auto selected = syncBatch();
+    if (qEnvironmentVariable("DECODIUM_FT8_PRIME_BATCH") == QStringLiteral("0"))
+      selected = {1, nullptr, "scalar"};
+    if (qEnvironmentVariableIsSet("DECODIUM_FT8_PRIME_TRACE"))
+      std::fprintf(stderr, "PrimeSync backend=%s candidates=%d\n", selected.name, selected.width);
+    return selected;
+  }();
+  retryCandidates(*packet, audio.data(), collect ? &current : nullptr, batch);
+  // Finish all ordinary attempts before looking at the previous turn.
+  // Never feed combined words into the decoder's hash tables for this slot.
+  if (collect) {
+    auto& previous = history[current.slot % 2];
+    if (current.follows(previous)) {
+      int budget = 8;
+      for (const auto& now : current.misses) {
+        if (!budget || packet->recovered >= packet->count) break;
+        if (std::any_of(packet->hits.begin(), packet->hits.begin()+packet->recovered,
+              [&](const Hit& hit) { return std::abs(hit.frequency-now.hz) < 3.f; })) continue;
+        for (const auto& old : previous.misses) {
+          if (!nearby(old, now)) continue;
+          --budget;
+          Hit hit;
+          if (combine(old, now, hit)) {
+            packet->hits[packet->recovered++] = hit;
+            break;
+          }
+          if (!budget) break;
+        }
+      }
+    }
+    previous = std::move(current);
+  } else {
+    history = {};
+  }
+  std::memcpy(memory.data(), packet.get(), sizeof(Packet));
+  return 0;
 }
 
 int isolatedMain(int argc, char** argv)
 {
   QCoreApplication app(argc,argv);
-  QSharedMemory memory(QString::fromLatin1(argv[2]));
-  if (!memory.attach() || memory.size()<qsizetype(sizeof(Packet))) return 2;
-  auto packet=std::make_unique<Packet>();
-  std::memcpy(packet.get(),memory.constData(),sizeof(Packet));
-  if (packet->count<1 || packet->count>48 || packet->recovered) return 3;
-  std::vector<float> audio(packet->audio.begin(),packet->audio.end());
-  std::array<int,58> apsym {};
-  std::array<int,10> aph {};
-  QByteArray blank(12,' ');
-  ftx_prepare_ft8_ap_c(blank.constData(),blank.constData(),0,apsym.data(),aph.data());
-  ftx_ft8_stage4_set_decode_options_c(0,0,2,2,100);
-  ftx_ft8_stage4_set_ldpc_max_iter_c(50);
-  ftx_ft8_stage4_set_ldpc_osd_c(3,4);
-  adaptive=true;
-  int fresh=1;
-  for (int i=0;i<packet->count;++i) {
-    auto const& c=packet->attempts[i].values;
-    if (!(c[0]>=0 && c[0]<=5000 && std::abs(c[1])<10 && std::isfinite(c[2]))) return 4;
-    int progress=0,rx=1500,tx=1500,depth=4,half=50,ap=0,cq=0,width=5,sub=0,again=0,contest=0,metric=1,size=1920;
-    int hard=-1,bad=1,pass=0,type=0;
-    float sync=0,f=0,dt=0,base=0,dmin=0,snr=0;
-    std::array<int,79> tones {};
-    Hit hit;
-    ftx_ft8_decode_candidate_stage4_c(audio.data(),&fresh,&progress,&rx,&tx,&depth,&half,&ap,&cq,&width,
-      &sub,&again,&contest,&metric,blank.constData(),blank.constData(),c.data(),packet->noise.data(),&size,
-      apsym.data(),aph.data(),&sync,&f,&dt,&base,&hard,&dmin,&bad,&pass,&type,hit.message.data(),&snr,
-      tones.data(),hit.bits.data());
-    if (bad || type || !(std::abs(f-c[0])<=6.25f) || !std::isfinite(snr)) continue;
-    hit.frequency=f;
-    ftx_ft8_finalize_main_result_c(snr,dt-.5f,0,hard,dmin,&hit.snr,&hit.dt,&hit.quality);
-    packet->hits[packet->recovered++]=hit;
+  if (argc != 3) return 1;
+  std::array<Window,2> history;
+  if (std::strcmp(argv[2], "--serve") != 0)
+    return processPacket(QString::fromLatin1(argv[2]), history); // One-shot callers.
+
+  // One line per job, in order. The audio never travels through the pipe.
+  char line[64];
+  while (std::fgets(line, sizeof(line), stdin)) {
+    QByteArray const key = QByteArray(line).trimmed();
+    if (key.size() != 32 || QByteArray::fromHex(key).toHex() != key) return 5;
+    QElapsedTimer dsp;
+    dsp.start();
+    int const rc = processPacket(QString::fromLatin1(key), history);
+    std::printf("PRIME %s %d %lld\n", key.constData(), rc, static_cast<long long>(dsp.elapsed()));
+    std::fflush(stdout);
   }
-  std::memcpy(memory.data(),packet.get(),sizeof(Packet));
   return 0;
 }
 
-static void recover(Queue& queue, const short* audio, int lo, int hi, int budget,
+struct RetryJob {
+  QSharedMemory memory {QUuid::createUuid().toString(QUuid::Id128)};
+  QElapsedTimer timer;
+  QString utc;
+  qint64 dialHz {};
+  quint64 generation {};
+  QSet<QByteArray> seen;
+  int lo {}, hi {}, attempts {}, dspMs {};
+  bool done {}, late {};
+  std::vector<Hit> added;
+};
+
+// Lives on the decoder's event loop. The synchronous part is bounded by the
+// current FT8 request. After that only the shared snapshot belongs to the job,
+// never the decoder's output arrays, cancellation token or runtime lock.
+class RetryHelper final : public QObject {
+public:
+  explicit RetryHelper(ft8::FT8DecodeWorker* owner) : QObject(owner), m_worker(owner), m_child(this) {
+    connect(&m_child, &QProcess::readyReadStandardOutput, this, [this] { drain(); });
+    connect(&m_child, &QProcess::readyReadStandardError, this, [this] {
+      m_error = m_child.readAllStandardError().right(200);
+    });
+    connect(&m_child, &QProcess::finished, this, [this] {
+      drain();
+      failPending();
+    });
+    connect(&m_child, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+      if (error == QProcess::FailedToStart) failPending();
+    });
+  }
+
+  ~RetryHelper() override {
+    m_child.disconnect(this);
+    m_child.closeWriteChannel();
+    if (m_child.state() != QProcess::NotRunning && !m_child.waitForFinished(100)) {
+      m_child.kill();
+      m_child.waitForFinished(500);
+    }
+  }
+
+  void warm() {
+    if (m_child.state() != QProcess::NotRunning) return;
+    m_error.clear();
+    m_child.start(QCoreApplication::applicationFilePath(),
+                  {QStringLiteral("--ft8-prime-retry"), QStringLiteral("--serve")});
+  }
+
+  void run(const std::shared_ptr<RetryJob>& job, const Packet& packet, int waitMs) {
+    // Limit memory if the system is stalled. Never evict a submitted job.
+    if (m_queue.size() >= 4) {
+      qWarning() << "[FT8 PrimeSync] backlog full" << job->utc;
+      Q_EMIT m_worker->primePass(job->utc, 0, 0, QStringLiteral("busy"));
+      return;
+    }
+    if (!job->memory.create(sizeof(Packet))) {
+      qWarning() << "[FT8 PrimeSync]" << job->memory.errorString();
+      finish(*job, false);
+      return;
+    }
+    std::memcpy(job->memory.data(), &packet, sizeof(Packet));
+    warm();
+    if (m_child.state() == QProcess::NotRunning ||
+        m_child.write(job->memory.key().toLatin1() + '\n') < 0) {
+      finish(*job, false);
+      return;
+    }
+    m_queue.push_back(job);
+    while (!job->done && !ftx_ft8_stage4_cancelled_c()) {
+      int const remaining = waitMs - int(job->timer.elapsed());
+      if (remaining <= 0) break;
+      // QProcess emits readyRead synchronously here as well as asynchronously
+      // when the worker goes back to its event loop.
+      m_child.waitForReadyRead(std::min(10, remaining));
+    }
+    if (!job->done) {
+      job->late = true;
+      Q_EMIT m_worker->primePass(job->utc, job->attempts, int(job->timer.elapsed()), QStringLiteral("pending"));
+      qInfo() << "[FT8 PrimeSync] pending" << job->utc << "wait_ms" << job->timer.elapsed();
+    }
+  }
+
+private:
+  void drain() {
+    while (m_child.canReadLine()) {
+      auto const fields = m_child.readLine().trimmed().split(' ');
+      if (fields.size() != 4 || fields[0] != "PRIME" || m_queue.empty()) continue;
+      auto job = m_queue.front();
+      if (fields[1] != job->memory.key().toLatin1()) continue;
+      m_queue.pop_front();
+      job->dspMs = fields[3].toInt();
+      finish(*job, fields[2] == "0");
+    }
+  }
+
+  void failPending() {
+    while (!m_queue.empty()) {
+      auto job = m_queue.front();
+      m_queue.pop_front();
+      finish(*job, false);
+    }
+  }
+
+  void finish(RetryJob& job, bool ok) {
+    job.done = true;
+    int const elapsed = int(job.timer.elapsed());
+    auto packet = std::make_unique<Packet>();
+    if (ok && job.memory.isAttached())
+      std::memcpy(packet.get(), job.memory.constData(), sizeof(Packet));
+    if (!ok || packet->count != job.attempts ||
+        packet->recovered < 0 || packet->recovered > job.attempts) {
+      qWarning() << "[FT8 PrimeSync] child failure" << job.utc << m_error << m_child.errorString();
+      Q_EMIT m_worker->primePass(job.utc, 0, elapsed, QStringLiteral("failed"));
+      return;
+    }
+    for (int i = 0; i < packet->recovered; ++i) {
+      auto const& hit = packet->hits[i];
+      if (hit.combined && job.generation != ft8::primeSession.load()) continue;
+      if (!(hit.frequency >= job.lo && hit.frequency <= job.hi &&
+            std::isfinite(hit.dt) && std::isfinite(hit.quality))) continue;
+      auto const msg = QByteArray(hit.message.data(), 37).trimmed();
+      if (msg.isEmpty() || job.seen.contains(msg)) continue;
+      job.seen.insert(msg);
+      job.added.push_back(hit);
+    }
+    if (qEnvironmentVariableIsSet("DECODIUM_FT8_PRIME_TRACE"))
+      std::fprintf(stderr, "PrimeSync attempts=%d returned=%d added=%d ms=%d\n",
+                   job.attempts, packet->recovered, int(job.added.size()), elapsed);
+    qInfo() << "[FT8 PrimeSync] attempts" << job.attempts << "added" << int(job.added.size())
+            << "ms" << elapsed << "dsp_ms" << job.dspMs << "utc" << job.utc << "late" << job.late;
+    Q_EMIT m_worker->primePass(job.utc, job.attempts, elapsed, QStringLiteral("completed"));
+    if (job.added.empty()) return;
+
+    auto const dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                     + QStringLiteral("/PrimeLive");
+    QDir().mkpath(dir);
+    auto const now = QDateTime::currentDateTimeUtc();
+    QFile log(dir + QLatin1Char('/') + now.toString(QStringLiteral("yyyy-MM-dd")) + QStringLiteral(".jsonl"));
+    bool const logging = log.open(QIODevice::Append | QIODevice::Text);
+    for (auto const& hit : job.added) {
+      QString const message = QString::fromLatin1(hit.message.data(), 37).trimmed();
+      Q_EMIT m_worker->primeRecovery(job.utc, message, hit.snr, hit.dt, qRound(hit.frequency), hit.quality, hit.combined);
+      if (job.late)
+        Q_EMIT m_worker->primeLateRecovery(job.utc, message, hit.snr, hit.dt, qRound(hit.frequency),
+                                          hit.quality, job.dialHz);
+      else if (hit.combined) {
+        // Let decodeReady and decodedEntriesReady publish ordinary rows
+        // before the list-only update, even on a fast machine.
+        QMetaObject::invokeMethod(m_worker, [worker = m_worker, utc = job.utc, message, hit,
+                                           dial = job.dialHz, generation = job.generation] {
+          if (generation == ft8::primeSession.load())
+            Q_EMIT worker->primeLateRecovery(utc, message, hit.snr, hit.dt, qRound(hit.frequency),
+                                             hit.quality, dial);
+        }, Qt::QueuedConnection);
+      }
+      if (logging) {
+        QJsonObject const event {
+          {QStringLiteral("observed_utc"), now.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss+00:00"))},
+          {QStringLiteral("slot_utc"), job.utc}, {QStringLiteral("late"), job.late},
+          {QStringLiteral("dial_hz"), job.dialHz}, {QStringLiteral("combined"), hit.combined},
+          {QStringLiteral("type"), QStringLiteral("recovered")}, {QStringLiteral("message"), message},
+          {QStringLiteral("freq_hz"), hit.frequency}, {QStringLiteral("snr"), hit.snr},
+          {QStringLiteral("dt"), hit.dt}, {QStringLiteral("quality"), hit.quality}
+        };
+        log.write(QJsonDocument(event).toJson(QJsonDocument::Compact) + '\n');
+      }
+    }
+  }
+
+  ft8::FT8DecodeWorker* m_worker;
+  QProcess m_child;
+  QByteArray m_error;
+  std::deque<std::shared_ptr<RetryJob>> m_queue;
+};
+
+static void recover(RetryHelper& helper, ft8::FT8DecodeWorker& worker, const QString& utc,
+                    const ft8::DecodeRequest& request, Queue& queue, const short* audio, int lo, int hi, int budget,
                     int& count, int* snrs, float* dts, float* freqs, int* naps, float* quals,
                     signed char* bits, char* texts, int capacity)
 {
-
-  if (queue.misses.empty() || budget<80 || count>=capacity) return;
-  QElapsedTimer timer;
-  timer.start();
-  auto expired=[&]{return timer.elapsed()>=budget || ftx_ft8_stage4_cancelled_c();};
-  auto packet=std::make_unique<Packet>();
+  if (queue.misses.empty()) {
+    Q_EMIT worker.primePass(utc, 0, 0, QStringLiteral("empty"));
+    return;
+  }
+  auto job = std::make_shared<RetryJob>();
+  job->timer.start();
+  job->utc = utc;
+  job->dialHz = request.primeDialHz;
+  job->generation = request.primeGeneration;
+  job->lo = lo;
+  job->hi = hi;
+  auto packet = std::make_unique<Packet>();
   std::copy_n(audio,packet->audio.size(),packet->audio.begin());
   packet->noise=queue.noise;
+  if (!request.ldiskdat && request.primeSlot >= 0 && job->generation == ft8::primeSession.load()
+      && qEnvironmentVariable("DECODIUM_FT8_PRIME_COMBINE") != QStringLiteral("0")) {
+    packet->slot = request.primeSlot;
+    packet->dialHz = request.primeDialHz;
+    packet->session = job->generation;
+  }
   std::stable_sort(queue.misses.begin(),queue.misses.end(),[](auto const& a,auto const& b){
     return a.matches!=b.matches ? a.matches>b.matches : a.values[2]>b.values[2];
   });
@@ -91,26 +312,18 @@ static void recover(Queue& queue, const short* audio, int lo, int hi, int budget
     packet->attempts[packet->count++]=m;
     if (packet->count==48) break;
   }
-  if (!packet->count || expired()) return;
-  QSharedMemory memory(QUuid::createUuid().toString(QUuid::Id128));
-  if (!memory.create(sizeof(Packet))) { qWarning()<<memory.errorString(); return; }
-  std::memcpy(memory.data(),packet.get(),sizeof(Packet));
-  QProcess child;
-  child.start(QCoreApplication::applicationFilePath(),{QStringLiteral("--ft8-prime-retry"),memory.key()});
-  while (child.state()!=QProcess::NotRunning && !expired()) child.waitForFinished(10);
-  if (expired()) { qInfo()<<"[FT8 PrimeSync] timeout"; child.kill(); child.waitForFinished(100); return; }
-  if (child.error()==QProcess::FailedToStart || child.exitStatus()!=QProcess::NormalExit || child.exitCode()) { qWarning()<<"[FT8 PrimeSync] child failure"<<child.exitCode()<<child.readAllStandardError().left(160); return; }
-  std::memcpy(packet.get(),memory.constData(),sizeof(Packet));
-  if (packet->recovered<0 || packet->recovered>48) return;
-  int const initial=count;
-  for (int i=0;i<packet->recovered && count<capacity;++i) {
-    auto const& hit=packet->hits[i];
-    if (!(hit.frequency>=lo && hit.frequency<=hi && std::isfinite(hit.dt) && std::isfinite(hit.quality))) continue;
-    QByteArray const msg=QByteArray(hit.message.data(),37).trimmed();
-    bool duplicate=msg.isEmpty();
-    for (int j=0;j<count;++j)
-      if (QByteArray(texts+37*j,37).trimmed()==msg) duplicate=true;
-    if (duplicate) continue;
+  if (!packet->count) {
+    Q_EMIT worker.primePass(utc, 0, int(job->timer.elapsed()), QStringLiteral("empty"));
+    return;
+  }
+  job->attempts = packet->count;
+  for (int j = 0; j < count; ++j)
+    job->seen.insert(QByteArray(texts + 37*j, 37).trimmed());
+  helper.run(job, *packet, budget);
+  // Only on-time hits participate in the ordinary decoder/auto-sequencer.
+  for (auto const& hit : job->added) {
+    if (hit.combined) continue; // Display only, even when the helper finished on time.
+    if (count >= capacity) break;
     std::copy_n(hit.message.data(),37,texts+37*count);
     std::copy_n(hit.bits.data(),77,bits+77*count);
     snrs[count]=hit.snr;
@@ -120,8 +333,5 @@ static void recover(Queue& queue, const short* audio, int lo, int hi, int budget
     quals[count]=hit.quality;
     ++count;
   }
-  if (qEnvironmentVariableIsSet("DECODIUM_FT8_PRIME_TRACE"))
-    std::fprintf(stderr,"PrimeSync attempts=%d returned=%d added=%d ms=%lld\n",packet->count,packet->recovered,count-initial,(long long)timer.elapsed());
-  qInfo()<<"[FT8 PrimeSync] attempts"<<packet->count<<"added"<<count-initial<<"ms"<<timer.elapsed();
 }
 }

@@ -2412,7 +2412,8 @@ signals:
     void turboFeedbackEnabledChanged();
     void fastLdpcEnabledChanged();
     void primeSyncEnabledChanged();
-    void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality);
+    void primePass(QString utc, int attempts, int elapsedMs, QString outcome);
+    void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, bool combined);
     void advAutoModeEnabledChanged();
     void advNeuralSyncActiveChanged();
     void advTurboFeedbackActiveChanged();
@@ -2610,6 +2611,7 @@ signals:
 
 private slots:
     void drainDecodeReleaseQueue();  // 1.0.179 — Smooth Decode Flow drain
+    void onPrimeLateRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, qint64 dialHz);
     void onFt8DecodeReady(quint64 serial, QStringList rows);
     void onFt2DecodeReady(quint64 serial, QStringList rows);
     void onFt2AsyncDecodeReady(QStringList rows);   // path async 100ms

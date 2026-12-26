@@ -13576,12 +13576,12 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                 bridge.promptLogQso()
         }
     }
-    // Keep Escape registered once at application scope. A second window-scoped
-    // shortcut for CW/RTTY can make the same key sequence ambiguous in Qt.
+    // The active CW window owns Escape locally to prevent shortcut ambiguity.
     Shortcut {
         sequence: "Esc"
         context: Qt.ApplicationShortcut
-        enabled: !mainWindow.ft2LinkPopupOpen || ft2LinkInlineLoader.item.stopAvailable
+        enabled: !(cwWindowLoader.item && cwWindowLoader.item.active)
+                 && (!mainWindow.ft2LinkPopupOpen || ft2LinkInlineLoader.item.stopAvailable)
         onActivated: {
             if (!bridge)
                 return
@@ -13590,7 +13590,9 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             // to that owner too, so Escape still works when the CW window does
             // not have keyboard focus.
             if (bridge.mode === "CW" && typeof cwModule !== "undefined" && cwModule) {
-                cwModule.stop()
+                if (cwWindowLoader.item && typeof cwWindowLoader.item.stopSending === "function")
+                    cwWindowLoader.item.stopSending()
+                else cwModule.stop()
             } else if (bridge.mode === "RTTY" && typeof rtty !== "undefined" && rtty) {
                 rtty.abortTransmit()
             } else if (bridge.mode === "JTTY" && typeof jtty !== "undefined" && jtty) {
@@ -13620,6 +13622,8 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
     Shortcut {
         sequence: "Ctrl+L"
         context: Qt.ApplicationShortcut
+        enabled: !(cwWindowLoader.item && cwWindowLoader.item.active
+                   && cwWindowLoader.item.cw && cwWindowLoader.item.cw.macroForKey(Qt.Key_L, Qt.ControlModifier) >= 0)
         onActivated: mainWindow.openLogWindow()
     }
     Shortcut {
@@ -18811,16 +18815,53 @@ NumberAnimation {
     ListModel { id: primeHistory }
     Connections {
         target: bridge
-        function onPrimeRecovery(utc, message, snr, dt, hz, quality) {
+        function onPrimePass(utc, attempts, elapsedMs, outcome) {
+            primeMonitor.lastSlot = primeMonitor.slotTime(utc)
+            primeMonitor.lastMs = elapsedMs
+            primeMonitor.lastOutcome = outcome
+            switch (outcome) {
+            case "pending":   ++primeMonitor.deferred; break
+            case "completed":
+                ++primeMonitor.completed
+                primeMonitor.checkedCandidates += attempts
+                break
+            case "failed":    ++primeMonitor.failed; break
+            case "empty":     ++primeMonitor.emptyPasses; break
+            case "busy":      ++primeMonitor.busy; break
+            }
+        }
+        function onPrimeRecovery(utc, message, snr, dt, hz, quality, combined) {
             primeHistory.insert(0, {
-                slotUtc: utc.slice(0,2) + ":" + utc.slice(2,4) + ":" + utc.slice(4),
-                decodedText: message, signalDb: snr, offsetSec: dt, audioHz: hz, score: quality
+                slotUtc: primeMonitor.slotTime(utc),
+                decodedText: combined ? "2×  " + message : message, signalDb: snr, offsetSec: dt, audioHz: hz, score: quality
             })
         }
     }
 
     Window {
         id: primeMonitor
+        property string lastSlot: ""
+        property string lastOutcome: ""
+        property int lastMs: 0
+        property int completed: 0
+        property int checkedCandidates: 0
+        property int deferred: 0
+        property int failed: 0
+        property int emptyPasses: 0
+        property int busy: 0
+        function slotTime(utc) {
+            return utc.slice(0, 2) + ":" + utc.slice(2, 4) + ":" + utc.slice(4)
+        }
+        function outcomeText(outcome) {
+            switch (outcome) {
+            case "pending":   return qsTr("Results pending")
+            case "completed": return qsTr("Completed")
+            case "failed":    return qsTr("Failed")
+            case "empty":     return qsTr("No eligible candidates")
+            case "busy":      return qsTr("Retry queue full")
+            default:          return qsTr("Unknown")
+            }
+        }
         title: qsTr("PrimeSync FT8 - Decodium")
         visible: false
         width: 760
@@ -18866,7 +18907,7 @@ NumberAnimation {
                 Layout.minimumHeight: 44
                 Layout.maximumHeight: 44
                 Text {
-                    text: bridge.primeSyncEnabled ? "PrimeSync  ON" : "PrimeSync  OFF"
+                    text: bridge.primeSyncEnabled ? qsTr("PrimeSync  ON") : qsTr("PrimeSync  OFF")
                     color: bridge.primeSyncEnabled ? mainWindow.successGreen : mainWindow.textSecondary
                     font.bold: true
                 }
@@ -18891,6 +18932,38 @@ NumberAnimation {
                         verticalAlignment: Text.AlignVCenter
                     }
                 }
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                text: primeMonitor.lastOutcome
+                      ? qsTr("Last FT8 slot %1 UTC · %2 · %3 ms").arg(primeMonitor.lastSlot)
+                            .arg(primeMonitor.outcomeText(primeMonitor.lastOutcome)).arg(primeMonitor.lastMs)
+                      : qsTr("No PrimeSync pass recorded this session")
+                color: primeMonitor.lastOutcome === "busy" || primeMonitor.lastOutcome === "failed"
+                       ? mainWindow.warningOrange : mainWindow.textPrimary
+                wrapMode: Text.WordWrap
+                font.pixelSize: 13
+            }
+            Text {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Layout.topMargin: 4
+                Layout.bottomMargin: 8
+                text: {
+                    const counts = [qsTr("Completed passes %1").arg(primeMonitor.completed),
+                                    qsTr("Candidates checked %1").arg(primeMonitor.checkedCandidates),
+                                    qsTr("Deferred passes %1").arg(primeMonitor.deferred)]
+                    if (primeMonitor.failed) counts.push(qsTr("Failures %1").arg(primeMonitor.failed))
+                    if (primeMonitor.emptyPasses) counts.push(qsTr("Empty %1").arg(primeMonitor.emptyPasses))
+                    if (primeMonitor.busy) counts.push(qsTr("Queue full %1").arg(primeMonitor.busy))
+                    return counts.join("  ·  ")
+                }
+                color: mainWindow.textSecondary
+                wrapMode: Text.WordWrap
+                font.pixelSize: 12
             }
             PrimeRow {
                 Layout.fillWidth: true

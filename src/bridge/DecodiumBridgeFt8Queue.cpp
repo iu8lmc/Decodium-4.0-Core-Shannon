@@ -24,6 +24,8 @@ void DecodiumBridge::queueFt8DecodeRequest(const QVector<short>& audioSnapshot, 
     }
 
     decodium::ft8::DecodeRequest req;
+    req.primeDialHz = qRound64(m_frequency);
+    if (m_mode == QStringLiteral("FT8")) req.primeSlot = slotIndexForUtc;
     req.serial = serial;
     req.audio = audioSnapshot;
     req.nutc = nutc;

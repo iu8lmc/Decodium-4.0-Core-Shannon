@@ -165,6 +165,10 @@ public:
                       QWidget *parent = nullptr);
   ~MainWindow();
 
+  Q_SIGNAL void legacyPrimeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, bool combined);
+  Q_SIGNAL void legacyPrimeLateRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, qint64 dialHz);
+  Q_SIGNAL void legacyPrimePass(QString utc, int attempts, int elapsedMs, QString outcome);
+
   int decoderBusy () const {return m_decoderBusy;}
   QString legacyCallsign() const;
   QString legacyGrid() const;
