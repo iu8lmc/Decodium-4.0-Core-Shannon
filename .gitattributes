@@ -10,3 +10,4 @@
 /tests/sstv/fixtures/trxamadrm-3.6-macos-lab.patch whitespace=-trailing-space,-space-before-tab
 /tests/sstv/fixtures/trxamadrm-3.6-macos-rx-lab.patch whitespace=-trailing-space,-space-before-tab
 /.github/workflows/build-windows-x64.yml whitespace=cr-at-eol
+release-assets/1.0.1058/*.exe filter=lfs diff=lfs merge=lfs -text
