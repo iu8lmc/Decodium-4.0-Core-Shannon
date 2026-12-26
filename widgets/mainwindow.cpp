@@ -4097,6 +4097,8 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   connect (m_ft2DecodeWorker, &decodium::ft2::FT2DecodeWorker::asyncDecodeReady,
            this, [this] (QStringList const& rows) { processFt2AsyncDecodedRows (rows); },
            Qt::QueuedConnection);
+  connect (m_ft2DecodeWorker, &decodium::ft2::FT2DecodeWorker::primeRecovery,
+           this, &MainWindow::legacyPrimeRecovery, Qt::QueuedConnection);
   connect (m_ft2DecodeWorker, &decodium::ft2::FT2DecodeWorker::decodeReady,
            this, &MainWindow::processFt2DecodedRows, Qt::QueuedConnection);
 #if defined(Q_OS_LINUX)
@@ -4109,6 +4111,8 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   m_ft4DecodeWorker = new decodium::ft4::FT4DecodeWorker;
   m_ft4DecodeWorker->moveToThread (&m_ft4DecodeThread);
   connect (&m_ft4DecodeThread, &QThread::finished, m_ft4DecodeWorker, &QObject::deleteLater);
+  connect (m_ft4DecodeWorker, &decodium::ft4::FT4DecodeWorker::primeRecovery,
+           this, &MainWindow::legacyPrimeRecovery, Qt::QueuedConnection);
   connect (m_ft4DecodeWorker, &decodium::ft4::FT4DecodeWorker::decodeReady,
            this, &MainWindow::processFt4DecodedRows, Qt::QueuedConnection);
 #if defined(Q_OS_LINUX)

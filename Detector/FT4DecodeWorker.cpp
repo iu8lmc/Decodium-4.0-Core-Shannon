@@ -1,6 +1,7 @@
 #include "Detector/Ft4DecodeCancellation.hpp"
 // -*- Mode: C++ -*-
 #include "Detector/FT4DecodeWorker.hpp"
+#include "PrimeShortSync.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -1388,6 +1389,7 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
                     static_cast<fortran_charlen_t> (12),
                     static_cast<fortran_charlen_t> (12),
                     static_cast<fortran_charlen_t> (kFt4MaxLines * kDecodedChars));
+  auto primeRows = prime_short::recovered;
   // An additional focused pass is available when the ordinary decode leaves time.
   bool nearRx = false;
   for (int i = 0; i < nout; ++i)
@@ -1445,6 +1447,9 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
                         && std::memcmp (decodeds + i * kDecodedChars, rm + j * kDecodedChars, kDecodedChars) == 0)
                       { duplicate = true; break; }
                   if (duplicate) continue;
+                  auto const& recovered = prime_short::recovered;
+                  if (std::find (recovered.begin (), recovered.end (), j) != recovered.end ())
+                    primeRows.push_back (nout);
                   syncs[nout] = ry[j]; snrs[nout] = rs[j]; dts[nout] = rt[j]; freqs[nout] = rf[j]; naps[nout] = ra[j]; quals[nout] = rq[j];
                   std::copy_n (rb + j * kBitsPerMessage, kBitsPerMessage, bits77 + nout * kBitsPerMessage);
                   std::copy_n (rm + j * kDecodedChars, kDecodedChars, decodeds + nout * kDecodedChars);
@@ -1469,6 +1474,11 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
   LOG_DEBUG ("FT4 decode completed: stage=" << ft4_dsp_rollout_stage ()
              << " nout=" << nout);
   QString const utcPrefix = format_decode_utc (request.nutc);
+  for (int i : primeRows)
+    if (i >= 0 && i < nout)
+      Q_EMIT primeRecovery (utcPrefix.isEmpty () ? QStringLiteral ("000000") : utcPrefix,
+                            QStringLiteral ("[FT4] ") + decode_fallback (decodeds, i).trimmed (),
+                            snrs[i], dts[i], qRound (freqs[i]), quals[i], false);
   qint64 const totalMs = totalTimer.elapsed ();
   static std::atomic<qint64> lastMetricLogMs {0};
   if (decodium::logging::should_log_decode_metric (waitMs, decodeMs, totalMs, lastMetricLogMs))

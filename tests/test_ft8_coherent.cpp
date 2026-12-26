@@ -143,6 +143,14 @@ void check_pairs ()
   Decode hit;
   auto a = observation (tones (), 2.f, 18);
   auto b = observation (tones (), -3.f, 37);
+  auto curved = a;
+  for (int s = 0; s < 79; ++s)
+    for (int t = 0; t < 8; ++t)
+      curved[8*s+t] *= std::polar (1.f, 0.002f*(s-39)*(s-39));
+  require (decodeAdaptive (curved, hit) && hit.word == word (), "adaptive quadratic phase");
+  require (!decodeAdaptive ({}, hit), "adaptive silence");
+  require (!decodeAdaptive (observation (wrong_crc (), 2.f, 61), hit), "adaptive CRC");
+  hit = {};
   require (decodePair (a, b, hit) && hit.word == word (), "opposite phases");
   require (!decodePair (a, a, hit), "same spectrum used twice");
   require (!decodePair (a, {}, hit), "silent second slot");

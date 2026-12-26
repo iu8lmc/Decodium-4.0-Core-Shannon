@@ -1,7 +1,11 @@
+#include "PrimeSic.hpp"
+#include <vector>
+extern "C" bool prime29_ft4 (float*, int const*, float, float);
 #include "wsjtx_config.h"
 #include "commons.h"
 #include "Detector/Ft4DecodeCancellation.hpp"
 
+#include "PrimeShortSync.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1078,6 +1082,7 @@ struct Ft4ApSetup
 
 struct Ft4DecodeLine
 {
+  bool primeRecovered {false};
   float sync {0.0f};
   int snr {0};
   float dt {0.0f};
@@ -1577,14 +1582,30 @@ void run_ft4_decode (short const* iwave,
   std::array<Complex, kFt4Nn * kFt4Nss> cd {};
   std::array<float, kFt4Rows * 3> bitmetrics {};
 
-  for (int isp = 1; isp <= nsp; ++isp)
+  int primeRemaining = prime_short::enabled () ? 8 : 0;
+  prime_short::Budget primeBudget (4, primeRemaining && depth >= 3);
+  // Keep the normal SIC chain intact. At most one extra tuned candidate,
+  // on an isolated copy, after all ordinary passes and cancellation checks.
+  std::vector<float> alternate29;
+  float carrier29 = 0.f;
+  int anchor31 = -1;
+  bool try29 = primeRemaining && depth >= 3 && prime_sic::shortModes ();
+  for (int isp = 1; isp <= nsp + 1; ++isp)
     {
       if (ft4_decode_cancelled ()) return;
-      if (isp == 2)
+      bool const residual29 = isp > nsp;
+      if (residual29)
+        {
+          if (alternate29.empty ()) break;
+          std::copy (alternate29.begin (), alternate29.end (), dd.begin ());
+        }
+      else if (isp == 2)
         {
           if (ndecodes == 0)
             {
-              break;
+              if (alternate29.empty ()) break;
+              isp = nsp;
+              continue;
             }
           nd1 = ndecodes;
         }
@@ -1595,7 +1616,9 @@ void run_ft4_decode (short const* iwave,
               && !(depth >= 4 && ft4_late_fine_grid_enabled ()
                    && ft4_hardware_threads () >= 8))
             {
-              break;
+              if (alternate29.empty ()) break;
+              isp = nsp;
+              continue;
             }
         }
 
@@ -1670,6 +1693,18 @@ void run_ft4_decode (short const* iwave,
       append_ft4_harvest_grid_candidates (depth, nfa, nfb, isp == nsp,
                                           candidate.data (), &ncand, kFt4MaxCand);
       trace_ft4_expected_candidate_list (isp, syncmin_pass, candidate.data (), ncand);
+      if (residual29)
+        {
+          ncand = 1;
+          if (prime_sic::aligned () && anchor31>=0 && anchor31<=kFt4NdMax - 103*32)
+            {
+              ncand = 2;
+              candidate[2] = carrier29;
+            }
+          candidate[0] = carrier29;
+          candidate[1] = ft4_lump_snr_field (savg.data (), sbase.data (), carrier29);
+          candidate[3] = candidate[1];
+        }
       bool dobigfft = true;
 
       for (int icand = 0; icand < ncand; ++icand)
@@ -1710,7 +1745,15 @@ void run_ft4_decode (short const* iwave,
               int ibest = -1;
               int idfbest = 0;
 
-              for (int isync = 1; isync <= 2; ++isync)
+              bool const aligned31 = residual29 && icand == 1;
+              if (aligned31)
+                {
+                  if (iseg != 1) break;
+                  ibest = anchor31;
+                  ftx_sync4d_c (cd2.data (), kFt4NdMax, ibest,
+                      state.ctwk2[static_cast<size_t> (tweak_index (0))].data (), 1, &smax);
+                }
+              for (int isync = 1; !aligned31 && isync <= 2; ++isync)
                 {
                   int idfmin = 0;
                   int idfmax = 0;
@@ -1808,7 +1851,11 @@ void run_ft4_decode (short const* iwave,
 	              float smaxthresh = (depth >= 3) ? kFt4SyncThresholdDeep : kFt4SyncThresholdDefault;
 	              if (isp >= 2) smaxthresh *= 0.88f;
 	              if (isp >= 3) smaxthresh *= 0.76f;
-	              if (smax < smaxthresh)
+	              bool const primeRecovered = smax < smaxthresh
+                  && prime_short::retry (cd2.data (), kFt4NdMax, ibest,
+                        state.ctwk2[static_cast<size_t> (tweak_index (idfbest))].data (),
+                        smax, smaxthresh, primeRemaining);
+              if (smax < smaxthresh && !primeRecovered)
 	                {
 	                  if (trace_target)
 	                    {
@@ -1979,7 +2026,7 @@ void run_ft4_decode (short const* iwave,
               if (ncontest >= 6) npasses = 3;
 
               int nharderror = -1;
-              for (int ipass = 1; ipass <= npasses; ++ipass)
+              for (int ipass = 1; ipass <= npasses + 1; ++ipass)
                 {
                   if (ft4_decode_cancelled ()) return;
                   std::array<signed char, 2 * kFt4Nd> apmask {};
@@ -1988,7 +2035,17 @@ void run_ft4_decode (short const* iwave,
                   if (ipass == 2) llr = llrb;
                   if (ipass == 3) llr = llrc;
 
-                  if (ipass > 3)
+                  bool phaseAttempt = false;
+                  prime_short::Correction correction;
+                  bool const extra = ipass > npasses;
+                  if (extra)
+                    {
+                      if (nharderror >= 0 || nsync_qual < 18 || !primeBudget.begin (f1, nsync_qual, nfqso)) break;
+                      llr = prime_short::consensus (llra, llrb, llrc);
+                      correction = prime_short::refine (cb.data (), kFt4NdMax, ibest,
+                          kFt4SamplesPerSecond, ftx_ft4_bitmetrics_c, kFt4DecodeScale, nsync_qual, llr);
+                    }
+                  else if (ipass > 3)
                     {
                       llrd = llrc;
                       iaptype = kNapTypes[static_cast<size_t> (qso_progress)][static_cast<size_t> (ipass - 4)];
@@ -2122,6 +2179,44 @@ void run_ft4_decode (short const* iwave,
                   int ntype = 0;
                   decode174_91_ (llr.data (), &Keff, &maxosd, &ndeep, apmask.data (),
                                  message91.data (), cw.data (), &ntype, &nharderror, &dmin);
+                  if (extra)
+                    {
+                      primeBudget.finish (nharderror);
+                      if (ft4_decode_cancelled ()) return;
+                      for (int pass = 0; pass < 14 && nharderror < 0 && ibest >= 0
+                           && ibest <= kFt4NdMax - kFt4Nn*kFt4Nss; ++pass)
+                        {
+                          if (pass >= 3)
+                            {
+                              if (pass >= 7 && (ibest < 2 || ibest > kFt4NdMax - kFt4Nn*kFt4Nss - 2)) break;
+                              if (!primeBudget.beginSweep (f1, nsync_qual, nfqso, pass - 3)) break;
+                            }
+                          else if (pass == 2 ? !primeBudget.beginDrift (nsync_qual)
+                              : pass == 0 ? !primeBudget.beginPhase (f1, nsync_qual, nfqso)
+                                        : (ibest < 2 || ibest > kFt4NdMax - kFt4Nn*kFt4Nss - 2
+                                           || !primeBudget.beginTiming (nsync_qual)))
+                            {
+                              if (!primeBudget.sweepLeft) break;
+                              pass = 2;
+                              continue;
+                            }
+                          phaseAttempt = true;
+                          correction = {};
+                          llr = pass >= 3 ? prime_short::sweepLLR (cb.data () + ibest, kFt4DecodeScale, pass - 3, kFt4SamplesPerSecond, correction)
+                              : pass == 2 ? prime_short::driftLLR (cb.data () + ibest)
+                              : pass == 0 ? prime_short::phaseLLR (cb.data () + ibest, kFt4DecodeScale)
+                              : prime_short::alternate (cb.data () + ibest, kFt4DecodeScale, correction.samples);
+                          message91.fill (0);
+                          cw.fill (0);
+                          apmask.fill (0);
+                          ntype = 0;
+                          dmin = 0.f;
+                          decode174_91_ (llr.data (), &Keff, &maxosd, &ndeep, apmask.data (),
+                                         message91.data (), cw.data (), &ntype, &nharderror, &dmin);
+                          primeBudget.finish (nharderror);
+                          if (ft4_decode_cancelled ()) return;
+                        }
+                    }
                   if (trace_target)
                     {
                       trace_ft4_expected_target (*trace_target, "ldpc-result",
@@ -2392,6 +2487,7 @@ void run_ft4_decode (short const* iwave,
                         }
 
                       Ft4DecodeLine line;
+                      line.primeRecovered = residual29 || primeRecovered || extra;
                       line.sync = smax;
                       if (snr > 0.0f)
                         {
@@ -2402,21 +2498,32 @@ void run_ft4_decode (short const* iwave,
                         {
                           line.snr = static_cast<int> (kFt4SnrFloor);
                         }
-                      line.dt = static_cast<float> (ibest) / kFt4SamplesPerSecond - 0.5f;
-                      line.freq = f1;
+                      line.dt = static_cast<float> (ibest + correction.samples) / kFt4SamplesPerSecond - 0.5f;
+                      line.freq = f1 + correction.hz;
                       line.nap = iaptype;
                       line.qual = 1.0f - (static_cast<float> (nharderror) + dmin) / 60.0f;
                       line.bits = message77;
                       line.decoded = message_fixed;
 
                       bool const accepted = append_line (line, output, seen);
-                      if (accepted && dosubtract && line.qual >= ft4_subtract_min_qual ())
+                      // Phase fitting estimates residual carrier internally, so the
+                      // nominal frequency is not a reliable subtraction reference.
+                      if (accepted && !phaseAttempt && dosubtract && line.qual >= ft4_subtract_min_qual ())
                         {
                           std::array<int, kFt4Nn> itone {};
                           if (message77_to_ft4_tones (message77, &itone))
                             {
-                              float const dt = static_cast<float> (ibest) / kFt4SamplesPerSecond;
-                              ftx_subtract_ft4_c (dd.data (), itone.data (), f1, dt);
+                              float const dt = static_cast<float> (ibest + correction.samples) / kFt4SamplesPerSecond;
+                              if (try29 && std::abs (line.freq - nfqso) <= 42.f)
+                                {
+                                  try29 = false;
+                                  alternate29.assign (dd.begin (), dd.end ());
+                                  carrier29 = line.freq;
+                                  anchor31 = ibest + correction.samples;
+                                  if (!prime29_ft4 (alternate29.data (), itone.data (), carrier29, dt))
+                                    alternate29.clear ();
+                                }
+                              if (!residual29) ftx_subtract_ft4_c (dd.data (), itone.data (), line.freq, dt);
                             }
                         }
                       ndecodes = static_cast<int> (output.size ());
@@ -2456,6 +2563,7 @@ void decode_ft4_into_outputs (short const* iwave,
   int const count = std::min (static_cast<int> (rows.size ()), kFt4MaxLines);
   for (int i = 0; i < count; ++i)
     {
+      if (rows[static_cast<size_t> (i)].primeRecovered) prime_short::record (i);
       store_line (i, rows[static_cast<size_t> (i)], syncs, snrs, dts, freqs, naps, quals,
                   bits77, decodeds);
     }
@@ -2533,6 +2641,7 @@ extern "C" void ftx_ft4_decode_c (short const* iwave,
                                    fortran_charlen_t hiscall_len,
                                    fortran_charlen_t)
 {
+  prime_short::recovered.clear ();
   if (!nqsoprogress || !nfqso || !nfa || !nfb || !ndepth || !lapcqonly || !ncontest)
     {
       clear_outputs (syncs, snrs, dts, freqs, naps, quals, bits77, decodeds, nout);

@@ -1,5 +1,6 @@
 // -*- Mode: C++ -*-
 #include "Detector/FT2DecodeWorker.hpp"
+#include "PrimeShortSync.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -379,6 +380,11 @@ void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
       return;
     }
   QString const utcPrefix = format_decode_utc (request.nutc);
+  for (int i : prime_short::recovered)
+    if (i >= 0 && i < nout)
+      Q_EMIT primeRecovery (utcPrefix.isEmpty () ? QStringLiteral ("000000") : utcPrefix,
+                            QStringLiteral ("[FT2] ") + decode_fallback (decodeds, i).trimmed (),
+                            snrs[i], dts[i], qRound (freqs[i]), quals[i], false);
   qint64 const totalMs = totalTimer.elapsed ();
   static std::atomic<qint64> lastMetricLogMs {0};
   if (decodium::logging::should_log_decode_metric (waitMs, decodeMs, totalMs, lastMetricLogMs))
@@ -483,6 +489,11 @@ void FT2DecodeWorker::decode (DecodeRequest const& request)
   LOG_DEBUG ("FT2 decode completed: stage=" << ft2_dsp_rollout_stage ()
              << " nout=" << nout);
   QString const utcPrefix = format_decode_utc (request.nutc);
+  for (int i : prime_short::recovered)
+    if (i >= 0 && i < nout)
+      Q_EMIT primeRecovery (utcPrefix.isEmpty () ? QStringLiteral ("000000") : utcPrefix,
+                            QStringLiteral ("[FT2] ") + decode_fallback (decodeds, i).trimmed (),
+                            snrs[i], dts[i], qRound (freqs[i]), quals[i], false);
   qint64 const totalMs = totalTimer.elapsed ();
   static std::atomic<qint64> lastMetricLogMs {0};
   if (decodium::logging::should_log_decode_metric (waitMs, decodeMs, totalMs, lastMetricLogMs))

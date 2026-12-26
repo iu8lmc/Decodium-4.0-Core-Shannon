@@ -4,6 +4,7 @@
 // synthetic channel follows the WSJT simulator convention: S/N is referenced to
 // a 2500 Hz bandwidth, with real AWGN over the 12 kHz sampled audio stream.
 
+#include "Detector/Ft8PrimeCombine.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -227,7 +228,7 @@ namespace
       case Mode::Ft4:
         return decodium::txwave::generateFt4Wave (encoded.tones.constData (), encoded.tones.size (),
                                                   nsps, static_cast<float> (kSampleRate),
-                                                  kCarrierHz);
+                                                  carrier);
       case Mode::Ft2:
         if (qEnvironmentVariableIsSet ("DECODIUM_FT2_TRACE_BITS") && encoded.tones.size () == 103)
           {
@@ -410,8 +411,12 @@ namespace
         && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
         && qEnvironmentVariableIntValue ("FT2_BENCH_DRIFT") == 1;
     int const step = drift ? driftSteps : 0;
-    int const offsetHz = config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
-        ? qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_HZ") : 0;
+    int offsetHz = 0;
+    if (qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
+      {
+        if (config.mode == Mode::Ft2) offsetHz = qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_HZ");
+        if (config.mode == Mode::Ft4) offsetHz = qEnvironmentVariableIntValue ("FT4_BENCH_OFFSET_HZ");
+      }
     QVector<float> wave = make_wave (config.mode, message, config.nsps, kCarrierHz + step + offsetHz);
     if (config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
       ft2test::apply_linear_drift (wave, qgetenv ("FT2_BENCH_INTRA_DRIFT_HZ").toFloat (), kSampleRate);
@@ -426,14 +431,15 @@ namespace
 
     std::vector<short> pcm (static_cast<size_t> (config.frameSamples), 0);
     float const bandwidthRatio = 2500.0f / (static_cast<float> (kSampleRate) / 2.0f);
-    bool const noiseOnly = (config.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NOISE_ONLY")) || (config.mode == Mode::Ft2
+    bool const noiseOnly = (config.mode == Mode::Ft4 && qEnvironmentVariableIntValue ("FT4_BENCH_NOISE_ONLY") == 1)
+        || (config.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_NOISE_ONLY")) || (config.mode == Mode::Ft2
         && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
         && qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY") == 1);
     float const signalScale = (silent || noiseOnly) ? 0.0f : std::sqrt (2.0f * bandwidthRatio)
         * std::pow (10.0f, 0.05f * snrDb);
     unsigned const seedOffset = config.mode == Mode::Ft2
         && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
-        ? qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET") : (config.mode == Mode::Ft8 ? qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_SEED_OFFSET") : 0);
+        ? qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET") : (config.mode == Mode::Ft8 ? qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_SEED_OFFSET") : qEnvironmentVariableIntValue ("FT4_BENCH_SEED_OFFSET"));
     std::mt19937 rng {config.seed + (static_cast<unsigned> (trial) + seedOffset) * 2654435761u};
     std::normal_distribution<float> noise {0.0f, 1.0f};
     // Shift the waveform independently of the carrier and the noise seed.
@@ -912,7 +918,16 @@ namespace
       case Mode::Ft8:
         return decode_ft8 (pcm);
       case Mode::Ft4:
-        return decode_ft4 (pcm, config);
+        {
+          auto band = config;
+          int const radius = qEnvironmentVariableIntValue ("FT4_BENCH_RADIUS_HZ");
+          if (radius > 0 && radius <= 1300 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
+            {
+              band.searchLowHz = 1500 - radius;
+              band.searchHighHz = 1500 + radius;
+            }
+          return decode_ft4 (pcm, band);
+        }
       case Mode::Ft2:
         if (qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1)
           {
@@ -1352,7 +1367,37 @@ int main (int argc, char* argv[])
             std::fprintf (stderr, "FT2SYNC trial %d\n", trial + 1);
           if (benchmark) timer.start ();
           QList<DecodeRow> rows;
-          if (repeatCount > 1 && mode.mode == Mode::Ft2)
+          if (benchmark && mode.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("PRIME8_QUEUE_BENCH"))
+            {
+              namespace p8 = decodium::prime8;
+              p8::Queue queue;
+              p8::collecting = &queue;
+              rows = decode_ft8 (pcm, 0, true, true);
+              p8::collecting = nullptr;
+              std::stable_sort (queue.misses.begin (), queue.misses.end (),
+                  [] (auto const& a, auto const& b) { return a.matches > b.matches; });
+              p8::Packet packet {};
+              packet.count = static_cast<int> (std::min (queue.misses.size (), packet.attempts.size ()));
+              std::copy_n (queue.misses.begin (), packet.count, packet.attempts.begin ());
+              packet.noise = queue.noise;
+              std::vector<float> audio (pcm.begin (), pcm.end ());
+              ftx_ft8_stage4_reset_c ();
+              ftx_ft8_stage4_set_cancel_c (0);
+              ftx_ft8_stage4_set_deadline_ms_c (deadline_ms_from_now (15000));
+              p8::adaptive = true;
+              p8::retryCandidates (packet, audio.data (), nullptr, p8::syncBatch ());
+              p8::adaptive = false;
+              out << "FT8 queue=" << packet.count << " retries_ok=" << packet.recovered << "\n";
+              for (int j = 0; j < packet.recovered; ++j)
+                {
+                  auto const& h = packet.hits[j];
+                  QString msg = QString::fromLatin1 (h.message.data (), int (h.message.size ())).trimmed ();
+                  if (std::none_of (rows.begin (), rows.end (), [&] (DecodeRow const& row) {
+                      return canonical (row.text) == canonical (msg); }))
+                    rows.append (DecodeRow {msg, h.snr, h.dt, h.frequency});
+                }
+            }
+          else if (repeatCount > 1 && mode.mode == Mode::Ft2)
             {
               auto band = mode;
               band.searchLowHz = 1350;

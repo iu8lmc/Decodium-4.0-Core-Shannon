@@ -49,6 +49,7 @@ public:
 
 Q_SIGNALS:
   void decodeReady (quint64 serial, QStringList rows);
+  void primeRecovery (QString utc, QString message, int snr, double dt, int hz, double quality, bool combined);
 
 private:
   std::atomic<quint64> m_latestDecodeSerial {0};

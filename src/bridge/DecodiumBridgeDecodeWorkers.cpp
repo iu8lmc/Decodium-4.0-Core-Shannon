@@ -73,6 +73,8 @@ void DecodiumBridge::ensureDecodeWorkerForMode(const QString& mode)
         m_ft2Worker = new decodium::ft2::FT2DecodeWorker();
         m_ft2Worker->setDecodeEnabled(true);
         m_ft2Worker->moveToThread(m_workerThreadFt2);
+        connect(m_ft2Worker, &decodium::ft2::FT2DecodeWorker::primeRecovery,
+                this, &DecodiumBridge::primeRecovery, Qt::QueuedConnection);
         connect(m_ft2Worker, &decodium::ft2::FT2DecodeWorker::decodeReady,
                 this, &DecodiumBridge::onFt2DecodeReady);
         connect(m_ft2Worker, &decodium::ft2::FT2DecodeWorker::asyncDecodeReady,
@@ -90,6 +92,8 @@ void DecodiumBridge::ensureDecodeWorkerForMode(const QString& mode)
 #endif
         m_ft4Worker = new decodium::ft4::FT4DecodeWorker();
         m_ft4Worker->moveToThread(m_workerThreadFt4);
+        connect(m_ft4Worker, &decodium::ft4::FT4DecodeWorker::primeRecovery,
+                this, &DecodiumBridge::primeRecovery, Qt::QueuedConnection);
         connect(m_ft4Worker, &decodium::ft4::FT4DecodeWorker::decodeReady,
                 this, &DecodiumBridge::onFt4DecodeReady);
         connect(m_workerThreadFt4, &QThread::finished, m_ft4Worker, &QObject::deleteLater);

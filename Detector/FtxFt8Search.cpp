@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -988,6 +989,8 @@ decodium::ft8_coherent::search (float const* audio, int count, int low, int high
           row[i] = {fft.out[first_bin + i][0], fft.out[first_bin + i][1]};
       }
 
+  bool const early=std::getenv("COOL_EARLY")!=nullptr;
+  std::vector<Peak> reserve;
   std::vector<Peak> peaks;
   for (int j = 0; j <= last; ++j)
     {
@@ -1010,22 +1013,38 @@ decodium::ft8_coherent::search (float const* audio, int count, int low, int high
           off = (off - power) / 7.0f;
           if (!(off > 0.0f && power > 1.35f * off)) continue;
 
-          float best = 0.0f;
+          float best = 0.0f, pairBest=0.f; int pairIndex=0;
           int index = 0;
           for (int h = 0; h < nfreq * ntime; ++h)
             {
-              float sum = 0.0f;
+              float sum = 0.0f, weakest=1.e30f, strongest=0;
               for (auto const& group : pilot)
                 {
                   C z {};
                   for (int k = 0; k < 7; ++k) z += group[k] * templates[h][k];
-                  sum += std::norm (z);
+                  float e=std::norm(z);
+                  sum+=e;
+                  weakest=std::min(weakest,e);
+                  strongest=std::max(strongest,e);
                 }
+              // Two independent Costas blocks must contribute. Discount the
+              // weaker third block without permitting one burst to dominate.
+              float paired=sum-weakest;
+              if(early && paired>pairBest && strongest<0.86f*paired){
+                pairBest=paired; pairIndex=h;
+              }
               if (sum > best) { best = sum; index = h; }
             }
           // Under independent white noise each block contributes one unit.
           float const score = 3.0f * best / off;
-          if (score < 17.0f || best < 2.4f * power) continue;
+          if (score < 17.0f || best < 2.4f * power) {
+            if(early && 3*pairBest/off>=12.f && pairBest>1.8f*power){
+              float f=bin_hz*(bin+(pairIndex%nfreq-4)*0.125f);
+              float t=j*0.04f+(pairIndex/nfreq-1.5f)*0.01f;
+              if(f>=low && f<=high) reserve.push_back({f,t,3*pairBest/off});
+            }
+            continue;
+          }
           float const f = bin_hz * (bin + (index % nfreq - 4) * 0.125f);
           float const start = j * 0.04f + (index / nfreq - 1.5f) * 0.01f;
           if (f >= low && f <= high) peaks.push_back ({f, start, score});
@@ -1045,6 +1064,16 @@ decodium::ft8_coherent::search (float const* audio, int count, int low, int high
         selected.push_back (peak);
       if (selected.size () == 48) break;
     }
+  if(early){
+    std::sort(reserve.begin(),reserve.end(),[](auto const& x,auto const& y){return x.score>y.score;});
+    int left=4;
+    for(auto const& p:reserve){
+      if(selected.size()>=48 || !left || (cancel && cancel())) break;
+      if(std::none_of(selected.begin(),selected.end(),[&](auto const& q){
+        return std::abs(q.frequency-p.frequency)<1.6f && std::abs(q.start-p.start)<0.06f;
+      })){ selected.push_back(p); --left; }
+    }
+  }
   return selected;
 }
 

@@ -1,3 +1,7 @@
+#include "PrimeSic.hpp"
+#include <vector>
+extern "C" bool prime29_ft2 (float*, int const*, float, float);
+#include "PrimeShortSync.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -716,6 +720,9 @@ decodium::txmsg::Decode77Context make_decode77_context (QString const& mycall,
 
 struct DecodePassResult
 {
+  bool primeLdpc {false};
+  bool phaseAttempt {false};
+  prime_short::Correction correction {};
   bool ok {false};
   bool stop_candidate {false};
   QByteArray message_fixed {QByteArray (kFt2DecodedChars, ' ')};
@@ -3001,7 +3008,9 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
                                     std::array<float, kFt2Codeword> const* weightedPhase = nullptr,
                                     std::array<float, kFt2Codeword> const* alignedPhase = nullptr,
                                     std::array<float, kFt2Codeword> const* jointPhase = nullptr,
-                                    float const* jointScores = nullptr)
+                                    float const* jointScores = nullptr,
+                                    prime_short::Budget* prime = nullptr, int syncQuality = 0,
+                                    Complex const* base = nullptr, int start = 0)
 {
   DecodePassResult result;
 
@@ -3534,8 +3543,53 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
                               batch_ntype.data () + k, batch_nhard.data () + k,
                               batch_dmin.data () + k);
         }
-      int const ipass = prepared[static_cast<size_t> (k)].ipass;
-      int const iaptype = prepared[static_cast<size_t> (k)].iaptype;
+      // Reuse the last failed output lane only after all ordinary lanes failed.
+      bool const extra = prime && k == nprep - 1 && !atteso.ok && syncQuality >= 18
+          && std::all_of (batch_nhard.begin (), batch_nhard.end (), [] (int h) { return h < 0; })
+          && !stage7_should_cancel () && prime->begin (f_for_ap, syncQuality, nfqso);
+      if (extra)
+        {
+          auto mixed = prime_short::consensus (llra, llrb, llrc);
+          result.correction = prime_short::refine (base, kFt2NdMax, start,
+              1.f / kFt2FreqDtScale, ftx_ft2_bitmetrics_c, 2.83f, syncQuality, mixed);
+          std::array<signed char, kFt2Codeword> blind {};
+          superldpc_decode174_91_c (mixed.data (), 91, maxosd, 2, blind.data (),
+              batch_msg.data () + k * kFt2Message91, batch_cw.data () + k * kFt2Codeword,
+              &batch_ntype[k], &batch_nhard[k], &batch_dmin[k]);
+          prime->finish (batch_nhard[k]);
+          if (stage7_should_cancel ()) return result;
+          for (int pass = 0; pass < 14 && batch_nhard[k] < 0 && base
+               && start >= 0 && start <= kFt2NdMax - kFt2NSeg; ++pass)
+            {
+              if (pass >= 3)
+                {
+                  if (pass >= 7 && (start < 2 || start > kFt2NdMax - kFt2NSeg - 2)) break;
+                  if (!prime->beginSweep (f_for_ap, syncQuality, nfqso, pass - 3)) break;
+                }
+              else if (pass == 2 ? !prime->beginDrift (syncQuality)
+                  : pass == 0 ? !prime->beginPhase (f_for_ap, syncQuality, nfqso)
+                            : (start < 2 || start > kFt2NdMax - kFt2NSeg - 2
+                               || !prime->beginTiming (syncQuality)))
+                {
+                  if (!prime->sweepLeft) break;
+                  pass = 2;
+                  continue;
+                }
+              result.phaseAttempt = true;
+              result.correction = {};
+              auto phase = pass >= 3 ? prime_short::sweepLLR (base + start, 2.83f, pass - 3, 1.f / kFt2FreqDtScale, result.correction)
+                  : pass == 2 ? prime_short::driftLLR (base + start)
+                  : pass == 0 ? prime_short::phaseLLR (base + start, 2.83f)
+                  : prime_short::alternate (base + start, 2.83f, result.correction.samples);
+              superldpc_decode174_91_c (phase.data (), 91, maxosd, pass >= 11 ? 3 : 2, blind.data (),
+                  batch_msg.data () + k * kFt2Message91, batch_cw.data () + k * kFt2Codeword,
+                  &batch_ntype[k], &batch_nhard[k], &batch_dmin[k]);
+              prime->finish (batch_nhard[k]);
+              if (stage7_should_cancel ()) return result;
+            }
+        }
+      int const ipass = extra ? 1 : prepared[static_cast<size_t> (k)].ipass;
+      int const iaptype = extra ? 0 : prepared[static_cast<size_t> (k)].iaptype;
       std::array<signed char, kFt2Message91> message91 {};
       std::copy_n (batch_msg.begin () + static_cast<size_t> (k) * kFt2Message91,
                    kFt2Message91, message91.begin ());
@@ -3622,8 +3676,9 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
       result.bits = message77;
       result.iaptype = iaptype;
       result.selected_pass = ipass;
-      result.aligned = prepared[static_cast<size_t> (k)].aligned;
-      result.joint = prepared[static_cast<size_t> (k)].joint;
+      result.primeLdpc = extra;
+      result.aligned = !extra && prepared[static_cast<size_t> (k)].aligned;
+      result.joint = !extra && prepared[static_cast<size_t> (k)].joint;
       result.nharderror = nharderror;
       result.maxosd = maxosd;
       result.dmin = dmin;
@@ -3685,6 +3740,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                         float* syncs, int* snrs, float* dts, float* freqs, int* naps, float* quals,
                         signed char* bits77, char* decodeds, int* nout)
 {
+  prime_short::recovered.clear ();
   clear_outputs (syncs, snrs, dts, freqs, naps, quals, bits77, decodeds, nout);
   if (!iwave || !snrs || !dts || !freqs || !naps || !quals || !bits77 || !decodeds || !nout)
     {
@@ -3802,7 +3858,15 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
   std::array<Complex, kFt2NSeg> cd {};
   std::array<float, kFt2Rows * 3> bitmetrics {};
 
-  for (int isp = 1; isp <= nsp; ++isp)
+  int primeRemaining = prime_short::enabled () ? 4 : 0;
+  prime_short::Budget primeBudget (2, primeRemaining && ndepth0 >= 3);
+  // Keep the normal SIC chain intact. At most one extra tuned candidate,
+  // on an isolated copy, after all ordinary passes and cancellation checks.
+  std::vector<float> alternate29;
+  float carrier29 = 0.f;
+  int anchor31 = -1;
+  bool try29 = primeRemaining && ndepth0 >= 3 && prime_sic::shortModes ();
+  for (int isp = 1; isp <= nsp + 1; ++isp)
     {
       int local_rescue_budget = stage7_local_rescue_budget ();
       int drift_rescue_budget = ft2_drift_rescue_budget ();
@@ -3810,11 +3874,19 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
         {
           return;
         }
-      if (isp == 2)
+      bool const residual29 = isp > nsp;
+      if (residual29)
+        {
+          if (alternate29.empty ()) break;
+          std::copy (alternate29.begin (), alternate29.end (), dd.begin ());
+        }
+      else if (isp == 2)
         {
           if (nwork_decodes == 0)
             {
-              break;
+              if (alternate29.empty ()) break;
+              isp = nsp;
+              continue;
             }
           nd1 = nwork_decodes;
         }
@@ -3823,7 +3895,9 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
           nd2 = nwork_decodes - nd1;
           if (nd2 == 0)
             {
-              break;
+              if (alternate29.empty ()) break;
+              isp = nsp;
+              continue;
             }
         }
       else if (isp == 4)
@@ -3831,7 +3905,9 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
           int const nd3 = nwork_decodes - nd1 - nd2;
           if (nd3 == 0)
             {
-              break;
+              if (alternate29.empty ()) break;
+              isp = nsp;
+              continue;
             }
         }
 
@@ -4154,6 +4230,21 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                 }
             }
         }
+      if (residual29)
+        {
+          ncand = 1;
+          if (prime_sic::aligned () && anchor31>=0 && anchor31<=kFt2NdMax - 103*32)
+            {
+              ncand = 2;
+              candidate[2] = carrier29;
+            }
+          candidate[0] = carrier29;
+          candidate[1] = ft2_lump_snr_field (savg.data (), sbase.data (), carrier29);
+          candidate[3] = candidate[1];
+          cand_atteso[1] = cand_expect[1] = cand_genie[1] = 0;
+          cand_atteso[0] = cand_expect[0] = cand_genie[0] = 0;
+          retry = alternate = coherent = -1;
+        }
       int newdata = 1;
       for (int icand = 0; icand < ncand; ++icand)
         {
@@ -4221,7 +4312,15 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   if (ibest < 0) break;
                   ftx_sync2d_c (cd2.data (), kFt2NdMax, ibest, state.ctwk2[idf_index (0)].data (), 1, &smax);
                 }
-              for (int isync = 1; icand != coherent && isync <= 2; ++isync)
+              bool const aligned31 = residual29 && icand == 1;
+              if (aligned31)
+                {
+                  if (iseg != 1) break;
+                  ibest = anchor31;
+                  ftx_sync2d_c (cd2.data (), kFt2NdMax, ibest,
+                      state.ctwk2[static_cast<size_t> (idf_index (0))].data (), 1, &smax);
+                }
+              for (int isync = 1; icand != coherent && !aligned31 && isync <= 2; ++isync)
                 {
                   if (abort_if_cancelled ())
                     {
@@ -4389,7 +4488,11 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               static bool const traceSync = std::getenv ("DECODIUM_FT2_TRACE_SYNC") != nullptr;
               if (traceSync)
                 std::fprintf (stderr, "FT2SYNC peak %.3f %d\n", trace_f1, ibest);
-              if (smax < smaxthresh && !atteso)
+              bool const primeRecovered = smax < smaxthresh && !atteso
+                  && prime_short::retry (cd2.data (), kFt2NdMax, ibest,
+                        state.ctwk2[static_cast<size_t> (idf_index (idfbest))].data (),
+                        smax, smaxthresh, primeRemaining);
+              if (smax < smaxthresh && !atteso && !primeRecovered)
                 {
                   segment_trace.status = kFt2SearchRejectSmax;
                   if (stage7_trace_match (isp, trace_f1))
@@ -4578,7 +4681,8 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   qso_progress, doosd, false, nfqso, f1, false, apmag,
                   ft2_ap_msg_attivo () ? symbol_mags.data () : nullptr,
                   usa_coerente ? &llr_coerente : nullptr,
-                  ft2_max_hard_sync (nsync_qual, smax), narrowPhase ? &quadratic : nullptr, scores);
+                  ft2_max_hard_sync (nsync_qual, smax), narrowPhase ? &quadratic : nullptr, scores,
+                  nullptr, nullptr, nullptr, nullptr, &primeBudget, nsync_qual, cb.data (), ibest);
 
               // Gli LLR di questo candidato, con l'esito che il decodificatore
               // di oggi ne ha tratto: il confronto con altri decodificatori si
@@ -4940,15 +5044,30 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                     }
                 }
 
+              if (decoded_best.primeLdpc)
+                {
+                  ibest_best += decoded_best.correction.samples;
+                  f1_best += decoded_best.correction.hz;
+                }
               ibest = ibest_best;
 
-              if (dosubtract)
+              // Phase fit does not export a carrier for waveform subtraction.
+              if (dosubtract && !decoded_best.phaseAttempt)
                 {
                   std::array<int, kFt2Nn> tones {};
                   if (message77_to_ft2_tones (decoded_best.bits, &tones))
                     {
                       float const dt = static_cast<float> (ibest) * kFt2FreqDtScale;
-                      ftx_subtract_ft2_c (dd.data (), tones.data (), f1_best, dt);
+                      if (try29 && std::abs (f1_best - nfqso) <= 42.f)
+                        {
+                          try29 = false;
+                          alternate29.assign (dd.begin (), dd.end ());
+                          carrier29 = f1_best;
+                          anchor31 = ibest;
+                          if (!prime29_ft2 (alternate29.data (), tones.data (), carrier29, dt))
+                            alternate29.clear ();
+                        }
+                      if (!residual29) ftx_subtract_ft2_c (dd.data (), tones.data (), f1_best, dt);
                       if (stage7_trace_pass_only (isp))
                         {
                           char tag[96];
@@ -4997,6 +5116,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                                     ? 7 : decoded_best.iaptype;
               if (ndecodes < kFt2MaxLines)
                 {
+                  if (residual29 || primeRecovered || decoded_best.primeLdpc) prime_short::record (ndecodes);
                   copy_decode_row (ndecodes, smax, nsnr, xdt, f1_best, napForRow, qual,
                                    decoded_best.bits, decoded_best.message_fixed, syncs, snrs, dts, freqs,
                                    naps, quals, bits77, decodeds);

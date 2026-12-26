@@ -37,6 +37,7 @@ bool decode (std::complex<float> const* baseband, int count, Peak const& peak,
              Decode& result, Cancel cancel);
 
 using Spectra = std::array<std::complex<float>, 79 * 8>;
+bool decodeAdaptive (Spectra const& current, Decode& result);
 bool decodePair (Spectra const& previous, Spectra const& current, Decode& result);
 
 // Check marginal legacy decodes before subtracting them from the audio.
