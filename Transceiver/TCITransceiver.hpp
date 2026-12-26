@@ -135,8 +135,12 @@ Cmd_Lock
 };
 Q_ENUM (Tci_Cmd);
 
-qreal rxAtten;
-qreal txAtten;
+// 1.0.537 iu8lmc - rxAtten veniva letto in writeAudioData senza essere
+// mai inizializzato: il guadagno dell'audio RX via TCI dipendeva da
+// memoria indeterminata. 0 dB = guadagno unitario.
+QString device_name_;      // nome riportato dal server TCI (es. ColibriNANO)
+qreal rxAtten = 0.0;
+qreal txAtten = 45.0;
 
 public slots:
 //  void close();
@@ -232,6 +236,10 @@ private:
   QString mode_to_command (QString) const;
   std::unique_ptr<TransceiverBase> wrapped_; // may be null
   void arm_wait_timer (QTimer * timer, int ms, char const * context);
+  void send_tx_audio_frame (quint32 receiver, quint32 sample_count,
+                           quint32 format, quint32 channels);
+  void update_tx_push_state ();
+  void on_tx_push_tick ();
   void ensure_socket_worker ();
   void shutdown_socket_worker ();
   QString rx_;
@@ -248,6 +256,10 @@ private:
   QThread * socket_thread_ {nullptr};
   QObject * socket_worker_ {nullptr};
   QTimer * parse_queue_timer_ {nullptr};
+  QTimer * reconnect_timer_ {nullptr};
+  bool stopping_ {false};
+  bool ptt_off_pending_ {false};
+  int ptt_off_retries_ {0};
   QQueue<QString> pending_text_frames_;
   QQueue<QByteArray> pending_binary_frames_;
   QLocale locale_;
@@ -316,6 +328,20 @@ private:
   quint64 txChronoFrames_;
   quint64 txAudioFrames_;
   qint64 lastTxChronoLogMs_;
+  // 1.0.542 iu8lmc - frequenza di campionamento dichiarata dal server in
+  // risposta ad audio_samplerate. Prima quella risposta cadeva nel default
+  // dello switch e veniva ignorata: si genera sempre a 48000 ma si timbrava
+  // sul frame il valore del server, quindi con un rate diverso il tono
+  // usciva alla frequenza sbagliata e i simboli fuori tempo.
+  quint32 negotiatedSampleRate_ {0};
+  bool warnedSampleRateMismatch_ {false};
+  // Alcuni server TCI non emettono TxChrono. Senza quello non trasmettevamo
+  // nulla, perche' l'audio partiva solo come risposta al loro scandire.
+  qint64 lastTxChronoMs_ {0};
+  bool txPushActive_ {false};
+  qint64 txPushStartMs_ {0};
+  qint64 txPushAudioUs_ {0};
+  QTimer * tx_push_timer_ {nullptr};
   QHash<QString,Tci_Cmd> mapCmd_;
   // from Detector
     void clear ();                // discard buffer contents
@@ -330,8 +356,10 @@ private:
   // samples for one increment of
   // data (a signals worth) at
   // the input sample rate
-  unsigned m_bufferPos;
-  quint32 writeAudioData (float * data, qint32 maxSize);
+  unsigned m_bufferPos {0};
+  qint64 m_lastRxAudioMs {-1};
+  void resetRxAudioBlock ();
+  quint32 writeAudioData (float * data, qint32 maxSize, qint64 nowMs);
   static size_t const bytesPerFrame = 2;
   // from Modulator
   quint16 readAudioData (float * data, qint32 maxSize, qreal txVolume);

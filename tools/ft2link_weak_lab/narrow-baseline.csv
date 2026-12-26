@@ -1,0 +1,8 @@
+# FT2-Link banco soglia-dB (AWGN, SNR in banda 2500 Hz)
+# trials/punto=20 seed=302164 profile=NARROW snr=-18..-22 step=2 budget_ms=900 w2300_bytes=24 vary_payload=1 deep=1
+profilo,snr_db,successi,prove,rate,errati,p50_ms,p95_ms
+NARROW,60,1,1,1.0000,0,14.073,14.073
+NARROW,-18,0,20,0.0000,0,164.944,166.638
+NARROW,-20,0,20,0.0000,0,164.953,167.986
+NARROW,-22,0,20,0.0000,0,165.409,167.418
+## NARROW: soglia non stimata, sempre sotto il 50% nei punti misurati (-18..-22 dB)
