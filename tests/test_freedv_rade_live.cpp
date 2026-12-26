@@ -109,6 +109,15 @@ QVector<short> upsample8kTo12k(const std::vector<short>& input)
 class TestFreeDvRadeLive final : public QObject {
     Q_OBJECT
 private slots:
+    void defaultModeAndSelection()
+    {
+        decodium::freedv::FreeDvRadeController controller;
+        QCOMPARE(controller.mode(), QStringLiteral("V2"));
+        controller.setMode(QStringLiteral("V1"));
+        QCOMPARE(controller.mode(), QStringLiteral("V1"));
+        controller.setMode(QStringLiteral("V2"));
+        QCOMPARE(controller.mode(), QStringLiteral("V2"));
+    }
     void v1LiveReceiveLoopback() { verifyLiveReceive(false); }
     void v2LiveReceiveLoopback() { verifyLiveReceive(true); }
 

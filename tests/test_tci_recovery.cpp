@@ -15,13 +15,77 @@
 #include "Detector/LegacyAudioTail.hpp"
 #include <iostream>
 
-// This test does not enable TCI audio.
+// The transport owns deinterleaving and block assembly. Sample every fourth
+// frame in place of the FIR so any lost or repeated sample is observable.
 int itone[250] = {};
 int icw[250] = {};
 dec_data_t dec_data = {};
 decodium::legacy::LegacyAudioTail decodium::legacy::mainAudioTail {dec_data};
-extern "C" void fil4_(short*, int*, short*, int*, short*) {}
+extern "C" void fil4_(short* input, int* frames, short* output, int* samples, short*)
+{
+    if (*frames != 4 * *samples) qFatal("Incorrect TCI decimation ratio");
+    for (int i = 0; i < *samples; ++i) output[i] = input[4 * i];
+}
 float gran() { return 0.0f; }
+
+static bool continuousFt8Audio(TCITransceiver& rig)
+{
+    constexpr int framesPerSlot = 15 * 48000;
+    constexpr int totalFrames = 12 * framesPerSlot; // exactly 625 blocks
+    constexpr qint64 startMs = 86400000 - 30000; // also cross UTC midnight
+    auto signal = [](int frame) { return float((frame / 4) % 2048 - 1024) / 2048.0f; };
+    int samples = 0;
+    bool ordered = true;
+    const auto connection = QObject::connect(&rig, &Transceiver::tciPcmSamplesReady,
+        [&](const QVector<short>& pcm) {
+            for (short sample : pcm) {
+                if (sample != short(32767.0f * signal(4 * samples))) ordered = false;
+                ++samples;
+            }
+        });
+    rig.do_audio(true);
+    QVector<float> packet(2048 * 2);
+    for (int first = 0; first < totalFrames; first += 2048) {
+        int const frames = qMin(2048, totalFrames - first);
+        for (int i = 0; i < frames; ++i) packet[2 * i] = signal(first + i);
+        rig.writeAudioData(packet.data(), 2 * frames, startMs + first / 48);
+    }
+    QObject::disconnect(connection);
+    std::cout << "TCI 12 slots: " << samples << " samples, ordered=" << ordered << '\n';
+    if (samples != totalFrames / 4 || !ordered || rig.m_bufferPos != 0) return false;
+
+    // The global legacy write index still wraps even as the stream continues.
+    constexpr qint64 endMs = startMs + totalFrames / 48;
+    rig.writeAudioData(packet.data(), 4096, endMs);
+    if (dec_data.params.kin != 0 || rig.m_bufferPos != 2048) return false;
+    // A busy event loop can delay a packet by 600 ms without a stream break.
+    for (int i = 1; i <= 6; ++i) rig.writeAudioData(packet.data(), 4096, endMs + i * 43);
+    rig.writeAudioData(packet.data(), 4096, endMs + 858);
+    if (dec_data.params.kin != 3456 || rig.m_bufferPos != 2560) return false;
+    // A real gap, a backward clock step or a new stream must drop the tail.
+    rig.writeAudioData(packet.data(), 4096, endMs + 2000);
+    if (dec_data.params.kin != 3456 || rig.m_bufferPos != 2048) return false;
+    rig.writeAudioData(packet.data(), 4096, endMs + 1900);
+    if (dec_data.params.kin != 3456 || rig.m_bufferPos != 2048) return false;
+    rig.do_audio(false);
+    rig.do_audio(true);
+    rig.writeAudioData(packet.data(), 4096, endMs + 1940);
+    if (dec_data.params.kin != 0 || rig.m_bufferPos != 2048) return false;
+    rig.do_period(7.5);
+    if (rig.m_bufferPos != 0) return false;
+    rig.writeAudioData(packet.data(), 4096, endMs + 7480);
+    rig.writeAudioData(packet.data(), 4096, endMs + 7520);
+    if (rig.m_bufferPos != 2048) return false;
+    rig.do_period(15.0);
+    rig.do_blocksize(2048);
+    rig.writeAudioData(packet.data(), 4096, endMs + 14980);
+    rig.writeAudioData(packet.data(), 4096, endMs + 15020);
+    if (rig.m_bufferPos != 2048) return false;
+    rig.do_blocksize(3456);
+    if (rig.m_bufferPos != 0) return false;
+    rig.do_audio(false);
+    return true;
+}
 
 int main(int argc, char **argv)
 {
@@ -32,6 +96,7 @@ int main(int argc, char **argv)
     Transceiver::logger_type logger;
     TCITransceiver rig(&logger, nullptr, "0",
                        QString("127.0.0.1:%1").arg(server.serverPort()), true, 0);
+    if (!continuousFt8Audio(rig)) return 11;
     QStringList messages;
     QWebSocket *peer = nullptr;
     int connections = 0;

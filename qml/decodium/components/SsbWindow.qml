@@ -309,8 +309,10 @@ GlassApplicationWindow {
             Layout.fillWidth: true
             title: qsTr("FreeDV RADE • experimental digital voice")
             background: Rectangle { radius: 8; color: "#1b2430"; border.color: "#40576a" }
-            RowLayout {
+            ColumnLayout {
                 anchors.fill: parent
+                RowLayout {
+                Layout.fillWidth: true
                 ComboBox {
                     id: radeMode
                     objectName: "radeMode"
@@ -345,15 +347,30 @@ GlassApplicationWindow {
                     onReleased: if (win.rade) win.rade.stopTransmit()
                     onCanceled: if (win.rade) win.rade.stopTransmit()
                 }
+                }
+                RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    objectName: "radeSnrIndicator"
+                    text: win.rade && win.rade.receiving && win.rade.synced
+                          ? qsTr("SNR %1 dB").arg(win.rade.snr.toFixed(1))
+                          : qsTr("SNR —")
+                    color: win.rade && win.rade.receiving && win.rade.synced ? "#77e7a9" : "#a9bac9"
+                    font.bold: true
+                    ToolTip.visible: radeSnrHover.hovered
+                    ToolTip.text: qsTr("RADE signal-to-noise estimate in a 3 kHz bandwidth; available while synchronized.")
+                    HoverHandler { id: radeSnrHover }
+                }
                 Label {
                     Layout.fillWidth: true
                     text: !win.rade ? "" : win.rade.status
-                          + (win.rade.synced ? qsTr(" • SNR %1 dB • offset %2 Hz")
-                              .arg(win.rade.snr.toFixed(1)).arg(win.rade.frequencyOffset.toFixed(1)) : "")
+                          + (win.rade.synced ? qsTr(" • offset %1 Hz")
+                              .arg(win.rade.frequencyOffset.toFixed(1)) : "")
                           + (win.rade.decodedSpeechFrames > 0
                               ? qsTr(" • speech frames %1").arg(win.rade.decodedSpeechFrames) : "")
                     color: win.rade && win.rade.synced ? "#77e7a9" : "#a9bac9"
                     elide: Text.ElideRight
+                }
                 }
             }
         }

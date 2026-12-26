@@ -8,6 +8,7 @@
 #include "Detector/FT4DecodeWorker.hpp"
 #include "Detector/FST4DecodeWorker.hpp"
 #include "Detector/FT8DecodeWorker.hpp"
+#include "Detector/Ft8LiveBudget.hpp"
 #include "Detector/JT9FastDecodeWorker.hpp"
 #include "Detector/LegacyJtDecodeWorker.hpp"
 #include "Detector/LegacyJtAudioWindow.hpp"
@@ -14291,23 +14292,14 @@ bool MainWindow::dispatchQueuedEmbeddedFt8DeepFollowup ()
     return false;
   }
 
-  int const periodMs = qMax (1000, qRound (m_TRperiod * 1000.0));
-  int const msInPeriod = QDateTime::currentDateTimeUtc ().time ().msecsSinceStartOfDay () % periodMs;
-  int constexpr kFt8DeepLatestOverrunMs = 6000;
-  int constexpr kFt8DeepDispatchSafetyMs = 250;
-  int constexpr kFt8DeepMinUsefulBudgetMs = 2400;
-  int constexpr kFt8DeepMaxLiveBudgetMs = 5200;
-  int const lateBudgetMs = kFt8DeepLatestOverrunMs - msInPeriod - kFt8DeepDispatchSafetyMs;
-  int const nextTriggerBudgetMs = msUntilNextEmbeddedFt8FullDecodeTrigger () - kFt8DeepDispatchSafetyMs;
-  int const budgetMs = qBound (0,
-                               qMin (request.maxDecodeMs,
-                                     qMin (lateBudgetMs, nextTriggerBudgetMs)),
-                               kFt8DeepMaxLiveBudgetMs);
-  if (m_transmitting || budgetMs < kFt8DeepMinUsefulBudgetMs) {
+  using Budget = decodium::ft8::LiveBudget;
+  int const remainingMs = Budget::embeddedRemainingMs (request.primeSlot, QDateTime::currentMSecsSinceEpoch ());
+  int const budgetMs = qMin (request.maxDecodeMs, remainingMs);
+  if (m_transmitting || budgetMs < Budget::embeddedDeepMinimumMs) {
     debugToFile (QString {"ft8Decode   skip deep follow-up utc:%1 maxMs:%2 slackMs:%3 tx:%4"}
                    .arg (request.nutc)
                    .arg (request.maxDecodeMs)
-                   .arg (nextTriggerBudgetMs)
+                   .arg (remainingMs)
                    .arg (m_transmitting ? 1 : 0));
     return false;
   }
@@ -14316,7 +14308,7 @@ bool MainWindow::dispatchQueuedEmbeddedFt8DeepFollowup ()
   debugToFile (QString {"ft8Decode   start deep follow-up utc:%1 maxMs:%2 slackMs:%3"}
                  .arg (request.nutc)
                  .arg (request.maxDecodeMs)
-                 .arg (nextTriggerBudgetMs));
+                 .arg (remainingMs));
   dispatchFt8DecodeRequest (std::move (request), true);
   return true;
 }
@@ -14342,6 +14334,14 @@ void MainWindow::dispatchFt8DecodeRequest (decodium::ft8::DecodeRequest request,
                    .arg (dec_data.params.kin)
                    .arg (deepFollowup ? 1 : 0));
     return;
+  }
+
+  if (!deepFollowup && m_ft8DeepFollowupQueued && !m_auto && !m_transmitting
+      && !m_diskData && request.nzhsym >= 50 && request.maxDecodeMs > 0) {
+    using Budget = decodium::ft8::LiveBudget;
+    int const remainingMs = Budget::embeddedRemainingMs (request.primeSlot, QDateTime::currentMSecsSinceEpoch ());
+    int const limitMs = Budget::fastLimitMs (remainingMs, Budget::embeddedDeepMinimumMs);
+    if (limitMs > 0) request.maxDecodeMs = qMin (limitMs, request.maxDecodeMs);
   }
 
   if (m_legacyFt8DeepThreadPenalty && request.ndepth >= 3) {

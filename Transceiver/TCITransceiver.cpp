@@ -737,6 +737,8 @@ void TCITransceiver::onConnected()
 void TCITransceiver::onDisconnected()
 {
   inConnected = false;
+  resetRxAudioBlock ();
+  pending_binary_frames_.clear ();
   ptt_off_pending_ = ptt_off_pending_ || requested_PTT_;
   requested_PTT_ = false;
   PTT_ = false;
@@ -784,6 +786,7 @@ void TCITransceiver::onSocketBinaryFrame(QByteArray const& data)
   static constexpr int kMaxQueuedBinaryFrames = 256;
   if (pending_binary_frames_.size () >= kMaxQueuedBinaryFrames)
     {
+      m_bufferPos = 0;
       pending_binary_frames_.dequeue ();
     }
   pending_binary_frames_.enqueue (data);
@@ -940,7 +943,7 @@ int TCITransceiver::do_start ()
   txAtten = 45;
   power_ = 0;
   swr_ = 0;
-  m_bufferPos = 0;
+  resetRxAudioBlock ();
   m_downSampleFactor =4;
   m_ns = 999;
   audio_ = false;
@@ -966,6 +969,7 @@ int TCITransceiver::do_start ()
 
 void TCITransceiver::do_stop ()
 {
+  resetRxAudioBlock ();
   stopping_ = true;
   if (reconnect_timer_) reconnect_timer_->stop ();
   if (inConnected && (requested_PTT_ || ptt_off_pending_))
@@ -1164,9 +1168,11 @@ void TCITransceiver::onMessageReceived(const QString &str)
       case Cmd_Mode:
         TCI_VERBOSE_PRINTF("%s Cmd_Mode : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if(arg (0) == rx_) {
+          QString const previousMode = mode_;
           if (ESDR3 || HPSDR) {
             if (arg (1) == "0" ) mode_ = arg (2).toLower(); else mode_ = arg (1).toLower();
           } else mode_ = arg (1);
+          if (previousMode.compare (mode_, Qt::CaseInsensitive) != 0) resetRxAudioBlock ();
           if (started_mode_.isEmpty()) started_mode_ = mode_;
           if (busy_mode_ && requested_mode_.compare (mode_, Qt::CaseInsensitive) == 0) {
             tci_done8();
@@ -1226,6 +1232,7 @@ void TCITransceiver::onMessageReceived(const QString &str)
       case Cmd_AudioStart:
         TCI_VERBOSE_PRINTF("%s Cmd_AudioStart : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if(arg (0) == rx_) {
+          if (!stream_audio_) resetRxAudioBlock ();
           stream_audio_ = true;
           if (tci_Ready) {
             TCI_VERBOSE_PRINTF("cmdaudiostart done1\n");
@@ -1247,6 +1254,7 @@ void TCITransceiver::onMessageReceived(const QString &str)
       case Cmd_AudioStop:
         TCI_VERBOSE_PRINTF("%s CmdAudioStop : %s\n",QDateTime::QDateTime::currentDateTimeUtc().toString("hh:mm:ss.zzz").toStdString().c_str(),args.join("|").toStdString().c_str());
         if(arg (0) == rx_) {
+          resetRxAudioBlock ();
           stream_audio_ = false;
           if (tci_Ready) {
             TCI_VERBOSE_PRINTF("cmdaudiostop done1\n");
@@ -1438,7 +1446,8 @@ void TCITransceiver::onBinaryReceived(const QByteArray &data)
           qWarning () << "TCI: unsupported RX audio channel count" << stream_channels (pStream);
           return;
         }
-      writeAudioData (const_cast<float *> (pStream->data), static_cast<qint32> (pStream->length));
+      writeAudioData (const_cast<float *> (pStream->data), static_cast<qint32> (pStream->length),
+                      QDateTime::currentMSecsSinceEpoch ());
     }
 }
 
@@ -1644,19 +1653,29 @@ void TCITransceiver::txAudioData(quint32 len, float * data)
     }
 }
 
-quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
+void TCITransceiver::resetRxAudioBlock ()
 {
-  static unsigned mstr0=999999;
-  qint64 ms0 = QDateTime::currentMSecsSinceEpoch() % 86400000;
-  unsigned mstr = ms0 % int(1000.0*m_period); // ms into the nominal Tx start time
-  if(mstr < mstr0/2) {              //When mstr has wrapped around to 0, restart the buffer
-    dec_data.params.kin = 0;
-    m_bufferPos = 0;
-  }
-  mstr0=mstr;
+  m_bufferPos = 0;
+  m_lastRxAudioMs = -1;
+}
 
+quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize, qint64 nowMs)
+{
   if (data && maxSize > 0)
     {
+      // The legacy destination wraps at UTC boundaries. Its 48 kHz input
+      // block belongs to the stream: a 15 s FT8 period is 52 * 3456 + 288
+      // output samples. Discarding the remainder shifts each following slot.
+      qint64 const periodMs = qMax<qint64> (1, qRound64 (1000.0 * m_period));
+      bool const newSlot = m_lastRxAudioMs < 0 || nowMs / periodMs != m_lastRxAudioMs / periodMs;
+      bool const ft8Stream = periodMs == 15000 && m_downSampleFactor == 4 && m_samplesPerFFT == 3456;
+      // A stalled event loop can delay the usual 43 ms packets. Discard
+      // only the incomplete block on a large gap, not the current slot.
+      bool const interrupted = nowMs < m_lastRxAudioMs || nowMs - m_lastRxAudioMs > 1000;
+      if (newSlot) dec_data.params.kin = 0;
+      if (interrupted || (newSlot && !ft8Stream)) m_bufferPos = 0;
+      m_lastRxAudioMs = nowMs;
+
       if (dec_data.params.kin < 0 || dec_data.params.kin > kMaxKin)
         {
           qWarning () << "TCI: clamping out-of-range kin:" << dec_data.params.kin;
@@ -1687,7 +1706,7 @@ quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize)
         {
           qDebug () << "dropped " << framesInput - framesAccepted
                     << " frames of data on the floor!"
-                    << dec_data.params.kin << mstr;
+                    << dec_data.params.kin << nowMs % periodMs;
         }
 
       for (size_t remaining = framesAccepted; remaining; )
@@ -1837,10 +1856,8 @@ void TCITransceiver::do_audio (bool on)
 {
   TRACE_CAT ("TCITransceiver", on << state ());
   audio_ = on;
-  if (on) {
-    dec_data.params.kin = 0;
-    m_bufferPos = 0;
-  }
+  resetRxAudioBlock ();
+  if (on) dec_data.params.kin = 0;
   if (tci_audio_ && tci_Ready && inConnected && _power_) {
     bool const tx_needs_stream = tx_audio_ || m_tuning || PTT_ || requested_PTT_;
     if (on || !tx_needs_stream) {
@@ -1852,6 +1869,7 @@ void TCITransceiver::do_audio (bool on)
 void TCITransceiver::do_period (double period)
 {
   TRACE_CAT ("TCITransceiver", period << state ());
+  if (m_period != period) resetRxAudioBlock ();
   m_period = period;
 }
 
@@ -1869,6 +1887,7 @@ void TCITransceiver::do_txvolume (qreal txvolume)
 void TCITransceiver::do_blocksize (qint32 blocksize)
 {
   TRACE_CAT ("TCITransceiver", blocksize << state ());
+  if (m_samplesPerFFT != blocksize) resetRxAudioBlock ();
   m_samplesPerFFT = blocksize;
 }
 

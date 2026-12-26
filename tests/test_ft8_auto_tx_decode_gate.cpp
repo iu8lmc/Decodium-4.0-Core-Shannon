@@ -11,6 +11,35 @@ class TestFt8AutoTxDecodeGate : public QObject
 {
     Q_OBJECT
 private slots:
+    void deepFollowsFastEvenAfterLateCapture()
+    {
+        using Budget = decodium::ft8::LiveBudget;
+        using Rx = decodium::ft8::RxDuringTx;
+        constexpr int remaining = Rx::maxOverrunMs - Rx::dispatchMarginMs - 650;
+        constexpr int deep = 2500;
+        // Previously a 4.5 s first pass left only 1.4 s for DEEP.
+        QVERIFY(remaining - 4500 < deep);
+        QCOMPARE(Budget::fastLimitMs(remaining, deep), 3150);
+        QCOMPARE(remaining - Budget::fastLimitMs(remaining, deep) - 250, deep);
+        QCOMPARE(Budget::fastLimitMs(remaining, 7000), 0);
+        QCOMPARE(Budget::fastLimitMs(5149, deep), 0);
+        QCOMPARE(Budget::fastLimitMs(5150, deep), 2400);
+    }
+
+    void embeddedBudgetBelongsToTheCapturedSlot()
+    {
+        using Budget = decodium::ft8::LiveBudget;
+        constexpr qint64 slot = 5759;
+        constexpr qint64 boundary = (slot + 1) * Gate::periodMs;
+        QCOMPARE(Budget::embeddedRemainingMs(slot, boundary - 24), 5774);
+        QCOMPARE(Budget::embeddedRemainingMs(slot, boundary), 5750);
+        QCOMPARE(Budget::embeddedRemainingMs(slot, boundary + 3350), Budget::embeddedDeepMinimumMs);
+        QCOMPARE(Budget::embeddedRemainingMs(slot, boundary + 5750), 0);
+        QCOMPARE(Budget::embeddedRemainingMs(slot, boundary + Gate::periodMs), 0);
+        QCOMPARE(Budget::embeddedRemainingMs(slot + 1, boundary), 0);
+        QCOMPARE(Budget::embeddedRemainingMs(-1, boundary), 0);
+    }
+
     void previousRxSurvivesOnlyTheTxBoundary()
     {
         using Rx = decodium::ft8::RxDuringTx;

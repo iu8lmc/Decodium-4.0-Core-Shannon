@@ -457,15 +457,20 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
                                   decodeQsoProgress, cqHint, 50, m_ft8ApEnabled, false,
                                   false, conservativeFullPassBudgetMs, false, interactiveThreadLimit);
         } else {
+            int const fastLimitMs = runDeepFollowup && !txStartPending && !labLowCpuFollowup
+                ? decodium::ft8::LiveBudget::fastLimitMs(conservativeFullPassBudgetMs,
+                                                       decodium::ft8::LiveBudget::deepMinimumMs())
+                : 0;
             bridgeLog("FT8 final fast pass: serial=" + QString::number(serial) +
                       " depth=" + QString::number(fastDepth) +
+                      " limitMs=" + QString::number(fastLimitMs) +
                       " ft8ap=0" +
                       (runDeepFollowup ? " followup=1" : " followup=0") +
                       (txStartPending ? " txPending=1" : QString()) +
                       " deepLatestMs=" + QString::number(deepFollowupLatestCompleteMs));
             queueFt8DecodeRequest(audioSnapshot, serial, nutc, slotIndexForUtc, fastDepth,
                                   decodeQsoProgress, cqHint, 50, false, false,
-                                  false, 0, false, interactiveThreadLimit);
+                                  false, fastLimitMs, false, interactiveThreadLimit);
         }
 
         if (runDeepFollowup) {

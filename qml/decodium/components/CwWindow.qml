@@ -795,7 +795,7 @@ GlassWindow {
             Lbl { text: qsTr("Exch") }
             Field { id: exchField; Layout.preferredWidth: 90; font.capitalization: Font.AllUppercase }
             Lbl { text: qsTr("Name") }
-            Field { id: nameField; Layout.fillWidth: true }
+            Field { id: nameField; Layout.preferredWidth: 120; Layout.maximumWidth: 180; Layout.fillWidth: true }
             Btn {
                 objectName: "cwLogQsoButton"
                 label: qsTr("Log QSO")
@@ -807,7 +807,7 @@ GlassWindow {
         // ── Le macro: tasti tutti uguali, tasto destro per cambiarli ────
         GridLayout {
             Layout.fillWidth: true
-            columns: win.width > 860 ? 6 : 4
+            columns: win.width > 860 ? 8 : 4
             columnSpacing: 6
             rowSpacing: 6
             Repeater {
@@ -864,61 +864,17 @@ GlassWindow {
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            spacing: 8
             Lbl { text: qsTr("Speed") }
-            Slider {
-                Layout.fillWidth: true
-                from: 5
-                to: 60
-                stepSize: 1
+            SpinBox {
+                objectName: "cwKeySpeed"
+                from: 5; to: 60; stepSize: 1
                 value: win.cw ? win.cw.wpm : 20
-                onMoved: win.cw.wpm = Math.round(value)
+                editable: true
+                onValueModified: if (win.cw) win.cw.wpm = value
+                textFromValue: function(value) { return value + " WPM" }
+                valueFromText: function(text) { return parseInt(text) || 5 }
             }
-            Text {
-                text: qsTr("%1 wpm").arg(win.cw ? win.cw.wpm : 20)
-                color: win.cText
-                font.family: win.mono
-                font.pixelSize: 12
-                font.bold: true
-            }
-        }
-
-        // ── Scrivere a mano quello che non sta in una macro ─────────────
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            spacing: 6
-            CheckBox {
-                text: qsTr("TX while typing")
-                checked: win.transmitWhileTyping
-                DecoTemplates.ToolTip.visible: hovered
-                DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
-                onToggled: {
-                    win.transmitWhileTyping = checked
-                    win.queuedTypedText = ""
-                    win.lastTypedPosition = freeText.text.length
-                    win.lastTypedText = freeText.text
-                }
-            }
-            Field {
-                id: freeText
-                Layout.fillWidth: true
-                font.capitalization: Font.AllUppercase
-                placeholderText: qsTr("write here and press Enter: it goes out in CW")
-                enabled: win.canSend || (win.transmitWhileTyping && win.cw && win.cw.sending)
-                onTextEdited: win.queueTypedInput(text)
-                onAccepted: {
-                    if (win.transmitWhileTyping) { win.flushTypedInput(); text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
-                    else if (win.canSend) { win.cw.sendText(text, win.ctx()); text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
-                }
-            }
-            Btn {
-                label: qsTr("Send")
-                visible: !win.transmitWhileTyping
-                live: win.canSend && freeText.text.trim().length > 0
-                onClicked: { win.cw.sendText(freeText.text, win.ctx()); freeText.text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
-            }
+            Item { Layout.fillWidth: true }
         }
 
         // ── Il decodificatore ──────────────────────────────────────────
@@ -933,12 +889,6 @@ GlassWindow {
             RowLayout {
                 id: decoderSwitches
                 spacing: 8
-                Switch {
-                    text: qsTr("Decoder")
-                    font.pixelSize: win.width < 820 ? 11 : 14
-                    checked: win.cw ? win.cw.decoderOn : true
-                    onToggled: win.cw.decoderOn = checked
-                }
                 Switch {
                     text: qsTr("Multi-signal CW (experimental)")
                     font.pixelSize: win.width < 820 ? 11 : 14
@@ -1233,6 +1183,32 @@ GlassWindow {
             }
         }
 
+        // ── Scrivere a mano quello che non sta in una macro ─────────────
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 6
+            Field {
+                id: freeText
+                Layout.fillWidth: true
+                font.capitalization: Font.AllUppercase
+                placeholderText: qsTr("write here and press Enter: it goes out in CW")
+                enabled: win.canSend || (win.transmitWhileTyping && win.cw && win.cw.sending)
+                onTextEdited: win.queueTypedInput(text)
+                onAccepted: {
+                    if (win.transmitWhileTyping) { win.flushTypedInput(); text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
+                    else if (win.canSend) { win.cw.sendText(text, win.ctx()); text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
+                }
+            }
+            Btn {
+                label: qsTr("Send")
+                visible: !win.transmitWhileTyping
+                live: win.canSend && freeText.text.trim().length > 0
+                onClicked: { win.cw.sendText(freeText.text, win.ctx()); freeText.text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
+            }
+        }
+
+
         // RX e TX restano separati: il testo trasmesso comprende le macro
         // gia' espanse, mentre il testo ricevuto continua a provenire dal
         // decoder CW.  I due colori rendono immediata la distinzione.
@@ -1242,7 +1218,7 @@ GlassWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             // Account for the 28px title bars, 4px spacing and 70px transcripts.
-            Layout.minimumHeight: 102 + (decodedCallsRow.visible ? 32 : 0)
+            Layout.minimumHeight: 120 + (decodedCallsRow.visible ? 32 : 0)
             Layout.minimumWidth: 0
             readonly property real availablePaneWidth: Math.max(1, width - win.trafficDividerWidth)
             readonly property real effectiveSplitRatio: win.clampTrafficSplitRatio(
@@ -1267,6 +1243,13 @@ GlassWindow {
                         font.pixelSize: 11
                         font.bold: true
                         font.letterSpacing: 1.0
+                    }
+                    Switch {
+                        text: qsTr("Decoder")
+                        font.pixelSize: 10
+                        spacing: 2
+                        checked: win.cw ? win.cw.decoderOn : true
+                        onToggled: if (win.cw) win.cw.decoderOn = checked
                     }
                     Btn { label: qsTr("Clear RX"); onClicked: win.cw.clearDecoder() }
                 }
@@ -1453,6 +1436,20 @@ GlassWindow {
                         font.bold: true
                         font.letterSpacing: 1.0
                     }
+                    CheckBox {
+                text: qsTr("TX while typing")
+                font.pixelSize: 10
+                spacing: 2
+                checked: win.transmitWhileTyping
+                DecoTemplates.ToolTip.visible: hovered
+                DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
+                onToggled: {
+                    win.transmitWhileTyping = checked
+                    win.queuedTypedText = ""
+                    win.lastTypedPosition = freeText.text.length
+                    win.lastTypedText = freeText.text
+                }
+            }
                     Btn { label: qsTr("Clear TX"); onClicked: win.cw.clearTxTranscript() }
                 }
                 Rectangle {

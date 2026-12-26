@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -254,7 +255,8 @@ namespace
 
   // Run the FT8 stage4 decoder once over a prepared PCM frame. Returns all
   // rows emitted. `nzhsym=50` corresponds to a completed 15s slot.
-  QList<DecodeRow> decode_ft8 (std::vector<qint16> const& samples)
+  QList<DecodeRow> decode_ft8 (std::vector<qint16> const& samples, int nzhsym = 50,
+                              int ndepth = 3, bool resume = false)
   {
     std::array<int, kMaxLines> snrs {};
     std::array<float, kMaxLines> syncs {};
@@ -267,7 +269,7 @@ namespace
     int nout = 0;
 
     int nqsoprogress = 0, nfqso = 1500, nftx = 0, nutc = 0, nfa = 200, nfb = 3000;
-    int nzhsym = 50, ndepth = 3, ncontest = 0, nagain = 0;
+    int ncontest = 0, nagain = 0;
     int lft8apon = 0, ltry_a8 = 0, lapcqonly = 0, napwid = 50, ldiskdat = 1;
     float emedelay = 0.0f;
     QByteArray my = to_fortran_field ("IW8XOU", 12);
@@ -275,7 +277,8 @@ namespace
     QByteArray hisgrid = to_fortran_field ("", 6);
 
     QMutexLocker locker {&decodium::fortran::runtime_mutex ()};
-    ftx_ft8_stage4_reset_c ();
+    if (!resume)
+      ftx_ft8_stage4_reset_c ();
     ftx_ft8_async_decode_stage4_c (samples.data (), &nqsoprogress, &nfqso, &nftx, &nutc,
                                    &nfa, &nfb, &nzhsym, &ndepth, &emedelay,
                                    &ncontest, &nagain, &lft8apon, &ltry_a8,
@@ -284,7 +287,8 @@ namespace
                                    syncs.data (), snrs.data (), dts.data (), freqs.data (),
                                    naps.data (), quals.data (), bits77.data (),
                                    decodeds.data (), &nout);
-    ftx_ft8_stage4_reset_c ();
+    if (nzhsym == 50)
+      ftx_ft8_stage4_reset_c ();
     locker.unlock ();
 
     QList<DecodeRow> rows;
@@ -299,6 +303,36 @@ namespace
         rows.append (r);
       }
     return rows;
+  }
+
+  bool test_ft8_live_preview (QTextStream& out)
+  {
+    // A strong CQ enables saved subtractions. A second weak CQ needs
+    // samples that arrive after the 10.9 s preview, before 41 * 3456.
+    QString const strong = QStringLiteral ("CQ K1ABC FN42");
+    QString const weak = QStringLiteral ("CQ 9H1SR JM75");
+    auto pcm = to_pcm_frame (generate_tx_wave (Mode::Ft8, strong, 1500.0f),
+                            kFt8Samples, 6000, 0.024f);
+    auto const second = to_pcm_frame (generate_tx_wave (Mode::Ft8, weak, 1300.0f),
+                                     kFt8Samples, 6000, 0.00612f);
+    std::mt19937 noise {10};
+    for (size_t i = 0; i < pcm.size (); ++i)
+      pcm[i] += second[i] + static_cast<int> (noise () >> 19) - 4096;
+
+    auto preview = pcm;
+    std::fill (preview.begin () + 130800, preview.end (), 0);
+    auto const early = decode_ft8 (preview, 41, 2);
+    auto const final = decode_ft8 (pcm, 50, 2, true);
+    auto count = [] (QList<DecodeRow> const& rows, QString const& message) {
+      return std::count_if (rows.begin (), rows.end (), [&] (DecodeRow const& row) {
+        return canonical (row.text) == message;
+      });
+    };
+    bool const ok = count (early, strong) == 1 && count (final, strong) == 0
+                    && count (early, weak) + count (final, weak) == 1;
+    out << (ok ? "  [ OK ] " : "  [FAIL] ") << "FT8 live 41 -> 50: "
+        << early.size () << " early, " << final.size () << " final\n";
+    return ok;
   }
 
   QList<DecodeRow> decode_ft4 (std::vector<qint16> const& samples)
@@ -588,6 +622,7 @@ int main (int argc, char* argv[])
       out << "  sample_rate=" << kSampleRate << " Hz, carrier=" << kCarrierHz << " Hz\n\n";
 
       QList<QsoMessage> const qso = make_qso ();
+      bool const live_preview_ok = test_ft8_live_preview (out);
 
       QList<ModeResult> results;
 	      results.append (run_mode (out, Mode::Ft8, qso));
@@ -602,7 +637,7 @@ int main (int argc, char* argv[])
           passed += r.passed;
         }
 	      out << "=== TOTAL: " << passed << "/" << total << " messages roundtripped ===\n";
-	      return (passed == total && two_frequency_tx_ok) ? EXIT_SUCCESS : EXIT_FAILURE;
+      return (passed == total && two_frequency_tx_ok && live_preview_ok) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
   catch (std::exception const& e)
     {

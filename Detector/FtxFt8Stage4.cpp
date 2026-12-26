@@ -11223,8 +11223,11 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
   if (request.nzhsym <= 47)
     {
       copy_audio_to_float (request.iwave, state.dd);
-      state.dd1 = state.dd;
-      state.early_audio_samples = std::max (0, std::min (request.nzhsym * 3456, kFt8NMax));
+      // The 41 preview can arrive at 10.9 s, before 41 * 3456 samples
+      // exist. Its zero-padded raw audio must never overwrite the final
+      // capture. Only the 47 pass below produces a reusable residual.
+      state.early_audio_samples = 0;
+      state.lsubtracted.fill (false);
     }
 
   int ndecodes = request.nzhsym == 41 ? 0 : state.ndec_early;
@@ -11236,7 +11239,6 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
 
   if (stage_action == 2)
     {
-      state.dd1 = state.dd;
       state.ndec_early = 0;
       if (request.nzhsym < 50)
         {
@@ -11259,12 +11261,12 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
         {
           return;
         }
-      state.lsubtracted.fill (false);
       ftx_ft8_apply_saved_subtractions_c (state.dd.data (), state.itone_save.data (), kFt8Nn,
                                           state.ndec_early, state.f1_save.data (),
                                           state.xdt_save.data (), state.lsubtracted.data (),
                                           1, refine != 0 ? 1 : 0);
       state.dd1 = state.dd;
+      state.early_audio_samples = kFt8CarrySamples;
 	      std::array<float, kFt8Nh1> blank_sbase {};
 	      auto const& ap_sbase = state.early_sbase_valid ? state.early_sbase : blank_sbase;
 	      run_ap_passes (state, request, jseq, ap_sbase, collector);

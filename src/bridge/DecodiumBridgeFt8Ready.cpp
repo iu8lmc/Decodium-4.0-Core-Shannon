@@ -22,7 +22,6 @@
 #include <QScopedValueRollback>
 #include <QSet>
 #include <QStandardPaths>
-#include <cstdlib>
 #include <utility>
 using namespace decodium::seq;
 using decodium::decode_validation::isValidDecode;
@@ -1271,11 +1270,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         //
         // DECODIUM_FT8_DEEP_MIN_BUDGET rialza la soglia per spegnere lo stadio
         // (un valore sopra 6550 lo disattiva del tutto).
-        static int const kFt8DeepMinUsefulBudgetMs = [] {
-          char const* raw = std::getenv ("DECODIUM_FT8_DEEP_MIN_BUDGET");
-          int const v = raw ? std::atoi (raw) : 0;
-          return (v > 0 && v <= 20000) ? v : 2500;
-        }();
+        int const kFt8DeepMinUsefulBudgetMs = decodium::ft8::LiveBudget::deepMinimumMs();
         qint64 const correctedNowMs = correctedUtcEpochMs();
         int const budgetMs =
             qBound(0,
@@ -1311,18 +1306,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         bool const pressure = (labPendingLowCpuFollowup && !labLowCpuFollowup)
             || (m_lowCpuModeEnabled && !labLowCpuFollowup) || cpuPressureActive();
         if (stalePending || busyForTx || pressure || budgetMs < kFt8DeepMinUsefulBudgetMs) {
-            // P0 (1.0.403): se il deep e' tornato troppo tardi per essere utile
-            // (budgetMs < min) e NON per stale/tx/pressure, e' un segnale di backlog
-            // sul runtime_mutex single-flight: il worker e' indietro. Raffreddiamo il
-            // deep per qualche slot cosi' la pipeline early+fast drena e i fast pass
-            // tornano a essere consegnati (la produzione non e' mai toccata).
-            if (budgetMs < kFt8DeepMinUsefulBudgetMs && !stalePending && !busyForTx && !pressure) {
-                static constexpr int kFt8DeepBacklogCooldownSlots = 6;
-                m_ft8DeepFollowupCooldownSlots = kFt8DeepBacklogCooldownSlots;
-                bridgeLog(QStringLiteral("FT8 deep follow-up backlog: cooldown %1 slot (worker indietro, budgetMs=%2)")
-                              .arg(kFt8DeepBacklogCooldownSlots)
-                              .arg(budgetMs));
-            }
+            // A late capture or a busy band can exhaust this slot alone.
+            // DecodeBacklog and CpuPressure own the multi-slot cooldown.
             bridgeLog(QStringLiteral("FT8 final deep followup skipped after fast: budgetMs=%1 stale=%2 txBusy=%3 pressure=%4 latestMs=%5 nowMs=%6")
                           .arg(budgetMs)
                           .arg(stalePending ? 1 : 0)

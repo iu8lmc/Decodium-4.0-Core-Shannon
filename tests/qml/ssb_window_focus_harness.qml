@@ -3,6 +3,22 @@ import "../../qml/decodium/components"
 
 // The real SSB window with no audio devices, serial ports or radio backend.
 QtObject {
+    property QtObject freeDvRade: QtObject {
+        property bool available: true
+        property string mode: "V2"
+        property bool receiving: false
+        property bool transmitting: false
+        property bool audioMonitoring: false
+        property bool synced: false
+        property real snr: 0
+        property real frequencyOffset: 0
+        property int decodedSpeechFrames: 0
+        property string status: "Ready"
+        function stopTransmit() { transmitting = false }
+        function stopReceive() { receiving = false }
+        function startReceive() { receiving = true }
+        function startTransmit() { transmitting = true }
+    }
     property QtObject appEngine: QtObject {
         property var themeManager: null
         property var hamlibCat: null

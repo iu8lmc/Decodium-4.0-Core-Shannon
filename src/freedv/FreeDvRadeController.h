@@ -90,7 +90,7 @@ private:
     QAudioFormat speakerFormat_;
     QByteArray micPending_;
     QString micDeviceId_;
-    QString mode_{QStringLiteral("V1")};
+    QString mode_{QStringLiteral("V2")};
     QString status_{QStringLiteral("FreeDV/RADE support is not built")};
     QTimer guard_;
     QTimer txLead_;

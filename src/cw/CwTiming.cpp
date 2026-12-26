@@ -8,13 +8,21 @@ namespace decodium::cw {
 
 QVector<KeyEvent> timelineFor(const QString& text, int wpm)
 {
-    const int dot = 1200 / qBound(5, wpm, 60);
+    const int speed = qBound(5, wpm, 60);
     QVector<KeyEvent> out;
-    int gap = 0;           // quanto aspettare prima del prossimo "giu'"
+    qint64 elapsedUnits = 0;
+    int elapsedMs = 0;
+    int gap = 0;           // punti prima del prossimo "giu'"
     bool first = true;     // niente spazio di lettera prima della prima lettera di una parola
+    auto appendAfterUnits = [&](int units, bool down) {
+        elapsedUnits += units;
+        const int atMs = static_cast<int>((elapsedUnits * 1200 + speed / 2) / speed);
+        out.append({static_cast<quint16>(atMs - elapsedMs), down});
+        elapsedMs = atMs;
+    };
     for (const QChar c : text.toUpper()) {
         if (c == QLatin1Char(' ')) {
-            gap = dot * 7;
+            gap = 7;
             first = true;
             continue;
         }
@@ -22,13 +30,13 @@ QVector<KeyEvent> timelineFor(const QString& text, int wpm)
         if (code.isEmpty())
             continue;
         if (!first)
-            gap = dot * 3;
+            gap = 3;
         first = false;
         for (qsizetype i = 0; i < code.size(); ++i) {
-            const int length = code.at(i) == QLatin1Char('-') ? dot * 3 : dot;
-            out.append({static_cast<quint16>(qMin(gap, 32767)), true});
-            out.append({static_cast<quint16>(length), false});
-            gap = dot;     // un punto fra gli elementi
+            const int length = code.at(i) == QLatin1Char('-') ? 3 : 1;
+            appendAfterUnits(gap, true);
+            appendAfterUnits(length, false);
+            gap = 1;       // un punto fra gli elementi
         }
     }
     return out;

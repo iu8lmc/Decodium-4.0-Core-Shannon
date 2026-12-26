@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Ft8AutoTxDecodeGate.h"
+#include "Detector/Ft8LiveBudget.hpp"
 
 namespace decodium::ft8 {
 
@@ -10,7 +11,7 @@ struct RxDuringTx
 {
     static constexpr int periodMs = Ft8AutoTxDecodeGate::periodMs;
     static constexpr int maxOverrunMs = 6800;
-    static constexpr int dispatchMarginMs = 250;
+    static constexpr int dispatchMarginMs = LiveBudget::dispatchMarginMs;
     static constexpr int minThreads = 3;
 
     static constexpr bool previousSlot(std::int64_t slot, std::int64_t nowMs)

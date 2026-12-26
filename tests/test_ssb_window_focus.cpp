@@ -28,6 +28,7 @@ private slots:
     void heldMousePttStillStopsSafely();
     void heldMousePttSurvivesTransientMicrophoneEnumeration();
     void closeRequestsLoaderReleaseAndStopsActivity();
+    void radeSnrShowsOnlySynchronizedReception();
 
 private:
     QQuickItem *item(const char *name) const;
@@ -38,6 +39,20 @@ private:
     QObject *m_voice {};
     QObject *m_bridge {};
 };
+
+void TestSsbWindowFocus::radeSnrShowsOnlySynchronizedReception()
+{
+    auto *indicator = item("radeSnrIndicator");
+    auto *rade = m_harness->property("freeDvRade").value<QObject *>();
+    QVERIFY(indicator && rade);
+    QCOMPARE(indicator->property("text").toString(), QStringLiteral("SNR —"));
+    rade->setProperty("receiving", true);
+    rade->setProperty("snr", 7.3);
+    rade->setProperty("synced", true);
+    QTRY_COMPARE(indicator->property("text").toString(), QStringLiteral("SNR 7.3 dB"));
+    rade->setProperty("synced", false);
+    QTRY_COMPARE(indicator->property("text").toString(), QStringLiteral("SNR —"));
+}
 
 void TestSsbWindowFocus::init()
 {

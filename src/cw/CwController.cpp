@@ -829,7 +829,7 @@ void CwController::sendNextRigChunk()
     const QString chunk = m_rigQueuedText.left(count);
     m_rigQueuedText.remove(0, count);
     const int duration = CwKeyer::millisFor(chunk, m_wpm);
-    const int tail = qMax(100, 3 * (1200 / m_wpm));
+    const int tail = qMax(100, (3600 + m_wpm / 2) / m_wpm);
     const quint64 generation = ++m_rigGeneration;
     m_rigWaiting = true;
     m_audioDone.start(kRigDispatchWatchdogMs);

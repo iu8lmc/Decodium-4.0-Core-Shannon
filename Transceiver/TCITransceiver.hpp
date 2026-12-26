@@ -356,8 +356,10 @@ private:
   // samples for one increment of
   // data (a signals worth) at
   // the input sample rate
-  unsigned m_bufferPos;
-  quint32 writeAudioData (float * data, qint32 maxSize);
+  unsigned m_bufferPos {0};
+  qint64 m_lastRxAudioMs {-1};
+  void resetRxAudioBlock ();
+  quint32 writeAudioData (float * data, qint32 maxSize, qint64 nowMs);
   static size_t const bytesPerFrame = 2;
   // from Modulator
   quint16 readAudioData (float * data, qint32 maxSize, qreal txVolume);

@@ -349,12 +349,12 @@ QStringList CwKeyer::ports()
 
 int CwKeyer::millisFor(const QString& text, int wpm)
 {
-    const int dot = 1200 / qBound(5, wpm, 60);
-    int total = 0;
+    const int speed = qBound(5, wpm, 60);
+    qint64 units = 0;
     bool first = true;
     for (const QChar c : text.toUpper()) {
         if (c == QLatin1Char(' ')) {
-            total += dot * 7;          // sette punti fra due parole
+            units += 7;                // sette punti fra due parole
             first = true;
             continue;
         }
@@ -362,15 +362,18 @@ int CwKeyer::millisFor(const QString& text, int wpm)
         if (code.isEmpty())
             continue;
         if (!first)
-            total += dot * 3;          // tre punti fra una lettera e l'altra
+            units += 3;                // tre punti fra una lettera e l'altra
         first = false;
         for (qsizetype i = 0; i < code.size(); ++i) {
-            total += code.at(i) == QLatin1Char('-') ? dot * 3 : dot;
+            units += code.at(i) == QLatin1Char('-') ? 3 : 1;
             if (i + 1 < code.size())
-                total += dot;          // un punto fra gli elementi
+                ++units;               // un punto fra gli elementi
         }
     }
-    return total;
+    // Keep fractional dot durations until the end. Integer 1200/WPM shortened
+    // every unit (for example 66 ms instead of 66.67 ms at 18 WPM), making
+    // character and word gaps progressively too short in duration estimates.
+    return static_cast<int>((units * 1200 + speed / 2) / speed);
 }
 
 QString CwKeyer::morseOf(QChar c)
