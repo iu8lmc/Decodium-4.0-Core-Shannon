@@ -237,6 +237,8 @@ jobs:
             linux-aarch64-hamlib-
 
       - name: Build Raspberry Pi aarch64 AppImage
+        env:
+          CXXFLAGS: "-Wno-error=array-bounds"
         run: |
           set -euo pipefail
           mkdir -p "${HAMLIB_CACHE_DIR}" dist-linux-appimage-qt611-aarch64

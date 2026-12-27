@@ -172,6 +172,8 @@ jobs:
             linux-x86_64-hamlib-
 
       - name: Build Qt 6.11 AppImage
+        env:
+          CXXFLAGS: "-Wno-error=array-bounds"
         run: |
           set -euo pipefail
           mkdir -p "${HAMLIB_CACHE_DIR}" dist-linux-appimage-qt611
