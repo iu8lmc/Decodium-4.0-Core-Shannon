@@ -295,6 +295,11 @@ Type: filesandordirs; Name: "{app}\*"
 Type: dirifempty; Name: "{app}"
 
 [Files]
+Source: "{#SourceRoot}\Avvia-Prime-Advanced.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\Avvia-Prime-V11.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\Profilo-Advanced.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\LEGGIMI-Advanced.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceRoot}\PrimeMonitor.txt"; DestDir: "{app}"; Flags: ignoreversion
 ; Copia l'intero bundle portabile già preparato da windeployqt.
 ; In questo modo installer e portable restano sempre allineati 1:1.
 ; Esclude pollution di build CMake (oggetti, autogen, static libs, test, tools sperimentali).
@@ -366,6 +371,7 @@ Source: "{#SourceRoot}\COPYING"; DestDir: "{app}"; DestName: "COPYING.txt"; Flag
 Source: "{#SourceRoot}\third_party\com0com\*"; DestDir: "{app}\com0com"; Flags: ignoreversion
 
 [Icons]
+Name: "{group}\Decodium Prime Advanced"; Filename: "{app}\Avvia-Prime-Advanced.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"
 Name: "{group}\{#AppName}";              Filename: "{app}\{#AppExeName}"; IconFilename: "{app}\{#AppExeName}"
 Name: "{group}\Decodium PrimeSync V19"; Filename: "{app}\Run-PrimeSync-V19.cmd"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExeName}"; Comment: "FT8 PrimeSync V19"
 Name: "{group}\Disinstalla {#AppName}";  Filename: "{uninstallexe}"

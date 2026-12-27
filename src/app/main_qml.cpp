@@ -1,3 +1,4 @@
+#include "Detector/PrimeMonitor.hpp"
 #include "Detector/Ft8PrimeRetry.hpp"
 #include <cstring>
 // main_qml.cpp - QML entry point for Decodium3
@@ -21,6 +22,8 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlPropertyMap>
+namespace decodium::ft8_coherent { unsigned coolerActivity (); }
 #if DECODIUM_HAS_RTTY
 #include "DecoRttyHost.h"
 #endif
@@ -5978,6 +5981,57 @@ int main(int argc, char* argv[])
     }
 
     engine.rootContext()->setContextProperty("bridge", &bridge);
+    // Transfer only a monotonic counter from the DSP threads to the GUI.
+    auto* coolerStatus = new QQmlPropertyMap(&engine);
+    coolerStatus->insert("uses", 0u);
+    coolerStatus->insert("enabled", qEnvironmentVariableIsSet("PRIME_COOLING"));
+    auto publishPrime = [coolerStatus] {
+        auto const stats = prime_monitor::session.snapshot();
+        QVariantMap data;
+        data["visibleCount"] = stats.visible;
+        data["base"] = stats.base;
+        data["extra"] = stats.extra;
+        data["frames"] = stats.frames;
+        data["minimum"] = stats.minimum;
+        data["mean"] = stats.visible ? double(stats.sum)/stats.visible : 0.;
+        QVariantList rows;
+        for(int i=0;i<prime_monitor::Count;++i) {
+            auto const& m = prime_monitor::meters[i];
+            QVariantMap row;
+            row["tries"] = i==prime_monitor::Cooler ? qlonglong(decodium::ft8_coherent::coolerActivity()) : m.tries.load();
+            row["actions"] = m.actions.load();
+            auto const& diag=prime_monitor::diagnostic[i];
+            row["stalled"]=diag.stalled.load();
+            row["osd"]=diag.osd.load();
+            row["support"]=diag.support.load();
+            row["other"]=diag.other.load();
+            row["extraTries"]=diag.extraTries.load();
+            row["extraHits"]=diag.extraHits.load();
+            row["added"] = m.added.load();
+            row["uniqueCount"] = stats.attributed[i];
+            row["ms"] = m.cpu.load()/1000.;
+            rows.append(row);
+        }
+        data["rows"] = rows;
+        if (coolerStatus->value("monitor").toMap() != data)
+            coolerStatus->insert("monitor",data);
+    };
+    publishPrime();
+    auto* primePoll = new QTimer(coolerStatus);
+    QObject::connect(primePoll,&QTimer::timeout,coolerStatus,publishPrime);
+    primePoll->start(1000);
+    engine.rootContext()->setContextProperty("primeCoolerStatus", coolerStatus);
+    if (qEnvironmentVariableIsSet("PRIME_COOLING")) {
+        auto* poll = new QTimer(coolerStatus);
+        QObject::connect(poll, &QTimer::timeout, coolerStatus, [coolerStatus, last=0u]() mutable {
+            unsigned const count = decodium::ft8_coherent::coolerActivity();
+            if (count != last) {
+                last = count;
+                coolerStatus->insert("uses", count);
+            }
+        });
+        poll->start(200);
+    }
     engine.rootContext()->setContextProperty("sotaTracker", &sotaTracker);
     engine.rootContext()->setContextProperty("dxCalendarCache", &dxCalendarCache);
     engine.rootContext()->setContextProperty("appEngine", &bridge);

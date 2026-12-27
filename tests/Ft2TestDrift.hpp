@@ -5,6 +5,28 @@
 #include <fftw3.h>
 
 namespace ft2test {
+  // One smooth fade per frame, with a specified peak-to-trough depth.
+  // Preserve the actual energy of each waveform so SNR stays comparable.
+  template<class Samples>
+  void apply_fade (Samples& wave, float depth_db, int trial)
+  {
+    if (depth_db <= 0.f || wave.empty ()) return;
+    double const floor = std::pow (10., -depth_db / 20.);
+    double before = 0., after = 0.;
+    int i = 0;
+    for (auto& sample : wave)
+      {
+        double const phase = 6.283185307179586 * (double (i++) / wave.size () + (trial % 8) / 8.);
+        before += sample * sample;
+        sample *= floor + (1.-floor) * (1.+std::cos (phase)) * 0.5;
+        after += sample * sample;
+      }
+    if (after > 0.)
+      {
+        float const scale = static_cast<float> (std::sqrt (before / after));
+        for (auto& sample : wave) sample *= scale;
+      }
+  }
   // Deriva di frequenza lineare DENTRO la cornice del burst: 0 Hz all'inizio,
   // drift_hz alla fine (rampa, non un gradino). Serve a misurare se il
   // raggio di ricerca del sincronismo (ft2_sync_freq_radius_hz, default
@@ -17,9 +39,9 @@ namespace ft2test {
   // rampa di fase pi*drift_rate*t^2 (integrale di uno spostamento di
   // frequenza lineare in t) e si tiene la sola parte reale.
   template<class Samples>
-  void apply_linear_drift (Samples& wave, float drift_hz, float sample_rate)
+  void apply_linear_drift (Samples& wave, float drift_hz, float sample_rate, float phase0 = 0.f)
   {
-    if (drift_hz == 0.0f || wave.empty ())
+    if ((drift_hz == 0.0f && phase0 == 0.f) || wave.empty ())
       {
         return;
       }
@@ -59,7 +81,7 @@ namespace ft2test {
     for (int i = 0; i < n; ++i)
       {
         double const t = static_cast<double> (i) / static_cast<double> (sample_rate);
-        double const phase = static_cast<double> (kPi) * drift_rate * t * t;
+        double const phase = phase0 + static_cast<double> (kPi) * drift_rate * t * t;
         std::complex<float> const rot (static_cast<float> (std::cos (phase)),
                                        static_cast<float> (std::sin (phase)));
         wave[static_cast<size_t> (i)] = (buf[static_cast<size_t> (i)] * inv_n * rot).real ();

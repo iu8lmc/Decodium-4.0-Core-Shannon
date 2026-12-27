@@ -1,6 +1,7 @@
 #include "DecodiumBridge.h"
 #include <chrono>
 #include "Ft2AsyncTiming.hpp"
+#include "Sequencer/Ft2TimerRules.hpp"
 #include "Radio.hpp"
 #include "DecodeUtcTime.h"
 #include "DecodeSignalReport.h"
@@ -52,7 +53,10 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
     // close one: a phantom 73/RR73/RRR/TU made by the a-priori memory from the
     // tail of our own signal or from an old message would log a QSO that did
     // not happen (T77RN: PA0BTR closed on a "73" he never sent).
-    if (msg.endsWith(QLatin1Char('?')) && !decodium::seq::mayFeedRescuedDecodeToSequencer(msg)) {
+    // FT2 sync rows can carry AP-cache type 7 without a trailing '?'.
+    if ((msg.endsWith(QLatin1Char('?'))
+         || (m_mode == QStringLiteral("FT2") && f.value(5).trimmed() == QLatin1String("7")))
+        && !decodium::seq::mayFeedRescuedDecodeToSequencer(msg)) {
         bridgeLog(QStringLiteral("autoSequenceStep: low-confidence signoff ignored, it cannot close the QSO: %1").arg(msg));
         return;
     }
@@ -105,6 +109,15 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
         if (!advanceQsoState(3)) return;
         if (!getSetting(QStringLiteral("SuperFox"), false).toBool()) setTxFrequency(df);
         bridgeLog(QStringLiteral("Hound: report %1 from %2, TX3 selected").arg(exchange.report, m_dxCall));
+        return;
+    }
+    // A reply decoded from a local virtual-audio simulation cannot prove that
+    // the partner received our transmission. Leave it visible for inspection.
+    if (m_mode == QStringLiteral("FT2")
+        && !decodium::seq::mayFeedRescuedDecodeToSequencer(msg)
+        && decodium::seq::isUnverifiedVirtualAudio(audioInputDevice(), audioOutputDevice(), catConnected())) {
+        bridgeLog(QStringLiteral("autoSequenceStep: FT2 signoff ignored on unverified virtual audio: %1").arg(msg));
+        emit statusMessage(tr("FT2 signoff ignored: virtual audio transmission is unverified"));
         return;
     }
     QString const autoSeqDecodeIdentity =

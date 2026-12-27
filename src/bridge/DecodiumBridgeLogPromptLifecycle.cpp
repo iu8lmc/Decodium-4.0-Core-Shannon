@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "Sequencer/Ft2TimerRules.hpp"
 #include <QTimer>
 
 void decodiumBridgeAudioLevelLog(const QString&);
@@ -73,7 +74,10 @@ void DecodiumBridge::requestManualLogQso()
 
 void DecodiumBridge::logQso()
 {
-    if (promptToLogEnabled() && !m_qsoLogged) {
+    // A virtual audio loop without a connected CAT can simulate a complete
+    // exchange. Require an operator decision before recording or exporting it.
+    bool const virtualLoop = decodium::seq::isUnverifiedVirtualAudio(audioInputDevice(), audioOutputDevice(), catConnected());
+    if ((promptToLogEnabled() || virtualLoop) && !m_qsoLogged) {
         QVariantMap const preview = pendingLogQsoPreview();
         if (!preview.value(QStringLiteral("call")).toString().trimmed().isEmpty()) {
             promptLogQso();

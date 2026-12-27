@@ -1,3 +1,4 @@
+#include "Detector/PrimeMonitor.hpp"
 #include "DecodiumBridge.h"
 #include "Ft8RxDuringTx.h"
 #include "DecodiumBridgeTraceScope.h"
@@ -124,6 +125,7 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
     }
 
     appendDecodeMapToList(entry);
+    prime_monitor::session.displayed(utc.toStdString(),message.toStdString(),snr);
     if (legacy) {
         // A pending append-only delta cannot place a late row in its slot.
         rebuildBandActivityModel();
@@ -999,6 +1001,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             changed = true;
         }
         ++accepted;
+        if (decodeMode == QStringLiteral("FT8"))
+            prime_monitor::session.displayed(entryTime.toStdString(),msg.toStdString(),f[1].trimmed().toInt());
         if (signoffWatchCandidate) {
             bridgeLog(QStringLiteral("[SIGNOFFRX] accepted mode=%1 serial=%2 msg='%3' isMyCall=%4")
                           .arg(decodeMode.isEmpty() ? m_mode : decodeMode,

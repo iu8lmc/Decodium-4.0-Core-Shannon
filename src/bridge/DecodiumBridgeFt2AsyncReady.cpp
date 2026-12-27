@@ -159,6 +159,12 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
                     continue;
                 }
                 if (!decodium::seq::mayFeedRescuedDecodeToSequencer(f[4])) {
+                    if (m_currentTx == 2 && m_qsoStartedOn.isValid()
+                        && f[4].simplified().remove(QLatin1Char('?')).trimmed()
+                               .endsWith(QStringLiteral(" RR73"))) {
+                        m_ft2RejectedRr73QsoStart = m_qsoStartedOn;
+                        m_ft2RejectedRr73Partner = activeDx;
+                    }
                     // A low-confidence rescue may keep the exchange moving but never
                     // close it: a phantom 73/RR73/RRR/TU would log a QSO that did not
                     // happen (report from T77RN, 26/10/2026).

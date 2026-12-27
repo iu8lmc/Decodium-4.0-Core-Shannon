@@ -47,4 +47,11 @@ inline bool ft2CanResume(qint64 armed, qint64 now, bool rescued, int hz)
 {
     return armed > 0 && now >= armed && now - armed <= 120000 && !rescued && hz > 0;
 }
+// A virtual loop with no connected radio does not establish an on-air TX.
+inline bool isUnverifiedVirtualAudio(const QString& input, const QString& output, bool catConnected)
+{
+    return !catConnected && input.contains(QStringLiteral("VB-Audio"), Qt::CaseInsensitive)
+        && output.contains(QStringLiteral("VB-Audio"), Qt::CaseInsensitive);
+}
+
 }

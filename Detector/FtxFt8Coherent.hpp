@@ -18,6 +18,8 @@ struct Peak
 
 struct Decode
 {
+  bool lens79_retry {};
+  bool coolerRecovered {};
   std::array<signed char, 174> word {};
   std::array<float, 79 * 8> magnitudes {};
   float frequency {};
@@ -37,6 +39,8 @@ bool decode (std::complex<float> const* baseband, int count, Peak const& peak,
              Decode& result, Cancel cancel);
 
 using Spectra = std::array<std::complex<float>, 79 * 8>;
+bool decodeAdaptive (Spectra const& current, Decode& result);
+bool decodeTriple (Spectra const&, Spectra const&, Spectra const&, Decode&);
 bool decodePair (Spectra const& previous, Spectra const& current, Decode& result);
 
 // Check marginal legacy decodes before subtracting them from the audio.

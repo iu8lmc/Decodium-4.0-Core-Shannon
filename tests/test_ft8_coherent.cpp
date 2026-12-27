@@ -143,6 +143,14 @@ void check_pairs ()
   Decode hit;
   auto a = observation (tones (), 2.f, 18);
   auto b = observation (tones (), -3.f, 37);
+  auto curved = a;
+  for (int s = 0; s < 79; ++s)
+    for (int t = 0; t < 8; ++t)
+      curved[8*s+t] *= std::polar (1.f, 0.002f*(s-39)*(s-39));
+  require (decodeAdaptive (curved, hit) && hit.word == word (), "adaptive quadratic phase");
+  require (!decodeAdaptive ({}, hit), "adaptive silence");
+  require (!decodeAdaptive (observation (wrong_crc (), 2.f, 61), hit), "adaptive CRC");
+  hit = {};
   require (decodePair (a, b, hit) && hit.word == word (), "opposite phases");
   require (!decodePair (a, a, hit), "same spectrum used twice");
   require (!decodePair (a, {}, hit), "silent second slot");
@@ -160,6 +168,25 @@ void check_pairs ()
   for (int i = 0; i < 58; ++i)
     other[data (i)] = gray[4*changed[3*i]+2*changed[3*i+1]+changed[3*i+2]];
   require (!decodePair (a, observation (other, -3.f, 37), hit), "changed report");
+  auto c=observation(tones(),2.f,81);
+  auto changedSlot=observation(other,-3.f,93);
+  require(decodeTriple(a,b,c,hit) && hit.word==word(),"three independent slots");
+  require(!decodeTriple(a,b,a,hit),"repeated recording");
+  require(!decodeTriple(a,b,{},hit),"silent current");
+  require(!decodeTriple(a,no_data,c,hit),"missing block");
+  require(!decodeTriple(a,b,changedSlot,hit),"changed current");
+  require(!decodeTriple(a,changedSlot,c,hit),"changed middle");
+  require(!decodeTriple(changedSlot,b,c,hit),"changed first");
+  require(!decodeTriple(observation(wrong_crc(),2.f,61),observation(wrong_crc(),2.f,62),
+                        observation(wrong_crc(),2.f,63),hit),"triple CRC");
+  // Disjoint payload fragments, with all Costas groups preserved.
+  auto x=a,y=b,z=c;
+  for (int i=0;i<58;++i) {
+    if (i%3!=0) std::fill_n(x.begin()+8*data(i),8,0.f);
+    if (i%3!=1) std::fill_n(y.begin()+8*data(i),8,0.f);
+    if (i%3!=2) std::fill_n(z.begin()+8*data(i),8,0.f);
+  }
+  require(decodeTriple(x,y,z,hit) && hit.word==word(),"three complementary fragments");
   // Leave alternating symbols in the two slots, with both data blocks represented.
   for (int i = 0; i < 58; ++i)
     std::fill_n ((i % 2 ? a : b).begin () + 8*data (i), 8, 0.f);

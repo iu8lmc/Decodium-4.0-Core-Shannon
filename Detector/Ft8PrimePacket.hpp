@@ -16,8 +16,8 @@ struct Hit {
 struct Packet {
   std::array<short,180000> audio {};
   std::array<float,1920> noise {};
-  std::array<Candidate,48> attempts {};
-  std::array<Hit,48> hits {};
+  std::array<Candidate,96> attempts {};
+  std::array<Hit,108> hits {};
   int count {}, recovered {};
   std::int64_t slot {-1}, dialHz {};
   std::uint64_t session {};

@@ -16,6 +16,7 @@ struct Observation {
   std::array<std::complex<float>,79*8> spectra;
 };
 
+bool combineTriple(const Observation&,const Observation&,const Observation&,Hit&);
 bool combine(const Observation& previous, const Observation& current, Hit& result);
 
 struct Window {

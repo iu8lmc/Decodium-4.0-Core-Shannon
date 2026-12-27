@@ -1,0 +1,25 @@
+Prime Monitor integrato in Decodium Prime Advanced - SIC 4.2
+
+Avviare Avvia-Prime-Advanced.cmd dopo aver chiuso la precedente istanza.
+In FT8 attivare Deep Search. Aprire Prime Monitor con Ctrl+Maiusc+P,
+dal menu o facendo clic su PRIME COOL nel footer (PRIME su schermi stretti).
+Il LED azzurro indica il passaggio PrimeCooler, anche se non ha esito positivo.
+
+I totali FT8 partono all'avvio e si aggiornano ogni secondo anche a finestra
+chiusa. Lo storico PrimeSync include anche FT4 e FT2. I CSV preesistenti non
+vengono importati.
+
+Testi RX unici: un testo per slot UTC, dopo i filtri. La frequenza non fa
+parte della chiave. SNR medio e minimo usano la prima ricezione mostrata.
+Aggiunte: risultati del singolo algoritmo prima dei filtri finali.
+Unici RX: testi attribuiti all'algoritmo, presenti in RX e assenti nella base
+dello stesso slot. Una ricezione puo' coinvolgere piu' tecnologie. I recuperi
+complessivi sono deduplicati e possono essere rivisti dai passaggi successivi.
+Le differenze testuali, ad esempio un nominativo risolto da un hash, possono
+impedire l'associazione. PrimeSNR corregge rapporti e non aggiunge testi.
+Incremento interno: 100 x recuperi unici / testi base visibili. La base e'
+rilevata subito prima del recupero coerente, include AP e non equivale a una
+seconda esecuzione indipendente con tutte le tecnologie disattivate.
+CPU ms: stima cumulativa sul thread misurato (processo ausiliario per
+PrimeSync). Le misure si sovrappongono e risentono della risoluzione di Windows.
+Non sommare le righe. Le misure PrimeSNR includono solo le stime operative.

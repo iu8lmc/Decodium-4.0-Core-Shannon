@@ -1,3 +1,6 @@
+#include "PrimeShortSync.hpp"
+#include <cstring>
+thread_local std::vector<int> prime_short::recovered;
 #include "Ft8PrimeRetry.hpp"
 #include "Ft8PrimeProjection.hpp"
 #include "Ft8PrimeBatch.hpp"
@@ -249,8 +252,6 @@ bool ft8_v19_riemann_grid ()
   return enabled;
 }
 
-double ft8_v19_score (Complex const (&z)[3][7])
-{
   // Slope grids and prior weights. The uniform entries are exactly the
   // values the original code computed inline, so with the Riemann variant
   // off the score is bit-for-bit unchanged.
@@ -273,6 +274,11 @@ double ft8_v19_score (Complex const (&z)[3][7])
     0.16055500043137683, 0.13880599788477171, 0.11697821675692766,
     0.10571615024946168, 0.11785587647800966, 0.08474790317450431,
     0.10461090633368586, 0.06905844107542292}};
+  constexpr std::array<double, 3> amplitudes {{0.3548133892, 0.5011872336, 0.7079457844}};
+  constexpr std::array<double, 3> amplitude_prior {{0.25, 0.50, 0.25}};
+
+double ft8_v19_score (Complex const (&z)[3][7])
+{
   bool const riemann = ft8_v19_riemann_grid ();
   // The grid is process-wide. All three amplitude hypotheses use the
   // same projection magnitudes for this set of matched Costas symbols.
@@ -281,8 +287,6 @@ double ft8_v19_score (Complex const (&z)[3][7])
   decodium::prime8::projection::Magnitudes magnitudes;
   decodium::prime8::projection::calculate (z, rotations, magnitudes);
 
-  constexpr std::array<double, 3> amplitudes {{0.3548133892, 0.5011872336, 0.7079457844}};
-  constexpr std::array<double, 3> amplitude_prior {{0.25, 0.50, 0.25}};
   constexpr double rho = 0.50;
   std::array<double, 3> amplitude_terms {};
 
@@ -863,6 +867,227 @@ extern "C" void ftx_sync2d_c (Complex const* cd0, int np, int i0,
   *sync = sync4_metric (cd0, np, i0, ctwk, itwk != 0);
 }
 
+// FT8 V19 likelihood adapted to four groups of four symbols. Keep
+// native FT2/FT4 templates and the fine carrier search. Marginalize
+// unknown symbol phase slopes when ranking the five timing candidates.
+static double short_phase_score (Complex const* x, Sync4Templates const& tpl, bool irregular)
+{
+  using Terms = std::array<double, 17>;
+  using Rotations = decodium::prime8::projection::Rotations;
+  static Rotations const regular (uniform_slopes), riemann (riemann_slopes);
+  auto const& rot = irregular ? riemann : regular;
+  Terms mag[4] {}, weight {}, commonWeight {};
+  for (int k = 0; k < 17; ++k)
+    {
+      bool const edge = k == 0 || k == 16;
+      double const p = irregular ? riemann_cell_widths[k] / 2 : (edge ? 0.5 : 1.) / 16;
+      weight[k] = std::log (p);
+      commonWeight[k] = std::log (0.8 * (irregular ? p : 1./17) + (edge ? 0.1 : 0.));
+    }
+  for (int g = 0; g < 4; ++g)
+    {
+      Complex symbols[4] {};
+      for (int i = 0; i < 64; ++i)
+        symbols[i/16] += x[33*32*g + 2*i] * std::conj ((*tpl.ref[g])[i]);
+      for (int k = 0; k < 17; ++k)
+        {
+          Complex z {};
+          for (int t = 0; t < 4; ++t)
+            z += symbols[t] * Complex (rot.re[t][k], rot.im[t][k]);
+          mag[g][k] = std::abs (z) / 4.; // 16 samples per symbol, unit RMS input
+        }
+    }
+  std::array<double, 3> likelihood {};
+  for (int a = 0; a < 3; ++a)
+    {
+      Terms joint {}, chain {};
+      double independent = 0;
+      for (int g = 0; g < 4; ++g)
+        {
+          Terms marginal {};
+          double const previous = g ? log_sum_exp (chain) : 0.;
+          for (int k = 0; k < 17; ++k)
+            {
+              double const f = log_i0 (2 * amplitudes[a] * mag[g][k]);
+              marginal[k] = f + weight[k];
+              joint[k] += f;
+              // With probability 1/2 retain the previous slope, else redraw.
+              chain[k] = g ? f + log_sum_exp (std::array<double,2> {{
+                  chain[k], previous + weight[k]}}) - std::log (2.) : marginal[k];
+            }
+          independent += log_sum_exp (marginal);
+        }
+      double const aligned = joint[8];
+      for (int k = 0; k < 17; ++k) joint[k] += commonWeight[k];
+      likelihood[a] = std::log (amplitude_prior[a]) - 16 * amplitudes[a] * amplitudes[a]
+        + log_sum_exp (std::array<double,4> {{std::log (0.31) + aligned,
+            std::log (0.48) + log_sum_exp (joint), std::log (0.18) + independent,
+            std::log (0.03) + log_sum_exp (chain)}});
+    }
+  return log_sum_exp (likelihood);
+}
+
+// Estimate residual carrier and timing on known symbols only. Each
+// group has its own unknown phase. Preserve the original window and LLRs
+// if the new alignment fails the mode's synchronization checks.
+prime_short::Correction prime_short::refine (Complex const* base, int count, int start,
+    float rate, Metric metric, float scale, int quality, std::array<float, 174>& llr)
+{
+  constexpr int length = 103 * 32;
+  if (!base || start < 0 || start > count - length) return {};
+  auto const flag = std::getenv ("DECODIUM_PRIME_REFINE");
+  if (flag && flag[0] == '0') return {};
+  Sync4Templates const original (nullptr, false);
+  float best = sync4_metric_templates (base, count, start, original);
+  Correction chosen;
+  auto const variant = std::getenv ("DECODIUM_PRIME_SHORT_GRID");
+  bool const adaptive = variant && (std::strcmp (variant, "uniform") == 0
+                                   || std::strcmp (variant, "riemann") == 0);
+  bool const irregular = adaptive && variant[0] == 'r';
+  std::array<float, 5> peaks {}, offsets {};
+  for (float hz : {0.f, -0.25f, 0.25f, -0.5f, 0.5f, -1.f, 1.f})
+    {
+      std::array<Complex, 64> tweak {};
+      Complex const step = std::polar (1.f, 4.f * kPi * hz / rate);
+      tweak[0] = 1.f;
+      for (int i = 1; i < 64; ++i) tweak[i] = tweak[i-1] * step;
+      Sync4Templates const tpl (tweak.data (), true);
+      for (int dt : {0, -1, 1, -2, 2})
+        {
+          int pos = start + dt;
+          if (pos < 0 || pos > count - length) continue;
+          float score = sync4_metric_templates (base, count, pos, tpl);
+          if (score > peaks[dt+2]) { peaks[dt+2] = score; offsets[dt+2] = hz; }
+          if (score > best) { best = score; chosen = {dt, hz}; }
+        }
+    }
+  if (adaptive)
+    {
+      double maximum = -1.e100;
+      for (int dt : {0, -1, 1, -2, 2})
+        {
+          if (!(peaks[dt+2] > 0.f)) continue;
+          float hz = offsets[dt+2];
+          std::array<Complex, 64> tweak {};
+          for (int i = 0; i < 64; ++i)
+            tweak[i] = std::polar (1.f, 4.f * kPi * hz * i / rate);
+          Sync4Templates const tpl (tweak.data (), true);
+          double score = short_phase_score (base + start + dt, tpl, irregular);
+          if (score > maximum) { maximum = score; chosen = {dt, hz}; }
+        }
+    }
+  if (!chosen.samples && !chosen.hz) return {};
+  std::array<Complex, length> corrected {};
+  Complex const step = std::polar (1.f, -2.f * kPi * chosen.hz / rate);
+  Complex phase {1.f, 0.f};
+  for (int i = 0; i < length; ++i)
+    {
+      corrected[i] = base[start + chosen.samples + i] * phase;
+      phase *= step;
+    }
+  std::array<float, 206 * 3> metrics {};
+  int bad = 0;
+  metric (corrected.data (), metrics.data (), &bad);
+  if (bad) return {};
+  constexpr int expected[4][8] = {{0,0,0,1,1,0,1,1},{0,1,0,0,1,1,1,0},
+                                  {1,1,1,0,0,1,0,0},{1,0,1,1,0,0,0,1}};
+  int matches = 0;
+  for (int g = 0; g < 4; ++g)
+    for (int i = 0; i < 8; ++i)
+      matches += (metrics[66*g+i] >= 0.f) == expected[g][i];
+  if (matches < quality) return {};
+  std::array<float, 174> columns[3] {};
+  for (int c = 0; c < 3; ++c)
+    for (int i = 0; i < 174; ++i)
+      columns[c][i] = scale * metrics[206*c + 8 + i + 8*(i/58)];
+  llr = consensus (columns[0], columns[1], columns[2]);
+  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+    std::fprintf (stderr, "PrimeRefine dt_samples=%d hz=%.2f sync=%d->%d\n",
+                  chosen.samples, chosen.hz, quality, matches);
+  return chosen;
+}
+
+// FT2/FT4 use four groups of four symbols. Project each matched group
+// onto a shared phase slope, allowing independent initial phases. Keep
+// the original score for all downstream quality and subtraction gates.
+bool prime_short::retry (Complex const* samples, int count, int start,
+                         Complex const* tweak, float score, float threshold,
+                         int& remaining)
+{
+  if (remaining <= 0 || !(score >= 0.9f * threshold && score < threshold)
+      || start < 0 || start > count - 103 * 32) return false;
+  --remaining;
+  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+    std::fprintf (stderr, "PrimeShort attempt\n");
+  Sync4Templates const tpl (tweak, true);
+  Complex symbols[4][4] {};
+  for (int g = 0; g < 4; ++g)
+    for (int i = 0; i < 64; ++i)
+      symbols[g][i / 16] += samples[start + g * 33 * 32 + 2 * i]
+                            * std::conj ((*tpl.ref[g])[i]);
+
+  // Symmetric residual slopes in radians per symbol. Require support
+  // from three groups and blend with the ordinary coherent metric.
+  static auto const rotations = [] {
+    std::array<std::array<Complex, 4>, 8> table {};
+    for (int k = 0; k < 8; ++k)
+      for (int s = 0; s < 4; ++s)
+        table[k][s] = std::polar (1.f, (k < 4 ? k - 4 : k - 3) * 0.25f * s);
+    return table;
+  } ();
+  for (auto const& rotation : rotations)
+    {
+      float total = 0.f, weakest = 1.e30f;
+      int support = 0;
+      for (auto const& group : symbols)
+        {
+          Complex z {};
+          for (int s = 0; s < 4; ++s) z += group[s] * rotation[s];
+          float const magnitude = std::abs (z) / 64.f;
+          total += magnitude;
+          weakest = std::min (weakest, magnitude);
+          if (magnitude >= threshold / 6.f) ++support;
+        }
+      if (support >= 3 && 0.5f * (score + total - weakest) >= threshold)
+        {
+          if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+            std::fprintf (stderr, "PrimeShort admitted\n");
+          return true;
+        }
+    }
+  return false;
+}
+
+// FT2 RX only. Reward pairs of matching groups without requiring phase
+// continuity across the payload. Normalize locally to limit burst interference.
+extern "C" int ftx_ft2_primesync_peak_c (Complex const* samples, int np, int lo, int hi)
+{
+  Sync4Templates const tpl (nullptr, false);
+  float best = 0.f;
+  int pos = -1;
+  hi = std::min (hi, np - 103 * 32);
+  for (int t = std::max (lo, 0); t <= hi; ++t)
+    {
+      float sum = 0.f, pairs = 0.f;
+      for (int g = 0; g < 4; ++g)
+        {
+          Complex z {};
+          float energy = 0.f;
+          for (int i = 0; i < 64; ++i)
+            {
+              auto const x = samples[t + g * 33 * 32 + 2*i];
+              z += x * std::conj ((*tpl.ref[g])[i]);
+              energy += std::norm (x);
+            }
+          float const match = energy > 0.f ? std::norm (z) / (64.f * energy) : 0.f;
+          pairs += sum * match;
+          sum += match;
+        }
+      if (pairs > best) { best = pairs; pos = t; }
+    }
+  return pos;
+}
+
 // FT2 only. Test a common phase across all four groups at the RX bin.
 extern "C" int ftx_ft2_costas_peak_c (Complex const* samples, int np, int lo, int hi)
 {
@@ -950,19 +1175,22 @@ extern "C" void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ib
   if (ibstp > 0 && ibstp <= 1024 && np >= 3296 && np <= 10000000
       && ibmin >= -10000 && ibmax <= 10000000)
     {
-      for (; i0 <= ibmax && i0 < 0; i0 += ibstp)
-        {
-          float const sync = sync4_metric_templates (cd0, np, i0, tpl);
-          if (sync > best) { best = sync; best_i = i0; }
-        }
-      for (; i0 + 3 * ibstp <= ibmax && i0 >= 0
-             && i0 + 3 * ibstp + 99 * 32 + 127 <= np - 1;
-           i0 += 4 * ibstp)
+      for (; i0 + 3 * ibstp <= ibmax; i0 += 4 * ibstp)
         {
           float powers[4][4];
           bool finite = true;
           for (int k = 0; k < 4 && finite; ++k)
-            finite = fourPowers (i0 + k * 33 * 32, *tpl.ref[k], powers[k]);
+            {
+              // At a slot boundary only the clipped Costas group needs
+              // scalar handling. Other groups still have four full windows.
+              int const start = i0 + k * 33 * 32;
+              if (start >= 0 && start + 3 * ibstp + 127 < np)
+                finite = fourPowers (start, *tpl.ref[k], powers[k]);
+              else
+                for (int j = 0; j < 4; ++j)
+                  powers[k][j] = sync4_power (cd0, np, start + j * ibstp,
+                                              *tpl.ref[k], k == 0, k == 3);
+            }
           for (int j = 0; j < 4; ++j)
             {
               float sync;

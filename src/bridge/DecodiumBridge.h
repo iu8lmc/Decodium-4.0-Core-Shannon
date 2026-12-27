@@ -3538,6 +3538,8 @@ private:
     bool   m_turboFeedbackEnabled {false};
     bool   m_fastLdpcEnabled {true};   // decoder LDPC veloce per FT2, acceso di serie
     bool   m_primeSyncEnabled {qEnvironmentVariable("DECODIUM_FT8_PRIMESYNC_V19") != QStringLiteral("0")};
+    QDateTime m_ft2RejectedRr73QsoStart;
+    QString m_ft2RejectedRr73Partner;
     bool   m_advAutoModeEnabled {true};
     bool   m_advNeuralSyncActive {false};
     bool   m_advTurboFeedbackActive {false};

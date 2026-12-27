@@ -1,4 +1,9 @@
+#include "Detector/PrimeMonitor.hpp"
+#include "preview11.hpp"
+#include "PrimePilotRank.hpp"
+#include "PrimeSic.hpp"
 #include "Ft8PrimeCombine.hpp"
+#include "PrimeAdaptive.hpp"
 // -*- Mode: C++ -*-
 #include "wsjtx_config.h"
 #include "commons.h"
@@ -7449,7 +7454,8 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                 Ft8CallGridHistoryState* call_grid_history_state,
                                 int jseq, int* primeMatches = nullptr,
                                 decodium::prime8::Baseband const* prepared = nullptr,
-                                decodium::prime8::Observation* capture = nullptr)
+                                decodium::prime8::Observation* capture = nullptr,
+                                float* pilotScore = nullptr)
 {
   sync = 0.0f;
   f1 = 0.0f;
@@ -7592,6 +7598,28 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                         nullptr, current_cs.data (),
                                         s8.data (), &nsync, llra.data (), llrb.data (),
                                         llrc.data (), llrd.data (), llre.data ());
+          // Accept a duplicate only after refining both coordinates and checking
+          // the data tones against the payload already decoded in this slot.
+          if(auto* pkt=decodium::prime8::checking11; pkt && metric_attempt==0 && nsync>=7){
+            for(int idx=0;idx<pkt->knownCount;++idx){
+              auto const& k=pkt->known[idx];
+              if(!(std::abs(k.hz-f1)<=3.5f && std::abs(k.dt-(xdt-.5f))<=.09f))continue;
+              std::array<int,79> expected{};
+              if(!ftx_ft8_message77_to_itone_c(k.bits.data(),expected.data()))continue;
+              int match[2]={};
+              for(int i=0;i<58;++i){
+                int sym=i+(i<29?7:14);
+                auto first=s8.begin()+8*sym;
+                auto top=std::max_element(first,first+8);
+                if(*top>0 && top-first==expected[sym])++match[i/29];
+              }
+              if(match[0]>=12 && match[1]>=12 && match[0]+match[1]>=32){
+                ++pkt->skipped;
+                nbadcrc=1;
+                return false;
+              }
+            }
+          }
           // Keep the Costas count of the original candidate. Later metric
           // attempts and nearby companion candidates are independent.
           if (metric_attempt == 0 && capture)
@@ -7601,7 +7629,11 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
               capture->sync = nsync;
               capture->spectra = current_cs;
             }
-          if (primeMatches && metric_attempt == 0) *primeMatches = nsync;
+          if (primeMatches && metric_attempt == 0) {
+            *primeMatches = nsync;
+            if (pilotScore && nsync >= 6)
+              *pilotScore = decodium::prime8::pilotBonus(current_cs.data());
+          }
           if (trellis_enabled && !equalized_metrics)
             {
               plain_cs = current_cs;
@@ -8603,13 +8635,13 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
 
 	      if (lsubtract != 0)
 	        {
-	          // 1.0.298 (Quick-win A — parita' FT8 vs JTDX) — su decode profondo
+	          // 1.0.298 (Quick-win A â€” parita' FT8 vs JTDX) â€” su decode profondo
 	          // (ndepth>=4, stesso gate opt-in di fix #1/#2 "Deep Search") raffina il DT
 	          // del segnale forte PRIMA di sottrarlo: ftx_subtract_ft8_c con lrefinedt=1
 	          // fa un fit parabolico (idt -90/0/+90) per allineare il riferimento al
 	          // sub-campione, lasciando un residuo piu' pulito. Cosi' i segnali
 	          // SOVRAPPOSTI deboli (cluster a pochi Hz) emergono meglio nelle passate di
-	          // subtract-research successive — e' la radice del gap su banda affollata,
+	          // subtract-research successive â€” e' la radice del gap su banda affollata,
 	          // come JTDX. Costo: 3x subtract-eval solo sui forti in deep (trascurabile,
 	          // protetto dal deadline per-candidato). Vedi NOTA_UPSTREAM_FT8_PARITA_JTDX.md.
 	          int const refine_dt = (request.ndepth >= 3) ? 1 : 0;
@@ -9215,6 +9247,8 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
               || active_candidate_request->nft8cycles > 1
               || active_candidate_request->nft8rxfsens > 1;
           int originalMatches = 0;
+          float pilotScore = 0;
+          static const bool rankPilots = qEnvironmentVariableIntValue("DECODIUM_PRIME_RANK")==1;
           decode_main_candidate_cpp (fp_dd, &pass_newdat,
                                      *active_candidate_request, ipass,
                                      use_var_downsample, equalized_pipeline, imetric, lsubtract, apsym, aph10,
@@ -9225,7 +9259,8 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                                      dmin, nbadcrc, candidate_pass, iaptype,
                                      msg37, xsnr, itone, message77,
                                      &fp_a7_ref[static_cast<size_t> (jseq)],
-                                     &fp_cq_ref, &fp_cg_ref, jseq, &originalMatches);
+                                     &fp_cq_ref, &fp_cg_ref, jseq, &originalMatches, nullptr, nullptr,
+                                     rankPilots && request.retryQueue ? &pilotScore : nullptr);
           if (stage4_should_cancel ())
             {
               if (shifted_pass)
@@ -9419,7 +9454,7 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
           if (request.retryQueue && nbadcrc != 0 && !locked_known_cq_candidate
               && !shifted_pass && !stage4_should_cancel ())
             {
-              request.retryQueue->add (candidate.data () + icand * 4, originalMatches, sbase.data ());
+              request.retryQueue->add (candidate.data () + icand * 4, originalMatches, sbase.data (), pilotScore);
             }
           if (nbadcrc == 0)
             {
@@ -10038,23 +10073,30 @@ void run_ap_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq,
 // subtract from the audio used by any other decoder. Keep early passes and
 // fast profiles unchanged, and leave time to deliver the results.
 void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
-                           int jseq, int low, int high, AsyncCollector& collector)
+                           int jseq, int low, int high, AsyncCollector& collector, float* residual = nullptr, float anchorHz = 0.f, float anchorTime = 0.f)
 {
   if (!joint_ft8_enabled (request)) return;
   auto const stop = [] { return stage4_should_cancel () || stage4_remaining_ms () < 30; };
-  auto const peaks = decodium::ft8_coherent::search (
-      state.dd.data (), kFt8NMax, low, high, stop);
+  float* audio = residual ? residual : state.dd.data ();
+  auto peaks = decodium::ft8_coherent::search (
+      audio, kFt8NMax, low, high, stop);
+  // A final hypothesis at the cancelled carrier. The coherent decoder
+  // independently checks sync and both data blocks on the residual.
+  if (residual && prime_sic::aligned () && anchorHz>=low && anchorHz<=high && !stop ())
+    peaks.push_back ({anchorHz, anchorTime, 0.f});
+  int retries = 0, accepted = 0;
   int newdat = 1;
   std::array<std::complex<float>, kFt8A7DownsampleSize> baseband {};
   set_pack77_calls (request.mycall, request.hiscall);
   for (auto const& peak : peaks)
     {
       if (stop () || collector.count >= kFt8MaxLines) break;
-      ftx_ft8_downsample_c (state.dd.data (), &newdat, peak.frequency,
+      ftx_ft8_downsample_c (audio, &newdat, peak.frequency,
                             reinterpret_cast<fftwf_complex*> (baseband.data ()));
       decodium::ft8_coherent::Decode hit;
-      if (!decodium::ft8_coherent::decode (baseband.data (), kFt8NMax / 60, peak, hit, stop)
-          || hit.frequency < low || hit.frequency > high || stop ()) continue;
+      bool const decoded = decodium::ft8_coherent::decode (baseband.data (), kFt8NMax / 60, peak, hit, stop);
+      if (hit.lens79_retry) ++retries;
+      if (!decoded || hit.frequency < low || hit.frequency > high || stop ()) continue;
 
       FixedChars<kFt8DecodedChars> message = blank_fixed<kFt8DecodedChars> ();
       int quirky = 0;
@@ -10085,11 +10127,35 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
       ftx_ft8_finalize_main_result_c (xsnr, hit.start - 0.5f, request.emedelay,
                                       hit.hard_errors, hit.distance, &snr, &dt, &quality);
       int const previous = collector.count;
-      collector.append (peak.score, snr, dt, hit.frequency, message, 0, quality, hit.word.data ());
+      collector.append (peak.score > 0.f ? peak.score : float (hit.sync_hits), snr, dt, hit.frequency, message, 0, quality, hit.word.data ());
       if (collector.count == previous) continue;
+      if (hit.lens79_retry) ++accepted;
+      unsigned tags=0;
+      if(hit.lens79_retry) tags |= prime_monitor::tag(prime_monitor::Lens);
+      if(hit.coolerRecovered) {
+        tags |= prime_monitor::tag(prime_monitor::Cooler);
+        ++prime_monitor::meters[prime_monitor::Cooler].added;
+      }
+      if(tags) prime_monitor::session.observe(request.nutc,
+          std::string(message.data(),message.size()),tags,false);
       save_a7_entry (state.a7, jseq, dt, hit.frequency, message);
       save_call_grid_history (call_grid_history (), request, jseq, dt, hit.frequency, message);
       seed_pack77_hashes_from_message (message);
+    }
+  // One row per rescue pass with retries. Count only new collector entries.
+  prime_monitor::meters[prime_monitor::Lens].tries+=retries;
+  prime_monitor::meters[prime_monitor::Lens].added+=accepted;
+  auto const path = std::getenv ("DECODIUM_PRIMELENS79_CSV");
+  if (retries && path && *path)
+    {
+      static std::mutex logMutex;
+      std::lock_guard<std::mutex> lock {logMutex};
+      std::ofstream log (path, std::ios::app | std::ios::ate);
+      if (log && log.tellp () == 0) log << "unix_ms,utc,residual,retries,accepted\n";
+      using namespace std::chrono;
+      log << duration_cast<milliseconds> (system_clock::now ().time_since_epoch ()).count ()
+          << ',' << request.nutc << ',' << int (residual != nullptr)
+          << ',' << retries << ',' << accepted << '\n';
     }
 }
 
@@ -10424,6 +10490,34 @@ void run_fast_a7_repeated_hints (Ft8Stage4State& state, Ft8Request const& reques
 // The retry always has blank calls, no AP and no signal subtraction. This
 // makes its two timing searches independent across RF candidates. Keep the
 // decoder and hash-table operations in exactly the original candidate order.
+static bool finalizePrimeHit (decodium::prime8::Observation const& current,
+                              decodium::ft8_coherent::Decode const& hit,
+                              decodium::prime8::Hit& result, bool combined)
+{
+  auto const& word = hit.word;
+  int const format = 4*word[74] + 2*word[75] + word[76];
+  if (format != 1 && format != 2) return false;
+  std::array<int,79> tones {};
+  float snr = 0;
+  if (!ftx_ft8_message77_to_itone_c(word.data(), tones.data())
+      || !ftx_ft8_compute_snr_c(hit.magnitudes.data(), 8, 79, tones.data(), 0, 0,
+                                current.sync, &snr) || !std::isfinite(snr)) return false;
+  int quirky = 0;
+  auto msg = blank_fixed<kFt8DecodedChars>();
+  int const ok = legacy_pack77_unpack77bits_c(word.data(), 1, msg.data(), &quirky);
+  if (!ftx_ft8_validate_candidate_meta_c(word.data(), word.data(), hit.hard_errors, ok, quirky, 0)
+      || !is_strict_standard_ft8_message(msg) || has_malformed_call_word(msg)
+      || !is_plausible_ft8_message_for_emit(msg, word.data())
+      || !check_ft8_message(Ft8Request{}, word.data(), 0, msg)) return false;
+  result.message = msg;
+  std::copy_n(word.begin(), result.bits.size(), result.bits.begin());
+  result.frequency = current.hz;
+  ftx_ft8_finalize_main_result_c(snr, current.dt, 0, hit.hard_errors, hit.distance,
+                                 &result.snr, &result.dt, &result.quality);
+  result.combined = combined;
+  return true;
+}
+
 void decodium::prime8::retryCandidates (Packet& packet, float* audio, Window* capture, Batch batch)
 {
   Ft8Request request;
@@ -10436,6 +10530,8 @@ void decodium::prime8::retryCandidates (Packet& packet, float* audio, Window* ca
   std::array<int, 10> aph {};
   ftx_prepare_ft8_ap_c (request.mycall.data (), request.hiscall.data (), 0, apsym.data (), aph.data ());
   std::vector<Baseband> group;
+  int adaptiveLeft = prime_adaptive::enabled () ? 6 : 0;
+  auto const deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (500);
   if (batch.search && packet.count >= batch.width) group.resize (batch.width);
   int fresh = 1;
   for (int first = 0; first < packet.count;)
@@ -10474,7 +10570,19 @@ void decodium::prime8::retryCandidates (Packet& packet, float* audio, Window* ca
                                      int (packet.noise.size ()), sync, f, dt, base, hard, distance,
                                      bad, pass, type, hit.message, snr, tones, hit.bits,
                                      nullptr, nullptr, nullptr, -1, nullptr,
-                                     vectorised ? &group[j] : nullptr, capture ? &obs : nullptr);
+                                     vectorised ? &group[j] : nullptr, (capture || adaptiveLeft) ? &obs : nullptr);
+          if (bad && adaptiveLeft && obs.sync >= 7 && std::abs (obs.hz-c[0]) <= 6.25f
+              && std::chrono::steady_clock::now () < deadline)
+            {
+              --adaptiveLeft;
+              ft8_coherent::Decode single;
+              if (ft8_coherent::decodeAdaptive (obs.spectra, single)
+                  && finalizePrimeHit (obs, single, hit, false))
+                {
+                  packet.hits[packet.recovered++] = hit;
+                  continue;
+                }
+            }
           if (bad && capture && obs.sync >= 7 && std::abs (obs.hz-c[0]) <= 6.25f)
             capture->misses.push_back (obs);
           if (bad || type || !(std::abs (f-c[0]) <= 6.25f) || !std::isfinite (snr)) continue;
@@ -10486,33 +10594,21 @@ void decodium::prime8::retryCandidates (Packet& packet, float* audio, Window* ca
     }
 }
 
+bool decodium::prime8::combineTriple(const Observation& a,const Observation& b,
+                                     const Observation& now,Hit& result)
+{
+  if (!nearby(a,b) || !nearby(a,now) || !nearby(b,now)) return false;
+  ft8_coherent::Decode hit{};
+  return ft8_coherent::decodeTriple(a.spectra,b.spectra,now.spectra,hit)
+      && finalizePrimeHit(now,hit,result,true);
+}
+
 bool decodium::prime8::combine(const Observation& previous, const Observation& current, Hit& result)
 {
   if (!nearby(previous, current)) return false;
   ft8_coherent::Decode hit;
   if (!ft8_coherent::decodePair(previous.spectra, current.spectra, hit)) return false;
-  auto const& word = hit.word;
-  int const format = 4*word[74] + 2*word[75] + word[76];
-  if (format != 1 && format != 2) return false;
-  std::array<int,79> tones {};
-  float snr = 0;
-  if (!ftx_ft8_message77_to_itone_c(word.data(), tones.data())
-      || !ftx_ft8_compute_snr_c(hit.magnitudes.data(), 8, 79, tones.data(), 0, 0,
-                                current.sync, &snr) || !std::isfinite(snr)) return false;
-  int quirky = 0;
-  auto msg = blank_fixed<kFt8DecodedChars>();
-  int const ok = legacy_pack77_unpack77bits_c(word.data(), 1, msg.data(), &quirky);
-  if (!ftx_ft8_validate_candidate_meta_c(word.data(), word.data(), hit.hard_errors, ok, quirky, 0)
-      || !is_strict_standard_ft8_message(msg) || has_malformed_call_word(msg)
-      || !is_plausible_ft8_message_for_emit(msg, word.data())
-      || !check_ft8_message(Ft8Request{}, word.data(), 0, msg)) return false;
-  result.message = msg;
-  std::copy_n(word.begin(), result.bits.size(), result.bits.begin());
-  result.frequency = current.hz;
-  ftx_ft8_finalize_main_result_c(snr, current.dt, 0, hit.hard_errors, hit.distance,
-                                 &result.snr, &result.dt, &result.quality);
-  result.combined = true;
-  return true;
+  return finalizePrimeHit (current, hit, result, true);
 }
 
 extern "C" void ftx_ft8_a7d_c (float* dd0, int* newdat, char const call_1[12],
@@ -11587,7 +11683,226 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
     }
 
   run_ap_passes (state, primary_request, jseq, sbase, collector);
+  // The actual pre-rescue collector on this audio, including ordinary AP.
+  auto observeRange = [&](int first, unsigned mask) {
+    if (!collector.decodeds) return;
+    for(int i=first;i<collector.count;++i)
+      prime_monitor::session.observe(request.nutc,
+          std::string(collector.decodeds+i*kFt8DecodedChars,kFt8DecodedChars),mask,mask==0);
+  };
+  observeRange(0,0);
   run_joint_ft8_rescue (state, primary_request, jseq, ifa, ifb, collector);
+  if (request.nzhsym==50 && prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICcheck depth=%d rx=%d joint=%d lines=%d bits=%d again=%d\n",primary_request.ndepth,request.nfqso,int(joint_ft8_enabled(primary_request)),collector.count,int(collector.bits77!=nullptr),int(request.nagain));
+  if (prime_sic::unified () && joint_ft8_enabled (primary_request)
+      && !request.nagain && !request.emedelay
+      && collector.bits77 && collector.freqs && collector.dts && collector.snrs && collector.naps)
+    {
+      // Freeze the candidate list before rescue so retries cannot feed themselves.
+      std::vector<int> anchors;
+      for (int i=0; i<collector.count; ++i)
+        if (!collector.naps[i] && collector.dts[i]>=-0.5f && collector.dts[i]<=1.85f
+            && collector.snrs[i]>=-15) anchors.push_back(i);
+      std::stable_sort(anchors.begin(),anchors.end(),[&](int a,int b){
+        return collector.snrs[a]>collector.snrs[b];
+      });
+      bool const iterative = prime_sic::flag ("DECODIUM_PRIMESIC357_V3");
+      bool const targeted = iterative && prime_sic::flag ("DECODIUM_PRIMESIC41");
+      std::array<bool,kFt8MaxLines> snrAdjusted {};
+      if (targeted && request.retryQueue && anchors.size()>3) {
+        // Keep the original three. Only extend for nearby failed sync candidates.
+        auto& queue = *request.retryQueue;
+        std::lock_guard<std::mutex> guard(queue.mutex);
+        auto const unsupported = [&](int i) {
+          for (auto const& miss : queue.misses) {
+            float const gap = std::abs(miss.values[0]-collector.freqs[i]);
+            if (miss.matches>=12 && gap>=2.f && gap<=24.f) return false;
+          }
+          return true;
+        };
+        anchors.erase(std::remove_if(anchors.begin()+3,anchors.end(),unsupported),anchors.end());
+      }
+      int const cap = targeted && request.retryQueue ? 7 : (iterative ? 3 : 1);
+      const bool revisit = targeted && request.retryQueue && prime_sic::flag("DECODIUM_PRIMESIC42");
+      std::vector<float> removedCenters;
+      int applied = 0;
+      auto const stats = iterative ? std::getenv ("DECODIUM_PRIMESIC357_CSV") : nullptr;
+      auto audio=std::make_unique<decltype(state.dd)> ();
+      copy_audio_to_float (iwave,*audio);
+      for(int pass=0;pass<std::min(cap,int(anchors.size()));++pass) {
+        if (applied >= 3) break;
+        if(pass && (stage4_should_cancel() || stage4_remaining_ms()<450)) break;
+        int const best=anchors[pass];
+        if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICcandidate index=%d\n",best);
+        if (best>=0 && collector.count<kFt8MaxLines)
+          {
+            std::array<int,kFt8Nn> tones {};
+            auto word=collector.bits77+best*kFt8Bits;
+            if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICanchor hz=%.2f dt=%.3f snr=%d bits=%d\n",double(collector.freqs[best]),double(collector.dts[best]),int(collector.snrs[best]),int(std::any_of(word,word+kFt8Bits,[](signed char x){return x!=0;})));
+            if (std::any_of (word,word+kFt8Bits,[] (signed char bit) { return bit!=0; })
+                && ftx_ft8_message77_to_itone_c (word,tones.data ()))
+              {
+
+                float const hz=collector.freqs[best], start=collector.dts[best]+0.5f;
+                std::vector<std::complex<float>> fitted (kFt8NMax);
+                auto const started = std::chrono::steady_clock::now ();
+                int const prior = collector.count;
+                auto& sicMeter=prime_monitor::meters[prime_monitor::Sic];
+                ++sicMeter.tries;
+                prime_monitor::Timer sicTimer(prime_monitor::Sic);
+                bool const removed = prime30_ft8 (audio->data (),tones.data (),hz,start,fitted.data ());
+                if (removed)
+                  {
+                    ++applied;
+                    ++sicMeter.actions;
+                    if (revisit) removedCenters.push_back(hz);
+                    if (targeted && request.retryQueue && prime_sic::flag ("DECODIUM_PRIME_BOOST")) {
+                      auto& q = *request.retryQueue;
+                      std::lock_guard<std::mutex> guard(q.mutex);
+                      q.removedHz.push_back(hz);
+                      q.residual.assign(audio->begin(), audio->end());
+                    }
+                    snrAdjusted[best] = true;
+                    run_joint_ft8_rescue (state,primary_request,jseq,
+                                          std::max (ifa,int (hz)-24),std::min (ifb,int (hz)+25),
+                                          collector,audio->data (),hz,start);
+                    if (collector.count==prior && !std::getenv("SIC_BASELINE")
+                        && !stage4_should_cancel() && stage4_remaining_ms()>400)
+                      {
+                        auto isolated=std::make_unique<Ft8Stage4State>();
+                        isolated->dd=*audio;
+                        auto focused=primary_request;
+                        focused.nfqso=int(std::lround(hz));
+                        focused.lft8lowth=true;
+                        focused.lft8subpass=true;
+                        focused.lft8apon=false;
+                        focused.retryQueue=nullptr;
+                        focused.nft8cycles=2;
+                        focused.nft8rxfsens=2;
+                        int count=0;
+                        std::array<float,kFt8Nh1> floor {};
+                        run_main_passes(*isolated,focused,jseq,apsym,aph10,
+                          std::max(ifa,focused.nfqso-25),std::min(ifb,focused.nfqso+25),
+                          count,floor,collector,false);
+                      }
+                    if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICresult hz=%.1f added=%d\n",hz,collector.count-prior);
+                    sicMeter.added+=collector.count-prior;
+                    observeRange(prior,prime_monitor::tag(prime_monitor::Sic));
+                    // Only refine reports after decoding and acceptance are complete.
+                    // Monitor separate weak stations outside the operational window.
+                    // Local report only, never modify the collector.
+                    int probes=0;
+                    for(int i=0;i<collector.count && probes<4 && stage4_remaining_ms()>100 && !stage4_should_cancel();++i)
+                      {
+                        if(i==best || collector.naps[i] || collector.snrs[i]>-16 ||
+                           std::abs(collector.freqs[i]-hz)<=50.f) continue;
+                        auto bits=collector.bits77+i*kFt8Bits;
+                        if(!std::any_of(bits,bits+kFt8Bits,[](signed char v){return v!=0;}) ||
+                           !ftx_ft8_message77_to_itone_c(bits,tones.data())) continue;
+                        ++probes;
+                        int report=collector.snrs[i];
+                        std::fprintf(stderr,"SNRmonitor outside hz=%.2f\n",collector.freqs[i]);
+                        prime_ft8_residual_snr(audio->data(),tones.data(),collector.freqs[i],
+                                              collector.dts[i]+0.5f,&report,fitted.data());
+                      }
+                    std::fprintf(stderr,"SNRoperational\n");
+                    int remaining = 3;
+                    for (int i=0; i<collector.count && remaining>0; ++i)
+                      {
+                        if (stage4_should_cancel () || stage4_remaining_ms () < 30) break;
+                        if (i==best || (targeted && snrAdjusted[i]) || collector.naps[i] || collector.snrs[i]>-16
+                            || std::abs (collector.freqs[i]-hz)>50.f) continue;
+                        auto bits=collector.bits77+i*kFt8Bits;
+                        if (!std::any_of (bits,bits+kFt8Bits,[] (signed char bit) { return bit!=0; })
+                            || !ftx_ft8_message77_to_itone_c (bits,tones.data ())) continue;
+                        --remaining;
+                        int report = collector.snrs[i];
+                        auto& snrMeter=prime_monitor::meters[prime_monitor::Snr];
+                        ++snrMeter.tries;
+                        prime_monitor::Timer snrTimer(prime_monitor::Snr);
+                        if (prime_ft8_residual_snr (audio->data (),tones.data (),collector.freqs[i],
+                                                    collector.dts[i]+0.5f,&report,fitted.data ())) {
+                          // Bound cumulative correction to one validated estimate per message.
+                          ++snrMeter.actions;
+                          if(report!=collector.snrs[i]) ++snrMeter.added;
+                          snrAdjusted[i] = true;
+                          collector.snrs[i] = report;
+                        }
+                      }
+                  }
+                if (stats && *stats)
+                  {
+                    using namespace std::chrono;
+                    auto const elapsed = duration_cast<microseconds> (steady_clock::now () - started).count ();
+                    static std::mutex statsMutex;
+                    std::lock_guard<std::mutex> lock {statsMutex};
+                    std::ofstream log (stats, std::ios::app | std::ios::ate);
+                    if (log && log.tellp () == 0)
+                      log << "unix_ms,utc,rank,hz,removed,applied,added,elapsed_us\n";
+                    log << duration_cast<milliseconds> (system_clock::now ().time_since_epoch ()).count ()
+                        << ',' << request.nutc << ',' << pass+1 << ',' << hz << ',' << int (removed)
+                        << ',' << applied << ',' << collector.count-prior << ',' << elapsed << '\n';
+                  }
+              }
+          }
+      }
+      if (revisit && !removedCenters.empty() && !stage4_should_cancel() && stage4_remaining_ms()>500) {
+        // A later subtraction can uncover an earlier search region. Also inspect
+        // the outer overlap of two FT8 signals, beyond the initial +/-25 Hz.
+        struct Region { int hz, priority; };
+        std::vector<Region> regions;
+        {
+          auto& q=*request.retryQueue;
+          std::lock_guard<std::mutex> guard(q.mutex);
+          for (size_t i=0;i<removedCenters.size();++i) {
+            float const f=removedCenters[i];
+            for (size_t j=i+1;j<removedCenters.size();++j)
+              if (std::abs(f-removedCenters[j])<50.f)
+                regions.push_back({int(std::lround(f)),22});
+            for (auto const& m:q.misses) {
+              float const offset=m.values[0]-f;
+              if (m.matches<10 || std::abs(offset)<=25.f || std::abs(offset)>50.f) continue;
+              bool known=false;
+              for(int k=0;k<collector.count;++k)
+                if(std::abs(collector.freqs[k]-m.values[0])<2.f){ known=true; break; }
+              if(!known) regions.push_back({int(std::lround(f+(offset>0?37.f:-37.f))),m.matches});
+            }
+          }
+        }
+        std::stable_sort(regions.begin(),regions.end(),[](auto a,auto b){return a.priority>b.priority;});
+        std::vector<int> searched;
+        for(auto const& region:regions) {
+          if(searched.size()>=2 || stage4_should_cancel() || stage4_remaining_ms()<=500 ||
+             collector.count>=kFt8MaxLines) break;
+          if(std::any_of(searched.begin(),searched.end(),[&](int hz){return std::abs(hz-region.hz)<20;})) continue;
+          int const half=region.priority==22?25:14;
+          int const low=std::max(ifa,region.hz-half), high=std::min(ifb,region.hz+half);
+          if(high<=low || region.hz<low || region.hz>high) continue;
+          searched.push_back(region.hz);
+          auto& meter=prime_monitor::meters[prime_monitor::Sic];
+          prime_monitor::Timer timer(prime_monitor::Sic);
+          const int prior=collector.count;
+          auto isolated=std::make_unique<Ft8Stage4State>();
+          isolated->dd=*audio;
+          auto focused=primary_request;
+          focused.nfqso=region.hz;
+          focused.lft8lowth=true;
+          focused.lft8subpass=true;
+          focused.lft8apon=false;
+          focused.retryQueue=nullptr;
+          focused.nft8cycles=2;
+          focused.nft8rxfsens=2;
+          int count=0;
+          std::array<float,kFt8Nh1> floor{};
+          run_main_passes(*isolated,focused,jseq,apsym,aph10,low,high,count,floor,collector,false);
+          ++prime_monitor::diagnostic[prime_monitor::Sic].extraTries;
+          prime_monitor::diagnostic[prime_monitor::Sic].extraHits+=collector.count-prior;
+          meter.added+=collector.count-prior;
+          observeRange(prior,prime_monitor::tag(prime_monitor::Sic));
+          if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SIC42 revisit hz=%d width=%d added=%d\n",region.hz,high-low,collector.count-prior);
+        }
+      }
+    }
+
   collector.resolve_hash_placeholders (request.mycall, request.hiscall);
 }
 

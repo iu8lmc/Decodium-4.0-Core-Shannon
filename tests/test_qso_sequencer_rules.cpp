@@ -197,6 +197,17 @@ private slots:
     QVERIFY (!ft2CanResume(1000, 2000, false, 0));
   }
 
+  void virtualAudioRequiresVerification ()
+  {
+    using decodium::seq::isUnverifiedVirtualAudio;
+    QString const input = QStringLiteral("CABLE Output (VB-Audio Virtual Cable)");
+    QString const output = QStringLiteral("CABLE In 16ch (VB-Audio Virtual Cable)");
+    QVERIFY (isUnverifiedVirtualAudio(input, output, false));
+    QVERIFY (!isUnverifiedVirtualAudio(input, output, true));
+    QVERIFY (!isUnverifiedVirtualAudio(input, QStringLiteral("Radio USB"), false));
+    QVERIFY (!isUnverifiedVirtualAudio(QStringLiteral("Radio USB"), output, false));
+  }
+
   void ft2TimerGuards ()
   {
     using namespace decodium::seq;

@@ -362,6 +362,11 @@ if (MINGW)
 endif ()
 add_test (NAME test_ft8_mycall_ap COMMAND $<TARGET_FILE:test_ft8_mycall_ap>)
 
+add_executable (test_prime_monitor test_prime_monitor.cpp)
+target_include_directories (test_prime_monitor PRIVATE ${CMAKE_SOURCE_DIR})
+set_target_properties (test_prime_monitor PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test (NAME test_prime_monitor COMMAND $<TARGET_FILE:test_prime_monitor>)
+
 add_executable (test_ft8_coherent test_ft8_coherent.cpp)
 target_link_libraries (test_ft8_coherent wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
 add_test (NAME test_ft8_coherent COMMAND $<TARGET_FILE:test_ft8_coherent>)
@@ -940,6 +945,88 @@ set_tests_properties (test_ft2_recovery_reports PROPERTIES ENVIRONMENT
 add_test (NAME test_ft2_independent_trials COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 add_test (NAME test_ft2_narrow_noise COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 add_test (NAME test_ft2_phase_accum COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft2-phase-accum)
+add_test (NAME test_ft2_primesync COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft2-primesync)
+# Single-slot regressions. The first six require the alternate timing peak.
+function(add_ft2_v4_case seed snr hz ms message)
+  set(name test_ft2_v4_${seed})
+  add_test(NAME ${name} COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+  set_tests_properties(${name} PROPERTIES ENVIRONMENT
+    "DECODIUM_FT2_PRIMESYNC_V4=1;DECODIUM_FT2_SYNC2D=1;DECODIUM_FT2_ACCUMULO=0;DECODIUM_FT2_LOCAL_NOISE=1;DECODIUM_WEAK_TEST_MODE=FT2;DECODIUM_WEAK_TEST_BENCH=1;DECODIUM_WEAK_TEST_TRIALS=1;DECODIUM_WEAK_TEST_FT2_SNR=${snr};DECODIUM_WEAK_TEST_MESSAGE=${message};FT2_BENCH_SEED_OFFSET=${seed};FT2_BENCH_OFFSET_HZ=${hz};FT2_BENCH_OFFSET_MS=${ms};FT2_BENCH_RADIUS_HZ=150;FT2_BENCH_REPEATS=1;FT2_BENCH_SINGLE_SLOT=1;${ARGN}")
+endfunction()
+add_ft2_v4_case(7300036 -17 -1 -90 "CQ JA1ABC PM95")
+add_ft2_v4_case(7300214 -17 -3  30 "CQ G4ABC IO91")
+add_ft2_v4_case(7300667 -18  1  30 "CQ G4ABC IO91")
+add_ft2_v4_case(7300878 -17  3 -90 "JA1ABC G4ABC RR73")
+add_ft2_v4_case(7300966 -17  1 -30 "JA1ABC G4ABC RR73")
+add_ft2_v4_case(7301087 -17  3  30 "JA1ABC G4ABC RR73")
+# A high soft distance alone must not reject this genuine unassisted RR73.
+add_ft2_v4_case(7300825 -17 -1 -90 "JA1ABC G4ABC RR73")
+set(ft2_v4_calls "FT2_BENCH_MYCALL=W1AW;FT2_BENCH_DXCALL=N0ABC")
+add_ft2_v4_case(8400000 -17 -2 -60 "W1AW N0ABC -12"  ${ft2_v4_calls} FT2_BENCH_PROGRESS=1)
+add_ft2_v4_case(8400301 -17 -2 -60 "W1AW N0ABC R-15" ${ft2_v4_calls} FT2_BENCH_PROGRESS=2)
+add_ft2_v4_case(8400600 -17 -2 -60 "W1AW N0ABC RR73" ${ft2_v4_calls} FT2_BENCH_PROGRESS=3)
+add_ft2_v4_case(8400901 -17 -2 -60 "W1AW N0ABC 73"   ${ft2_v4_calls} FT2_BENCH_PROGRESS=4)
+add_ft2_v4_case(9101500 -17 0 0 "W1AW N0ABC 73" ${ft2_v4_calls} FT2_BENCH_PROGRESS=4 FT2_BENCH_NOISE_ONLY=1)
+# A miss is acceptable at the sensitivity limit, an unrelated message is not.
+add_ft2_v4_case(6200740 -16 0 0 "K1ABC W9XYZ -12" DECODIUM_WEAK_TEST_ACCEPT_MISS=1)
+add_ft2_v4_case(11026289 -17 -2 60 "G4ABC JA1ABC R-15" DECODIUM_WEAK_TEST_ACCEPT_MISS=1
+  FT2_BENCH_MYCALL=G4ABC FT2_BENCH_DXCALL=JA1ABC FT2_BENCH_PROGRESS=2)
+add_ft2_v4_case(11099742 -18 0 -60 "G4ABC JA1ABC 73" DECODIUM_WEAK_TEST_ACCEPT_MISS=1
+  FT2_BENCH_MYCALL=G4ABC FT2_BENCH_DXCALL=JA1ABC FT2_BENCH_PROGRESS=4)
+add_ft2_v4_case(11002863 -17 -2 -60 "W1AW N0ABC RR73" ${ft2_v4_calls}
+  FT2_BENCH_PROGRESS=3 FT2_BENCH_NOISE_ONLY=1)
+add_ft2_v4_case(11041773 -15 0 0 "K1ABC G4ABC R-11" DECODIUM_WEAK_TEST_ACCEPT_MISS=1
+  FT2_BENCH_MYCALL=K1ABC FT2_BENCH_DXCALL=G4ABC FT2_BENCH_PROGRESS=2
+  FT2_BENCH_INTERFERER_HZ=0 FT2_BENCH_INTERFERER_SNR=-9 FT2_BENCH_INTERFERER_PHASE_DEG=90
+  FT2_BENCH_REQUIRE_INTERFERER=1)
+add_ft2_v4_case(11046191 -17 0 -60 "G4ABC JA1ABC -09" DECODIUM_WEAK_TEST_ACCEPT_MISS=1
+  FT2_BENCH_MYCALL=G4ABC FT2_BENCH_PROGRESS=0)
+foreach(seed IN ITEMS 11026289 11099742 11002863 11041773 11046191)
+  get_test_property(test_ft2_v4_${seed} ENVIRONMENT regression_env)
+  list(REMOVE_ITEM regression_env "DECODIUM_FT2_PRIMESYNC_V4=1")
+  add_test(NAME test_ft2_default_${seed} COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+  set_tests_properties(test_ft2_default_${seed} PROPERTIES ENVIRONMENT "${regression_env}")
+endforeach()
+# The regular search emitted a phantom CQ one tone below the stronger station.
+# Disable the timed retry to isolate the regular search from CPU load.
+add_ft2_v4_case(11011102 -15 0 0 "K1ABC G4ABC R-11" DECODIUM_WEAK_TEST_ACCEPT_MISS=1
+  FT2_BENCH_MYCALL=K1ABC FT2_BENCH_DXCALL=G4ABC FT2_BENCH_PROGRESS=2
+  FT2_BENCH_INTERFERER_HZ=0 FT2_BENCH_INTERFERER_SNR=-9 FT2_BENCH_INTERFERER_PHASE_DEG=315
+  FT2_BENCH_REQUIRE_INTERFERER=1 DECODIUM_FT2_COCHANNEL_MS=0)
+set(ft2_cochannel_env "DECODIUM_FT2_SYNC2D=1;DECODIUM_WEAK_TEST_MODE=FT2;DECODIUM_WEAK_TEST_FT2_SNR=-15;DECODIUM_WEAK_TEST_BENCH=1;DECODIUM_WEAK_TEST_TRIALS=12;FT2_BENCH_INTERFERER_HZ=0;FT2_BENCH_INTERFERER_MS=0;FT2_BENCH_INTERFERER_SNR=-9;FT2_BENCH_INTERFERER_PHASE_DEG=135;FT2_BENCH_SEPARATE_SYNC=1;FT2_BENCH_SEED_OFFSET=9240144;FT2_BENCH_RADIUS_HZ=150;FT2_BENCH_REPEATS=1")
+add_test (NAME test_ft2_cochannel_lab COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft2_cochannel_lab PROPERTIES ENVIRONMENT "${ft2_cochannel_env};DECODIUM_FT2_COCHANNEL_MS=0;FT2_BENCH_COCHANNEL=1")
+add_test (NAME test_ft2_cochannel_timed COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+# Shift both stations to check that the retry follows the measured timestamp.
+set_tests_properties (test_ft2_cochannel_timed PROPERTIES ENVIRONMENT "${ft2_cochannel_env};DECODIUM_FT2_COCHANNEL_MS=0;FT2_BENCH_COCHANNEL=2;FT2_BENCH_OFFSET_MS=-120")
+add_test (NAME test_ft2_cochannel_tracking COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+string(REPLACE "INTERFERER_HZ=0" "INTERFERER_HZ=1.37" ft2_tracking_env "${ft2_cochannel_env}")
+set_tests_properties (test_ft2_cochannel_tracking PROPERTIES ENVIRONMENT
+  "${ft2_tracking_env};DECODIUM_FT2_COCHANNEL_MS=0;FT2_BENCH_COCHANNEL=2;FT2_BENCH_TRACK_PHASE=2;FT2_BENCH_INTERFERER_DRIFT_HZ=0.37")
+add_test (NAME test_ft2_native_cochannel COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft2_native_cochannel PROPERTIES ENVIRONMENT
+  "${ft2_tracking_env};FT2_BENCH_REQUIRE_INTERFERER=1;FT2_BENCH_INTERFERER_DRIFT_HZ=0.37")
+add_test (NAME test_ft2_native_cochannel_budget COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft2_native_cochannel_budget PROPERTIES ENVIRONMENT
+  "${ft2_tracking_env};FT2_BENCH_REQUIRE_INTERFERER=1;DECODIUM_FT2_COCHANNEL_MS=1;DECODIUM_WEAK_TEST_ACCEPT_MISS=1")
+# Reproduce two false second messages observed during the paired stress run.
+set(ft2_residual_env "DECODIUM_FT2_SYNC2D=1;DECODIUM_WEAK_TEST_MODE=FT2;DECODIUM_WEAK_TEST_FT2_SNR=-15;DECODIUM_WEAK_TEST_BENCH=1;DECODIUM_WEAK_TEST_TRIALS=1;FT2_BENCH_REQUIRE_INTERFERER=1;DECODIUM_WEAK_TEST_ACCEPT_MISS=1;FT2_BENCH_REPEATS=1")
+add_test (NAME test_ft2_residual_aligned COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft2_residual_aligned PROPERTIES ENVIRONMENT
+  "${ft2_residual_env};FT2_BENCH_INTERFERER_HZ=0;FT2_BENCH_INTERFERER_PHASE_DEG=90;FT2_BENCH_INTERFERER_SNR=-9;FT2_BENCH_SEED_OFFSET=8302695;FT2_BENCH_RADIUS_HZ=150")
+add_test (NAME test_ft2_residual_offset COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft2_residual_offset PROPERTIES ENVIRONMENT
+  "${ft2_residual_env};FT2_BENCH_INTERFERER_HZ=1.2;FT2_BENCH_INTERFERER_MS=-5;FT2_BENCH_INTERFERER_PHASE_DEG=45;FT2_BENCH_INTERFERER_SNR=-12;FT2_BENCH_SEED_OFFSET=8309933;FT2_BENCH_RADIUS_HZ=1300")
+# Leave DECODIUM_FT2_PRIMESYNC unset to exercise the application default.
+# A stronger signal 12 Hz away starts 96 ms later than the tuned station.
+foreach (radius IN ITEMS 150 1300)
+  add_test (NAME test_ft2_native_overlap_${radius} COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+  set_tests_properties (test_ft2_native_overlap_${radius} PROPERTIES ENVIRONMENT
+    "DECODIUM_FT2_SYNC2D=1;DECODIUM_WEAK_TEST_MODE=FT2;DECODIUM_WEAK_TEST_FT2_SNR=-15;DECODIUM_WEAK_TEST_BENCH=1;DECODIUM_WEAK_TEST_TRIALS=4;FT2_BENCH_INTERFERER_HZ=12;FT2_BENCH_INTERFERER_MS=96;FT2_BENCH_INTERFERER_SNR=-12;FT2_BENCH_SEED_OFFSET=341004;FT2_BENCH_RADIUS_HZ=${radius};FT2_BENCH_REPEATS=1")
+endforeach ()
+add_test (NAME test_ft2_primesync_noise COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+set_tests_properties (test_ft2_primesync_noise PROPERTIES ENVIRONMENT
+  "DECODIUM_FT2_PRIMESYNC=1;DECODIUM_FT2_SYNC2D=1;DECODIUM_WEAK_TEST_MODE=FT2;DECODIUM_WEAK_TEST_FT2_SNR=-17;DECODIUM_WEAK_TEST_BENCH=1;DECODIUM_WEAK_TEST_TRIALS=12;FT2_BENCH_NOISE_ONLY=1;FT2_BENCH_SEED_OFFSET=210000;FT2_BENCH_RADIUS_HZ=150;FT2_BENCH_REPEATS=1")
 add_test (NAME test_ft2_multisymbol_drift COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 set_tests_properties (test_ft2_multisymbol_drift PROPERTIES ENVIRONMENT
   "DECODIUM_FT2_MULTISYMBOL=1;DECODIUM_FT2_BICM=1;DECODIUM_WEAK_TEST_MODE=FT2;DECODIUM_WEAK_TEST_FT2_SNR=-13;DECODIUM_WEAK_TEST_BENCH=1;DECODIUM_WEAK_TEST_TRIALS=8;FT2_BENCH_INTRA_DRIFT_HZ=2;FT2_BENCH_OFFSET_HZ=-1;FT2_BENCH_RADIUS_HZ=150;FT2_BENCH_REPEATS=1;DECODIUM_FT2_SYNC2D=1")

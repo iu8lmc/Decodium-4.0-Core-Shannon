@@ -6569,7 +6569,7 @@ GlassApplicationWindow {
 
                             DecoTemplates.Button {
                                 id: primeSyncButton
-                                visible: bridge.mode === "FT8"
+                                visible: ["FT8", "FT4", "FT2"].indexOf(bridge.mode) >= 0
                                 Layout.preferredWidth: 64
                                 Layout.preferredHeight: 16
                                 text: "PrimeSync"
@@ -6605,7 +6605,7 @@ GlassApplicationWindow {
                                     }
                                 }
                                 DecoTemplates.ToolTip.visible: hovered
-                                DecoTemplates.ToolTip.text: checked ? qsTr("PrimeSync FT8 — ON") : qsTr("PrimeSync FT8 — OFF")
+                                DecoTemplates.ToolTip.text: qsTr("PrimeSync %1").arg(bridge.mode) + (checked ? " ON" : " OFF")
                             }
 
                             Rectangle {
@@ -12778,6 +12778,11 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 
         // Status Bar
         StatusBar {
+            onPrimeMonitorRequested: {
+                primeMonitor.showNormal()
+                primeMonitor.raise()
+                primeMonitor.requestActivate()
+            }
             Layout.fillWidth: true
             visible: !mainWindow.dxPeditionMode
             Layout.preferredHeight: visible ? implicitHeight : 0
@@ -14314,7 +14319,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         }
 
         MenuItem {
-            text: (primeMonitor.visible ? "✓ " : "☐ ") + qsTr("PrimeSync FT8") + "   Ctrl+Shift+P"
+            text: (primeMonitor.visible ? "✓ " : "☐ ") + qsTr("Prime Monitor · FT8 / FT4 / FT2") + "   Ctrl+Shift+P"
             onTriggered: {
                     if (primeMonitor.visible && primeMonitor.visibility !== Window.Minimized)
                         primeMonitor.hide()
@@ -18835,15 +18840,29 @@ NumberAnimation {
             }
         }
         function onPrimeRecovery(utc, message, snr, dt, hz, quality, combined) {
+            const labeled = message.startsWith("[FT2] ") || message.startsWith("[FT4] ")
+                            ? message : "[FT8] " + message
+            const slot = primeMonitor.slotTime(utc)
+            for (let i = 0; i < Math.min(64, primeHistory.count); ++i) {
+                const prev = primeHistory.get(i)
+                if (prev.slotUtc === slot && prev.decodedText === labeled
+                    && Math.abs(prev.audioHz - hz) <= 8) return
+            }
+            if (labeled.startsWith("[FT2] ")) ++primeMonitor.ft2Count
+            else if (labeled.startsWith("[FT4] ")) ++primeMonitor.ft4Count
+            else ++primeMonitor.ft8Count
             primeHistory.insert(0, {
                 slotUtc: primeMonitor.slotTime(utc),
-                decodedText: combined ? "2×  " + message : message, signalDb: snr, offsetSec: dt, audioHz: hz, score: quality
+                decodedText: combined ? "2×  " + labeled : labeled, signalDb: snr, offsetSec: dt, audioHz: hz, score: quality
             })
         }
     }
 
     Window {
         id: primeMonitor
+        property int ft2Count: 0
+        property int ft4Count: 0
+        property int ft8Count: 0
         property string lastSlot: ""
         property string lastOutcome: ""
         property int lastMs: 0
@@ -18866,12 +18885,12 @@ NumberAnimation {
             default:          return qsTr("Unknown")
             }
         }
-        title: qsTr("PrimeSync FT8 - Decodium")
+        title: qsTr("Prime Monitor · Decodium")
         visible: false
-        width: 760
-        height: 410
-        minimumWidth: 650
-        minimumHeight: 220
+        width: Math.min(880, Screen.desktopAvailableWidth)
+        height: Math.min(690, Screen.desktopAvailableHeight - 60)
+        minimumWidth: 710
+        minimumHeight: 540
         color: mainWindow.bgDeep
         flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint | Qt.WindowStaysOnTopHint
         component PrimeRow: Rectangle {
@@ -18890,6 +18909,7 @@ NumberAnimation {
                         width: index === 1 ? parent.width - 402 : index === 0 ? 90 : 78
                         height: parent.height
                         text: modelData
+                        elide: Text.ElideRight
                         textFormat: Text.PlainText
                         font.family: "Consolas"
                         font.pixelSize: 13
@@ -18911,6 +18931,17 @@ NumberAnimation {
                 Layout.minimumHeight: 44
                 Layout.maximumHeight: 44
                 Text {
+                    text: "Prime Monitor"
+                    font.pixelSize: 19
+                    font.bold: true
+                    color: mainWindow.textPrimary
+                }
+                Text {
+                    text: qsTr("  FT8  ·  Sessione")
+                    color: mainWindow.secondaryCyan
+                    font.pixelSize: 12
+                }
+                Text {
                     text: bridge.primeSyncEnabled ? qsTr("PrimeSync  ON") : qsTr("PrimeSync  OFF")
                     color: bridge.primeSyncEnabled ? mainWindow.successGreen : mainWindow.textSecondary
                     font.bold: true
@@ -18921,7 +18952,8 @@ NumberAnimation {
                     DragHandler { onActiveChanged: if (active) primeMonitor.startSystemMove() }
                 }
                 Text {
-                    text: qsTr("Session recoveries: %1").arg(primeHistory.count)
+                    text: "FT2 " + primeMonitor.ft2Count + "   FT4 " + primeMonitor.ft4Count
+                          + "   FT8 " + primeMonitor.ft8Count + "    " + qsTr("Total %1").arg(primeHistory.count)
                     color: mainWindow.textPrimary
                 }
                 ToolButton {
@@ -18937,6 +18969,26 @@ NumberAnimation {
                     }
                 }
             }
+            PrimeDashboard {
+                Layout.fillWidth: true
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                Layout.bottomMargin: 8
+                stats: primeCoolerStatus.monitor
+                ink: mainWindow.textPrimary
+                muted: mainWindow.textSecondary
+                surface: mainWindow.bgMedium
+                accent: mainWindow.secondaryCyan
+                positive: mainWindow.successGreen
+            }
+            Text {
+                Layout.leftMargin: 12
+                Layout.bottomMargin: 4
+                text: qsTr("Storico PrimeSync  ·  FT8 / FT4 / FT2")
+                color: mainWindow.secondaryCyan
+                font.bold: true
+                font.pixelSize: 13
+            }
             Text {
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
@@ -18944,7 +18996,7 @@ NumberAnimation {
                 text: primeMonitor.lastOutcome
                       ? qsTr("Last FT8 slot %1 UTC · %2 · %3 ms").arg(primeMonitor.lastSlot)
                             .arg(primeMonitor.outcomeText(primeMonitor.lastOutcome)).arg(primeMonitor.lastMs)
-                      : qsTr("No PrimeSync pass recorded this session")
+                      : qsTr("No FT8 pass recorded this session")
                 color: primeMonitor.lastOutcome === "busy" || primeMonitor.lastOutcome === "failed"
                        ? mainWindow.warningOrange : mainWindow.textPrimary
                 wrapMode: Text.WordWrap
@@ -18957,7 +19009,7 @@ NumberAnimation {
                 Layout.topMargin: 4
                 Layout.bottomMargin: 8
                 text: {
-                    const counts = [qsTr("Completed passes %1").arg(primeMonitor.completed),
+                    const counts = [qsTr("FT8 passes %1").arg(primeMonitor.completed),
                                     qsTr("Candidates checked %1").arg(primeMonitor.checkedCandidates),
                                     qsTr("Deferred passes %1").arg(primeMonitor.deferred)]
                     if (primeMonitor.failed) counts.push(qsTr("Failures %1").arg(primeMonitor.failed))
@@ -18975,7 +19027,7 @@ NumberAnimation {
                 Layout.maximumHeight: 30
                 heading: true
                 color: mainWindow.bgLight
-                cells: ["UTC", qsTr("FT8 message"), "SNR dB", "DT s", "Hz", qsTr("Quality")]
+                cells: ["UTC", qsTr("Mode / Message"), "SNR dB", "DT s", "Hz", qsTr("Quality")]
             }
             ListView {
                 Layout.fillWidth: true

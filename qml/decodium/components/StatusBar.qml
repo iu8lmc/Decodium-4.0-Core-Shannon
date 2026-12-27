@@ -9,6 +9,7 @@ import QtQuick.Controls
 
 Rectangle {
     id: statusBarComponent
+    signal primeMonitorRequested()
 
     property string catStatus: "Disconnected"
     property string pttStatus: "Ready"
@@ -322,6 +323,45 @@ Rectangle {
                     interval: 2000
                     onTriggered: decLed.testDecoding = false
                 }
+            }
+
+            Rectangle {
+                id: coolerLed
+                objectName: "primeCoolerLed"
+                readonly property var activity: typeof primeCoolerStatus !== "undefined" ? primeCoolerStatus : null
+                readonly property int uses: activity ? activity.uses : 0
+                visible: !!activity && !!bridge && bridge.mode === "FT8"
+                onUsesChanged: if (visible && uses > 0) coolerPulse.restart()
+                onVisibleChanged: if (!visible) coolerPulse.stop()
+                Timer { id: coolerPulse; interval: 1500 }
+                width: tightFooter ? 51 : 89
+                height: 18
+                radius: 9
+                color: coolerPulse.running ? "#254e66" : Qt.rgba(textPrimary.r,textPrimary.g,textPrimary.b,0.08)
+                border.color: coolerPulse.running ? "#52defb" : Qt.rgba(textPrimary.r,textPrimary.g,textPrimary.b,0.2)
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 3
+                    Rectangle {
+                        width: 7; height: 7; radius: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: coolerPulse.running ? "#65eaff" : textSecondary
+                        opacity: coolerPulse.running ? 1 : 0.45
+                    }
+                    Text {
+                        text: tightFooter ? "PRIME" : "PRIME  COOL"
+                        font.pixelSize: 9
+                        font.bold: true
+                        color: coolerPulse.running ? "#baf5ff" : textSecondary
+                    }
+                }
+                TapHandler { onTapped: statusBarComponent.primeMonitorRequested() }
+                HoverHandler { id: coolerHover; cursorShape: Qt.PointingHandCursor }
+                Accessible.role: Accessible.Button
+                Accessible.onPressAction: statusBarComponent.primeMonitorRequested()
+                ToolTip.visible: coolerHover.hovered
+                ToolTip.text: qsTr("Prime Monitor (Ctrl+Maiusc+P) · PrimeCooler: %1 interventi").arg(uses)
+                Accessible.name: ToolTip.text
             }
 
             // FT Threads indicator - shows active decoder threads

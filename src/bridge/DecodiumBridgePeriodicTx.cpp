@@ -873,6 +873,10 @@ void DecodiumBridge::checkAndStartPeriodicTx()
                 QString::number(effectiveMaxCallerRetries) + " su TX" +
                 QString::number(m_currentTx) + assistSuffix + " → halt";
             bridgeLog(retryReason);
+            bool const ft2ReportStopped = m_mode == QStringLiteral("FT2") && m_currentTx == 2;
+            bool const rejectedRr73 = ft2ReportStopped && m_qsoStartedOn.isValid()
+                && m_ft2RejectedRr73QsoStart == m_qsoStartedOn
+                && m_ft2RejectedRr73Partner == m_dxCall.trimmed().toUpper();
             QString const abandonedPartner = inferredPartnerForAutolog();
             if ((m_autoCqRepeat || m_multiAnswerMode) && m_qsoProgress > 1) {
                 if (m_autoCqRepeat) {
@@ -924,6 +928,11 @@ void DecodiumBridge::checkAndStartPeriodicTx()
                     emit qsoProgressChanged();
                 }
                 setCurrentTx(m_tx6.trimmed().isEmpty() ? 1 : 6);
+                if (ft2ReportStopped) {
+                    emit statusMessage(rejectedRr73
+                        ? tr("RR73 incerto scartato – limite tentativi TX2 (%1)").arg(effectiveMaxCallerRetries)
+                        : tr("Limite tentativi TX2 (%1)").arg(effectiveMaxCallerRetries));
+                }
             }
             return;
         }
