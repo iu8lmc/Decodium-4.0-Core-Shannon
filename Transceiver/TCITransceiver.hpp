@@ -209,7 +209,12 @@ protected:
   {
     static constexpr float K = 0x7FFF;
     for (size_t i {0}; i < numFrames; ++i) {
-       dest[i] = static_cast<int16_t>(K*source[i*2]);
+      // RX gain can push valid samples beyond full scale. Saturate before
+      // narrowing and keep malformed network samples out of the filter.
+      float const sample = source[2 * i];
+      dest[i] = qIsFinite (sample)
+        ? static_cast<qint16> (qBound (-32768.0f, K * sample, 32767.0f))
+        : 0;
     }
 
   }

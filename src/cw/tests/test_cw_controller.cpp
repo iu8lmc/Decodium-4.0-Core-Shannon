@@ -735,6 +735,34 @@ private slots:
         QCOMPARE(stops, 0);     // Never flush the final characters on completion.
     }
 
+    void icomJoinedCharactersWaitForLetterGap()
+    {
+        QSettings s(iniPath(), QSettings::IniFormat);
+        CwController c;
+        QStringList sent;
+        QList<qint64> times;
+        QElapsedTimer clock;
+        CwController::Hooks h;
+        h.rigKeyerAvailable = [] { return true; };
+        h.rigMorseTextLimit = [] { return icomTextLimit; };
+        h.usesIcomMorseJoins = [] { return true; };
+        h.rigCwRequiresExplicitPtt = [] { return false; };
+        h.sendRigMorse = [&](const QString& text, int) {
+            sent.append(text);
+            times.append(clock.elapsed());
+            return true;
+        };
+        c.setHooks(h);
+        c.start(&s);
+        c.setWpm(60);
+        clock.start();
+        c.sendText(QStringLiteral("&H"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(sent.size(), 2, 3000);
+        QCOMPARE(sent, (QStringList{QStringLiteral("&"), QStringLiteral("H")}));
+        QVERIFY(times[1] - times[0] >= CwKeyer::millisFor(QStringLiteral("&"), 60) + 60 - 15);
+        c.stop();
+    }
+
     void stoppingIcomCancelsTheUnsentTail_data()
     {
         QTest::addColumn<bool>("acknowledgeBeforeStop");

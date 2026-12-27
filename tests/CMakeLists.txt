@@ -930,6 +930,13 @@ if (MINGW)
   target_link_options (test_ftx_weak_decode PRIVATE -Wl,--stack,67108864)
 endif ()
 add_test (NAME test_ftx_weak_decode COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+add_test (NAME test_ft8_strong_reports COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft8-reports)
+add_test (NAME test_ft24_reports COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft24-reports)
+set_tests_properties (test_ft24_reports PROPERTIES ENVIRONMENT
+  "DECODIUM_FT4_FORCE_HARVEST_GRID=1;DECODIUM_FT4_DISABLE_HARVEST_GRID=0;DECODIUM_FT4_SYNC2D=0;DECODIUM_FT2_SYNC2D=1")
+add_test (NAME test_ft2_recovery_reports COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft2-recovery-reports)
+set_tests_properties (test_ft2_recovery_reports PROPERTIES ENVIRONMENT
+  "DECODIUM_FT2_ACCUMULO_BANCO=1;DECODIUM_FT2_SYNC2D=1")
 add_test (NAME test_ft2_independent_trials COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 add_test (NAME test_ft2_narrow_noise COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 add_test (NAME test_ft2_phase_accum COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft2-phase-accum)

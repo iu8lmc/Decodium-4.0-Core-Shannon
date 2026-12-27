@@ -1,6 +1,7 @@
 // RecentAllTxtHashIndex: righe recenti dei log ALL.TXT in RAM per risolvere i
 // nominativi <...> (src/bridge/LegacyHashResolve.cpp).
 #include "src/bridge/LegacyHashResolve.h"
+#include "src/bridge/NativeDecodeLogBatch.h"
 
 #include <QFile>
 #include <QTemporaryDir>
@@ -53,6 +54,39 @@ private:
     QString path(QString const& name) const { return dir_.filePath(name); }
 
 private slots:
+    void nativeFt8WritesOnceToSharedLog()
+    {
+        decodium::NativeDecodeLogBatch batch("FT8", "ALL.TXT", "ALL.TXT");
+        batch.append("261227_103300", 14.074, "4", "-1.0", "1500", "CQ K1ABC FN42 a1");
+        batch.append("261227_103300", 14.074, "-22", "0.1", "1300", "CQ W1XYZ FN31");
+        QCOMPARE(batch.primaryText, QStringLiteral(
+            "261227_103300     14.074  Rx  FT8      4 -1.0 1500  CQ K1ABC FN42\n"
+            "261227_103300     14.074  Rx  FT8    -22  0.1 1300  CQ W1XYZ FN31\n"));
+        QVERIFY(batch.legacyText.isEmpty());
+    }
+
+    void sharedFt8LogKeepsFallbackInOrder()
+    {
+        decodium::NativeDecodeLogBatch batch("FT8", "ALL.TXT", "ALL.TXT");
+        batch.append("261227_103300", 14.074, "3", "0.0", "1500", "CQ K1ABC FN42");
+        batch.append("261227_103300", 14.074, "-6", "0.0", "1300", "  a1");
+        QCOMPARE(batch.primaryText.count('\n'), 2);
+        QVERIFY(batch.primaryText.endsWith(QStringLiteral("  a1\n")));
+        QVERIFY(batch.legacyText.isEmpty());
+    }
+
+    void separateLogsAndOtherModesKeepBothFormats()
+    {
+        for (auto batch : {decodium::NativeDecodeLogBatch("FT8", "one.txt", "two.txt"),
+                           decodium::NativeDecodeLogBatch("FT4", "one.txt", "one.txt")}) {
+            batch.append("261227_103300", 14.074, "4", "-1.0", "1500", "CQ K1ABC FN42 a1");
+            QCOMPARE(batch.primaryText.count('\n'), 1);
+            QCOMPARE(batch.legacyText.count('\n'), 1);
+            QVERIFY(batch.primaryText.endsWith(QStringLiteral("CQ K1ABC FN42 a1\n")));
+            QVERIFY(batch.legacyText.endsWith(QStringLiteral("CQ K1ABC FN42\n")));
+        }
+    }
+
     void keepsOnlyRecentLines()
     {
         QString const log = path(QStringLiteral("recent_ALL.TXT"));

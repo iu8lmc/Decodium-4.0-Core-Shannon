@@ -1,4 +1,5 @@
 #include "Fil4Filter.hpp"
+#include <algorithm>
 #include <cmath>
 
 void fil4_cpp (int16_t const* id1, int32_t n1, int16_t* id2, int32_t& n2)
@@ -39,6 +40,7 @@ void fil4_cpp (int16_t const* id1, int32_t n1, int16_t* id2, int32_t& n2)
         float sum = 0.0f;
         for (int j = 0; j < NTAPS; ++j)
             sum += w[j] * t[j];
-        id2[i] = static_cast<int16_t>(std::lroundf(sum));
+        // Filter overshoot must saturate like DecodiumAudioSink, not wrap.
+        id2[i] = static_cast<int16_t>(std::clamp(std::lroundf(sum), -32768L, 32767L));
     }
 }

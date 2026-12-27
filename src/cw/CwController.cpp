@@ -842,11 +842,13 @@ void CwController::sendNextRigChunk()
     // two separately timed chunks omit the gap between adjacent letters.
     const int boundaryGap = !m_rigQueuedText.isEmpty() && !chunk.endsWith(QLatin1Char(' '))
         && !m_rigQueuedText.startsWith(QLatin1Char(' ')) ? letterGap : 0;
+    const bool joinedAtEnd = icom && !chunk.isEmpty()
+        && !icomJoinedMorse(chunk.back()).isEmpty();
     const quint64 generation = ++m_rigGeneration;
     m_rigWaiting = true;
     m_audioDone.start(kRigDispatchWatchdogMs);
     QPointer<CwController> self(this);
-    auto completed = [self, generation, duration, tail, icom, boundaryGap](const QString& error) {
+    auto completed = [self, generation, duration, tail, icom, boundaryGap, joinedAtEnd](const QString& error) {
         if (!self || !self->m_rigActive || generation != self->m_rigGeneration) return;
         self->m_rigWaiting = false;
         if (!error.isEmpty()) {
@@ -857,10 +859,11 @@ void CwController::sendNextRigChunk()
             // mark drains (#111), but never dump the whole macro into the
             // finite FIFO (#109). Carry the unplayed part across ACKs so
             // the lead does not accumulate and the final mark is protected.
-            const int drain = int(self->m_icomDrain.remainingTime()) + duration + boundaryGap;
+            const int drain = qMax(0, int(self->m_icomDrain.remainingTime())) + duration + boundaryGap;
             self->m_icomDrain = QDeadlineTimer(drain, Qt::PreciseTimer);
             const int lead = qMin(kIcomRefillLeadMs, duration / 2);
-            self->m_audioDone.start(self->m_rigQueuedText.isEmpty() ? drain + tail : drain - lead);
+            self->m_audioDone.start(self->m_rigQueuedText.isEmpty() ? drain + tail
+                                    : joinedAtEnd ? drain : qMax(0, drain - lead));
         } else {
             self->m_audioDone.start(duration + tail);
         }

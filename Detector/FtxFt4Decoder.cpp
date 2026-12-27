@@ -1,5 +1,6 @@
 #include "wsjtx_config.h"
 #include "commons.h"
+#include "Detector/FtxFourTonePower.hpp"
 #include "Detector/Ft4DecodeCancellation.hpp"
 
 #include <algorithm>
@@ -145,24 +146,6 @@ int ft4_sync_candidates_env (char const* name, int fallback, int hi)
   char const* e = std::getenv (name);
   int const n = e ? std::atoi (e) : 0;
   return n > 0 ? std::min (n, hi) : fallback;
-}
-
-// Stima di potenza del gruppo di toni attorno a f0 nella forma del secondo campo di
-// getcandidates4 (rapporto dello spettro medio lisciato sul fondo): da qui l'SNR mostrato.
-float ft4_lump_snr_field (float const* savg, float const* sbase, float f0)
-{
-  constexpr float kDfHz = 12000.0f / 2304.0f;
-  int const c = static_cast<int> (std::lround ((f0 + 31.25f) / kDfHz)) - 1;
-  if (c < 7 || c > kFt4Nh1 - 8 || sbase[c] <= 0.0f)
-    {
-      return 1.0f;
-    }
-  float sum = 0.0f;
-  for (int j = c - 7; j <= c + 7; ++j)
-    {
-      sum += savg[j];
-    }
-  return std::max (1.0f, (sum / 15.0f) / sbase[c]);
 }
 
 template <typename T>
@@ -1623,7 +1606,7 @@ void run_ft4_decode (short const* iwave,
             {
               merged[static_cast<size_t> (nm * 2)] = sf[static_cast<size_t> (k)];
               merged[static_cast<size_t> (nm * 2 + 1)] =
-                  ft4_lump_snr_field (savg.data (), sbase.data (), sf[static_cast<size_t> (k)]);
+                  decodium::ftx::four_tone_ratio (savg, sbase, sf[static_cast<size_t> (k)]);
               // se lo spettro medio ha gia' un candidato vicino, vale la sua stima di potenza
               // (alcuni cancelli del decoder la usano come soglia)
               for (int j = 0; j < ncand; ++j)
@@ -2393,10 +2376,12 @@ void run_ft4_decode (short const* iwave,
 
                       Ft4DecodeLine line;
                       line.sync = smax;
-                      if (snr > 0.0f)
+                      float const report_snr = decodium::ftx::four_tone_report_excess (
+                          savg, sbase, f1, snr);
+                      if (report_snr > 0.0f)
                         {
                           line.snr = static_cast<int> (std::lround (std::max (kFt4SnrFloor,
-                              10.0f * std::log10 (snr) - 14.8f)));
+                              10.0f * std::log10 (report_snr) - 14.8f)));
                         }
                       else
                         {

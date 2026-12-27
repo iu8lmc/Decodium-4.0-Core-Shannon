@@ -136,6 +136,7 @@ extern "C"
   void ftx_ft2_aligned_accum_c (std::complex<float> const*, float const*, int, float*, float*);
   void ftx_ft2_joint_scores_c (std::complex<float> const*, float const*, int, float*, float*, float*, float*, float*, float*);
   void ftx_ft2_set_accumulo_enabled_c (int on);
+  int ftx_ft2_accumulo_successi_c ();
 }
 
 namespace
@@ -469,7 +470,7 @@ namespace
   }
 
   QList<DecodeRow> decode_ft8 (std::vector<short> const& samples, int nutcValue = 0,
-                               bool resetBefore = true, bool resetAfter = true)
+                               bool resetBefore = true, bool resetAfter = true, int nzhsym = 50)
   {
     std::array<int, kMaxLines> snrs {};
     std::array<float, kMaxLines> syncs {};
@@ -800,7 +801,7 @@ namespace
                         freqs[static_cast<size_t> (i)]});
         }
     };
-    invoke (50);
+    invoke (nzhsym);
     if (resetAfter)
       {
         ftx_ft8_stage4_set_deadline_ms_c (0);
@@ -1256,6 +1257,103 @@ int main (int argc, char* argv[])
 
   bool ok = true;
   QMutexLocker runtimeLock {&decodium::fortran::runtime_mutex ()};
+  if (app.arguments ().contains (QStringLiteral ("--check-ft8-reports")))
+    {
+      // Exercise the real demodulator including the zero-padded early pass.
+      // A valid /R in either standard callsign must survive non-contest RX.
+      for (int level : {-6, -3, 0, 6, 15, 25, 35})
+        {
+          QString const text = level == 6 ? QStringLiteral ("ET3RFG/R IN3ADG -23")
+                              : level == 15 ? QStringLiteral ("CQ K1ABC/R FN42")
+                              : QStringLiteral ("CQ K1ABC FN42");
+          auto pcm = synthesize_weak_frame (modes.front (), text, level, level + 6);
+          if (pcm.empty ()) return EXIT_FAILURE;
+          for (int pass : {50, 41})
+            {
+              if (pass == 41) std::fill (pcm.begin () + 130800, pcm.end (), 0);
+              auto const rows = decode_ft8 (pcm, 0, true, true, pass);
+              auto const row = std::find_if (rows.begin (), rows.end (), [&] (auto const& r) {
+                return canonical (r.text) == canonical (text) && std::abs (r.freq - kCarrierHz) < 3;
+              });
+              out << text << " pass=" << pass << " injected=" << level << " reported=";
+              if (row == rows.end ())
+                {
+                  out << "missing\n";
+                  ok = false;
+                  continue;
+                }
+              out << row->snr << "\n";
+              if (std::abs (row->snr - level) > 2) ok = false;
+            }
+        }
+      return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+  if (app.arguments ().contains (QStringLiteral ("--check-ft24-reports")))
+    {
+      QString const text = QStringLiteral ("CQ W9XYZ EN50");
+      auto check = [&] (ModeConfig mode, int low, int high, int level) {
+        mode.searchLowHz = low;
+        mode.searchHighHz = high;
+        auto const pcm = synthesize_weak_frame (mode, text, level, 0);
+        if (pcm.empty ()) return false;
+        auto const rows = decode_mode (mode, pcm);
+        out << mode.name << " band=" << low << "-" << high << " injected=" << level
+            << " rows=" << rows.size ();
+        for (auto const& r : rows) out << " reported=" << r.snr << " f=" << r.freq << " " << r.text;
+        out << "\n";
+        return rows.size () == 1 && canonical (rows.front ().text) == canonical (text)
+            && std::abs (rows.front ().freq - kCarrierHz) < 3
+            && std::abs (rows.front ().snr - level) <= 2;
+      };
+      for (int level : {-6, 0, 15, 35})
+        {
+          ok &= check (modes[2], 200, 3000, level);
+          ok &= check (modes[2], 1350, 1650, level);
+          // Exclude the peak so that only a refined FT4 grid candidate can win.
+          ok &= check (modes[1], 1495, 1499, level);
+        }
+      ok &= check (modes[1], 1110, 1892, 15);
+      return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+  if (app.arguments ().contains (QStringLiteral ("--check-ft2-recovery-reports")))
+    {
+      auto mode = modes[2];
+      mode.searchLowHz = 1350;
+      mode.searchHighHz = 1650;
+      QString const text = QStringLiteral ("CQ K1ABC FN42");
+      constexpr int level = -18;
+      // Exercise both the inter-slot accumulator and the legacy average.
+      // Use independent noise for each repetition and allow missed slots.
+      for (int depth : {4, 20})
+        {
+          bool recovered = false;
+          for (int trial = 0; trial < 8 && !recovered; ++trial)
+            {
+              ftx_ft2_set_accumulo_enabled_c (0);
+              if (depth == 4) ftx_ft2_set_accumulo_enabled_c (1);
+              int const before = ftx_ft2_accumulo_successi_c ();
+              for (int slot = 0; slot < (depth == 4 ? 8 : 6); ++slot)
+                {
+                  int const seed = depth == 4 ? 50014 + trial + 20 * slot
+                                             : 50023 + trial + (slot ? 1000 + slot : 0);
+                  auto const pcm = synthesize_weak_frame (mode, text, level, seed);
+                  if (pcm.empty ()) return EXIT_FAILURE;
+                  auto const rows = decode_ft2 (pcm, mode, depth, slot == 0, false);
+                  if (rows.empty ()) continue;
+                  auto const& row = rows.front ();
+                  out << "FT2 depth=" << depth << " slot=" << slot + 1
+                      << " injected=" << level << " reported=" << row.snr << " " << row.text << "\n";
+                  if (rows.size () != 1 || canonical (row.text) != canonical (text)
+                      || std::abs (row.freq - kCarrierHz) > 6 || std::abs (row.snr - level) > 5)
+                    return EXIT_FAILURE;
+                  recovered = slot > 0 && (depth == 20 || ftx_ft2_accumulo_successi_c () > before);
+                  break;
+                }
+            }
+          if (!recovered) return EXIT_FAILURE;
+        }
+      return EXIT_SUCCESS;
+    }
   for (ModeConfig const& mode : modes)
     {
       if (!mode_enabled (mode.mode))
