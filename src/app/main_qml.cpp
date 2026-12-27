@@ -1,4 +1,5 @@
 #include "Detector/PrimeMonitor.hpp"
+#include "PrimeHistoryModel.hpp"
 #include "Detector/PrimeProfile.hpp"
 #include "Detector/Ft8PrimeRetry.hpp"
 #include <cstring>
@@ -5994,7 +5995,19 @@ int main(int argc, char* argv[])
     }
 
     engine.rootContext()->setContextProperty("bridge", &bridge);
-    // Transfer only a monotonic counter from the DSP threads to the GUI.
+    // PrimeSync uses the same signal for native and embedded decoders.
+    auto* primeHistory = new prime_monitor::HistoryModel(&engine);
+    engine.rootContext()->setContextProperty("primeHistoryModel", primeHistory->filtered());
+    QObject::connect(&bridge, &DecodiumBridge::primeRecovery, primeHistory,
+        [](const QString& utc, QString message, int snr, double dt, int hz, double quality, bool combined) {
+            const int mode = message.startsWith(QStringLiteral("[FT2] ")) ? 2
+                           : message.startsWith(QStringLiteral("[FT4] ")) ? 4 : 8;
+            if (mode != 8) message.remove(0, 6);
+            bool ok = false;
+            const int slot = utc.toInt(&ok);
+            if (ok) prime_monitor::session.record(slot, prime_monitor::Sync, message.trimmed().toStdString(),
+                                                   snr, float(dt), hz, float(quality), 0, mode, combined);
+        });
     auto* coolerStatus = new QQmlPropertyMap(&engine);
     coolerStatus->insert("uses", 0u);
     coolerStatus->insert("advanced", prime_profile::mode.load() == prime_profile::Advanced);
@@ -6017,9 +6030,13 @@ int main(int argc, char* argv[])
         if (!bridge.primeSyncEnabled() && prime_profile::mode.load() == prime_profile::Advanced)
             switchAdvanced(false);
     });
-    auto publishPrime = [coolerStatus] {
+    auto publishPrime = [coolerStatus, primeHistory] {
+        primeHistory->collect(prime_monitor::session);
         auto const stats = prime_monitor::session.snapshot();
         QVariantMap data;
+        data["ft2Count"] = primeHistory->countForMode(2);
+        data["ft4Count"] = primeHistory->countForMode(4);
+        data["ft8Count"] = primeHistory->countForMode(8);
         data["visibleCount"] = stats.visible;
         data["base"] = stats.base;
         data["extra"] = stats.extra;

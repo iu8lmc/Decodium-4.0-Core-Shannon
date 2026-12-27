@@ -1332,6 +1332,9 @@ Item {
                             : waterfallPanel.maxFreq - waterfallPanel.minFreq
             rxFreq:         bridge.rxFrequency
             txFreq:         bridge.txFrequency
+            // CW transmit pitch belongs to the selected keyer/radio, not the
+            // FT-mode TX audio cursor shown by the shared panadapter.
+            showTxMarker:   !waterfallPanel.cwModeActive
             running:        bridge.monitoring
             externalSpectrumActive: bridge.rtlSdrRfView
             showTxBrackets: true
@@ -1373,7 +1376,7 @@ Item {
             readonly property real rxFilterRightX: Math.max(0, Math.min(width, freqToPixel(rxFreq + rxFilterHz * 0.5)))
             readonly property real txSignalLeftX: freqToPixel(txFreq - txSignalBandwidthHz * 0.5)
             readonly property real txSignalRightX: freqToPixel(txFreq + txSignalBandwidthHz * 0.5)
-            readonly property bool txSignalGuideVisible: showTxBrackets
+            readonly property bool txSignalGuideVisible: showTxMarker && showTxBrackets
                                                            && txSignalBandwidthHz > 0
                                                            && txSignalRightX >= 0
                                                            && txSignalLeftX <= width
@@ -1404,7 +1407,8 @@ Item {
                 waterfallPanel.selectReceiveSignal(freq)      // RX / CW decoder lock
             }
             onTxFrequencySelected: function(freq) {
-                waterfallPanel.txFrequencySelected(freq)      // TX
+                if (!waterfallPanel.cwModeActive)
+                    waterfallPanel.txFrequencySelected(freq)  // TX
             }
             onDxClusterSpotClicked: function(call, audioFreqHz) {
                 console.log("[Waterfall] DX cluster click → engage", call, "@", audioFreqHz, "Hz")
@@ -1441,7 +1445,8 @@ Item {
                 readonly property int freqStep: viewRangeHz > 3000 ? 500 : (viewRangeHz > 1000 ? 200 : 100)
                 readonly property bool txVisible: {
                     var txX = xForFreq(waterfallDisplay.txFreq)
-                    return txX >= 0 && txX < width && waterfallDisplay.txFreq !== waterfallDisplay.rxFreq
+                    return waterfallDisplay.showTxMarker && txX >= 0 && txX < width
+                           && waterfallDisplay.txFreq !== waterfallDisplay.rxFreq
                 }
 
                 function xForFreq(freq) {
@@ -2095,7 +2100,7 @@ Item {
                     y: 0
                     width: barWidthPx
                     height: parent.height
-                    visible: bridge && (bridge.transmitting || bridge.tuning)
+                    visible: waterfallDisplay.showTxMarker && bridge && (bridge.transmitting || bridge.tuning)
                              && markerX >= 0 && markerX < spectrumGpuOverlay.width
                     // 1.0.288 — pulsazione animata: "linea rossa animata" che indica la TX in corso.
                     SequentialAnimation on opacity {
@@ -2234,7 +2239,7 @@ Item {
                 readonly property bool mamCompositeTx: bridge && bridge.transmitting
                                                        && bridge.mamMultiStream
                                                        && bridge.mamTxStreams.length > 0
-                visible: bridge && (bridge.transmitting || bridge.tuning)
+                visible: waterfallDisplay.showTxMarker && bridge && (bridge.transmitting || bridge.tuning)
                          && !mamCompositeTx
                          && height > 0 && markerX >= 0 && markerX < width
 
@@ -2290,7 +2295,7 @@ Item {
             // a carrier, whereas a parallel CQ is one.
             Repeater {
                 id: mamTxWaterfallMarkers
-                model: bridge && bridge.transmitting && bridge.mamMultiStream
+                model: waterfallDisplay.showTxMarker && bridge && bridge.transmitting && bridge.mamMultiStream
                        ? bridge.mamTxStreams : []
                 delegate: Item {
                     id: mamTxWaterfallMarker
@@ -2584,7 +2589,10 @@ Item {
         function onDecodedStation(call, audioHz) {
             if (!waterfallPanel.cwModeActive || !waterfallPanel.isValidClickableAudioFreq(audioHz)) return
             var labels = waterfallPanel.cwDecodeLabels.filter(function(item) { return item.call !== call })
-            labels.push({call: call, freq: audioHz, noSnr: true, at: Date.now()})
+            // CW stations use green in the automatic label palette so they
+            // remain distinct from the cyan RX cursor. A manually selected
+            // label colour still takes precedence.
+            labels.push({call: call, freq: audioHz, noSnr: true, color: "#00e664", at: Date.now()})
             while (labels.length > 16) labels.shift()
             waterfallPanel.cwDecodeLabels = labels
             waterfallPanel.refreshDecodeLabels()

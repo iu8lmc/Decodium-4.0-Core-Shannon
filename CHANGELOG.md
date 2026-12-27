@@ -1,5 +1,23 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1063] - 2026-12-28
+
+### English (UK)
+
+- Adds a session history for PrimeSync, PrimeSIC, PrimeLens, PrimeCooler and PrimeSNR, with per-technology filters and selectable dashboard rows.
+- Displays decoded text, UTC slot, FT mode, SNR, DT, audio frequency, quality and FT8 receive-list status. PrimeSNR entries show the before and after report.
+- Includes FT2 and FT4 PrimeSync events. The history is capped at the latest 5,000 events for the current session.
+- Moves PrimeSync and Prime Advanced beneath the ATU and power controls and restores the complete PrimeSync label.
+- Verification and platform-build status are detailed in the [bilingual release notes](doc/GITHUB_RELEASE_BODY_1.0.1063.md).
+
+### Italiano
+
+- Aggiunge lo storico di sessione per PrimeSync, PrimeSIC, PrimeLens, PrimeCooler e PrimeSNR, con filtri per tecnologia e righe del riepilogo selezionabili.
+- Mostra testo decodificato, slot UTC, modo FT, SNR, DT, frequenza audio, qualità e stato nella lista RX FT8. PrimeSNR indica il rapporto precedente e quello corretto.
+- Include gli eventi PrimeSync FT2 e FT4. Lo storico conserva al massimo gli ultimi 5.000 eventi della sessione corrente.
+- Sposta PrimeSync e Prime Advanced sotto i comandi ATU e alimentazione e ripristina la scritta completa PrimeSync.
+- Verifiche e stato delle build sono descritti nelle [note bilingui](doc/GITHUB_RELEASE_BODY_1.0.1063.md).
+
 ## [1.0.1056] - 2026-12-25
 
 - PrimeSync FT8: keep the header at the top and the recovered messages visible when resizing.

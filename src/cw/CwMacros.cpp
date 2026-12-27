@@ -19,6 +19,8 @@ QString expand(const QString& text, const Context& context)
     put(QStringLiteral("NR"), context.nr);
     put(QStringLiteral("EXCH"), context.exch);
     put(QStringLiteral("NAME"), context.name);
+    put(QStringLiteral("WX"), context.wx);
+    put(QStringLiteral("TEMP"), context.temp);
     static const QRegularExpression leftovers(QStringLiteral("\\{[A-Za-z#]+\\}"));
     out.remove(leftovers);
     return out.toUpper().simplified();

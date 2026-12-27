@@ -92,6 +92,26 @@ private:
 private slots:
     void init() { QFile::remove(iniPath()); }
 
+    void weatherFieldsExpandForTransmission()
+    {
+        QSettings settings(iniPath(), QSettings::IniFormat);
+        CwController c;
+        QString sent;
+        CwController::Hooks hooks;
+        hooks.canTransmit = [] { return true; };
+        hooks.sendAudio = [&](const QString& text, int) { sent = text; return true; };
+        c.setHooks(hooks);
+        c.start(&settings);
+        const QVariantMap values{{QStringLiteral("wx"), QStringLiteral("SUNNY")},
+                                 {QStringLiteral("temp"), QStringLiteral("17.4 DEG C")}};
+        QCOMPARE(c.expandText(QStringLiteral("WX {WX} {WX} TEMP {TEMP} {TEMP}"), values),
+                 QStringLiteral("WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C"));
+        c.setMacro(2, QStringLiteral("Weather"), QStringLiteral("WX {WX} {WX} TEMP {TEMP} {TEMP}"));
+        c.sendMacro(2, values);
+        QCOMPARE(sent, QStringLiteral("WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C"));
+        c.stop();
+    }
+
     void vfoRejectsInvalidTargets()
     {
         CwController c;

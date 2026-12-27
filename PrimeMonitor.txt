@@ -1,13 +1,27 @@
 Prime Monitor integrato in Decodium Prime Advanced - SIC 4.2
 
 Attivare Prime Advanced accanto a PrimeSync, anche con Decodium gia' aperto.
-In FT8 attivare Deep Search. Aprire Prime Monitor con Ctrl+Maiusc+P,
+In FT8 attivare Deep Search. Aprire Prime Monitor con Ctrl+Maiusc+P (su Mac ⇧⌘P),
 dal menu o facendo clic su PRIME COOL nel footer (PRIME su schermi stretti).
 Il LED azzurro indica il passaggio PrimeCooler, anche se non ha esito positivo.
 
 I totali FT8 partono all'avvio e si aggiornano ogni secondo anche a finestra
-chiusa. Lo storico PrimeSync include anche FT4 e FT2. I CSV preesistenti non
-vengono importati.
+chiusa. Lo storico raccoglie gli ultimi 5000 eventi della sessione, dal più
+recente. I totali del decoder continuano a crescere oltre questo limite.
+Non vengono importati dati delle sessioni precedenti.
+
+Selezionare una tecnologia nella tabella o nei pulsanti dello storico per
+filtrare le righe. “Tutte” ripristina lo storico completo. PrimeSync include
+anche FT4 e FT2. Il simbolo 2× indica una ricezione combinata. PrimeSIC,
+PrimeLens e PrimeCooler mostrano ogni aggiunta FT8 prima dei filtri finali.
+PrimeSNR mostra solo le correzioni effettive, dal rapporto precedente al nuovo.
+Più passaggi o tecnologie possono produrre righe diverse per lo stesso testo.
+
+Nella colonna RX, “In RX” conferma che il testo è comparso nello stesso slot.
+“Base” indica che una decodifica ordinaria aveva già trovato il messaggio.
+“N/D” indica che il monitor non ha ancora trovato una corrispondenza. Il testo
+può essere stato filtrato o un nominativo può essere stato risolto diversamente.
+Lo stato si aggiorna anche per le ricezioni tardive. Per FT4 e FT2 compare —.
 
 Testi RX unici: un testo per slot UTC, dopo i filtri. La frequenza non fa
 parte della chiave. SNR medio e minimo usano la prima ricezione mostrata.

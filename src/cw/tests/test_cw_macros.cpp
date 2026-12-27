@@ -27,6 +27,18 @@ private slots:
         QVERIFY(!expand("{MYCALL}", c).contains('{'));
     }
 
+    void manualWeatherAndTemperature()
+    {
+        Context c;
+        c.wx = QStringLiteral("Sunny");
+        c.temp = QStringLiteral("17.4 deg C");
+        QCOMPARE(expand("WX {WX} {wx} TEMP {TEMP} {temp}", c),
+                 QStringLiteral("WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C"));
+        c.wx.clear();
+        c.temp.clear();
+        QCOMPARE(expand("CQ {WX} {TEMP} K", c), QStringLiteral("CQ K"));
+    }
+
     void everythingIsUpperCaseAndTidy()
     {
         Context c;

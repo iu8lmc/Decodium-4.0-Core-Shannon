@@ -2,6 +2,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QJSValue>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRectF>
@@ -122,7 +123,56 @@ private slots:
     void compactWindowKeepsStopFixedAndTranscriptsReachable();
     void liquidGlassCwSurfaceStaysReadableAndTrafficSplitPersists();
     void enterLogsLikeButton();
+    void manualWeatherFieldsPersistAndFeedMacroContext();
 };
+
+void TestCwWindow::manualWeatherFieldsPersistAndFeedMacroContext()
+{
+    CwThemeStub theme;
+    CwEngineStub bridge(&theme);
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("appEngine"), &bridge);
+    engine.rootContext()->setContextProperty(QStringLiteral("bridge"), &bridge);
+    QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(
+        DECODIUM_SOURCE_DIR "/qml/decodium/components/CwWindow.qml")));
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object != nullptr, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(object.get());
+    QVERIFY(window);
+    window->setWidth(700);
+    window->setHeight(700);
+    window->show();
+    auto *wx = window->findChild<QQuickItem *>(QStringLiteral("cwWeatherField"));
+    auto *temp = window->findChild<QQuickItem *>(QStringLiteral("cwTemperatureField"));
+    QVERIFY(wx && temp);
+    QTRY_VERIFY(wx->width() > 0 && temp->width() > 0);
+    QVERIFY(wx->mapToScene(QPointF(wx->width(), 0)).x() <= window->width());
+    QVERIFY(temp->mapToScene(QPointF(temp->width(), 0)).x() <= window->width());
+    wx->forceActiveFocus();
+    for (char c : QByteArray("SUNNY")) QTest::keyClick(window, static_cast<Qt::Key>(c));
+    temp->forceActiveFocus();
+    for (char c : QByteArray("17.4 DEG C")) QTest::keyClick(window, static_cast<Qt::Key>(c));
+    QCOMPARE(bridge.setting(QStringLiteral("cwManualWeather")).toString(), QStringLiteral("sunny"));
+    QCOMPARE(bridge.setting(QStringLiteral("cwManualTemperature")).toString(), QStringLiteral("17.4 deg c"));
+    QVariant context;
+    QVERIFY(QMetaObject::invokeMethod(window, "ctx", Q_RETURN_ARG(QVariant, context)));
+    const QVariantMap map = context.value<QJSValue>().toVariant().toMap();
+    QCOMPARE(map.value(QStringLiteral("wx")).toString(), QStringLiteral("sunny"));
+    QCOMPARE(map.value(QStringLiteral("temp")).toString(), QStringLiteral("17.4 deg c"));
+    window->setWidth(1600);
+    auto *log = window->findChild<QQuickItem *>(QStringLiteral("cwLogQsoButton"));
+    QVERIFY(log);
+    QTRY_VERIFY(qAbs(wx->mapToScene(QPointF()).y() - log->mapToScene(QPointF()).y()) < 20);
+    QVERIFY(temp->mapToScene(QPointF(temp->width(), 0)).x() <= window->width());
+    object.reset();
+    object.reset(component.create());
+    QVERIFY2(object != nullptr, qPrintable(component.errorString()));
+    wx = object->findChild<QQuickItem *>(QStringLiteral("cwWeatherField"));
+    temp = object->findChild<QQuickItem *>(QStringLiteral("cwTemperatureField"));
+    QVERIFY(wx && temp);
+    QCOMPARE(wx->property("text").toString(), QStringLiteral("sunny"));
+    QCOMPARE(temp->property("text").toString(), QStringLiteral("17.4 deg c"));
+}
 
 void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
 {

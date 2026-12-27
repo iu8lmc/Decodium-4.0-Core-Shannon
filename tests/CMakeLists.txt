@@ -109,7 +109,7 @@ add_test (NAME test_qso_waterfall_recovery COMMAND $<TARGET_FILE:test_qso_waterf
 
 add_executable (test_waterfall_signal_selection test_waterfall_signal_selection.cpp)
 target_compile_definitions (test_waterfall_signal_selection PRIVATE DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-target_link_libraries (test_waterfall_signal_selection Qt6::Test Qt6::Core)
+target_link_libraries (test_waterfall_signal_selection Qt6::Test Qt6::Core Qt6::Qml)
 add_test (NAME test_waterfall_signal_selection COMMAND $<TARGET_FILE:test_waterfall_signal_selection>)
 
 add_executable (test_panadapter_gpu_recovery test_panadapter_gpu_recovery.cpp)
@@ -366,6 +366,12 @@ add_executable (test_prime_monitor test_prime_monitor.cpp)
 target_include_directories (test_prime_monitor PRIVATE ${CMAKE_SOURCE_DIR})
 set_target_properties (test_prime_monitor PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test (NAME test_prime_monitor COMMAND $<TARGET_FILE:test_prime_monitor>)
+
+add_executable (test_prime_history test_prime_history.cpp)
+target_include_directories (test_prime_history PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_prime_history PRIVATE Qt6::Core)
+set_target_properties (test_prime_history PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test (NAME test_prime_history COMMAND $<TARGET_FILE:test_prime_history>)
 
 add_executable (test_ft8_coherent test_ft8_coherent.cpp)
 target_link_libraries (test_ft8_coherent wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)

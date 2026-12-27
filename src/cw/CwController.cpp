@@ -709,6 +709,8 @@ Context CwController::contextFrom(const QVariantMap& map) const
     c.nr = map.value(QStringLiteral("nr")).toString();
     c.exch = map.value(QStringLiteral("exch")).toString();
     c.name = map.value(QStringLiteral("name")).toString();
+    c.wx = map.value(QStringLiteral("wx")).toString();
+    c.temp = map.value(QStringLiteral("temp")).toString();
     return c;
 }
 

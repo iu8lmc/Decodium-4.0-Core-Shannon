@@ -1,4 +1,6 @@
 #include <QFile>
+#include <QJSEngine>
+#include <QJSValue>
 #include <QtTest>
 
 namespace {
@@ -31,6 +33,8 @@ private slots:
     void cwRightClickSelectsTheActualDecoderTone();
     void cwSelectionCanReturnToAutomaticSearch();
     void markerAndOperatorHintRemainVisible();
+    void cwHidesTheTransmitMarkerWithoutHidingTheReceiveMarker();
+    void cwStationsUseGreenAndRespectCustomColours();
 };
 
 void TestWaterfallSignalSelection::cwRightClickSelectsTheActualDecoderTone()
@@ -68,6 +72,57 @@ void TestWaterfallSignalSelection::markerAndOperatorHintRemainVisible()
     QVERIFY(waterfall.contains(QStringLiteral("id: cwSignalSelectionControl")));
     QVERIFY(waterfall.contains(QStringLiteral("CW: right-click signal")));
     QVERIFY(waterfall.contains(QStringLiteral("This does not retune the radio.")));
+}
+
+void TestWaterfallSignalSelection::cwHidesTheTransmitMarkerWithoutHidingTheReceiveMarker()
+{
+    const QString qml = readSource(QStringLiteral("qml/decodium/components/Waterfall.qml"));
+    const QString source = readSource(QStringLiteral("src/ui/PanadapterItem.cpp"));
+    const QString header = readSource(QStringLiteral("src/ui/PanadapterItem.hpp"));
+    QVERIFY(qml.contains(QStringLiteral("showTxMarker:   !waterfallPanel.cwModeActive")));
+    QVERIFY(qml.contains(QStringLiteral("waterfallPanel.selectReceiveSignal(freq)")));
+    QVERIFY(header.contains(QStringLiteral("bool  m_showTxMarker = true")));
+    QCOMPARE(source.count(QStringLiteral("bool const txVisible = m_showTxMarker && txX >= 0 && txX < w")), 2);
+    QVERIFY(source.contains(QStringLiteral("ev->button() == Qt::LeftButton && m_showTxMarker")));
+    QVERIFY(source.contains(QStringLiteral("ev->button() == Qt::RightButton")));
+}
+
+void TestWaterfallSignalSelection::cwStationsUseGreenAndRespectCustomColours()
+{
+    const QString qml = readSource(QStringLiteral("qml/decodium/components/Waterfall.qml"));
+    const QString station = functionBody(qml, QStringLiteral("function onDecodedStation(call, audioHz)"),
+                                         QStringLiteral("function onDecodedStationsCleared()"));
+    const QString color = functionBody(qml, QStringLiteral("function decodeColor(label)"),
+                                       QStringLiteral("property var cachedFrequencyGridModel"));
+    QVERIFY(!station.isEmpty() && !color.isEmpty());
+    QJSEngine engine;
+    QJSValue setup = engine.evaluate(QStringLiteral(
+        "var waterfallPanel = { cwModeActive: true, cwDecodeLabels: [], "
+        "isValidClickableAudioFreq: function(f) { return f >= 200 && f <= 3200; }, "
+        "refreshDecodeLabels: function() {} };"
+        "var waterfallDisplay = { labelUseCustomColor: false, labelColor: '#ffffff' };"));
+    QVERIFY2(!setup.isError(), qPrintable(setup.toString()));
+    QJSValue declared = engine.evaluate(station + QLatin1Char('\n') + color);
+    QVERIFY2(!declared.isError(), qPrintable(declared.toString()));
+    QJSValue result = engine.evaluate(QStringLiteral(
+        "onDecodedStation('YI1CW', 600);"
+        "decodeColor(waterfallPanel.cwDecodeLabels[0]);"));
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QCOMPARE(result.toString(), QStringLiteral("#00e664"));
+    result = engine.evaluate(QStringLiteral(
+        "onDecodedStation('YI1CW', 800);"
+        "[waterfallPanel.cwDecodeLabels.length, waterfallPanel.cwDecodeLabels[0].freq,"
+        "decodeColor(waterfallPanel.cwDecodeLabels[0])].join(',');"));
+    QCOMPARE(result.toString(), QStringLiteral("1,800,#00e664"));
+    QCOMPARE(engine.evaluate(QStringLiteral(
+        "waterfallDisplay.labelUseCustomColor=true;"
+        "decodeColor(waterfallPanel.cwDecodeLabels[0]);")).toString(), QStringLiteral("#ffffff"));
+    QCOMPARE(engine.evaluate(QStringLiteral(
+        "waterfallDisplay.labelUseCustomColor=false;"
+        "decodeColor({call:'K1ABC'});")).toString(), QStringLiteral("#00c8ff"));
+    QCOMPARE(engine.evaluate(QStringLiteral(
+        "waterfallPanel.cwModeActive=false; onDecodedStation('K1ABC', 1000);"
+        "waterfallPanel.cwDecodeLabels.length;")).toInt(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestWaterfallSignalSelection)

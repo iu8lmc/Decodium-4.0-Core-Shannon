@@ -10,7 +10,9 @@ ColumnLayout {
     required property color accent
     required property color surface
     required property color positive
-    spacing: 6
+    property string selectedTechnology: ""
+    signal technologyRequested(string technology)
+    spacing: 4
     readonly property var names: ["PrimeSync", "PrimeSIC", "PrimeLens", "PrimeCooler", "PrimeSNR"]
     readonly property var titles: [qsTr("Tecnologia"), qsTr("Tentativi"), qsTr("Esito"), qsTr("Aggiunte"), qsTr("Unici RX"), qsTr("CPU ms")]
     readonly property var cards: [
@@ -28,10 +30,10 @@ ColumnLayout {
         if (col === 1) return String(metric.tries)
         if (col === 2) {
             switch (row) {
-            case 0: return qsTr("%1 passaggi").arg(metric.actions)
-            case 1: return qsTr("%1 sottrazioni").arg(metric.actions)
-            case 4: return qsTr("%1 correzioni").arg(metric.added)
-            default: return qsTr("%1 decodifiche").arg(metric.actions)
+            case 0: return metric.actions === 1 ? qsTr("1 passaggio") : qsTr("%1 passaggi").arg(metric.actions)
+            case 1: return metric.actions === 1 ? qsTr("1 sottrazione") : qsTr("%1 sottrazioni").arg(metric.actions)
+            case 4: return metric.added === 1 ? qsTr("1 correzione") : qsTr("%1 correzioni").arg(metric.added)
+            default: return metric.actions === 1 ? qsTr("1 decodifica") : qsTr("%1 decodifiche").arg(metric.actions)
             }
         }
         if (col === 5) return Number(metric.ms).toFixed(1)
@@ -79,6 +81,13 @@ ColumnLayout {
                 height: 27
                 radius: 4
                 color: index % 2 ? panel.surface : "transparent"
+                border.color: rowNumber >= 0 && panel.selectedTechnology === panel.names[rowNumber]
+                              ? panel.accent : "transparent"
+                HoverHandler { enabled: metricRow.rowNumber >= 0; cursorShape: Qt.PointingHandCursor }
+                TapHandler {
+                    enabled: metricRow.rowNumber >= 0
+                    onTapped: panel.technologyRequested(panel.names[metricRow.rowNumber])
+                }
                 Row {
                     anchors.fill: parent
                     anchors.leftMargin: 10

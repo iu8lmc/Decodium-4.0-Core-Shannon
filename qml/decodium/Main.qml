@@ -6309,10 +6309,11 @@ GlassApplicationWindow {
 
                 // RX/TX Sliders + LVL/Monitor
                 Item {
-                    width: primeSyncButton.visible ? 310 : 206
-                    height: 84
+                    width: primeControls.visible ? 310 : 206
+                    height: Math.max(84, radioControlsColumn.implicitHeight)
 
                     ColumnLayout {
+                        id: radioControlsColumn
                         anchors.fill: parent
                         spacing: 2
 
@@ -6567,59 +6568,6 @@ GlassApplicationWindow {
                                 DecoTemplates.ToolTip.text: qsTr("Fast LDPC — vectorized FT2 decoder (NEON on Apple Silicon/ARM64, AVX2 on x86).\nDecodes the same words far quicker than the original decoder,\nfreeing CPU for the rest of the cycle. Falls back to the original\ndecoder automatically when the required SIMD backend is unavailable.\nTurn it off if you see decodes that look wrong.")
                             }
 
-                            component PrimeToggle: DecoTemplates.Button {
-                                id: primeToggleControl
-                                Layout.preferredHeight: 16
-                                checkable: true
-                                hoverEnabled: true
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-
-                                background: Rectangle {
-                                    color: primeToggleControl.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
-                                    border.color: primeToggleControl.checked ? "#f0ae33" : glassBorder
-                                    border.width: 1
-                                    radius: 2
-                                }
-                                contentItem: Item {
-                                    Row {
-                                        anchors.centerIn: parent
-                                        spacing: 2
-                                        Text {
-                                            text: "⚡"
-                                            font.pixelSize: 8
-                                            color: primeToggleControl.checked ? "#ffd48a" : secondaryCyan
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
-                                        Text {
-                                            text: primeToggleControl.text
-                                            font.pixelSize: mainWindow.headerFontSize(7, 9)
-                                            font.bold: true
-                                            color: primeToggleControl.checked ? "#ffd48a" : textPrimary
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
-                                    }
-                                }
-                                DecoTemplates.ToolTip.visible: hovered
-                            }
-                            PrimeToggle {
-                                id: primeSyncButton
-                                visible: ["FT8", "FT4", "FT2"].indexOf(bridge.mode) >= 0
-                                Layout.preferredWidth: 64
-                                text: "PrimeSync"
-                                checked: bridge.primeSyncEnabled
-                                onToggled: bridge.primeSyncEnabled = checked
-                                DecoTemplates.ToolTip.text: qsTr("PrimeSync %1").arg(bridge.mode) + (checked ? " ON" : " OFF")
-                            }
-                            PrimeToggle {
-                                id: primeAdvancedButton
-                                visible: primeSyncButton.visible
-                                Layout.preferredWidth: 96
-                                text: "Prime Advanced"
-                                checked: primeCoolerStatus.advanced
-                                onToggled: primeCoolerStatus.advanced = checked
-                                DecoTemplates.ToolTip.text: qsTr("Prime Advanced also enables PrimeSync. Use Deep Search for weak signals.")
-                            }
-
                             Rectangle {
                                 visible: bridge.mode === "CW" || bridge.mode === "JTTY" || bridge.mode === "SSB"
                                 Layout.preferredWidth: Math.max(bridge.mode === "CW" ? 52 : 62,
@@ -6665,6 +6613,67 @@ GlassApplicationWindow {
                             RadioQuickButton { label: "ATU OFF"; action: "atu-off"; activeColor: bridge.themeManager.warningColor }
                             RadioQuickButton { label: "PWR ON"; action: "on"; activeColor: accentGreen }
                             RadioQuickButton { label: "PWR OFF"; action: "off"; activeColor: bridge.themeManager.warningColor }
+                        }
+
+                        RowLayout {
+                            id: primeControls
+                            visible: ["FT8", "FT4", "FT2"].indexOf(bridge.mode) >= 0
+                            Layout.fillWidth: false
+                            Layout.alignment: Qt.AlignLeft
+                            spacing: 2
+
+                            component PrimeToggle: DecoTemplates.Button {
+                                id: primeToggleControl
+                                Layout.minimumWidth: Math.ceil(primeCaption.implicitWidth) + 10
+                                Layout.preferredHeight: 16
+                                checkable: true
+                                hoverEnabled: true
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+                                background: Rectangle {
+                                    color: primeToggleControl.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
+                                    border.color: primeToggleControl.checked ? "#f0ae33" : glassBorder
+                                    border.width: 1
+                                    radius: 2
+                                }
+                                contentItem: Item {
+                                    Row {
+                                        id: primeCaption
+                                        anchors.centerIn: parent
+                                        spacing: 2
+                                        Text {
+                                            text: "⚡"
+                                            font.pixelSize: 8
+                                            color: primeToggleControl.checked ? "#ffd48a" : secondaryCyan
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                        Text {
+                                            text: primeToggleControl.text
+                                            font.pixelSize: mainWindow.headerFontSize(7, 9)
+                                            font.bold: true
+                                            color: primeToggleControl.checked ? "#ffd48a" : textPrimary
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+                                }
+                                DecoTemplates.ToolTip.visible: hovered
+                            }
+                            PrimeToggle {
+                                id: primeSyncButton
+                                Layout.preferredWidth: 64
+                                text: "PrimeSync"
+                                checked: bridge.primeSyncEnabled
+                                onToggled: bridge.primeSyncEnabled = checked
+                                DecoTemplates.ToolTip.text: qsTr("PrimeSync %1").arg(bridge.mode) + (checked ? " ON" : " OFF")
+                            }
+                            PrimeToggle {
+                                id: primeAdvancedButton
+                                Layout.preferredWidth: 96
+                                text: "Prime Advanced"
+                                checked: primeCoolerStatus.advanced
+                                onToggled: primeCoolerStatus.advanced = checked
+                                DecoTemplates.ToolTip.text: qsTr("Prime Advanced also enables PrimeSync. Use Deep Search for weak signals.")
+                            }
                         }
                         Label {
                             text: mainWindow.dashboardRadioActionStatus
@@ -12790,6 +12799,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 
         // Status Bar
         StatusBar {
+            primeMonitorShortcutText: primeMonitorShortcut.nativeText
             onPrimeMonitorRequested: {
                 primeMonitor.showNormal()
                 primeMonitor.raise()
@@ -14331,7 +14341,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         }
 
         MenuItem {
-            text: (primeMonitor.visible ? "✓ " : "☐ ") + qsTr("Prime Monitor · FT8 / FT4 / FT2") + "   Ctrl+Shift+P"
+            text: (primeMonitor.visible ? "✓ " : "☐ ") + qsTr("Prime Monitor · FT8 / FT4 / FT2") + "   " + primeMonitorShortcut.nativeText
             onTriggered: {
                     if (primeMonitor.visible && primeMonitor.visibility !== Window.Minimized)
                         primeMonitor.hide()
@@ -18825,6 +18835,7 @@ NumberAnimation {
 
     // Keep the session history independent of monitor visibility and decoder state.
     Shortcut {
+        id: primeMonitorShortcut
         sequence: "Ctrl+Shift+P"
         context: Qt.ApplicationShortcut
         onActivated: {
@@ -18833,7 +18844,6 @@ NumberAnimation {
             primeMonitor.requestActivate()
         }
     }
-    ListModel { id: primeHistory }
     Connections {
         target: bridge
         function onPrimePass(utc, attempts, elapsedMs, outcome) {
@@ -18851,30 +18861,11 @@ NumberAnimation {
             case "busy":      ++primeMonitor.busy; break
             }
         }
-        function onPrimeRecovery(utc, message, snr, dt, hz, quality, combined) {
-            const labeled = message.startsWith("[FT2] ") || message.startsWith("[FT4] ")
-                            ? message : "[FT8] " + message
-            const slot = primeMonitor.slotTime(utc)
-            for (let i = 0; i < Math.min(64, primeHistory.count); ++i) {
-                const prev = primeHistory.get(i)
-                if (prev.slotUtc === slot && prev.decodedText === labeled
-                    && Math.abs(prev.audioHz - hz) <= 8) return
-            }
-            if (labeled.startsWith("[FT2] ")) ++primeMonitor.ft2Count
-            else if (labeled.startsWith("[FT4] ")) ++primeMonitor.ft4Count
-            else ++primeMonitor.ft8Count
-            primeHistory.insert(0, {
-                slotUtc: primeMonitor.slotTime(utc),
-                decodedText: combined ? "2×  " + labeled : labeled, signalDb: snr, offsetSec: dt, audioHz: hz, score: quality
-            })
-        }
     }
 
     Window {
         id: primeMonitor
-        property int ft2Count: 0
-        property int ft4Count: 0
-        property int ft8Count: 0
+        readonly property var stats: primeCoolerStatus.monitor
         property string lastSlot: ""
         property string lastOutcome: ""
         property int lastMs: 0
@@ -18899,40 +18890,12 @@ NumberAnimation {
         }
         title: qsTr("Prime Monitor · Decodium")
         visible: false
-        width: Math.min(880, Screen.desktopAvailableWidth)
-        height: Math.min(690, Screen.desktopAvailableHeight - 60)
+        width: Math.min(1000, Screen.desktopAvailableWidth)
+        height: Math.min(740, Screen.desktopAvailableHeight - 60)
         minimumWidth: 710
         minimumHeight: 540
         color: mainWindow.bgDeep
         flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint | Qt.WindowMinMaxButtonsHint | Qt.WindowStaysOnTopHint
-        component PrimeRow: Rectangle {
-            required property var cells
-            property bool heading: false
-            height: 30
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                Repeater {
-                    model: parent.parent.cells
-                    delegate: Text {
-                        required property int index
-                        required property string modelData
-                        width: index === 1 ? parent.width - 402 : index === 0 ? 90 : 78
-                        height: parent.height
-                        text: modelData
-                        elide: Text.ElideRight
-                        textFormat: Text.PlainText
-                        font.family: "Consolas"
-                        font.pixelSize: 13
-                        font.bold: parent.parent.heading || index === 1
-                        verticalAlignment: Text.AlignVCenter
-                        horizontalAlignment: index < 2 ? Text.AlignLeft : Text.AlignRight
-                        color: parent.parent.heading ? mainWindow.secondaryCyan : mainWindow.textPrimary
-                    }
-                }
-            }
-        }
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
@@ -18964,8 +18927,8 @@ NumberAnimation {
                     DragHandler { onActiveChanged: if (active) primeMonitor.startSystemMove() }
                 }
                 Text {
-                    text: "FT2 " + primeMonitor.ft2Count + "   FT4 " + primeMonitor.ft4Count
-                          + "   FT8 " + primeMonitor.ft8Count + "    " + qsTr("Total %1").arg(primeHistory.count)
+                    text: qsTr("Eventi") + "    FT2 " + primeMonitor.stats.ft2Count
+                          + "   FT4 " + primeMonitor.stats.ft4Count + "   FT8 " + primeMonitor.stats.ft8Count
                     color: mainWindow.textPrimary
                 }
                 ToolButton {
@@ -18982,91 +18945,60 @@ NumberAnimation {
                 }
             }
             PrimeDashboard {
+                id: primeDashboard
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 Layout.bottomMargin: 8
-                stats: primeCoolerStatus.monitor
+                stats: primeMonitor.stats
                 ink: mainWindow.textPrimary
                 muted: mainWindow.textSecondary
                 surface: mainWindow.bgMedium
                 accent: mainWindow.secondaryCyan
                 positive: mainWindow.successGreen
+                selectedTechnology: historyPane.selectedTechnology
+                onTechnologyRequested: technology => historyPane.selectTechnology(technology)
             }
-            Text {
-                Layout.leftMargin: 12
-                Layout.bottomMargin: 4
-                text: qsTr("Storico PrimeSync  ·  FT8 / FT4 / FT2")
-                color: mainWindow.secondaryCyan
-                font.bold: true
-                font.pixelSize: 13
-            }
-            Text {
+            PrimeHistory {
+                id: historyPane
                 Layout.fillWidth: true
-                Layout.leftMargin: 12
-                Layout.rightMargin: 12
-                text: primeMonitor.lastOutcome
-                      ? qsTr("Last FT8 slot %1 UTC · %2 · %3 ms").arg(primeMonitor.lastSlot)
-                            .arg(primeMonitor.outcomeText(primeMonitor.lastOutcome)).arg(primeMonitor.lastMs)
-                      : qsTr("No FT8 pass recorded this session")
-                color: primeMonitor.lastOutcome === "busy" || primeMonitor.lastOutcome === "failed"
-                       ? mainWindow.warningOrange : mainWindow.textPrimary
-                wrapMode: Text.WordWrap
-                font.pixelSize: 13
+                Layout.fillHeight: true
+                historyModel: primeHistoryModel
+                technologies: primeDashboard.names
+                monoFamily: decodiumMonoFontFamily
+                ink: mainWindow.textPrimary
+                muted: mainWindow.textSecondary
+                surface: mainWindow.bgMedium
+                header: mainWindow.bgLight
+                accent: mainWindow.secondaryCyan
+                positive: mainWindow.successGreen
+                warning: mainWindow.warningOrange
             }
             Text {
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 Layout.topMargin: 4
-                Layout.bottomMargin: 8
+                Layout.bottomMargin: 6
                 text: {
-                    const counts = [qsTr("FT8 passes %1").arg(primeMonitor.completed),
-                                    qsTr("Candidates checked %1").arg(primeMonitor.checkedCandidates),
-                                    qsTr("Deferred passes %1").arg(primeMonitor.deferred)]
-                    if (primeMonitor.failed) counts.push(qsTr("Failures %1").arg(primeMonitor.failed))
-                    if (primeMonitor.emptyPasses) counts.push(qsTr("Empty %1").arg(primeMonitor.emptyPasses))
-                    if (primeMonitor.busy) counts.push(qsTr("Queue full %1").arg(primeMonitor.busy))
+                    if (!primeMonitor.lastOutcome) return qsTr("In attesa del primo passaggio PrimeSync FT8")
+                    const counts = ["PrimeSync FT8  " + primeMonitor.lastSlot + " UTC  "
+                                    + primeMonitor.outcomeText(primeMonitor.lastOutcome) + "  " + primeMonitor.lastMs + " ms",
+                                    qsTr("Passaggi %1").arg(primeMonitor.completed),
+                                    qsTr("Candidati %1").arg(primeMonitor.checkedCandidates),
+                                    qsTr("Rinviati %1").arg(primeMonitor.deferred)]
+                    if (primeMonitor.failed) counts.push(qsTr("Errori %1").arg(primeMonitor.failed))
+                    if (primeMonitor.emptyPasses) counts.push(qsTr("Vuoti %1").arg(primeMonitor.emptyPasses))
+                    if (primeMonitor.busy) counts.push(qsTr("Coda piena %1").arg(primeMonitor.busy))
                     return counts.join("  ·  ")
                 }
-                color: mainWindow.textSecondary
-                wrapMode: Text.WordWrap
+                color: primeMonitor.lastOutcome === "busy" || primeMonitor.lastOutcome === "failed"
+                       ? mainWindow.warningOrange : mainWindow.textSecondary
                 font.pixelSize: 12
-            }
-            PrimeRow {
-                Layout.fillWidth: true
-                Layout.minimumHeight: 30
-                Layout.maximumHeight: 30
-                heading: true
-                color: mainWindow.bgLight
-                cells: ["UTC", qsTr("Mode / Message"), "SNR dB", "DT s", "Hz", qsTr("Quality")]
-            }
-            ListView {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.minimumHeight: 30
-                clip: true
-                model: primeHistory
-                ScrollBar.vertical: ScrollBar {}
-                delegate: PrimeRow {
-                    required property int index
-                    required property string slotUtc
-                    required property string decodedText
-                    required property real signalDb
-                    required property real offsetSec
-                    required property real audioHz
-                    required property real score
-                    width: ListView.view.width
-                    color: index % 2 ? mainWindow.bgDeep : mainWindow.bgMedium
-                    cells: [slotUtc, decodedText, String(signalDb), offsetSec.toFixed(2),
-                            String(audioHz), score.toFixed(3)]
-                }
-                Text {
-                    anchors.centerIn: parent
-                    visible: primeHistory.count === 0
-                    text: qsTr("No PrimeSync recoveries this session")
-                    color: mainWindow.textSecondary
-                }
+                elide: Text.ElideRight
+                ToolTip.visible: truncated && passHover.hovered
+                ToolTip.text: text
+                HoverHandler { id: passHover }
             }
         }
     }

@@ -2,6 +2,10 @@
 #include "DecodiumBridgeDecodeUiFlags.h"
 #include "DecodeListModel.h"
 #include "Detector/FT8DecodeWorker.hpp"
+#include "Detector/PrimeMonitor.hpp"
+#include <QCache>
+#include <QSet>
+#include <memory>
 #include <utility>
 
 void DecodiumBridge::initialiseDecodeModels()
@@ -15,6 +19,39 @@ void DecodiumBridge::initialiseDecodeModels()
     // Both views expose the same filtered and ordered rows. Sharing one model
     // avoids a second asynchronous copy and keeps newly opened views current.
     m_fullSpectrumModel = m_bandActivityModel;
+    // The embedded backend mirrors ordinary decodes without onFt8DecodeReady().
+    // Observe the shared model after its filters, including rows replaced by a
+    // budgeted snapshot. Reordering or re-enriching older rows must not replay
+    // slots that have already left Prime Monitor's short attribution window.
+    auto const shown = std::make_shared<QCache<QString, QSet<QString>>>(kDecodeListCap);
+    auto const recordLegacyRows = [this, shown](int first, int last) {
+        if (m_mode != QStringLiteral("FT8") || !usingLegacyBackendForRx()) return;
+        for (int row = first; row <= last; ++row) {
+            auto const entry = m_bandActivityModel->entry(row);
+            if (entry.value(QStringLiteral("mode")).toString() != QStringLiteral("FT8")
+                || entry.value(QStringLiteral("isTx")).toBool()
+                || entry.value(QStringLiteral("isSeparator")).toBool()) continue;
+            bool ok = false;
+            int const snr = entry.value(QStringLiteral("db")).toInt(&ok);
+            QString const utc = entry.value(QStringLiteral("time")).toString();
+            QString const message = entry.value(QStringLiteral("message")).toString();
+            if (!ok || utc.isEmpty() || message.isEmpty()) continue;
+            auto* texts = shown->object(utc);
+            if (!texts) {
+                texts = new QSet<QString>;
+                shown->insert(utc, texts);
+            }
+            if (texts->contains(message)) continue;
+            texts->insert(message);
+            prime_monitor::session.displayed(utc.toStdString(), message.toStdString(), snr);
+        }
+    };
+    connect(m_bandActivityModel, &QAbstractItemModel::rowsInserted, this,
+            [recordLegacyRows](QModelIndex const&, int first, int last) { recordLegacyRows(first, last); });
+    connect(m_bandActivityModel, &QAbstractItemModel::dataChanged, this,
+            [recordLegacyRows](QModelIndex const& first, QModelIndex const& last) {
+                recordLegacyRows(first.row(), last.row());
+            });
     m_rxDecodeModel = new DecodeListModel(this);
     m_rxDecodeModel->setObjectName(QStringLiteral("signalRx"));
     // Sync dei model dopo ogni decodeListChanged. Auto-throttled dalla

@@ -180,7 +180,9 @@ GlassWindow {
             rst: rstField.text.trim(),
             nr: nrField.text.trim(),
             exch: exchField.text.trim(),
-            name: nameField.text.trim()
+            name: nameField.text.trim(),
+            wx: wxField.text.trim(),
+            temp: tempField.text.trim()
         }
     }
     function useDecodedCall(value) {
@@ -362,7 +364,7 @@ GlassWindow {
                 wrapMode: Text.Wrap
                 color: win.cDim
                 font.pixelSize: 11
-                text: qsTr("Set a shortcut for each macro (for example F13 or Ctrl+K). A modifier by itself is not a shortcut; Esc is reserved for Stop. Holes filled when sent: {MYCALL} {CALL} {RST} {NR} {EXCH} {NAME}. Anything left empty is dropped.")
+                text: qsTr("Set a shortcut for each macro (for example F13 or Ctrl+K). A modifier by itself is not a shortcut; Esc is reserved for Stop. Holes filled when sent: {MYCALL} {CALL} {RST} {NR} {EXCH} {NAME} {WX} {TEMP}. Anything left empty is dropped.")
             }
             ListView {
                 id: macroList
@@ -786,7 +788,7 @@ GlassWindow {
         // ── Con chi si parla ────────────────────────────────────────────
         GridLayout {
             Layout.fillWidth: true
-            columns: win.width < 820 ? 6 : 13
+            columns: win.width < 820 ? 6 : (win.width < 1500 ? 13 : 17)
             columnSpacing: 6
             rowSpacing: 4
             Lbl { text: qsTr("Call") }
@@ -806,6 +808,22 @@ GlassWindow {
                 label: qsTr("Log QSO")
                 live: !!win.eng && callField.text.trim().length > 0
                 onClicked: win.logCwQso()
+            }
+            Lbl { text: qsTr("WX") }
+            Field {
+                id: wxField
+                objectName: "cwWeatherField"
+                Layout.preferredWidth: 105
+                text: win.eng ? String(win.eng.getSetting("cwManualWeather", "")) : ""
+                onTextEdited: if (win.eng) win.eng.setSetting("cwManualWeather", text)
+            }
+            Lbl { text: qsTr("Temp") }
+            Field {
+                id: tempField
+                objectName: "cwTemperatureField"
+                Layout.preferredWidth: 120
+                text: win.eng ? String(win.eng.getSetting("cwManualTemperature", "")) : ""
+                onTextEdited: if (win.eng) win.eng.setSetting("cwManualTemperature", text)
             }
         }
 

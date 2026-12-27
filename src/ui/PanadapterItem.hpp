@@ -60,6 +60,7 @@ class PanadapterItem : public QQuickItem
     Q_PROPERTY(bool  running     READ running     WRITE setRunning     NOTIFY runningChanged)
     Q_PROPERTY(bool  externalSpectrumActive READ externalSpectrumActive WRITE setExternalSpectrumActive NOTIFY externalSpectrumActiveChanged)
     Q_PROPERTY(bool  showTxBrackets READ showTxBrackets WRITE setShowTxBrackets NOTIFY showTxBracketsChanged)
+    Q_PROPERTY(bool  showTxMarker READ showTxMarker WRITE setShowTxMarker NOTIFY showTxMarkerChanged)
     Q_PROPERTY(int   colorGain   READ colorGain   WRITE setColorGain   NOTIFY colorGainChanged)
     Q_PROPERTY(int   blackLevel  READ blackLevel  WRITE setBlackLevel  NOTIFY blackLevelChanged)
     Q_PROPERTY(int   contrastLevel READ contrastLevel WRITE setContrastLevel NOTIFY contrastLevelChanged)
@@ -119,6 +120,7 @@ public:
     bool  running()        const { return m_running; }
     bool  externalSpectrumActive() const { return m_externalSpectrumActive; }
     bool  showTxBrackets() const { return m_showTxBrackets; }
+    bool  showTxMarker() const { return m_showTxMarker; }
     float measuredFloor()  const { return m_measuredFloor; }
     float measuredPeak()   const { return m_measuredPeak; }
     int   fftBins()        const { return 4096; }
@@ -168,6 +170,7 @@ public:
     void setRunning(bool v)        { if (m_running!=v){m_running=v;emit runningChanged();} }
     void setExternalSpectrumActive(bool active);
     void setShowTxBrackets(bool v) { if (m_showTxBrackets!=v){m_showTxBrackets=v;emit showTxBracketsChanged();markAllDirty();} }
+    void setShowTxMarker(bool v) { if (m_showTxMarker!=v){m_showTxMarker=v;emit showTxMarkerChanged();markAllDirty();} }
     void setColorGain(int v)       { v=qBound(0,v,100); if(m_colorGain!=v){m_colorGain=v;m_waterfallRgbValid=false;emit colorGainChanged();markDirty();} }
     void setBlackLevel(int v)      { v=qBound(0,v,100); if(m_blackLevel!=v){m_blackLevel=v;m_waterfallRgbValid=false;emit blackLevelChanged();markDirty();} }
     void setContrastLevel(int v)   { v=qBound(10,v,150); if(m_contrastLevel!=v){m_contrastLevel=v;m_waterfallRgbValid=false;emit contrastLevelChanged();markDirty();} }
@@ -247,6 +250,7 @@ signals:
     void runningChanged();
     void externalSpectrumActiveChanged();
     void showTxBracketsChanged();
+    void showTxMarkerChanged();
     void measuredFloorChanged();
     void measuredPeakChanged();
     void frequencySelected(int freq);
@@ -438,6 +442,7 @@ private:
     bool  m_running      = false;
     bool  m_externalSpectrumActive = false;
     bool  m_showTxBrackets = true;
+    bool  m_showTxMarker = true;
 
     int   m_colorGain    = 50;
     int   m_blackLevel   = 15;

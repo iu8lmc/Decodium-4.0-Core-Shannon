@@ -15,7 +15,7 @@ namespace decodium::cw {
 
 struct Macro {
     QString label;   // la scritta del tasto, "F1 CQ" compreso
-    QString text;    // il testo con i buchi: {MYCALL} {CALL} {RST} {NR} {EXCH} {NAME}
+    QString text;    // il testo con i buchi, inclusi {WX} e {TEMP}
     QString shortcut; // scorciatoia Qt, per esempio "F1" o "Ctrl+K"
 };
 
@@ -27,6 +27,8 @@ struct Context {
     QString nr;
     QString exch;
     QString name;
+    QString wx;
+    QString temp;
 };
 
 // Riempie i buchi. Quello che resta senza risposta se ne va: in aria non si

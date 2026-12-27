@@ -10137,8 +10137,16 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
         tags |= prime_monitor::tag(prime_monitor::Cooler);
         ++prime_monitor::meters[prime_monitor::Cooler].added;
       }
-      if(tags) prime_monitor::session.observe(request.nutc,
-          std::string(message.data(),message.size()),tags,false);
+      if (tags)
+        {
+          auto const text = trim_fixed (message);
+          int const hz = static_cast<int> (std::lround (hit.frequency));
+          prime_monitor::session.observe (request.nutc, text, tags, false);
+          if (hit.lens79_retry)
+            prime_monitor::session.record (request.nutc, prime_monitor::Lens, text, snr, dt, hz, quality);
+          if (hit.coolerRecovered)
+            prime_monitor::session.record (request.nutc, prime_monitor::Cooler, text, snr, dt, hz, quality);
+        }
       save_a7_entry (state.a7, jseq, dt, hit.frequency, message);
       save_call_grid_history (call_grid_history (), request, jseq, dt, hit.frequency, message);
       seed_pack77_hashes_from_message (message);
@@ -11684,12 +11692,23 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
     }
 
   run_ap_passes (state, primary_request, jseq, sbase, collector);
+  auto recordResult = [&](int i, prime_monitor::Tech tech, int snr, int previousSnr = 0) {
+    if (!collector.decodeds) return;
+    prime_monitor::session.record (request.nutc, tech,
+        trim_block (collector.decodeds + i * kFt8DecodedChars, kFt8DecodedChars),
+        snr, collector.dts[i], static_cast<int> (std::lround (collector.freqs[i])),
+        collector.quals ? collector.quals[i] : -1.f, previousSnr);
+  };
   // The actual pre-rescue collector on this audio, including ordinary AP.
   auto observeRange = [&](int first, unsigned mask) {
     if (!collector.decodeds) return;
     for(int i=first;i<collector.count;++i)
-      prime_monitor::session.observe(request.nutc,
-          std::string(collector.decodeds+i*kFt8DecodedChars,kFt8DecodedChars),mask,mask==0);
+      {
+        prime_monitor::session.observe(request.nutc,
+            std::string(collector.decodeds+i*kFt8DecodedChars,kFt8DecodedChars),mask,mask==0);
+        if (mask & prime_monitor::tag (prime_monitor::Sic))
+          recordResult (i, prime_monitor::Sic, collector.snrs[i]);
+      }
   };
   observeRange(0,0);
   run_joint_ft8_rescue (state, primary_request, jseq, ifa, ifb, collector);
@@ -11824,7 +11843,11 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
                                                     collector.dts[i]+0.5f,&report,fitted.data ())) {
                           // Bound cumulative correction to one validated estimate per message.
                           ++snrMeter.actions;
-                          if(report!=collector.snrs[i]) ++snrMeter.added;
+                          if (report != collector.snrs[i])
+                            {
+                              ++snrMeter.added;
+                              recordResult (i, prime_monitor::Snr, report, collector.snrs[i]);
+                            }
                           snrAdjusted[i] = true;
                           collector.snrs[i] = report;
                         }

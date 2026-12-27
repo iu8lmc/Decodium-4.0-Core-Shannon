@@ -3466,7 +3466,7 @@ void PanadapterItem::renderSpectrum()
     // 1.0.340: marker TX sempre visibile quando in range (rimosso il gate
     // m_txFreq!=m_rxFreq che lo nascondeva quando TX coincideva con RX -> dava
     // l'impressione che il click sinistro non impostasse la freq TX).
-    bool const txVisible = txX >= 0 && txX < w;
+    bool const txVisible = m_showTxMarker && txX >= 0 && txX < w;
     auto drawMarkerLabel = [&](int markerX, int preferredCenterY, const QString& text, const QColor& accent) {
         QFont labelFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
         labelFont.setPointSize(9);
@@ -4401,7 +4401,7 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
     // 1.0.340: marker TX sempre visibile quando in range (rimosso il gate
     // m_txFreq!=m_rxFreq che lo nascondeva quando TX coincideva con RX -> dava
     // l'impressione che il click sinistro non impostasse la freq TX).
-    bool const txVisible = txX >= 0 && txX < w;
+    bool const txVisible = m_showTxMarker && txX >= 0 && txX < w;
     if (rxX >= 0 && rxX < w)
         drawMarkerLabel(rxX, h / 2 - (txVisible ? 12 : 0), QStringLiteral("RX %1").arg(m_rxFreq), QColor(0, 229, 255));
 
@@ -7185,7 +7185,7 @@ void PanadapterItem::mousePressEvent(QMouseEvent* ev)
     }
 
     int freq = xToFreq((int)ev->position().x());
-    if (ev->button() == Qt::LeftButton) {
+    if (ev->button() == Qt::LeftButton && m_showTxMarker) {
         setTxFreq(freq);
         emit txFrequencySelected(freq);
     } else if (ev->button() == Qt::RightButton) {
@@ -7197,7 +7197,7 @@ void PanadapterItem::mousePressEvent(QMouseEvent* ev)
 
 void PanadapterItem::mouseMoveEvent(QMouseEvent* ev)
 {
-    if (ev->buttons() & Qt::LeftButton) {
+    if ((ev->buttons() & Qt::LeftButton) && m_showTxMarker) {
         int freq = xToFreq((int)ev->position().x());
         setTxFreq(freq);
         emit txFrequencySelected(freq);

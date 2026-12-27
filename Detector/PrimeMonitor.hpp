@@ -2,9 +2,11 @@
 #include <array>
 #include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <algorithm>
 namespace prime_monitor {
 enum Tech { Sync, Sic, Lens, Cooler, Snr, Count };
@@ -29,7 +31,32 @@ struct Totals {
   int minimum{100};
   std::array<Tick,Count> attributed{};
 };
-struct Message { unsigned mask{}; bool base{},shown{}; };
+// Keep the most recent events, including results not matched in the RX list.
+// Several technologies can contribute to one message in the same slot.
+constexpr int historyLimit = 5000;
+enum class Reception { Unmatched, Base, Recovered };
+using Receipt = std::shared_ptr<std::atomic<Reception>>;
+struct HistoryEntry {
+  int utc;
+  Tech tech;
+  std::string text;
+  int snr;
+  float dt;
+  int hz;
+  float quality;
+  int previousSnr;
+  int mode;
+  bool combined;
+  Receipt receipt;
+};
+struct Message {
+  unsigned mask{};
+  bool base{},shown{};
+  Receipt receipt;
+  Reception reception() const {
+    return !shown ? Reception::Unmatched : base ? Reception::Base : Reception::Recovered;
+  }
+};
 struct Frame {
   int utc;
   std::unordered_map<std::string,Message> messages;
@@ -38,7 +65,15 @@ struct Frame {
 class Session {
   std::mutex guard;
   std::deque<Frame> recent;
+  std::deque<HistoryEntry> pending;
   Totals totals;
+  static bool validUtc(int utc) {
+    return utc>=0 && utc<=235959 && utc%100<60 && utc/100%100<60;
+  }
+  static std::string key(std::string text) {
+    text.erase(std::remove_if(text.begin(),text.end(),[](unsigned char c){return c<=32;}),text.end());
+    return text;
+  }
   Frame& frame(int utc) {
     for(auto& f:recent) if(f.utc==utc) return f;
     if(recent.size()>=64) recent.pop_front();
@@ -55,9 +90,32 @@ class Session {
     }
   }
 public:
+  void record(int utc, Tech tech, std::string text, int snr, float dt, int hz, float quality,
+              int previousSnr=0, int mode=8, bool combined=false) {
+    if (!validUtc(utc) || tech<Sync || tech>=Count || (tech==Snr && snr==previousSnr)) return;
+    if (mode!=8 && (tech!=Sync || (mode!=2 && mode!=4))) return;
+    auto const id = key(text);
+    if (id.empty()) return;
+    std::lock_guard<std::mutex> lock(guard);
+    Receipt receipt;
+    if (mode==8) {
+      auto& msg=frame(utc).messages[id];
+      // A late RX or baseline observation must also update already published rows.
+      if (!msg.receipt) msg.receipt=std::make_shared<std::atomic<Reception>>(msg.reception());
+      receipt=msg.receipt;
+    }
+    if (pending.size()>=historyLimit) pending.pop_front();
+    pending.push_back({utc,tech,std::move(text),snr,dt,hz,quality,previousSnr,mode,combined,receipt});
+  }
+  std::deque<HistoryEntry> takeHistory() {
+    std::deque<HistoryEntry> result;
+    std::lock_guard<std::mutex> lock(guard);
+    result.swap(pending);
+    return result;
+  }
   void observe(int utc,std::string text,unsigned mask,bool base,bool shown=false,int snr=0) {
-    if(utc<0 || utc>235959 || utc%100>=60 || utc/100%100>=60) return;
-    text.erase(std::remove_if(text.begin(),text.end(),[](unsigned char c){return c<=32;}),text.end());
+    if(!validUtc(utc)) return;
+    text=key(std::move(text));
     if(text.empty()) return;
     std::lock_guard<std::mutex> lock(guard);
     auto& m=frame(utc).messages[text];
@@ -71,6 +129,7 @@ public:
       m.shown=true;
     }
     attribute(m,1);
+    if(m.receipt) m.receipt->store(m.reception());
   }
   void displayed(std::string utc,std::string const& msg,int snr) {
     int t=0,n=0;

@@ -10,6 +10,7 @@ import QtQuick.Controls
 Rectangle {
     id: statusBarComponent
     signal primeMonitorRequested()
+    property string primeMonitorShortcutText: ""
 
     property string catStatus: "Disconnected"
     property string pttStatus: "Ready"
@@ -360,7 +361,7 @@ Rectangle {
                 Accessible.role: Accessible.Button
                 Accessible.onPressAction: statusBarComponent.primeMonitorRequested()
                 ToolTip.visible: coolerHover.hovered
-                ToolTip.text: qsTr("Prime Monitor (Ctrl+Maiusc+P) · PrimeCooler: %1 interventi").arg(uses)
+                ToolTip.text: qsTr("Prime Monitor (%1) · PrimeCooler: %2 interventi").arg(statusBarComponent.primeMonitorShortcutText).arg(uses)
                 Accessible.name: ToolTip.text
             }
 
