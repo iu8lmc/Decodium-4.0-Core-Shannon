@@ -1,0 +1,11 @@
+PrimeLens 79 V4 sperimentale
+Chiudere le altre istanze e avviare Avvia-Prime-V11-Lens79.cmd.
+Selezionare FT8 e attivare Deep Search. Per tornare alla configurazione
+ordinaria chiudere il programma e usare Avvia-Prime-V11.cmd.
+
+Statistiche locali in %LOCALAPPDATA%\Decodium\PrimeLens79.csv
+Una riga per passaggio con almeno un nuovo tentativo. unix_ms indica
+l'ora di scrittura, utc lo slot del decoder, residual vale 1 per audio
+residuo. retries conta i nuovi tentativi, accepted le nuove voci accettate
+dal decoder in quel passaggio. Nessun nominativo nel CSV.
+Per misurare il guadagno netto confrontare le due versioni sullo stesso audio.

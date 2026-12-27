@@ -476,7 +476,7 @@ bool confirms (Scores const& scores, Decode const& hit)
 }
 
 bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
-                  Scores& scores, Cancel cancel)
+                  Scores& scores, Cancel cancel, bool retry=false, bool* ready=nullptr)
 {
   V5Trace trace{peak.frequency,peak.start};
   if ((cancel && cancel ()) || !samples || count < 79 * 32 || !std::isfinite (peak.frequency)
@@ -511,7 +511,7 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
   if (!(noise > 0) || !std::isfinite (noise) || result.sync_hits < 6) return trace.stop("noise_or_sync");
   float const amplitude2 = (std::norm (pilots[0]) + std::norm (pilots[1]) + std::norm (pilots[2]))
                             / (147 * noise) - 1.f / 7;
-  if(auto* pool=decodium::prime8::active10; pool && amplitude2>=.55f && result.sync_hits>=7 && pool->count<16){
+  if(auto* pool=decodium::prime8::active10; !retry && pool && amplitude2>=.55f && result.sync_hits>=7 && pool->count<16){
     auto& o=pool->peaks[pool->count++];
     o.hz=peak.frequency;
     o.dt=start/200.f-.5f;
@@ -535,6 +535,40 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
       }
   float const beta = 2.0f * std::clamp (std::sqrt (amplitude2), 1.2f, 2.5f);
 
+
+  if (ready || retry) {
+    std::array<float,79> floor79{};
+    for(int k=0;k<79;k++){
+      std::array<float,8> e{};
+      for(int t=0;t<8;t++) e[t]=std::norm(frame[k][t]);
+      std::sort(e.begin(),e.end());
+      floor79[k]=(e[3]+e[4])*.5f;
+    }
+
+    int changed=0; float strongestRatio=0;
+    for(int k=0;k<79;++k) if(k%36>=7){
+      // Exclude the tested symbol and keep windows inside the frame.
+      std::array<float,4> levels{};
+      int i=0;
+      for(int width : {7,11,13,17}){
+        int first=std::clamp(k-width/2,0,79-width);
+        std::array<float,16> ref{};
+        int n=0;
+        for(int p=first;p<first+width;++p)
+          if(p!=k) ref[n++]=floor79[p];
+        std::sort(ref.begin(),ref.begin()+n);
+        levels[i++]=0.5f*(ref[n/2-1]+ref[n/2]);
+      }
+      std::sort(levels.begin(),levels.end());
+      float limit=1.5f*(levels[1]+levels[2]);
+      if(floor79[k]>limit && limit>0){
+        strongestRatio=std::max(strongestRatio,floor79[k]/limit);
+        if(retry) for(auto& z:frame[k]) z*=(limit/floor79[k]);
+        ++changed;
+      }
+    }
+    if(ready) *ready=changed>=2 && strongestRatio>=2.f;
+  }
   Track track {};
   estimate (frame, beta, pilots, track, scores);
   trace.stage=1; trace.status="incomplete"; if (!joint_decode (scores, result, cancel,nullptr,&trace))
@@ -674,7 +708,18 @@ bool decodePair (Spectra const& previous, Spectra const& current, Decode& result
 bool decode (C const* samples, int count, Peak const& peak, Decode& result, Cancel cancel)
 {
   Scores scores;
-  return decode_impl (samples, count, peak, result, scores, cancel);
+  result.lens79_retry = false;
+  auto const mode = std::getenv ("DECODIUM_PRIMELENS79");
+  bool ready=false;
+  if(decode_impl(samples,count,peak,result,scores,cancel,false,mode && mode[0]=='4' && !mode[1] ? &ready : nullptr)) return true;
+  if(!ready || (cancel && cancel())) return false;
+  result.lens79_retry = true;
+  Decode extra{};
+  Scores rescored{};
+  if(!decode_impl(samples,count,peak,extra,rescored,cancel,true)) return false;
+  result=extra;
+  result.lens79_retry = true;
+  return true;
 }
 
 bool contradicted (C const* samples, int count, Peak const& peak,

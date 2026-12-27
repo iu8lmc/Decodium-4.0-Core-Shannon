@@ -10069,6 +10069,7 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
   // independently checks sync and both data blocks on the residual.
   if (residual && prime_sic::aligned () && anchorHz>=low && anchorHz<=high && !stop ())
     peaks.push_back ({anchorHz, anchorTime, 0.f});
+  int retries = 0, accepted = 0;
   int newdat = 1;
   std::array<std::complex<float>, kFt8A7DownsampleSize> baseband {};
   set_pack77_calls (request.mycall, request.hiscall);
@@ -10078,8 +10079,9 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
       ftx_ft8_downsample_c (audio, &newdat, peak.frequency,
                             reinterpret_cast<fftwf_complex*> (baseband.data ()));
       decodium::ft8_coherent::Decode hit;
-      if (!decodium::ft8_coherent::decode (baseband.data (), kFt8NMax / 60, peak, hit, stop)
-          || hit.frequency < low || hit.frequency > high || stop ()) continue;
+      bool const decoded = decodium::ft8_coherent::decode (baseband.data (), kFt8NMax / 60, peak, hit, stop);
+      if (hit.lens79_retry) ++retries;
+      if (!decoded || hit.frequency < low || hit.frequency > high || stop ()) continue;
 
       FixedChars<kFt8DecodedChars> message = blank_fixed<kFt8DecodedChars> ();
       int quirky = 0;
@@ -10112,9 +10114,23 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
       int const previous = collector.count;
       collector.append (peak.score > 0.f ? peak.score : float (hit.sync_hits), snr, dt, hit.frequency, message, 0, quality, hit.word.data ());
       if (collector.count == previous) continue;
+      if (hit.lens79_retry) ++accepted;
       save_a7_entry (state.a7, jseq, dt, hit.frequency, message);
       save_call_grid_history (call_grid_history (), request, jseq, dt, hit.frequency, message);
       seed_pack77_hashes_from_message (message);
+    }
+  // One row per rescue pass with retries. Count only new collector entries.
+  auto const path = std::getenv ("DECODIUM_PRIMELENS79_CSV");
+  if (retries && path && *path)
+    {
+      static std::mutex logMutex;
+      std::lock_guard<std::mutex> lock {logMutex};
+      std::ofstream log (path, std::ios::app);
+      if (log && log.tellp () == 0) log << "unix_ms,utc,residual,retries,accepted\n";
+      using namespace std::chrono;
+      log << duration_cast<milliseconds> (system_clock::now ().time_since_epoch ()).count ()
+          << ',' << request.nutc << ',' << int (residual != nullptr)
+          << ',' << retries << ',' << accepted << '\n';
     }
 }
 

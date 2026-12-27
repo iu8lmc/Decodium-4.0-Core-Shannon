@@ -1,8 +1,9 @@
 ﻿# Prime V11 — anteprima sperimentale Windows
 
-Questa anteprima integra Prime V11 sulla base 1.0.1058. È una build di prova separata dalla release stabile: estrarre tutto lo ZIP e avviare `Avvia-Prime-V11.cmd`, che abilita il profilo Prime senza imporre un dispositivo audio o disattivare il CAT. `decodium.exe` avviato direttamente non abilita lo stesso insieme di opzioni sperimentali. In FT8 attivare **Deep Search** nel menu per consentire anche la ricerca congiunta V11, come nella prova precedente.
+Questa anteprima aggiorna Prime V11 Preview sulla base 1.0.1058. La versione stabile resta separata.
 
-La prova precedente in ricezione su 60 slot ha mostrato quattro ricezioni complete aggiuntive rispetto al riferimento, senza perdite sul campione. Il filtro V11 ha ridotto i duplicati, ma non è stata dimostrata un'accelerazione complessiva; la soglia è euristica e potrebbe escludere segnali sovrapposti. La nuova integrazione completa non ha ancora una verifica in antenna, CAT e trasmissione. OmniRig è disabilitato in questa build, come nella base di laboratorio.
+- Per provare PrimeLens 79 V4 avviare **Decodium Prime V11 - PrimeLens 79 V4** dal menu Start e attivare **Deep Search** in FT8.
+- Per usare il profilo ordinario chiudere il programma e avviare **Decodium Prime V11 Preview**.
+- Le istruzioni per le statistiche locali sono in PrimeLens79.txt. Il conteggio dei recuperi indica le nuove voci accettate durante il passaggio del decoder. Il guadagno netto richiede il confronto sullo stesso audio.
 
-Conservare la versione stabile e le impostazioni abituali prima delle prove sul campo.
-
+PrimeLens 79 V4 ha recuperato un messaggio aggiuntivo su 316 slot registrati. Il campione non dimostra un aumento generalizzato della sensibilit?. Restano da verificare la ricezione in antenna, il CAT e la trasmissione con questa build. OmniRig ? disabilitato.

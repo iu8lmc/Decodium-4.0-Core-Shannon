@@ -18,6 +18,7 @@ struct Peak
 
 struct Decode
 {
+  bool lens79_retry {};
   std::array<signed char, 174> word {};
   std::array<float, 79 * 8> magnitudes {};
   float frequency {};
