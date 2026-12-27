@@ -14069,8 +14069,8 @@ Right-click: disconnect</source>
     </message>
     <message>
         <location filename="../qml/decodium/Main.qml" line="13008"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - PC 麦克风和电台控制...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14081,8 +14081,8 @@ Right-click: disconnect</source>
         <translation>显示 JTTY</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>显示 SSB</translation>
+        <source>SHOW VOICE</source>
+        <translation>显示 VOICE</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14093,8 +14093,8 @@ Right-click: disconnect</source>
         <translation>显示 JTTY 窗口</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>显示 SSB 窗口</translation>
+        <source>Show the Voice window</source>
+        <translation>显示 Voice 窗口</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31287,8 +31287,8 @@ Costs extra CPU during QSOs. Default: ON.</source>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — PC 麦克风</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="183"/>
@@ -31317,8 +31317,8 @@ Costs extra CPU during QSOs. Default: ON.</source>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="202"/>
-        <source>Activate SSB</source>
-        <translation>启用 SSB</translation>
+        <source>Activate Voice</source>
+        <translation>启用 Voice</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="206"/>

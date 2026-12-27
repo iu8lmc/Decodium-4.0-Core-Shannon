@@ -2694,6 +2694,11 @@ int HamlibTransceiver::morse_text_limit () const noexcept
                                         caps->rig_model == RIG_MODEL_FT991);
 }
 
+bool HamlibTransceiver::uses_icom_morse_joins () const noexcept
+{
+  return supports_morse () && m_->rig_->caps->rig_model == RIG_MODEL_IC7100;
+}
+
 int HamlibTransceiver::morse_speed (bool write, int& wpm)
 {
   if (!m_->rig_) return -RIG_EIO;
@@ -2711,6 +2716,14 @@ QString HamlibTransceiver::send_morse_checked (QString const& text, int wpm)
   if (!supports_morse ())
     return tr ("The radio CAT CW keyer is unavailable");
   QString payload = text;
+  if (uses_icom_morse_joins ())
+    {
+      // Both the CW window and CAT sharing schedule unencoded text. Only
+      // translate once, on the CAT worker that knows the physical model.
+      if (decodium::cw::icomMorseChunkLength (text) != text.size ())
+        return tr ("IC-7100 CW text exceeds a safe keyer command");
+      payload = decodium::cw::icomMorsePayload (text);
+    }
   if (m_->rig_->caps->rig_model == RIG_MODEL_FT991)
     {
       payload = decodium::cw::ft991MorsePayload (text);

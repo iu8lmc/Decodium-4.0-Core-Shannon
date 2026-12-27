@@ -14094,8 +14094,8 @@ Opriți-l dacă vedeți decodări care par greșite.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/Main.qml" line="13008"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - Microfon PC și comenzi radio...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14106,8 +14106,8 @@ Opriți-l dacă vedeți decodări care par greșite.</translation>
         <translation>ARATĂ JTTY</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>ARATĂ SSB</translation>
+        <source>SHOW VOICE</source>
+        <translation>ARATĂ VOICE</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14118,8 +14118,8 @@ Opriți-l dacă vedeți decodări care par greșite.</translation>
         <translation>Arată fereastra JTTY</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>Arată fereastra SSB</translation>
+        <source>Show the Voice window</source>
+        <translation>Arată fereastra Voice</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31291,8 +31291,8 @@ Costă procesor în plus în timpul QSO-urilor. Implicit: pornit.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — Microfon PC</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="183"/>
@@ -31321,8 +31321,8 @@ Costă procesor în plus în timpul QSO-urilor. Implicit: pornit.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="202"/>
-        <source>Activate SSB</source>
-        <translation>Activează SSB</translation>
+        <source>Activate Voice</source>
+        <translation>Activează Voice</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="206"/>

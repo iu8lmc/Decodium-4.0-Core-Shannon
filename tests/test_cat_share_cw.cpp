@@ -163,6 +163,21 @@ private slots:
         QCOMPARE(exchange(client, "b CQ"), QByteArray("RPRT -6\n"));
     }
 
+    void icomKeepsJoinedPunctuationIntact()
+    {
+        FakeRadio radio;
+        auto hooks = radio.hooks();
+        hooks.usesIcomMorseJoins = [] { return true; };
+        DecodiumCatShare server(hooks);
+        QTcpSocket client;
+        client.connectToHost(QHostAddress::LocalHost, listen(server));
+        const QByteArray prefix(19, 'E');
+        QCOMPARE(exchange(client, "b " + prefix + "& $ ! _ ;"), QByteArray("RPRT 0\n"));
+        QTRY_COMPARE_WITH_TIMEOUT(radio.sent.size(), 2, 4000);
+        QCOMPARE(radio.sent, QStringList({QString::fromLatin1(prefix), QStringLiteral("& $ ! _ ;")}));
+        QVERIFY(radio.ptt.isEmpty());
+    }
+
     void sendsWhenOptionalSpeedReadIsUnavailable()
     {
         FakeRadio radio;

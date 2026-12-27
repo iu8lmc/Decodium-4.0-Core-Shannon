@@ -12,8 +12,10 @@
 #undef protected
 #undef private
 #include "src/core/commons.h"
+#include "Detector/Fil4Filter.hpp"
 #include "Detector/LegacyAudioTail.hpp"
 #include <iostream>
+#include <limits>
 
 // The transport owns deinterleaving and block assembly. Sample every fourth
 // frame in place of the FIR so any lost or repeated sample is observable.
@@ -27,6 +29,29 @@ extern "C" void fil4_(short* input, int* frames, short* output, int* samples, sh
     for (int i = 0; i < *samples; ++i) output[i] = input[4 * i];
 }
 float gran() { return 0.0f; }
+
+static bool strongRxAudio(TCITransceiver& rig)
+{
+    // Preserve the existing in-range truncation, including the negative rail.
+    constexpr float invalid = std::numeric_limits<float>::quiet_NaN();
+    float stereo[] = {2.f, 0.f, -2.f, 0.f, 0.5f, 0.f, -0.5f, 0.f,
+                      1.f, 0.f, -1.f, 0.f, invalid, 0.f};
+    QVector<short> pcm(7);
+    rig.store(stereo, pcm.size(), pcm.data());
+    if (pcm != QVector<short>{32767, -32768, 16383, -16383, 32767, -32767, 0})
+        return false;
+
+    // A valid near-full-scale input can overshoot in the 49-tap FIR.
+    // Check the real decimator, independently of the transport stub above.
+    for (short level : {32000, -32000}) {
+        QVector<short> input(64, level), output(16);
+        int samples = 0;
+        fil4_cpp(input.constData(), input.size(), output.data(), samples);
+        if (samples != 16 || output.last() != (level > 0 ? 32767 : -32768))
+            return false;
+    }
+    return true;
+}
 
 static bool continuousFt8Audio(TCITransceiver& rig)
 {
@@ -96,6 +121,7 @@ int main(int argc, char **argv)
     Transceiver::logger_type logger;
     TCITransceiver rig(&logger, nullptr, "0",
                        QString("127.0.0.1:%1").arg(server.serverPort()), true, 0);
+    if (!strongRxAudio(rig)) return 12;
     if (!continuousFt8Audio(rig)) return 11;
     QStringList messages;
     QWebSocket *peer = nullptr;

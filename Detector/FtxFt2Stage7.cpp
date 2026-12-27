@@ -22,6 +22,7 @@
 #include <QString>
 
 #include "commons.h"
+#include "Detector/FtxFourTonePower.hpp"
 #include "helper_functions.h"
 #include "Modulator/FtxMessageEncoder.hpp"
 #include "Detector/CallsignHash28.h"  // 1.0.294 — hash28 condiviso per AP cache
@@ -2425,23 +2426,19 @@ float ft2_sync_candidates_min_score ()
   return v;
 }
 
-// Stima di potenza del gruppo dei quattro toni attorno a f0, nella stessa forma del secondo campo
-// che getcandidates2 consegna (rapporto dello spettro medio lisciato sul fondo): da qui viene
-// l'SNR mostrato. Un candidato aggiunto da noi senza questa stima mostrerebbe sempre il minimo.
-float ft2_lump_snr_field (float const* savg, float const* sbase, float f0)
+int ft2_report_db (double ratio)
 {
-  constexpr float kDfHz = 12000.0f / 1152.0f;
-  int const c = static_cast<int> (std::lround ((f0 + 62.5f) / kDfHz)) - 1;
-  if (c < 7 || c > kFt2Nh1 - 8 || sbase[c] <= 0.0f)
-    {
-      return 1.0f;
-    }
-  float sum = 0.0f;
-  for (int j = c - 7; j <= c + 7; ++j)
-    {
-      sum += savg[j];
-    }
-  return std::max (1.0f, (sum / 15.0f) / sbase[c]);
+  if (!(ratio > 0) || !std::isfinite (ratio)) return static_cast<int> (kFt2SnrFloor);
+  return static_cast<int> (std::lround (std::max<double> (kFt2SnrFloor, 10.0 * std::log10 (ratio))));
+}
+
+int ft2_candidate_report (float excess)
+{
+  // getcandidates2 averages 15 FFT bins and 152 symbol-spaced windows.
+  // Refer the excess power to the 103 active symbols and 2500 Hz.
+  constexpr double bandwidth = 15.0 * 12000.0 / (2 * kFt2Nh1);
+  constexpr int windows = (kFt2NMax - 2 * kFt2Nh1) / kFt2Nsps;
+  return ft2_report_db (excess * bandwidth * windows / (2500.0 * kFt2Nn));
 }
 
 // Diagnostica per la deriva DENTRO lo slot (vedi ft2_sync_freq_radius_hz
@@ -2633,6 +2630,29 @@ bool ft2_current_slot_supports (Complex const* newest,
       squares += contrast * contrast;
     }
   return sum > 2.5 * std::sqrt (squares);
+}
+
+// Averaging recovers the bits, but only the latest burst determines its
+// report. Compare the decoded data tones with the other three bins in the
+// same symbol. Shared sync tones do not identify the recovered message.
+int ft2_recovered_report (Complex const* newest,
+                          std::array<signed char, kFt2Bits> const& bits)
+{
+  std::array<int, kFt2Nn> tones {};
+  if (!newest || !message77_to_ft2_tones (bits, &tones)) return static_cast<int> (kFt2SnrFloor);
+  double on = 0, off = 0;
+  for (int k = 0; k < kFt2Nn; ++k)
+    {
+      if (ft2_symbol_is_costas (k)) continue;
+      for (int j = 0; j < 4; ++j)
+        {
+          double const power = std::norm (newest[4 * k + j]);
+          if (j == tones[k]) on += power;
+          else off += power;
+        }
+    }
+  constexpr double binHz = 12000.0 / kFt2Nsps;
+  return ft2_report_db (off > 0 ? (3.0 * on / off - 1.0) * (binHz / 2500.0) : 0.0);
 }
 
 std::atomic<int> g_ft2_msg_tentativi {0};
@@ -3791,6 +3811,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
   int best_ibest_avg = 0;
   bool got_candidate = false;
   std::array<float, kFt2Rows * 3> best_bm {};
+  std::vector<Complex> best_spectra_avg;
   std::vector<QByteArray> seen_decodes;
   seen_decodes.reserve (kFt2MaxLines);
 
@@ -3873,7 +3894,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                 }
               merged[static_cast<size_t> (nm * 2)] = sf[static_cast<size_t> (k)];
               merged[static_cast<size_t> (nm * 2 + 1)] =
-                  ft2_lump_snr_field (savg.data (), sbase.data (), sf[static_cast<size_t> (k)]);
+                  decodium::ftx::four_tone_ratio (savg, sbase, sf[static_cast<size_t> (k)]);
               ++nm;
             }
           if (sync_mode == 1)
@@ -3917,7 +3938,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               if (!covered)
                 {
                   candidate[2 * ncand] = static_cast<float> (nfqso);
-                  candidate[2 * ncand + 1] = ft2_lump_snr_field (savg.data (), sbase.data (), nfqso);
+                  candidate[2 * ncand + 1] = decodium::ftx::four_tone_ratio (savg, sbase, nfqso);
                   ++ncand;
                 }
             }
@@ -4132,7 +4153,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
         {
           retry = ncand++;
           candidate[2 * retry] = static_cast<float> (nfqso);
-          candidate[2 * retry + 1] = ft2_lump_snr_field (savg.data (), sbase.data (), nfqso);
+          candidate[2 * retry + 1] = decodium::ftx::four_tone_ratio (savg, sbase, nfqso);
           static bool const secondPeak = [] {
             auto flag = std::getenv ("DECODIUM_FT2_SECOND_PEAK");
             return !flag || flag[0] != '0';
@@ -4482,6 +4503,9 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   && smax > best_sync_avg)
                 {
                   best_bm = bitmetrics;
+                  best_spectra_avg.resize (kFt2Nn * 4);
+                  float beta = 0.0f;
+                  ftx_ft2_symbol_spectra_c (cd.data (), best_spectra_avg.data (), &beta);
                   best_sync_avg = smax;
                   best_f1_avg = f1;
                   best_ibest_avg = ibest;
@@ -4968,12 +4992,9 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
 
               seen_decodes.push_back (decoded_best.message_fixed);
               ++nwork_decodes;
-              float xsnr = kFt2SnrFloor;
-              if (snr > 0.0f)
-                {
-                  xsnr = 10.0f * std::log10 (snr) - 13.0f;
-                }
-              int const nsnr = static_cast<int> (std::lround (std::max (kFt2SnrFloor, xsnr)));
+              float const excess = decodium::ftx::four_tone_report_excess (
+                  savg, sbase, f1_best, snr);
+              int const nsnr = ft2_candidate_report (excess);
               float const xdt = static_cast<float> (ibest) * kFt2FreqDtScale - 0.5f;
               float const qual = 1.0f - (static_cast<float> (decoded_best.nharderror) + decoded_best.dmin) / 60.0f;
 
@@ -5219,7 +5240,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
             {
               float const qual =
                   1.0f - (static_cast<float> (decoded.nharderror) + decoded.dmin) / 60.0f;
-              copy_decode_row (ndecodes, smax_best, static_cast<int> (kFt2SnrFloor),
+              copy_decode_row (ndecodes, smax_best, ft2_recovered_report (cs_all.data (), decoded.bits),
                                v.dt - 0.5f, v.f, decoded.iaptype, qual,
                                decoded.bits, decoded.message_fixed,
                                syncs, snrs, dts, freqs, naps, quals, bits77, decodeds);
@@ -5298,7 +5319,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               state.last_avg_decoded.fill (' ');
               fill_fixed_chars (state.last_avg_decoded.data (), kFt2DecodedChars,
                                 decoded.message_fixed);
-              copy_decode_row (ndecodes, best_sync_avg, static_cast<int> (kFt2SnrFloor),
+              copy_decode_row (ndecodes, best_sync_avg, ft2_recovered_report (best_spectra_avg.data (), decoded.bits),
                                state.dt_avg - 0.5f, state.f_avg, decoded.iaptype, qual,
                                decoded.bits, decoded.message_fixed,
                                syncs, snrs, dts, freqs, naps, quals, bits77, decodeds);

@@ -14090,8 +14090,8 @@ Rechtermuisklik: verbinding verbreken</translation>
     </message>
     <message>
         <location filename="../qml/decodium/Main.qml" line="13008"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - Pc-microfoon en radiobesturing...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14102,8 +14102,8 @@ Rechtermuisklik: verbinding verbreken</translation>
         <translation>JTTY TONEN</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>SSB TONEN</translation>
+        <source>SHOW VOICE</source>
+        <translation>VOICE TONEN</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14114,8 +14114,8 @@ Rechtermuisklik: verbinding verbreken</translation>
         <translation>Het JTTY-venster tonen</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>Het SSB-venster tonen</translation>
+        <source>Show the Voice window</source>
+        <translation>Het Voice-venster tonen</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31310,8 +31310,8 @@ Kost extra CPU tijdens QSO&apos;s. Standaard: AAN.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — pc-microfoon</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="183"/>
@@ -31340,8 +31340,8 @@ Kost extra CPU tijdens QSO&apos;s. Standaard: AAN.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="202"/>
-        <source>Activate SSB</source>
-        <translation>SSB activeren</translation>
+        <source>Activate Voice</source>
+        <translation>Voice activeren</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="206"/>

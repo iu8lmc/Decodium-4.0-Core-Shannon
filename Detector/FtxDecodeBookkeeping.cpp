@@ -3410,6 +3410,10 @@ extern "C" int ftx_ft8_validate_candidate_meta_c (signed char const* message77, 
 
   int const n3 = 4 * int (message77[71]) + 2 * int (message77[72]) + int (message77[73]);
   int const i3 = 4 * int (message77[74]) + 2 * int (message77[75]) + int (message77[76]);
+  // The legacy unpacker flags any "/R" as a contest quirk. Type 1
+  // explicitly carries a rover suffix bit after each 28-bit callsign.
+  if (i3 == 1 && (message77[28] || message77[57]))
+    quirky = 0;
   return ftx_ft8_validate_candidate_c (nharderrors, zero_count, i3, n3, unpack_ok, quirky, ncontest);
 }
 

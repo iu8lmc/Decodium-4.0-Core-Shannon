@@ -292,6 +292,8 @@ extern "C"
                                    float syncmin, float nfqso, int maxcand, int ipass,
                                    int candidate_thin,
                                    float* candidate, int* ncand, float* sbase);
+  float ftx_ft8_report_snr_c (float const* audio, int samples, float f0, float start,
+                               int const* tones, float legacy);
   void ftx_subtract_ft8_c (float* dd0, int const* itone, float f0, float dt, int lrefinedt);
   void ftx_prepare_ft8_ap_c (char const mycall[12], char const hiscall[12], int ncontest,
                              int* apsym, int* aph10);
@@ -8595,6 +8597,9 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
           && decodium::ft8_coherent::contradicted (
               cd0.data (), kFt8NMax / 60, {f1, xdt, sync}, candidate_itone, stage4_should_cancel))
         continue;
+
+      // Only refine the report after all acceptance checks, before SIC.
+      pass_xsnr = ftx_ft8_report_snr_c (dd0, kFt8NMax, f1, xdt, candidate_itone.data (), pass_xsnr);
 
 	      if (lsubtract != 0)
 	        {

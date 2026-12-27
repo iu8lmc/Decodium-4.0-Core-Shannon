@@ -14139,8 +14139,8 @@ Disattivalo se vedi decodifiche che sembrano sbagliate.</translation>
     </message>
     <message>
         <location line="-23"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - Microfono PC e controlli radio...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14151,8 +14151,8 @@ Disattivalo se vedi decodifiche che sembrano sbagliate.</translation>
         <translation>MOSTRA JTTY</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>MOSTRA SSB</translation>
+        <source>SHOW VOICE</source>
+        <translation>MOSTRA VOICE</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14163,8 +14163,8 @@ Disattivalo se vedi decodifiche che sembrano sbagliate.</translation>
         <translation>Mostra la finestra JTTY</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>Mostra la finestra SSB</translation>
+        <source>Show the Voice window</source>
+        <translation>Mostra la finestra Voice</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31056,8 +31056,8 @@ Costa CPU extra durante i QSO. Default: ON.</translation>
     <name>SsbWindow</name>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="+13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — Microfono PC</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location line="+170"/>
@@ -31086,8 +31086,8 @@ Costa CPU extra durante i QSO. Default: ON.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <source>Activate SSB</source>
-        <translation>Attiva SSB</translation>
+        <source>Activate Voice</source>
+        <translation>Attiva Voice</translation>
     </message>
     <message>
         <location line="+4"/>

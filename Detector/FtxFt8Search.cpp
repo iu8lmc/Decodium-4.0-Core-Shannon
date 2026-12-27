@@ -231,6 +231,114 @@ void fill_ft8_stage4_sbase (float const* dd, int npts, float nfa, float nfb, flo
 
 }
 
+// Measure only accepted FT8 words. At high S/N, GFSK transitions leak into
+// the other seven tones, so their power stops tracking the noise floor.
+// Measure on the audio before subtraction, independently of tone equalisation.
+extern "C" float ftx_ft8_report_snr_c (float const* audio, int samples, float f0,
+                                        float start, int const* tones, float legacy)
+{
+  if (!audio || !tones || legacy <= -10.0f || !std::isfinite (f0) || !std::isfinite (start)
+      || f0 < 0 || f0 >= kSampleRate / 2 || start < -1 || start > 15)
+    return legacy;
+
+  auto& fft = fft_buffers ();
+  if (!fft.valid ()) return legacy;
+
+  // One symbol, zero padded to half-tone resolution. Reuse the search
+  // window at half length and account for its equivalent noise bandwidth.
+  auto const& window = ft8_window ();
+  static float const bandwidthRatio = [] {
+    auto const& w = ft8_window ();
+    double sum = 0, power = 0;
+    for (int i = 0; i < kNSPS; ++i)
+      {
+        sum += w[2*i];
+        power += w[2*i] * w[2*i];
+      }
+    return static_cast<float> (kSampleRate * power / (sum * sum * 2500.0));
+  } ();
+
+  constexpr int symbols = 79;
+  constexpr int first = 5, last = 17; // 31–106 Hz either side of the current tone
+  std::array<float, symbols> signal;
+  std::array<float, symbols * (last - first + 1)> lower, upper;
+  std::array<float, symbols * 4> inBand;
+  int count = 0, bins = 0, checks = 0;
+  int const base = static_cast<int> (std::lround (f0 * kNFFT1 / kSampleRate));
+  int offset = static_cast<int> (std::lround (start * kSampleRate));
+  auto power = [&fft] (int bin) {
+    auto const& z = fft.out[bin];
+    return z[0] * z[0] + z[1] * z[1];
+  };
+  for (int i = 0; i < symbols; ++i, offset += kNSPS)
+    {
+      if (offset < 0 || offset + kNSPS > samples) continue;
+      if (tones[i] < 0 || tones[i] > 7) return legacy;
+      int const bin = base + 2 * tones[i];
+      if (bin <= 2 * last || bin + 2 * last >= kNH1) continue;
+      for (int j = 0; j < kNSPS; ++j)
+        fft.in[j] = audio[offset + j] * window[2*j];
+      std::fill (fft.in + kNSPS, fft.in + kNFFT1, 0.0f);
+      fftwf_execute (fft.plan);
+      float const peak = power (bin);
+      if (!(peak > 0)) continue; // zero-padded tail of the early pass
+      signal[count++] = peak;
+      for (int tone = 0; tone < 8; ++tone)
+        if (std::abs (tone - tones[i]) >= 4)
+          inBand[checks++] = power (base + 2 * tone);
+      for (int j = first; j <= last; ++j)
+        {
+          lower[bins] = power (bin - 2*j);
+          upper[bins++] = power (bin + 2*j);
+        }
+    }
+  if (count < symbols / 2) return legacy;
+
+  // The lower quartile rejects intermittent neighbouring signals. For
+  // exponential noise power Q25 = -log(0.75) * mean. If one side falls
+  // outside the receiver passband, do not use its suppressed noise.
+  auto quartile = [] (auto& side, int bins) {
+    std::nth_element (side.begin (), side.begin () + bins / 4, side.begin () + bins);
+    return side[bins / 4];
+  };
+  float const left = quartile (lower, bins), right = quartile (upper, bins);
+  float const low = std::min (left, right), high = std::max (left, right);
+  float const reference = high > 4 * low ? high : (left + right) / 2;
+  // A narrow filter or strong adjacent station can make both sidebands
+  // unrepresentative. Cross-check against the most distant unused tones.
+  float const local = quartile (inBand, checks);
+  constexpr float tolerance = 1.5848932f; // 2 dB in power
+  if (local > tolerance * reference || reference > tolerance * local) return legacy;
+  float const noise = reference / -std::log (0.75f);
+  if (!(noise > 0)) return legacy;
+
+  // A short collision must not determine a whole report.
+  std::nth_element (signal.begin (), signal.begin () + count / 2, signal.begin () + count);
+  float const limit = 3 * signal[count / 2];
+  double sum = 0, squares = 0;
+  for (int i = 0; i < count; ++i)
+    {
+      double const p = std::min (signal[i], limit);
+      sum += p;
+      squares += p * p;
+    }
+  double const ratio = (sum / (count * noise) - 1) * bandwidthRatio;
+  if (!(ratio > 0)) return legacy;
+  float const measured = 10.0f * std::log10 (ratio);
+  // A much worse estimate suggests nearby signals raised the reference.
+  // Fade in above -10 dB to preserve the original weak-signal reports.
+  if (!std::isfinite (measured) || measured < legacy - 2.0f) return legacy;
+
+  // For a steady tone in Gaussian noise the relative power variance is
+  // 2r - r^2, where r is the noise fraction. Reduce the correction if
+  // fading or overlapping signals add more than 20% RMS variation.
+  double const r = count * noise / sum;
+  double const excess = count * squares / (sum * sum) - 1 - r * (2 - r);
+  float const stability = excess > 0.04 ? static_cast<float> (0.2 / std::sqrt (excess)) : 1.0f;
+  float const weight = stability * std::min (1.0f, (legacy + 10.0f) / 3.0f);
+  return legacy + weight * (std::min (49.0f, measured) - legacy);
+}
+
 extern "C" void ftx_sync8_search_c (float const* dd, int npts, float nfa, float nfb,
                                     float syncmin, float nfqso, int maxcand,
                                     float* candidate, int* ncand, float* sbase)

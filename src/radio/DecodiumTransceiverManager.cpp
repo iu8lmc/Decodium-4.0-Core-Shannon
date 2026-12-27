@@ -3091,6 +3091,11 @@ int DecodiumTransceiverManager::rigMorseTextLimit() const
     return d->transceiver ? d->transceiver->morse_text_limit() : 0;
 }
 
+bool DecodiumTransceiverManager::usesIcomMorseJoins() const
+{
+    return d->transceiver && d->transceiver->uses_icom_morse_joins();
+}
+
 bool DecodiumTransceiverManager::sendRigMorse(const QString& text, int wpm,
                                             std::function<void(const QString&)> completion)
 {

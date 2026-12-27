@@ -5,6 +5,7 @@ import QtQuick.Controls.Material
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import QtQuick.Window
+import "ModeLabels.js" as ModeLabels
 
 GlassApplicationWindow {
     id: win
@@ -16,7 +17,7 @@ GlassApplicationWindow {
     Material.theme: Material.Dark
     Material.accent: "#44d4df"
     Material.primary: "#182632"
-    title: qsTr("SSB — PC microphone")
+    title: qsTr("Voice — %1").arg(ModeLabels.voiceModes(win.rade))
     width: 1200; height: 820; minimumWidth: 760; minimumHeight: 560
     color: transparentCorners ? "transparent" : glassSurfaceColor
     palette.windowText: "#eaf1f8"
@@ -276,7 +277,7 @@ GlassApplicationWindow {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
-            Label { text: "SSB"; font.pixelSize: 26; font.bold: true; color: "#44d4df" }
+            Label { text: "Voice"; font.pixelSize: 26; font.bold: true; color: "#44d4df" }
             Label { text: bridge.decoPortUseRemote ? qsTr("REMOTE RADIO") : qsTr("LOCAL RADIO"); color: "#a9bac9" }
             TextField {
                 id: dial
@@ -297,7 +298,7 @@ GlassApplicationWindow {
             ComboBox { id: side; objectName: "ssbSideband"; model: ["USB", "LSB"]; Layout.preferredWidth: 90; enabled: ready && controls.busy !== true && !voice.transmitting; onActivated: win.updateRadioMode() }
             CheckBox { id: dataInput; text: qsTr("USB/data audio input"); checked: true; enabled: ready && controls.busy !== true && !voice.transmitting; onToggled: if(win.ready && !win.syncingRadioMode) win.updateRadioMode() }
             Item { Layout.fillWidth: true }
-            Button { text: qsTr("Activate SSB"); visible: bridge.mode !== "SSB"; onClicked: bridge.mode="SSB" }
+            Button { text: qsTr("Activate Voice"); visible: bridge.mode !== "SSB"; onClicked: bridge.mode="SSB" }
             Label { text: bridge.catConnected ? bridge.catMode : qsTr("CAT disconnected"); color: bridge.catConnected ? "#77e7a9" : "#ffa971" }
         }
         Label {
@@ -350,13 +351,33 @@ GlassApplicationWindow {
                 }
                 RowLayout {
                 Layout.fillWidth: true
+                spacing: 12
                 Label {
+                    id: radeSnr
                     objectName: "radeSnrIndicator"
-                    text: win.rade && win.rade.receiving && win.rade.synced
-                          ? qsTr("SNR %1 dB").arg(win.rade.snr.toFixed(1))
-                          : qsTr("SNR —")
-                    color: win.rade && win.rade.receiving && win.rade.synced ? "#77e7a9" : "#a9bac9"
+                    readonly property bool hasReading: !!win.rade && win.rade.receiving
+                                                       && win.rade.synced && Number.isFinite(win.rade.snr)
+                    text: hasReading ? qsTr("SNR %1 dB").arg(win.rade.snr.toFixed(1)) : qsTr("SNR —")
+                    color: hasReading ? "#77e7a9" : "#a9bac9"
+                    font.pixelSize: 24
                     font.bold: true
+                    horizontalAlignment: Text.AlignHCenter
+                    padding: 4
+                    leftPadding: 10
+                    rightPadding: 10
+                    // Reserve space for the sign and both digits even while waiting for sync.
+                    TextMetrics {
+                        id: radeSnrMetrics
+                        font: radeSnr.font
+                        text: qsTr("SNR %1 dB").arg("-88.8")
+                    }
+                    Layout.minimumWidth: Math.ceil(radeSnrMetrics.advanceWidth) + leftPadding + rightPadding
+                    Layout.minimumHeight: implicitHeight
+                    background: Rectangle {
+                        radius: 5
+                        color: "#0b1321"
+                        border.color: radeSnr.hasReading ? "#35745f" : "#40576a"
+                    }
                     ToolTip.visible: radeSnrHover.hovered
                     ToolTip.text: qsTr("RADE signal-to-noise estimate in a 3 kHz bandwidth; available while synchronized.")
                     HoverHandler { id: radeSnrHover }

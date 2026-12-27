@@ -176,15 +176,17 @@ private slots:
         c.start(&s);
         QVERIFY(c.canSend());
         c.setWpm(25);
+        // F3 is initially blank. Use a user macro to exercise {NR}.
+        c.setMacro(2, QStringLiteral("Exchange"), QStringLiteral("{CALL} 5NN {NR}"));
 
         c.sendMacro(0, {});
-        QCOMPARE(sent, QString("CQ TEST IU8LMC IU8LMC TEST"));
+        QCOMPARE(sent, QString("CQ CQ CQ DE IU8LMC IU8LMC IU8LMC K"));
         QCOMPARE(sentWpm, 25);
         QVERIFY(c.sending());
         QCOMPARE(c.activeMacroIndex(), 0);
 
         c.sendMacro(1, {});                                    // {CALL} dal gancio
-        QCOMPARE(sent, QString("DL1ABC"));
+        QCOMPARE(sent, QString("DL1ABC DE IU8LMC"));
         c.sendMacro(2, {{"nr", "042"}});                       // {NR} dalla finestra
         QCOMPARE(sent, QString("DL1ABC 5NN 042"));
 
@@ -731,6 +733,34 @@ private slots:
         }
         QVERIFY(ptt.isEmpty()); // Native break-in, no continuous PTT or cycling.
         QCOMPARE(stops, 0);     // Never flush the final characters on completion.
+    }
+
+    void icomJoinedCharactersWaitForLetterGap()
+    {
+        QSettings s(iniPath(), QSettings::IniFormat);
+        CwController c;
+        QStringList sent;
+        QList<qint64> times;
+        QElapsedTimer clock;
+        CwController::Hooks h;
+        h.rigKeyerAvailable = [] { return true; };
+        h.rigMorseTextLimit = [] { return icomTextLimit; };
+        h.usesIcomMorseJoins = [] { return true; };
+        h.rigCwRequiresExplicitPtt = [] { return false; };
+        h.sendRigMorse = [&](const QString& text, int) {
+            sent.append(text);
+            times.append(clock.elapsed());
+            return true;
+        };
+        c.setHooks(h);
+        c.start(&s);
+        c.setWpm(60);
+        clock.start();
+        c.sendText(QStringLiteral("&H"), {});
+        QTRY_COMPARE_WITH_TIMEOUT(sent.size(), 2, 3000);
+        QCOMPARE(sent, (QStringList{QStringLiteral("&"), QStringLiteral("H")}));
+        QVERIFY(times[1] - times[0] >= CwKeyer::millisFor(QStringLiteral("&"), 60) + 60 - 15);
+        c.stop();
     }
 
     void stoppingIcomCancelsTheUnsentTail_data()

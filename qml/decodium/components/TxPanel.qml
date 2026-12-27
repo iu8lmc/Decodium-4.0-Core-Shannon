@@ -7,6 +7,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import "../../panels"
+import "ModeLabels.js" as ModeLabels
 
 Item {
     id: txPanel
@@ -472,7 +473,7 @@ Item {
             return "FT2-Link"
         if (upper === "Q65" || upper.indexOf("Q65-") === 0)
             return "Q65"
-        return text.length > 0 ? text : "FT8"
+        return text.length > 0 ? ModeLabels.workspace(text) : "FT8"
     }
 
     readonly property bool isFt2LinkMode: displayModeName(engine ? engine.mode : "") === "FT2-Link"
@@ -891,13 +892,14 @@ Item {
                                 objectName: "txModeSelector"
                                 anchors.fill: parent
                                 anchors.margins: 1
-                                model: txPanel.supportedModes
+                                model: txPanel.supportedModes.map(ModeLabels.workspace)
                                 currentIndex: 0
                                 Component.onCompleted: txPanel.syncModeSelector()
                                 onActivated: function(index) {
                                     if (!engine || index < 0 || index >= model.length)
                                         return
-                                    var selectedMode = String(model[index] || "")
+                                    // The displayed name may differ from the bridge mode ID.
+                                    var selectedMode = String(txPanel.supportedModes[index] || "")
                                     if (selectedMode.toUpperCase() === "Q65")
                                         selectedMode = "Q65-60A"
                                     if (selectedMode.length > 0)

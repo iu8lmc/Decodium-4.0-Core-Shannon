@@ -1,4 +1,5 @@
 #include "CwController.h"
+#include "CwCatText.h"
 
 #include <QGuiApplication>
 #include <QQmlComponent>
@@ -56,6 +57,7 @@ private slots:
         auto* quickWindow = qobject_cast<QQuickWindow*>(window.get());
         QVERIFY(quickWindow);
         quickWindow->show();
+        QVERIFY(QTest::qWaitForWindowExposed(quickWindow));
         // The explanation must remain visible (and wrapped) in both layouts.
         for (QObject* control : {label, target, explanation}) {
             auto* item = qobject_cast<QQuickItem*>(control);
@@ -78,6 +80,102 @@ private slots:
         QCOMPARE(tunes, 0);
         QCOMPARE(sends, 0);
         QCOMPARE(pttChanges, 0);
+    }
+
+    void wideWindowFitsOperatingControlsAndMacrosOnOneRowEach()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings settings(dir.filePath("cw.ini"), QSettings::IniFormat);
+        CwController cw;
+        cw.deferStart(&settings);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(1920, 1080);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *grid = window->findChild<QQuickItem *>("cwMacroGrid");
+        auto *entry = window->findChild<QQuickItem *>("cwFreeText");
+        QVERIFY(grid && entry);
+        QTRY_VERIFY(grid->height() <= 24 && entry->height() >= 42);
+        const auto macros = cw.macros();
+        QCOMPARE(macros.size(), 12);
+        for (int i = 0; i < macros.size(); ++i)
+            QCOMPARE(macros.at(i).toMap().value("shortcut").toString(), QStringLiteral("F%1").arg(i + 1));
+        int keys = 0;
+        for (auto *key : grid->childItems()) {
+            if (!key->objectName().startsWith("cwMacroKey")) continue;
+            QVERIFY(key->width() > 0 && key->width() <= 174);
+            QCOMPARE(key->y(), 0.0);
+            ++keys;
+        }
+        QCOMPARE(keys, 12);
+
+        auto *centre = window->findChild<QQuickItem *>("cwAutoCenter");
+        QVERIFY(centre);
+        const auto centreLine = centre->mapToScene(centre->boundingRect().center()).y();
+        qreal right = 0;
+        for (const char *name : {"cwCenterTarget", "cwReceiveSideband", "cwDecoderTone",
+                                 "cwDecoderSpeed", "cwKeySpeed", "cwMultiSignal",
+                                 "cwVfoFrequency", "cwAutoCenter"}) {
+            auto *control = window->findChild<QQuickItem *>(QString::fromLatin1(name));
+            QVERIFY2(control && control->isVisible(), name);
+            const auto bounds = control->mapRectToScene(control->boundingRect());
+            QVERIFY2(bounds.left() >= right && bounds.right() <= window->width(), name);
+            QVERIFY2(bounds.top() <= centreLine && bounds.bottom() >= centreLine, name);
+            right = bounds.right();
+        }
+        QVERIFY(window->findChild<QQuickItem *>("cwVfoFrequency")->width() <= 180);
+    }
+
+    void ic7100FreeTextUsesNativeKeyerAndKeepsOriginalTranscript()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings settings(dir.filePath("cw.ini"), QSettings::IniFormat);
+        QStringList frames;
+        CwController cw;
+        CwController::Hooks hooks;
+        hooks.rigKeyerAvailable = [] { return true; };
+        hooks.rigMorseTextLimit = [] { return icomTextLimit; };
+        hooks.usesIcomMorseJoins = [] { return true; };
+        hooks.rigCwRequiresExplicitPtt = [] { return false; };
+        hooks.sendRigMorseAsync = [&](const QString& text, int, auto done) {
+            frames.append(icomMorsePayload(text));
+            done(QString());
+            return true;
+        };
+        cw.setHooks(hooks);
+        cw.start(&settings);
+        cw.setWpm(60);
+        QCOMPARE(cw.txBackend(), QStringLiteral("audio"));
+        QCOMPARE(cw.effectiveBackend(), QStringLiteral("rigkey"));
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *field = window->findChild<QQuickItem *>("cwFreeText");
+        QVERIFY(field);
+        field->forceActiveFocus();
+        const QString text = QStringLiteral("&$!_;");
+        for (QChar c : text)
+            QTest::keyClick(window, c.toLatin1());
+        QCOMPARE(field->property("text").toString(), text);
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(cw.sending());
+        QTRY_VERIFY_WITH_TIMEOUT(!cw.sending(), 5000);
+        QCOMPARE(frames, QStringList({"^AS", "^SX", "^KW", "^UK", "^KR"}));
+        QVERIFY(cw.txText().endsWith(text));
     }
 
     void stopButtonAlwaysRequestsEmergencyRelease()

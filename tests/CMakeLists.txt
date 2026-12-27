@@ -328,13 +328,14 @@ add_executable (test_hamlib_release_contract test_hamlib_release_contract.cpp)
 target_link_libraries (test_hamlib_release_contract Qt6::Test Qt6::Core Hamlib::Hamlib)
 add_test (NAME test_hamlib_release_contract COMMAND $<TARGET_FILE:test_hamlib_release_contract>)
 
-# Issue #109: the real Hamlib FIFO feeds a simulated finite CW keyer only.
+# Issues #109 and #111: the real Hamlib FIFO feeds a simulated finite CW keyer.
 # No serial port, network radio, audio device or RF transmission is used.
 add_executable (test_cw_icom_buffer test_cw_icom_buffer.cpp)
 target_link_libraries (test_cw_icom_buffer PRIVATE decodium_cw Qt6::Test Hamlib::Hamlib)
 set_target_properties (test_cw_icom_buffer PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test (NAME test_cw_icom_buffer COMMAND $<TARGET_FILE:test_cw_icom_buffer>)
-set_tests_properties (test_cw_icom_buffer PROPERTIES TIMEOUT 120)
+# Three real-time macros at 18 and 20 WPM take about 96 seconds.
+set_tests_properties (test_cw_icom_buffer PROPERTIES TIMEOUT 160)
 
 add_executable (test_cat_configuration_snapshot test_cat_configuration_snapshot.cpp)
 target_link_libraries (test_cat_configuration_snapshot Qt6::Test Qt6::Core)
@@ -929,6 +930,13 @@ if (MINGW)
   target_link_options (test_ftx_weak_decode PRIVATE -Wl,--stack,67108864)
 endif ()
 add_test (NAME test_ftx_weak_decode COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
+add_test (NAME test_ft8_strong_reports COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft8-reports)
+add_test (NAME test_ft24_reports COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft24-reports)
+set_tests_properties (test_ft24_reports PROPERTIES ENVIRONMENT
+  "DECODIUM_FT4_FORCE_HARVEST_GRID=1;DECODIUM_FT4_DISABLE_HARVEST_GRID=0;DECODIUM_FT4_SYNC2D=0;DECODIUM_FT2_SYNC2D=1")
+add_test (NAME test_ft2_recovery_reports COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft2-recovery-reports)
+set_tests_properties (test_ft2_recovery_reports PROPERTIES ENVIRONMENT
+  "DECODIUM_FT2_ACCUMULO_BANCO=1;DECODIUM_FT2_SYNC2D=1")
 add_test (NAME test_ft2_independent_trials COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 add_test (NAME test_ft2_narrow_noise COMMAND $<TARGET_FILE:test_ftx_weak_decode>)
 add_test (NAME test_ft2_phase_accum COMMAND $<TARGET_FILE:test_ftx_weak_decode> --check-ft2-phase-accum)

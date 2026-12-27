@@ -14074,8 +14074,8 @@ Jobb kattintás: lecsatlakozás</translation>
     </message>
     <message>
         <location filename="../qml/decodium/Main.qml" line="13008"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - PC-mikrofon és rádióvezérlők...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14086,8 +14086,8 @@ Jobb kattintás: lecsatlakozás</translation>
         <translation>JTTY MUTATÁSA</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>SSB MUTATÁSA</translation>
+        <source>SHOW VOICE</source>
+        <translation>VOICE MUTATÁSA</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14098,8 +14098,8 @@ Jobb kattintás: lecsatlakozás</translation>
         <translation>A JTTY ablak megjelenítése</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>Az SSB ablak megjelenítése</translation>
+        <source>Show the Voice window</source>
+        <translation>A Voice ablak megjelenítése</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31161,8 +31161,8 @@ Extra CPU-ba kerül QSO-k alatt. Alapértelmezett: BE.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — PC-mikrofon</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="183"/>
@@ -31191,8 +31191,8 @@ Extra CPU-ba kerül QSO-k alatt. Alapértelmezett: BE.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="202"/>
-        <source>Activate SSB</source>
-        <translation>SSB aktiválása</translation>
+        <source>Activate Voice</source>
+        <translation>Voice aktiválása</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="206"/>

@@ -98,6 +98,8 @@ namespace
 
     bool supports_morse () const noexcept override {return true;}
     int morse_text_limit () const noexcept override {return 49;}
+    bool uses_icom_morse_joins () const noexcept override {return joined_morse;}
+    bool joined_morse {false};
     QString send_morse_checked (QString const& text, int wpm) override
     {
       morse_text = text;
@@ -412,6 +414,9 @@ private slots:
 
     QVERIFY (fake.supports_morse ());
     QCOMPARE (fake.morse_text_limit (), 49);
+    QVERIFY (!fake.uses_icom_morse_joins ());
+    wrapped->joined_morse = true;
+    QVERIFY (fake.uses_icom_morse_joins ());
     QCOMPARE (fake.send_morse_checked (QStringLiteral ("CQ TEST"), 23), QString {});
     QCOMPARE (wrapped->morse_text, QStringLiteral ("CQ TEST"));
     QCOMPARE (wrapped->morse_wpm, 23);

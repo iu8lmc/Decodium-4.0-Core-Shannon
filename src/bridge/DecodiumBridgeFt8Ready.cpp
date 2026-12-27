@@ -7,6 +7,7 @@
 #include "DecodeUtcTime.h"
 #include "LegacyDecodeText.h"
 #include "LegacyHashResolve.h"
+#include "NativeDecodeLogBatch.h"
 #include "DecodiumBridgeTxPolicy.h"
 #include "Sequencer/MessageTokenRules.hpp"
 #include "Sequencer/HoundExchange.hpp"
@@ -352,8 +353,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     bool const timeSyncFlowMode =
         flowMode == QStringLiteral("FT8")
         || flowMode == QStringLiteral("FT4");
-    QString customAllTxtBatch;
-    QString legacyAllTxtBatch;
+    decodium::NativeDecodeLogBatch allTxt(flowMode, logAllTxtPath(), legacyAllTxtPath());
     QSet<QString> skippedDuplicateDecodeKeys;
     if (!legacyUiMirrorActive) {
         ensureNativeDecodeDedupIndex();
@@ -927,30 +927,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             }
 
             QString const utcNow = approxUtcDateTimeForDisplayToken(entryTime).toString("yyMMdd_hhmmss");
-            double const freqMhz = m_frequency / 1e6;
-            customAllTxtBatch += utcNow
-                + QStringLiteral("  %1").arg(freqMhz, 10, 'f', 3)
-                + QStringLiteral("  Rx  ")
-                + QStringLiteral("%1").arg(m_mode, -6)
-                + QStringLiteral("  %1").arg(f[1].trimmed(), 4)
-                + QStringLiteral("  %1").arg(f[2].trimmed(), 5)
-                + QStringLiteral("  %1").arg(f[7].trimmed(), 5)
-                + QStringLiteral("  ")
-                + msg
-                + QLatin1Char('\n');
-
-            QString const legacyMessage = canonicalDecodeMessage(msg);
-            if (!legacyMessage.isEmpty()) {
-                QString const legacyMode = m_mode.leftJustified(6, QLatin1Char(' '));
-                legacyAllTxtBatch += QStringLiteral("%1 %2  Rx  %3%4%5%6  %7\n")
-                    .arg(approxUtcDateTimeForDisplayToken(entryTime).toString(QStringLiteral("yyMMdd_hhmmss")))
-                    .arg(freqMhz, 10, 'f', 3)
-                    .arg(legacyMode)
-                    .arg(f[1].trimmed(), 4)
-                    .arg(f[2].trimmed(), 5)
-                    .arg(f[7].trimmed(), 5)
-                    .arg(legacyMessage);
-            }
+            allTxt.append(utcNow, m_frequency / 1e6, f[1], f[2], f[7], msg);
         }
 
         bool const filteredByCqOnly = !m_filtersBypassed && m_filterCqOnly && !passesCqFilter(isCQ, msg);
@@ -1045,10 +1022,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     }
     phaseRowsMs = ft8PhaseTimer.elapsed();
     ft8PhaseTimer.restart();
-    appendDecodeTextBatchesAsync(logAllTxtPath(),
-                                 std::move(customAllTxtBatch),
-                                 legacyAllTxtPath(),
-                                 std::move(legacyAllTxtBatch));
+    appendDecodeTextBatchesAsync(std::move(allTxt.primaryPath), std::move(allTxt.primaryText),
+                                 std::move(allTxt.legacyPath), std::move(allTxt.legacyText));
 
     // cq_only/mycall_only are rejection counters, not alert matches.
     bridgeLog(QStringLiteral("onFt8DecodeReady summary: raw=%1 accepted=%2 parse_fail=%3 guardrail=%4 semantic=%5 user_filtered=%6 ui_filtered=%7 cq_only=%8 mycall_only=%9 dupes=%10 mycall_matches=%11")

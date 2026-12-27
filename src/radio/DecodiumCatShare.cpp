@@ -1,5 +1,6 @@
 #include "DecodiumCatShare.h"
 
+#include "../cw/CwCatText.h"
 #include "../cw/CwKeyer.h"
 
 #include <QHostAddress>
@@ -262,6 +263,12 @@ bool DecodiumCatShare::handleMorse(QTcpSocket* socket, const QString& line,
     }
     const QString text = cleaned.mid(cmd.size()).simplified().toUpper();
     if (text.isEmpty() || text.size() + m_morseText.size() > 4096) { result(-1); return true; }
+    // A semicolon is a CAT command terminator on text-based radios. The
+    // native Icom path uses framed CI-V and can key it as a joined signal.
+    if (text.contains(QLatin1Char(';'))
+        && (!m_hooks.usesIcomMorseJoins || !m_hooks.usesIcomMorseJoins())) {
+        result(-1); return true;
+    }
     for (const QChar c : text) {
         if (c != QLatin1Char(' ') && decodium::cw::CwKeyer::morseOf(c).isEmpty()) {
             result(-1); return true;
@@ -290,7 +297,9 @@ void DecodiumCatShare::sendNextMorseChunk()
     }
     const int limit = m_hooks.morseTextLimit ? m_hooks.morseTextLimit() : 0;
     // An unknown downstream NET rigctl keyer may also have a finite FIFO.
-    const int count = qMin(limit > 0 ? limit : 30, int(m_morseText.size()));
+    const int count = m_hooks.usesIcomMorseJoins && m_hooks.usesIcomMorseJoins()
+        ? decodium::cw::icomMorseChunkLength(m_morseText)
+        : qMin(limit > 0 ? limit : 30, int(m_morseText.size()));
     m_morseChunk = m_morseText.left(count);
     m_morseText.remove(0, count);
     const QString chunk = m_morseChunk;

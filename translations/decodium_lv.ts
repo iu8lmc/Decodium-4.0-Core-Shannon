@@ -14100,8 +14100,8 @@ Labais klikšķis: atvienot</translation>
     </message>
     <message>
         <location filename="../qml/decodium/Main.qml" line="13008"/>
-        <source>SSB - PC microphone and radio controls...</source>
-        <translation>SSB - PC mikrofons un radio vadība...</translation>
+        <source>Voice (%1)…</source>
+        <translation>Voice (%1)…</translation>
     </message>
     <message>
         <source>SHOW CW</source>
@@ -14112,8 +14112,8 @@ Labais klikšķis: atvienot</translation>
         <translation>RĀDĪT JTTY</translation>
     </message>
     <message>
-        <source>SHOW SSB</source>
-        <translation>RĀDĪT SSB</translation>
+        <source>SHOW VOICE</source>
+        <translation>RĀDĪT VOICE</translation>
     </message>
     <message>
         <source>Show the CW window</source>
@@ -14124,8 +14124,8 @@ Labais klikšķis: atvienot</translation>
         <translation>Rādīt JTTY logu</translation>
     </message>
     <message>
-        <source>Show the SSB window</source>
-        <translation>Rādīt SSB logu</translation>
+        <source>Show the Voice window</source>
+        <translation>Rādīt Voice logu</translation>
     </message>
     <message>
         <source>Brightness</source>
@@ -31320,8 +31320,8 @@ QSO laikā tērē papildu CPU. Noklusējums: IESL.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="13"/>
-        <source>SSB — PC microphone</source>
-        <translation>SSB — PC mikrofons</translation>
+        <source>Voice — %1</source>
+        <translation>Voice — %1</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="183"/>
@@ -31350,8 +31350,8 @@ QSO laikā tērē papildu CPU. Noklusējums: IESL.</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="202"/>
-        <source>Activate SSB</source>
-        <translation>Aktivizēt SSB</translation>
+        <source>Activate Voice</source>
+        <translation>Aktivizēt Voice</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/SsbWindow.qml" line="206"/>

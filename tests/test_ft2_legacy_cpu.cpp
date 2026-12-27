@@ -40,13 +40,18 @@ std::vector<short> makeFrame (float snrDb, unsigned seed, bool signal = true)
     float const scale = signal ? std::sqrt (2.0f * 2500.0f / 6000.0f)
         * std::pow (10.0f, 0.05f * snrDb) : 0.0f;
     std::mt19937 rng (seed);
-    std::normal_distribution<float> noise (0.0f, 1.0f);
     std::vector<short> pcm (samplesPerFrame);
     for (int i = 0; i < samplesPerFrame; ++i) {
         int const k = i - offset;
         float const s = k >= 0 && k < wave.size () ? wave[k] : 0.0f;
+        // normal_distribution differs across standard libraries. On libc++
+        // the weak frame decoded as AP1 before the AP8 history check ran.
+        // Twelve centred uniforms give reproducible, near-Gaussian unit noise.
+        float noise = 0.0f;
+        for (int j = 0; j < 12; ++j)
+            noise += (static_cast<float> (rng () >> 16) - 32767.5f) / 65536.0f;
         pcm[i] = static_cast<short> (std::lround (
-            std::clamp (100.0f * (scale * s + noise (rng)), -32767.0f, 32767.0f)));
+            std::clamp (100.0f * (scale * s + noise), -32767.0f, 32767.0f)));
     }
     return pcm;
 }
@@ -81,6 +86,7 @@ struct Result {
     int count = 0;
     bool recovered = false;
     int recoveredNap = -1;
+    int recoveredSnr = 0;
     long long elapsedMs = 0;
 };
 
@@ -104,8 +110,9 @@ Result decode (std::vector<short> const& pcm, int depth)
         if (text == QString::fromLatin1 (target)) {
             result.recovered = true;
             result.recoveredNap = naps[i];
+            result.recoveredSnr = snrs[i];
         }
-        std::cout << "  " << text.toStdString () << '\n';
+        std::cout << "  " << text.toStdString () << " AP=" << naps[i] << " SNR=" << snrs[i] << '\n';
     }
     std::cout << "depth=" << depth << " decode_ms=" << result.elapsedMs
               << " nout=" << result.count << " recovered=" << result.recovered << std::endl;
@@ -145,6 +152,7 @@ int main (int argc, char** argv)
     ftx_ft2_stage7_clravg_c ();
     auto const weakResult = decode (weak, 20);
     if (!weakResult.recovered || weakResult.recoveredNap != 8 || weakResult.elapsedMs > 3000) return 1;
+    if (std::abs (weakResult.recoveredSnr - (-15)) > 2) return 1;
 
     ftx_ft2_stage7_clravg_c ();
     auto const noiseResult = decode (noise, 20);
