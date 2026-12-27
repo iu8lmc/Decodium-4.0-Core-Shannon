@@ -5,6 +5,7 @@ struct Known11 {float hz,dt; std::array<signed char,77> bits;};
 struct Packet11 : PreviewPacket {
   int knownCount{}, skipped{};
   bool boost{};
+  int profile{};
   int residualCount{};
   std::array<Candidate,12> residualAttempts{};
   std::array<float,180000> residual{};

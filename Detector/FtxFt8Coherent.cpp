@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #include "Detector/PrimeMonitor.hpp"
 #include <algorithm>
 #include "preview10.hpp"
@@ -392,7 +393,7 @@ bool joint_decode (Scores const& scores, Decode& result, Cancel cancel, Scores c
         stale=unsatisfied>=tr->best[2]+4 ? stale+1 : 0;
         // Keep promising second-pass candidates eligible for full OSD.
         if(iteration>=15 && stale>=4 && tr->best[1]>15 && tr->best[2]>15
-           && !std::getenv("V7_FULL")){
+           && !prime_profile::option("V7_FULL", nullptr)){
           return tr->stop("stalled");
         }
       }
@@ -548,7 +549,7 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
   trace.power=amplitude2;
   if(!std::isfinite(amplitude2)) return trace.stop("invalid_power");
   if(amplitude2<1.f){
-    if(!std::getenv("COOL_EARLY") || amplitude2<0.55f || result.sync_hits<7) return trace.stop("power_or_sync");
+    if(!prime_profile::option("COOL_EARLY") || amplitude2<0.55f || result.sync_hits<7) return trace.stop("power_or_sync");
     int consistent=0;
     for(auto z:pilots) consistent+=std::norm(z)>7.f*noise*3.5f;
     if(consistent<2) return trace.stop("pilot_consistency");
@@ -609,7 +610,7 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
     }
     // After ordinary decoding, test persistent narrow interference on data
     // symbols only. Require support on adjacent symbols, never mask pilots.
-    static const bool lens6=prime_sic::flag("DECODIUM_LENS6");
+    const bool lens6=prime_profile::flag("DECODIUM_LENS6");
     if(lens6 && selective && (ready || notch)){
       int affectedSymbols=0;
       // The eligibility pass only reads the frame. Use a snapshot for clipping
@@ -677,7 +678,7 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
         }
       evaluate (frame, beta, track, &scores, nullptr);
       trace.stage=2; trace.status="incomplete"; if (!joint_decode (scores, result, cancel,nullptr,&trace)) {
-        if(!std::getenv("PRIME_COOLING") || (cancel && cancel())) return trace.stop("disabled_or_cancel");
+        if(!prime_profile::option("PRIME_COOLING") || (cancel && cancel())) return trace.stop("disabled_or_cancel");
                 Scores local {};
 
         // Dispersion of block energy above the normalized eight-tone noise floor.
@@ -693,7 +694,7 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
         }
         trace.fading=8*sumSquared>1.45f*sumPower*sumPower;
         // Auto mode reserves the third pass for credible sync and a near miss.
-        auto const automatic = std::getenv ("DECODIUM_COOLER_AUTO");
+        auto const automatic = prime_profile::option("DECODIUM_COOLER_AUTO");
         if (automatic && automatic[0]=='1' && !automatic[1] &&
             (result.sync_hits < 7 || std::min(trace.best[0],trace.best[1]) > (trace.fading ? 24 : 15)))
           return trace.stop("auto_skip");
@@ -745,7 +746,7 @@ bool decode_impl (C const* samples, int count, Peak const& peak, Decode& result,
           ok=joint_decode(scores,result,cancel,&local,&trace);
           // A bounded second attempt for fading near misses. Reduce the
           // influence of unreliable symbols without changing support checks.
-          static const bool cooler2=prime_sic::flag("DECODIUM_COOLER2");
+          const bool cooler2=prime_profile::flag("DECODIUM_COOLER2");
           // Do not rerun a converged word rejected by the signal evidence test.
           const std::string_view reason=trace.status;
           if(!ok && cooler2 && (reason=="osd_failed" || reason=="osd_reencode") &&
@@ -825,7 +826,7 @@ bool decode (C const* samples, int count, Peak const& peak, Decode& result, Canc
   Scores scores;
   result.coolerRecovered = false;
   result.lens79_retry = false;
-  auto const mode = std::getenv ("DECODIUM_PRIMELENS79");
+  auto const mode = prime_profile::option("DECODIUM_PRIMELENS79", "5");
   bool ready=false;
   bool const selective = mode && mode[0]=='5' && !mode[1];
   bool const enabled = selective || (mode && mode[0]=='4' && !mode[1]);
@@ -836,7 +837,7 @@ bool decode (C const* samples, int count, Peak const& peak, Decode& result, Canc
   prime_monitor::Timer timer(prime_monitor::Lens);
   Decode extra{};
   Scores rescored{};
-  const bool notch=prime_sic::flag("DECODIUM_LENS6") && selective;
+  const bool notch=prime_profile::flag("DECODIUM_LENS6") && selective;
   if(!decode_impl(samples,count,peak,extra,rescored,cancel,true,nullptr,selective,notch)) return false;
   result=extra;
   result.lens79_retry = true;

@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #include "PrimeSic.hpp"
 #include <cstdio>
 #include <algorithm>
@@ -958,7 +959,7 @@ static bool prime29Subtract (float* data, int size, Complex const* ref, int n,
   if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICcoherence %.4f\n",peak/(blocks*score));
   // V2: estimate the complex channel at each symbol after carrier correction.
   if (eight && fitted && n==kFt8NFrame && nsps==kNsps &&
-      prime_sic::flag ("DECODIUM_PRIMESIC357_V3") && peak<.98f*blocks*score) {
+      prime_profile::flag("DECODIUM_PRIMESIC357_V3") && peak<.98f*blocks*score) {
     constexpr int N=79;
     std::array<Complex,N> obs{},bestFit{};
     Complex turn=std::polar(1.f,kTwoPi*cycles/n);
@@ -1029,7 +1030,7 @@ static bool prime29Subtract (float* data, int size, Complex const* ref, int n,
     }
   }
   // Fallback: choose a local envelope by leave-one-block-out prediction.
-  if (eight && fitted && n==kFt8NFrame && prime_sic::flag ("DECODIUM_PRIMESIC357_V3") && peak<0.98f*blocks*score)
+  if (eight && fitted && n==kFt8NFrame && prime_profile::flag("DECODIUM_PRIMESIC357_V3") && peak<0.98f*blocks*score)
     {
       constexpr int width=kFt8NFrame/blocks;
       std::array<Complex,blocks> base{}, envelope{};
@@ -1164,7 +1165,7 @@ if (peak < 0.78f*blocks*score) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")
       if (fitted) fitted[start+i] = ref[i]*phase;
       data[start+i] -= (gain*ref[i]*phase).real ();
     }
-  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
     std::fprintf (stderr,"PrimeSIC nsps=%d shift=%d cycles=%.3f coherence=%.3f\n",
                   nsps,start-origin,cycles,peak/(blocks*score));
   return true;
@@ -1368,7 +1369,7 @@ extern "C" void subtractft4_ (float* dd0, int* itone, float* f0, float* dt)
 extern "C" bool prime_ft8_residual_snr (float const* audio, int const* tones,
                                         float hz, float dt, int* report, Complex const* fitted)
 {
-  bool const trace=std::getenv("DECODIUM_PRIME_SHORT_TRACE")!=nullptr;
+  bool const trace=prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr)!=nullptr;
   auto reject=[&](char const* reason){
     if(trace) std::fprintf(stderr,"SNRreject hz=%.2f reason=%s\n",hz,reason);
     return false;
@@ -1488,7 +1489,7 @@ extern "C" bool prime_ft8_residual_snr (float const* audio, int const* tones,
   double db=10.*std::log10 (ratio);
   if (db < -25.5 || db > -10. || std::abs (db-*report)>4.) return reject("range");
   int measured=int (std::lround (db));
-  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
     std::fprintf (stderr,"PrimeSNR hz=%.2f before=%d measured=%.3f after=%d\n",hz,*report,db,measured);
   *report=measured;
   return true;

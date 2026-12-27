@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 // -*- Mode: C++ -*-
 #include "Detector/FT8DecodeWorker.hpp"
 
@@ -2952,7 +2953,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   prime8::Queue retry;
   auto capture10=std::make_unique<prime8::Capture10>();
   QScopedValueRollback<prime8::Capture10*> scoped10(prime8::active10,
-     primePlan.collect && !request.ldiskdat && qEnvironmentVariableIntValue("DECODIUM_DIVERSITY10")==1 ? capture10.get() : nullptr);
+     primePlan.collect && !request.ldiskdat && prime_profile::flag("DECODIUM_DIVERSITY10") ? capture10.get() : nullptr);
   {
     QScopedValueRollback<prime8::Queue*> capture (prime8::collecting, primePlan.collect ? &retry : nullptr);
     ftx_ft8_async_decode_stage4_c (iwave, &nqsoprogress, &nfqso, &nftx, &nutc, &nfa, &nfb,

@@ -2,8 +2,22 @@
 #undef NDEBUG
 #endif
 #include "Detector/PrimeMonitor.hpp"
+#include "Detector/PrimeProfile.hpp"
+#include "Detector/PrimeSic.hpp"
 #include <cassert>
 int main() {
+ // Exercise both transitions in one process, including cached DSP options.
+ for (auto profile : {prime_profile::Standard, prime_profile::Advanced, prime_profile::Standard}) {
+   prime_profile::mode.store(profile);
+   bool const on = profile == prime_profile::Advanced;
+   for (auto key : {"DECODIUM_LENS6", "DECODIUM_COOLER2", "DECODIUM_PRIMESIC42",
+                    "DECODIUM_PRIME_RANK", "DECODIUM_PRIME_TRIPLE", "PRIME_COOLING"})
+     assert(prime_profile::flag(key) == on);
+   auto lens = prime_profile::option("DECODIUM_PRIMELENS79", "5");
+   assert(on ? lens && std::string(lens) == "5" : !lens);
+   assert(!prime_profile::option("V7_FULL", nullptr));
+ }
+ prime_profile::mode.store(prime_profile::External);
  using namespace prime_monitor;
  Session s;
  s.observe(123000,"CQ A",0,true);

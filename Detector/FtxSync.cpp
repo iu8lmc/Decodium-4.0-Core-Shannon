@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #include "PrimeShortSync.hpp"
 #include <cstring>
 thread_local std::vector<int> prime_short::recovered;
@@ -935,12 +936,12 @@ prime_short::Correction prime_short::refine (Complex const* base, int count, int
 {
   constexpr int length = 103 * 32;
   if (!base || start < 0 || start > count - length) return {};
-  auto const flag = std::getenv ("DECODIUM_PRIME_REFINE");
+  auto const flag = prime_profile::option("DECODIUM_PRIME_REFINE");
   if (flag && flag[0] == '0') return {};
   Sync4Templates const original (nullptr, false);
   float best = sync4_metric_templates (base, count, start, original);
   Correction chosen;
-  auto const variant = std::getenv ("DECODIUM_PRIME_SHORT_GRID");
+  auto const variant = prime_profile::option("DECODIUM_PRIME_SHORT_GRID", "uniform");
   bool const adaptive = variant && (std::strcmp (variant, "uniform") == 0
                                    || std::strcmp (variant, "riemann") == 0);
   bool const irregular = adaptive && variant[0] == 'r';
@@ -1001,7 +1002,7 @@ prime_short::Correction prime_short::refine (Complex const* base, int count, int
     for (int i = 0; i < 174; ++i)
       columns[c][i] = scale * metrics[206*c + 8 + i + 8*(i/58)];
   llr = consensus (columns[0], columns[1], columns[2]);
-  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
     std::fprintf (stderr, "PrimeRefine dt_samples=%d hz=%.2f sync=%d->%d\n",
                   chosen.samples, chosen.hz, quality, matches);
   return chosen;
@@ -1017,7 +1018,7 @@ bool prime_short::retry (Complex const* samples, int count, int start,
   if (remaining <= 0 || !(score >= 0.9f * threshold && score < threshold)
       || start < 0 || start > count - 103 * 32) return false;
   --remaining;
-  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
     std::fprintf (stderr, "PrimeShort attempt\n");
   Sync4Templates const tpl (tweak, true);
   Complex symbols[4][4] {};
@@ -1050,7 +1051,7 @@ bool prime_short::retry (Complex const* samples, int count, int start,
         }
       if (support >= 3 && 0.5f * (score + total - weakest) >= threshold)
         {
-          if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+          if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
             std::fprintf (stderr, "PrimeShort admitted\n");
           return true;
         }

@@ -1,4 +1,5 @@
 #include "Detector/PrimeMonitor.hpp"
+#include "Detector/PrimeProfile.hpp"
 #include "Detector/Ft8PrimeRetry.hpp"
 #include <cstring>
 // main_qml.cpp - QML entry point for Decodium3
@@ -3605,7 +3606,19 @@ int main(int argc, char* argv[])
     profileCheckpoint("pre_bridge");
     QElapsedTimer bridgeConstructionTimer;
     bridgeConstructionTimer.start();
+    const QString primeDir = QDir::homePath() + QStringLiteral("/Decodium");
+    const QString logDir = qEnvironmentVariableIsSet("LOCALAPPDATA")
+        ? qEnvironmentVariable("LOCALAPPDATA") + QStringLiteral("/Decodium") : primeDir;
+    prime_profile::lensLog = QFile::encodeName(logDir + QStringLiteral("/PrimeLens79-V6-SIC42-Advanced.csv")).toStdString();
+    prime_profile::sicLog = QFile::encodeName(logDir + QStringLiteral("/PrimeSIC42-Advanced.csv")).toStdString();
     DecodiumBridge bridge;
+    const bool advancedAtStartup = qEnvironmentVariableIntValue("DECODIUM_PRIMESIC42") == 1
+        && qEnvironmentVariableIntValue("DECODIUM_LENS6") == 1;
+    if (advancedAtStartup || bridge.getSetting(QStringLiteral("PrimeAdvanced"), false).toBool()) {
+        QDir().mkpath(logDir);
+        bridge.setPrimeSyncEnabled(true);
+        prime_profile::mode.store(prime_profile::Advanced);
+    }
     SotaSpotTracker sotaTracker;
     if (bridge.dxCluster()) {
         QObject::connect(bridge.dxCluster(), &DecodiumDxCluster::spotsChanged,
@@ -5984,7 +5997,26 @@ int main(int argc, char* argv[])
     // Transfer only a monotonic counter from the DSP threads to the GUI.
     auto* coolerStatus = new QQmlPropertyMap(&engine);
     coolerStatus->insert("uses", 0u);
-    coolerStatus->insert("enabled", qEnvironmentVariableIsSet("PRIME_COOLING"));
+    coolerStatus->insert("advanced", prime_profile::mode.load() == prime_profile::Advanced);
+    coolerStatus->insert("enabled", prime_profile::option("PRIME_COOLING") != nullptr);
+    auto switchAdvanced = [&bridge, coolerStatus, logDir](bool on) {
+        if (on) {
+            QDir().mkpath(logDir);
+            bridge.setPrimeSyncEnabled(true);
+        }
+        prime_profile::mode.store(on ? prime_profile::Advanced : prime_profile::Standard);
+        bridge.setSetting(QStringLiteral("PrimeAdvanced"), on);
+        coolerStatus->insert("advanced", on);
+        coolerStatus->insert("enabled", on);
+    };
+    QObject::connect(coolerStatus, &QQmlPropertyMap::valueChanged, coolerStatus,
+        [switchAdvanced](const QString& key, const QVariant& value) {
+            if (key == QStringLiteral("advanced")) switchAdvanced(value.toBool());
+        });
+    QObject::connect(&bridge, &DecodiumBridge::primeSyncEnabledChanged, coolerStatus, [&bridge, switchAdvanced] {
+        if (!bridge.primeSyncEnabled() && prime_profile::mode.load() == prime_profile::Advanced)
+            switchAdvanced(false);
+    });
     auto publishPrime = [coolerStatus] {
         auto const stats = prime_monitor::session.snapshot();
         QVariantMap data;
@@ -6021,7 +6053,7 @@ int main(int argc, char* argv[])
     QObject::connect(primePoll,&QTimer::timeout,coolerStatus,publishPrime);
     primePoll->start(1000);
     engine.rootContext()->setContextProperty("primeCoolerStatus", coolerStatus);
-    if (qEnvironmentVariableIsSet("PRIME_COOLING")) {
+    {
         auto* poll = new QTimer(coolerStatus);
         QObject::connect(poll, &QTimer::timeout, coolerStatus, [coolerStatus, last=0u]() mutable {
             unsigned const count = decodium::ft8_coherent::coolerActivity();

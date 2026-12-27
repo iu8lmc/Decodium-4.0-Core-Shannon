@@ -1,5 +1,7 @@
 Prime Advanced - prova FT8
-Avvia-Prime-Advanced.cmd abilita Lens 6 e Cooler 2 sulla configurazione Combine 3.
+In FT8, FT4 o FT2 fare clic su Prime Advanced accanto a PrimeSync.
+La scelta viene salvata. Disattivando PrimeSync si spegne anche Prime Advanced.
+Avvia-Prime-Advanced.cmd continua ad avviare il profilo avanzato.
 Attivare DEEP.
 Il monitor si apre con Ctrl+Maiusc+P.
 

@@ -1,6 +1,6 @@
 Prime Monitor integrato in Decodium Prime Advanced - SIC 4.2
 
-Avviare Avvia-Prime-Advanced.cmd dopo aver chiuso la precedente istanza.
+Attivare Prime Advanced accanto a PrimeSync, anche con Decodium gia' aperto.
 In FT8 attivare Deep Search. Aprire Prime Monitor con Ctrl+Maiusc+P,
 dal menu o facendo clic su PRIME COOL nel footer (PRIME su schermi stretti).
 Il LED azzurro indica il passaggio PrimeCooler, anche se non ha esito positivo.

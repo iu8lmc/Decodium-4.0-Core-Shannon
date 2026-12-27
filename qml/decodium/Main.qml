@@ -6309,7 +6309,7 @@ GlassApplicationWindow {
 
                 // RX/TX Sliders + LVL/Monitor
                 Item {
-                    width: 200
+                    width: primeSyncButton.visible ? 310 : 206
                     height: 84
 
                     ColumnLayout {
@@ -6530,7 +6530,7 @@ GlassApplicationWindow {
                             Rectangle {
                                 // Give the label a little more room; the flexible STOP
                                 // control naturally gives up the same amount of width.
-                                Layout.preferredWidth: 48
+                                Layout.preferredWidth: 54
                                 Layout.preferredHeight: 16
                                 color: bridge.fastLdpcEnabled ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
                                 border.color: bridge.fastLdpcEnabled ? "#f0ae33" : glassBorder
@@ -6547,7 +6547,7 @@ GlassApplicationWindow {
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
                                     Text {
-                                        text: "LDPC"
+                                        text: "SLdpc"
                                         font.pixelSize: mainWindow.headerFontSize(7, 9)
                                         font.bold: true
                                         color: bridge.fastLdpcEnabled ? "#ffd48a" : textPrimary
@@ -6567,21 +6567,16 @@ GlassApplicationWindow {
                                 DecoTemplates.ToolTip.text: qsTr("Fast LDPC — vectorized FT2 decoder (NEON on Apple Silicon/ARM64, AVX2 on x86).\nDecodes the same words far quicker than the original decoder,\nfreeing CPU for the rest of the cycle. Falls back to the original\ndecoder automatically when the required SIMD backend is unavailable.\nTurn it off if you see decodes that look wrong.")
                             }
 
-                            DecoTemplates.Button {
-                                id: primeSyncButton
-                                visible: ["FT8", "FT4", "FT2"].indexOf(bridge.mode) >= 0
-                                Layout.preferredWidth: 64
+                            component PrimeToggle: DecoTemplates.Button {
+                                id: primeToggleControl
                                 Layout.preferredHeight: 16
-                                text: "PrimeSync"
                                 checkable: true
-                                checked: bridge.primeSyncEnabled
-                                onToggled: bridge.primeSyncEnabled = checked
                                 hoverEnabled: true
                                 HoverHandler { cursorShape: Qt.PointingHandCursor }
 
                                 background: Rectangle {
-                                    color: primeSyncButton.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
-                                    border.color: primeSyncButton.checked ? "#f0ae33" : glassBorder
+                                    color: primeToggleControl.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
+                                    border.color: primeToggleControl.checked ? "#f0ae33" : glassBorder
                                     border.width: 1
                                     radius: 2
                                 }
@@ -6592,20 +6587,37 @@ GlassApplicationWindow {
                                         Text {
                                             text: "⚡"
                                             font.pixelSize: 8
-                                            color: primeSyncButton.checked ? "#ffd48a" : secondaryCyan
+                                            color: primeToggleControl.checked ? "#ffd48a" : secondaryCyan
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
                                         Text {
-                                            text: primeSyncButton.text
+                                            text: primeToggleControl.text
                                             font.pixelSize: mainWindow.headerFontSize(7, 9)
                                             font.bold: true
-                                            color: primeSyncButton.checked ? "#ffd48a" : textPrimary
+                                            color: primeToggleControl.checked ? "#ffd48a" : textPrimary
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
                                     }
                                 }
                                 DecoTemplates.ToolTip.visible: hovered
+                            }
+                            PrimeToggle {
+                                id: primeSyncButton
+                                visible: ["FT8", "FT4", "FT2"].indexOf(bridge.mode) >= 0
+                                Layout.preferredWidth: 64
+                                text: "PrimeSync"
+                                checked: bridge.primeSyncEnabled
+                                onToggled: bridge.primeSyncEnabled = checked
                                 DecoTemplates.ToolTip.text: qsTr("PrimeSync %1").arg(bridge.mode) + (checked ? " ON" : " OFF")
+                            }
+                            PrimeToggle {
+                                id: primeAdvancedButton
+                                visible: primeSyncButton.visible
+                                Layout.preferredWidth: 96
+                                text: "Prime Advanced"
+                                checked: primeCoolerStatus.advanced
+                                onToggled: primeCoolerStatus.advanced = checked
+                                DecoTemplates.ToolTip.text: qsTr("Prime Advanced also enables PrimeSync. Use Deep Search for weak signals.")
                             }
 
                             Rectangle {

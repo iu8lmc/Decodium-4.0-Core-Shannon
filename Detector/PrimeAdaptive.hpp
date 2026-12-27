@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #pragma once
 #include <algorithm>
 #include <array>
@@ -7,7 +8,7 @@
 namespace prime_adaptive {
 inline bool enabled ()
 {
-  auto flag = std::getenv ("DECODIUM_PRIME_V25");
+  auto flag = prime_profile::option("DECODIUM_PRIME_V25");
   return flag && flag[0] == '1' && !flag[1];
 }
 

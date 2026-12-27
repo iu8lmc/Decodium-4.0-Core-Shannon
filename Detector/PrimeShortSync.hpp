@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #pragma once
 #include "PrimeAdaptive.hpp"
 #include <complex>
@@ -15,7 +16,7 @@ extern thread_local std::vector<int> recovered;
 inline void record (int index)
 {
   recovered.push_back (index);
-  if (std::getenv ("DECODIUM_PRIME_SHORT_TRACE"))
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
     std::fprintf (stderr, "PrimeShort row=%d\n", index);
 }
 inline bool enabled ()
@@ -34,15 +35,15 @@ struct Budget
   int left;
   int phaseLeft;
   int sweepLeft = [] {
-    auto flag = std::getenv ("DECODIUM_PRIME_V26");
+    auto flag = prime_profile::option("DECODIUM_PRIME_V26");
     return flag && flag[0] == '1' && !flag[1] ? 4 : 0;
   } ();
   int jointLeft = [] {
-    auto flag = std::getenv ("DECODIUM_PRIME_V27");
+    auto flag = prime_profile::option("DECODIUM_PRIME_V27");
     return flag && flag[0] == '1' && !flag[1] ? 4 : 0;
   } ();
   int combineLeft = [] {
-    auto flag = std::getenv ("DECODIUM_PRIME_V28");
+    auto flag = prime_profile::option("DECODIUM_PRIME_V28");
     return flag && flag[0] == '1' && !flag[1] ? 3 : 0;
   } ();
   bool beginSweep (float hz, int sync, int rx, int step)
@@ -67,17 +68,17 @@ struct Budget
     return true;
   }
   bool diversity = [] {
-    auto flag = std::getenv ("DECODIUM_PRIME_SHORT_DIVERSITY");
+    auto flag = prime_profile::option("DECODIUM_PRIME_SHORT_DIVERSITY");
     return flag && flag[0] == '1';
   } ();
   bool wide = false;
   bool coherent = [] {
-    auto flag = std::getenv ("DECODIUM_PRIME_SHORT_COHERENT");
+    auto flag = prime_profile::option("DECODIUM_PRIME_SHORT_COHERENT");
     return flag && flag[0] == '1';
   } ();
   Clock::duration remaining;
   Clock::time_point started {};
-  bool trace = std::getenv ("DECODIUM_PRIME_SHORT_TRACE") != nullptr;
+  bool trace = prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr) != nullptr;
   explicit Budget (int m, bool active)
     : mode (m), left (active ? 2 * m : 0), phaseLeft (active ? m : 0),
       remaining (std::chrono::milliseconds (m == 2 ? 50 : 150)) {}

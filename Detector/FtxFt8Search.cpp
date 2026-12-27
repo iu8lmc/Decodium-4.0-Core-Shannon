@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #include <cstdlib>
 #include <algorithm>
 #include <array>
@@ -1097,7 +1098,7 @@ decodium::ft8_coherent::search (float const* audio, int count, int low, int high
           row[i] = {fft.out[first_bin + i][0], fft.out[first_bin + i][1]};
       }
 
-  bool const early=std::getenv("COOL_EARLY")!=nullptr;
+  bool const early=prime_profile::option("COOL_EARLY")!=nullptr;
   std::vector<Peak> reserve;
   std::vector<Peak> peaks;
   for (int j = 0; j <= last; ++j)

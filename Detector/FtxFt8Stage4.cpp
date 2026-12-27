@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #include "Detector/PrimeMonitor.hpp"
 #include "preview11.hpp"
 #include "PrimePilotRank.hpp"
@@ -7412,8 +7413,8 @@ bool ft8_trellis_enabled (Ft8TrellisConfig const& config, Ft8Request const& requ
 
 bool joint_ft8_enabled (Ft8Request const& request)
 {
-  static bool const enabled = [] {
-    char const* raw = std::getenv ("DECODIUM_FT8_JOINT");
+  bool const enabled = [] {
+    char const* raw = prime_profile::option("DECODIUM_FT8_JOINT");
     return !raw || raw[0] != '0';
   } ();
   return enabled && request.nzhsym == 50 && request.ndepth >= 3
@@ -9248,7 +9249,7 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
               || active_candidate_request->nft8rxfsens > 1;
           int originalMatches = 0;
           float pilotScore = 0;
-          static const bool rankPilots = qEnvironmentVariableIntValue("DECODIUM_PRIME_RANK")==1;
+          const bool rankPilots = prime_profile::flag("DECODIUM_PRIME_RANK");
           decode_main_candidate_cpp (fp_dd, &pass_newdat,
                                      *active_candidate_request, ipass,
                                      use_var_downsample, equalized_pipeline, imetric, lsubtract, apsym, aph10,
@@ -10145,7 +10146,7 @@ void run_joint_ft8_rescue (Ft8Stage4State& state, Ft8Request const& request,
   // One row per rescue pass with retries. Count only new collector entries.
   prime_monitor::meters[prime_monitor::Lens].tries+=retries;
   prime_monitor::meters[prime_monitor::Lens].added+=accepted;
-  auto const path = std::getenv ("DECODIUM_PRIMELENS79_CSV");
+  auto const path = prime_profile::option("DECODIUM_PRIMELENS79_CSV", prime_profile::lensLog.c_str());
   if (retries && path && *path)
     {
       static std::mutex logMutex;
@@ -11705,8 +11706,8 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
       std::stable_sort(anchors.begin(),anchors.end(),[&](int a,int b){
         return collector.snrs[a]>collector.snrs[b];
       });
-      bool const iterative = prime_sic::flag ("DECODIUM_PRIMESIC357_V3");
-      bool const targeted = iterative && prime_sic::flag ("DECODIUM_PRIMESIC41");
+      bool const iterative = prime_profile::flag("DECODIUM_PRIMESIC357_V3");
+      bool const targeted = iterative && prime_profile::flag("DECODIUM_PRIMESIC41");
       std::array<bool,kFt8MaxLines> snrAdjusted {};
       if (targeted && request.retryQueue && anchors.size()>3) {
         // Keep the original three. Only extend for nearby failed sync candidates.
@@ -11722,10 +11723,10 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
         anchors.erase(std::remove_if(anchors.begin()+3,anchors.end(),unsupported),anchors.end());
       }
       int const cap = targeted && request.retryQueue ? 7 : (iterative ? 3 : 1);
-      const bool revisit = targeted && request.retryQueue && prime_sic::flag("DECODIUM_PRIMESIC42");
+      const bool revisit = targeted && request.retryQueue && prime_profile::flag("DECODIUM_PRIMESIC42");
       std::vector<float> removedCenters;
       int applied = 0;
-      auto const stats = iterative ? std::getenv ("DECODIUM_PRIMESIC357_CSV") : nullptr;
+      auto const stats = iterative ? prime_profile::option("DECODIUM_PRIMESIC357_CSV", prime_profile::sicLog.c_str()) : nullptr;
       auto audio=std::make_unique<decltype(state.dd)> ();
       copy_audio_to_float (iwave,*audio);
       for(int pass=0;pass<std::min(cap,int(anchors.size()));++pass) {
@@ -11755,7 +11756,7 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
                     ++applied;
                     ++sicMeter.actions;
                     if (revisit) removedCenters.push_back(hz);
-                    if (targeted && request.retryQueue && prime_sic::flag ("DECODIUM_PRIME_BOOST")) {
+                    if (targeted && request.retryQueue && prime_profile::flag("DECODIUM_PRIME_BOOST")) {
                       auto& q = *request.retryQueue;
                       std::lock_guard<std::mutex> guard(q.mutex);
                       q.removedHz.push_back(hz);

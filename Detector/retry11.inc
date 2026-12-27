@@ -1,3 +1,4 @@
+#include "PrimeProfile.hpp"
 #include <algorithm>
 #include "preview11.hpp"
 #include "PrimeMonitor.hpp"
@@ -18,6 +19,7 @@ static int processPacket(const QString& key, History10& history, int* triple=nul
   if (!memory.attach() || memory.size()<qsizetype(sizeof(Packet11))) return 2;
   auto packet=std::make_unique<Packet11>();
   std::memcpy(packet.get(),memory.constData(),sizeof(Packet11));
+  prime_profile::mode.store(packet->profile);
   if (packet->knownCount<0 || packet->knownCount>200 || packet->extra.count<0 || packet->extra.count>16 || packet->count<0 || packet->count>int(packet->attempts.size()) || packet->residualCount<0 || packet->residualCount>int(packet->residualAttempts.size()) || packet->recovered) return 3;
   // The only signal history is a bounded set of blind spectra. Never reuse
   // decoded calls, fresh-slot flags or a pack77 context from another capture.
@@ -51,7 +53,7 @@ static int processPacket(const QString& key, History10& history, int* triple=nul
     return selected;
   }();
   QScopedValueRollback<Packet11*> check(checking11,
-      qEnvironmentVariableIntValue("DECODIUM_SKIP11")==1 ? packet.get() : nullptr);
+      prime_profile::flag("DECODIUM_SKIP11") ? packet.get() : nullptr);
   if(packet->count) retryCandidates(*packet, audio.data(), collect ? &current : nullptr, batch);
   // Finish all ordinary attempts before looking at the previous turn.
   // Never feed combined words into the decoder's hash tables for this slot.
@@ -76,7 +78,7 @@ static int processPacket(const QString& key, History10& history, int* triple=nul
       }
     }
     diversity10(*packet,current,history);
-    if (qEnvironmentVariableIntValue("DECODIUM_PRIME_TRIPLE")==1) {
+    if (prime_profile::flag("DECODIUM_PRIME_TRIPLE")) {
       auto& older=history.older[current.slot%2];
       int budget=12;
       const int before=packet->recovered;
@@ -366,16 +368,17 @@ static void recover(RetryHelper& helper, ft8::FT8DecodeWorker& worker, const QSt
   packet->noise=queue.noise;
   for(int j=0;j<count;++j) packet->remember(freqs[j],dts[j],bits+77*j);
   if (!request.ldiskdat && request.primeSlot >= 0 && job->generation == ft8::primeSession.load()
-      && qEnvironmentVariable("DECODIUM_FT8_PRIME_COMBINE") != QStringLiteral("0")) {
+      && (prime_profile::mode.load() == prime_profile::Advanced || qEnvironmentVariable("DECODIUM_FT8_PRIME_COMBINE") != QStringLiteral("0"))) {
     packet->slot = request.primeSlot;
     packet->dialHz = request.primeDialHz;
     packet->session = job->generation;
     if(active10) packet->extra=*active10;
   }
-  packet->boost=qEnvironmentVariableIntValue("DECODIUM_PRIME_BOOST")==1;
+  packet->profile = prime_profile::mode.load();
+  packet->boost=prime_profile::flag("DECODIUM_PRIME_BOOST");
   packet->selectMisses(queue,lo,hi,[&](float hz,float radius){
     return std::any_of(freqs,freqs+count,[&](float f){return std::abs(f-hz)<radius;});
-  },qEnvironmentVariableIntValue("DECODIUM_PRIME_RANK")==1);
+  },prime_profile::flag("DECODIUM_PRIME_RANK"));
   if (!packet->count && !packet->residualCount && !packet->extra.count) {
     Q_EMIT worker.primePass(utc, 0, int(job->timer.elapsed()), QStringLiteral("empty"));
     return;
