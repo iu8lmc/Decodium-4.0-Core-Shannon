@@ -2,6 +2,8 @@
 
 #include "FtxMessageEncoder.hpp"
 #include "commons.h"
+#include "src/cw/CwAudioLimits.h"
+#include "src/cw/CwProsign.h"
 
 #include <QStringList>
 
@@ -201,7 +203,8 @@ int morse_code_length (char const* pattern)
   return length;
 }
 
-int encode_morse_bits (QString const& message, std::array<int, 250>* bits_out)
+template <size_t N>
+int encode_morse_bits (QString const& message, std::array<int, N>* bits_out)
 {
   if (!bits_out)
     {
@@ -210,15 +213,19 @@ int encode_morse_bits (QString const& message, std::array<int, 250>* bits_out)
 
   bits_out->fill (0);
   int n = 6;
-  QByteArray latin = message.toLatin1 ();
-  for (char ch : latin)
+  QByteArray const latin = message.toLatin1 ();
+  for (qsizetype i = 0; i < latin.size (); ++i)
     {
+      char ch = latin.at (i);
       unsigned char uch = static_cast<unsigned char> (ch);
       if (uch >= 'a' && uch <= 'z')
         {
           ch = static_cast<char> (uch - 32);
         }
-      char const* pattern = morse_pattern_for_char (ch);
+      // The internal error prosign is lost in Latin-1. Key it as one
+      // character so the fourth and fifth dits have a one-unit gap.
+      char const* pattern = message.at (i) == decodium::cw::errorProsign
+          ? "........" : morse_pattern_for_char (ch);
       int const nmax = (ch == ' ') ? 2 : morse_code_length (pattern);
       if (n + nmax + 4 > static_cast<int> (bits_out->size ()))
         {
@@ -376,10 +383,13 @@ QVector<float> generate_cw_wave (QString const& message, int ifreq)
 // which works on rigs whose CAT keyer is unreliable (e.g. Yaesu FT-991A).
 QVector<float> generate_cw_wave_wpm (QString const& message, int ifreq, int wpm)
 {
-  if (wpm < 5) wpm = 5;
-  if (wpm > 60) wpm = 60;
+  constexpr int maxWpm = 60;
+  wpm = std::clamp (wpm, 5, maxWpm);
 
-  std::array<int, 250> icw {};
+  // Size the keying timeline for the fastest supported speed. Leave room
+  // for the encoder's padding and a complete letter at the time limit.
+  constexpr int maxUnits = decodium::cw::maxCwAudioMs * maxWpm / 1200;
+  std::array<int, maxUnits + 32> icw {};
   int ncw = encode_morse_bits (message, &icw);
 
   // Trim leading/trailing key-up units so the wave starts/ends on a keyed bit.
@@ -394,11 +404,7 @@ QVector<float> generate_cw_wave_wpm (QString const& message, int ifreq, int wpm)
   if (i2 > static_cast<int> (icw.size ())) i2 = static_cast<int> (icw.size ());
 
   ncw = i2 - i1 + 1;
-  std::array<int, 250> trimmed {};
-  for (int i = 0; i < ncw && i < static_cast<int> (trimmed.size ()); ++i)
-    {
-      trimmed[static_cast<size_t> (i)] = icw[static_cast<size_t> (i1 - 1 + i)];
-    }
+  auto const* trimmed = icw.data () + (i1 - 1);
 
   double constexpr fsample = 48000.0;
   double const nspd = 1.2 * fsample / static_cast<double> (wpm); // samples per dit unit
@@ -410,7 +416,7 @@ QVector<float> generate_cw_wave_wpm (QString const& message, int ifreq, int wpm)
   long long const core = std::llround (nspd * static_cast<double> (ncw));
   int const tail = 4 * nadd + 64;
   long long total64 = core + tail;
-  long long constexpr kMaxCwSamples = 48000LL * 35;              // hard safety cap (~35 s)
+  long long constexpr kMaxCwSamples = 48000LL * decodium::cw::maxCwAudioMs / 1000;
   if (total64 > kMaxCwSamples) total64 = kMaxCwSamples;
   int const total = static_cast<int> (total64);
   if (total <= tail) return QVector<float> {};

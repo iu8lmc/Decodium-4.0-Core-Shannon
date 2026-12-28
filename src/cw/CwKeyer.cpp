@@ -1,4 +1,5 @@
 #include "CwKeyer.h"
+#include "CwProsign.h"
 #include "CwSerialPorts.h"
 #include "../net/DecodiumSerialPortRegistry.h"
 
@@ -378,6 +379,8 @@ int CwKeyer::millisFor(const QString& text, int wpm)
 
 QString CwKeyer::morseOf(QChar c)
 {
+    if (c == errorProsign)
+        return QStringLiteral("........");
     const char upper = c.toUpper().toLatin1();
     for (const Letter& letter : kTable) {
         if (letter.c == upper)

@@ -1,5 +1,6 @@
 #include "CwCatText.h"
 #include "CwKeyer.h"
+#include "CwProsign.h"
 #include <QTest>
 
 using namespace decodium::cw;
@@ -28,8 +29,8 @@ private slots:
 
     void ic7100JoinedLettersProduceTheRequestedMorse()
     {
-        const QString symbols = QStringLiteral("&$!_;");
-        const QStringList expected{".-...", "...-..-", "-.-.--", "..--.-", "-.-.-."};
+        const QString symbols = QStringLiteral("&$!_;") + errorProsign;
+        const QStringList expected{".-...", "...-..-", "-.-.--", "..--.-", "-.-.-.", "........"};
         for (int i = 0; i < symbols.size(); ++i) {
             const QString wire = icomMorsePayload(symbols.mid(i, 1));
             QCOMPARE(wire.size(), 3);
@@ -38,7 +39,7 @@ private slots:
             QCOMPARE(joined, expected.at(i));
             QCOMPARE(joined, CwKeyer::morseOf(symbols.at(i)));
         }
-        const QString plain = QStringLiteral("YI1CW /?.,=+-@:'()\" 599");
+        const QString plain = QStringLiteral("YI1CW /?.,=+-@:'()\" 599 HH");
         QCOMPARE(icomMorsePayload(plain), plain);
         QCOMPARE(icomMorseChunkLength(QString(31, 'E')), 30);
     }
@@ -47,7 +48,7 @@ private slots:
     {
         for (int prefix = 0; prefix <= 61; ++prefix) {
             const QString letters(prefix, 'E');
-            QString remaining = letters + QStringLiteral("&$!_;A & $ ! _ ; K");
+            QString remaining = letters + errorProsign + QStringLiteral("&$!_;A & $ ! _ ; K");
             QString wire;
             while (!remaining.isEmpty()) {
                 const int count = icomMorseChunkLength(remaining);
@@ -62,7 +63,7 @@ private slots:
                 wire += part;
                 remaining.remove(0, count);
             }
-            QCOMPARE(wire, letters + QStringLiteral("^AS^SX^KW^UK^KRA ^AS ^SX ^KW ^UK ^KR K"));
+            QCOMPARE(wire, letters + QStringLiteral("^HH^AS^SX^KW^UK^KRA ^AS ^SX ^KW ^UK ^KR K"));
         }
     }
     void memoryLimitReservesTheEndMarker()
@@ -74,6 +75,7 @@ private slots:
     }
     void invalidCatDelimitersAreRejectedBeforeTransmission()
     {
+        QVERIFY(ft991MorsePayload(QString(errorProsign)).isEmpty());
         QVERIFY(ft991MorsePayload(" ").isEmpty());
         QVERIFY(ft991MorsePayload("V;TX1;").isEmpty());
         QVERIFY(ft991MorsePayload("V}E").isEmpty());

@@ -1,8 +1,5 @@
 /* DxPedFloatWindow - finestra flottante per un pannello staccato del workspace
- * DX-Pedition (1.0.569). Non contiene logica: e' solo un contenitore. Il
- * pannello vero viene RE-PARENTATO qui dentro da DxPeditionWorkspace, cosi'
- * staccarlo e riagganciarlo non ricrea il componente (il Waterfall mantiene il
- * feed PCM, il TxPanel mantiene il popup di conferma log).
+ * DX-Pedition (1.0.569). Il Loader gestisce una propria istanza del pannello.
  * By IU8LMC
  */
 import QtQuick
@@ -91,14 +88,25 @@ GlassWindow {
             height: 26
             color: "transparent"
             Text {
+                id: panelLabel
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter; leftMargin: 10 }
                 text: win.panelTitle.toUpperCase()
+                width: Math.min(implicitWidth, Math.max(0, dockButton.x - x - 40))
+                elide: Text.ElideRight
                 color: win.accentColor
                 font.pixelSize: 10
                 font.bold: true
                 font.letterSpacing: 1.4
             }
+            WaterfallControlsButton {
+                objectName: "dxPedFloatShowControls"
+                waterfall: win.panelKey === "waterfall" ? panelLoader.item : null
+                accentColor: win.accentColor
+                anchors { right: dockButton.left; verticalCenter: parent.verticalCenter; rightMargin: 8 }
+                width: Math.min(implicitWidth, Math.max(0, dockButton.x - panelLabel.x - panelLabel.width - 16))
+            }
             Rectangle {
+                id: dockButton
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter; rightMargin: 8 }
                 implicitWidth: dockLbl.implicitWidth + 16
                 implicitHeight: 18
@@ -137,6 +145,7 @@ GlassWindow {
             anchors.margins: 2
 
             Loader {
+                id: panelLoader
                 anchors.fill: parent
                 asynchronous: false
                 active: win.visible && String(win.contentSource).length > 0

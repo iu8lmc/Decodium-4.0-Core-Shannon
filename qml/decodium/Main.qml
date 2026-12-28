@@ -9473,7 +9473,7 @@ GlassApplicationWindow {
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.margins: 4
-                            // Reserve a header row for the drag handle, title and Pop.
+                            // Reserve a header row for the drag handle, title, controls and Pop.
                             // The controls inside Waterfall must not sit under them.
                             anchors.topMargin: 30
                             visible: mainWindow.waterfallPanelVisible && !waterfallDetached
@@ -9540,10 +9540,13 @@ GlassApplicationWindow {
 
                         // Etichetta "Waterfall" integrata come overlay (non occupa spazio)
                         Text {
+                            id: waterfallPanelTitle
                             anchors.top: parent.top
                             anchors.left: parent.left
                             anchors.topMargin: 6
                             anchors.leftMargin: 28
+                            width: Math.min(implicitWidth, Math.max(0, waterfallPopRow.x - x - 40))
+                            elide: Text.ElideRight
                             text: "Waterfall"
                             font.pixelSize: 10
                             font.bold: true
@@ -9552,8 +9555,21 @@ GlassApplicationWindow {
                             z: 5
                         }
 
+                        WaterfallControlsButton {
+                            id: waterfallEmbeddedShowControls
+                            objectName: "waterfallEmbeddedShowControls"
+                            waterfall: waterfallEmbeddedLoader.item
+                            accentColor: secondaryCyan
+                            anchors.right: waterfallPopRow.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: waterfallPopRow.verticalCenter
+                            width: Math.min(implicitWidth, Math.max(0, waterfallPopRow.x - waterfallPanelTitle.x - waterfallPanelTitle.width - 16))
+                            z: 5
+                        }
+
                         // Pallino cyan + bottone Pop come overlay top-right
                         Row {
+                            id: waterfallPopRow
                             anchors.top: parent.top
                             anchors.right: parent.right
                             anchors.topMargin: 5
@@ -15707,7 +15723,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                     RowLayout {
                         anchors.fill: parent
                         anchors.margins: 8
-                        spacing: 12
+                        spacing: 8
 
                         // Drag handle icon
                         Text {
@@ -15728,9 +15744,26 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                             font.pixelSize: 12
                             font.family: decodiumMonoFontFamily
                             color: textSecondary
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
                         }
 
-                        Item { Layout.fillWidth: true }
+                        // Compact the button before taking space from the RX/TX readout.
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: waterfallDetachedShowControls.visible ? 24 : 0
+                            Layout.preferredHeight: waterfallDetachedShowControls.implicitHeight
+
+                            WaterfallControlsButton {
+                                id: waterfallDetachedShowControls
+                                objectName: "waterfallDetachedShowControls"
+                                waterfall: waterfallDetachedLoader.item
+                                accentColor: secondaryCyan
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width >= implicitWidth ? implicitWidth : 24
+                            }
+                        }
 
                         // Frequency controls
                         RowLayout {

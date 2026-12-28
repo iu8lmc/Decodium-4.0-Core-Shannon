@@ -3273,16 +3273,6 @@ void PanadapterItem::renderSpectrum()
         p.drawText(x - 18, h - 3, label);
     }
 
-    // ── Marker RX (SmartSDR Slice A: ciano #00E5FF) ───────────────────────
-    int rxX = fToX(m_rxFreq);
-    // Passband stretto: solo ±150Hz attorno al cursore RX (ampiezza filtro FT8 ~300Hz)
-    int narrowPassHz = 300;
-    int pLeft  = fToX(m_rxFreq - narrowPassHz/2);
-    int pRight = fToX(m_rxFreq + narrowPassHz/2);
-    if (pLeft < 0) pLeft = 0;
-    if (pRight > w) pRight = w;
-    if (pRight > pLeft) { p.fillRect(pLeft, 0, pRight - pLeft, h, QColor(80, 110, 120, 22)); }
-
     if (m_spectrum3d && !gpuSpectrumGraph) {
         // The Qt software scene graph cannot reliably render the colored
         // geometry used by the normal 3D path. Rasterize the same history into
@@ -3504,6 +3494,7 @@ void PanadapterItem::renderSpectrum()
     };
 
     // ── Marker VFO RX: linea verticale ciano #00E5FF (spessa + glow) ──────
+    int const rxX = fToX(m_rxFreq);
     if (rxX >= 0 && rxX < w) {
         // Glow esterno (alone ampio)
         p.setPen(QPen(QColor(0, 229, 255, 70), 7.0));
@@ -4179,15 +4170,6 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
         return qBound(lo, value, qMax(lo, hi));
     };
 
-    int const rxX = fToX(static_cast<float>(m_rxFreq));
-    int const rxFilterHz = 300;
-    int pLeft = fToX(static_cast<float>(m_rxFreq - rxFilterHz / 2));
-    int pRight = fToX(static_cast<float>(m_rxFreq + rxFilterHz / 2));
-    pLeft = qBound(0, pLeft, w);
-    pRight = qBound(0, pRight, w);
-    if (pRight > pLeft)
-        p.fillRect(pLeft, 0, pRight - pLeft, h, QColor(80, 110, 120, 22));
-
     p.setFont(panadapterMonoFont(8));
     constexpr int kDbSteps = 5;
     for (int step = 0; step <= kDbSteps; ++step) {
@@ -4238,6 +4220,7 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
         drawCrispOverlayText(p, tx, h - 3, label, QColor(235, 235, 235));
     }
 
+    int const rxX = fToX(static_cast<float>(m_rxFreq));
     if (rxX >= 0 && rxX < w) {
         p.setPen(QPen(QColor(0, 229, 255, 70), 7.0));
         p.drawLine(rxX, 0, rxX, h);

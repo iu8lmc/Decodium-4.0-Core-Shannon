@@ -2715,8 +2715,12 @@ QString HamlibTransceiver::send_morse_checked (QString const& text, int wpm)
 {
   if (!supports_morse ())
     return tr ("The radio CAT CW keyer is unavailable");
+  // The physical rig may have changed since the CW window queued the signal.
+  bool const joined = uses_icom_morse_joins ();
+  if (!joined && text.contains (decodium::cw::errorProsign))
+    return tr ("This CAT keyer cannot send the eight-dot error signal.");
   QString payload = text;
-  if (uses_icom_morse_joins ())
+  if (joined)
     {
       // Both the CW window and CAT sharing schedule unencoded text. Only
       // translate once, on the CAT worker that knows the physical model.

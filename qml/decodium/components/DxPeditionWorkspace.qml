@@ -525,16 +525,26 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
+                WaterfallControlsButton {
+                    id: showWaterfallControls
+                    waterfall: slot.panelKey === "waterfall" ? poolWaterfall : null
+                    accentColor: workspace.cAccent
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 24
+                    Layout.maximumWidth: implicitWidth
+                    Layout.preferredHeight: Math.min(implicitHeight, slotHdr.height - 4)
+                }
+
                 Text {
                     text: workspace.panelMeta(slot.panelKey)
-                    visible: text.length > 0
+                    visible: text.length > 0 && !showWaterfallControls.visible
                     color: workspace.cTextDim
                     font.pixelSize: 10
                     elide: Text.ElideRight
                     Layout.alignment: Qt.AlignVCenter
                 }
 
-                // Stacca in finestra propria (non per il Waterfall).
+                // Stacca in finestra propria.
                 Text {
                     text: "↗"
                     visible: workspace.panelDetachable(slot.panelKey)

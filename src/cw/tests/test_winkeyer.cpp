@@ -1,5 +1,6 @@
 // WinKeyer: i byte del protocollo K1EL.
 #include "WinKeyer.h"
+#include "CwProsign.h"
 
 #include <QTest>
 
@@ -20,6 +21,13 @@ private slots:
         QCOMPARE(winkeyer::textBytes("&!;$_\"'"), QByteArray("&!;$_\"'"));
         // Quello che il WinKeyer non conosce non passa: niente comandi per sbaglio.
         QCOMPARE(winkeyer::textBytes(QString::fromUtf8("à\x01{B}")), QByteArray("B"));
+    }
+
+    void mergeOnlyForTheErrorProsign()
+    {
+        QCOMPARE(winkeyer::textBytes(QString(errorProsign)), QByteArray::fromHex("1b4848"));
+        QCOMPARE(winkeyer::textBytes(QStringLiteral("HH")), QByteArray("HH"));
+        QCOMPARE(winkeyer::textBytes(QStringLiteral("\x1bHH")), QByteArray("HH"));
     }
 
     void openMissingPort()

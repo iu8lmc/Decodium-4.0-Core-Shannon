@@ -1,5 +1,12 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1065] - 2026-12-28
+
+- FT8 parallel candidate preparation enabled across desktop platforms.
+- Waterfall control placement and narrow-panel usability improvements.
+- CW error signal, weather report, keyer and audio improvements.
+- Full bilingual details: [release notes](doc/GITHUB_RELEASE_BODY_1.0.1065.md).
+
 ## [1.0.1064] - 2026-12-28
 
 ### English (UK)

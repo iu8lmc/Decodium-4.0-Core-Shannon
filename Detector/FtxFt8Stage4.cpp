@@ -4,6 +4,7 @@
 #include "PrimePilotRank.hpp"
 #include "PrimeSic.hpp"
 #include "Ft8PrimeCombine.hpp"
+#include "Ft8DeskPool.hpp"
 #include "PrimeAdaptive.hpp"
 // -*- Mode: C++ -*-
 #include "wsjtx_config.h"
@@ -374,6 +375,9 @@ extern "C"
   void ftx_ft8_a8d_c (float* dd, char const mycall[12], char const dxcall[12],
                       char const dxgrid[6], float* f1a, float* xdt, float* fbest,
                       float* xsnr, float* plog, char msgbest[37]);
+  fftwf_complex const* ftx_ft8_desk_spectrum_c (bool variable);
+  bool ftx_ft8_desk_frozen_c (fftwf_complex const* spectrum, float hz, bool variable,
+                              bool high, std::complex<float>* out);
   void ftx_ft8_downsample_c (float const* dd, int* newdat, float f0, fftwf_complex* c1);
   void ftx_ft8var_downsample_c (float const* dd, int* newdat, float const* f0,
                                 int const* nqso, fftwf_complex* c0, fftwf_complex* c2,
@@ -7281,6 +7285,11 @@ void save_cq_signal_history (Ft8CqSignalHistoryState& state, Ft8Request const& r
     }
 }
 
+bool ft8_var_high_sensitivity (int pass, float sync)
+{
+  return sync < 1.9f || ((pass == 2 || pass == 4 || pass == 6) && sync < 3.15f);
+}
+
 void downsample_ft8_stage4_candidate (float const* dd0, int* newdat, int decode_pass,
                                       bool use_var_downsample, float sync, float f1,
                                       std::array<std::complex<float>, kFt8A7DownsampleSize>& cd0)
@@ -7296,11 +7305,7 @@ void downsample_ft8_stage4_candidate (float const* dd0, int* newdat, int decode_
   std::fill (cd_var.begin (), cd_var.end (), std::complex<float> {});
 
   int nqso = 1;
-  int lhighsens =
-      (sync < 1.9f
-       || ((decode_pass == 2 || decode_pass == 4 || decode_pass == 6) && sync < 3.15f))
-          ? 1
-          : 0;
+  int lhighsens = ft8_var_high_sensitivity (decode_pass, sync) ? 1 : 0;
   int lsubtracted = 0;
   int npos = 0;
   ftx_ft8var_downsample_c (dd0, newdat, &f1, &nqso,
@@ -7438,6 +7443,152 @@ bool check_ft8_message (Ft8Request const& request, signed char const* bits, int 
   return true;
 }
 
+// Workers only produce timing and raw metrics. All candidate decisions,
+// hashes, history, LDPC state, subtraction and ordered commits stay here.
+struct CandidateMetricPlan
+{
+  bool deep, equalized, retry;
+};
+
+CandidateMetricPlan candidate_metric_plan (Ft8Request const& request, bool equalized)
+{
+  bool const live_weak_bitmetrics =
+      request.nzhsym >= 50
+      && request.ndepth >= 3
+      && !request.supplemental
+      && request.lft8lowth
+      && (request.lft8subpass || request.nft8cycles >= 3 || request.nft8rxfsens >= 3);
+  return {(request.ndepth >= 4 && request.supplemental) || live_weak_bitmetrics,
+          equalized, !equalized && request.nzhsym >= 41 && request.ndepth >= 3 && !request.supplemental};
+}
+
+struct DeskCapture
+{
+  std::array<std::complex<float>, kFt8Nn * 8> spectra;
+  std::array<float, kFt8Nn * 8> magnitude;
+  std::array<float, 174> a, b, c, d, e;
+  int matches {};
+  bool ready {};
+};
+
+struct DeskLane
+{
+  decodium::prime8::Baseband base;
+  DeskCapture capture[2];
+  bool timed {};
+};
+
+// Enable eligible FT8 batches on all platforms. Set
+// DECODIUM_FT8_PARALLEL_CANDIDATES=0 before startup to force serial preparation.
+bool parallel_ft8_candidates_enabled ()
+{
+  static bool const enabled = [] {
+    if (auto const* value = std::getenv ("DECODIUM_FT8_PARALLEL_CANDIDATES"))
+      return value[0] == '1' && value[1] == '\0';
+    return true;
+  } ();
+  return enabled;
+}
+
+struct DeskBatch
+{
+  using Pipeline = decodium::ft8::Ft8DeskPool::Pipeline;
+  int const threads;
+  std::vector<DeskLane> lanes;
+  int first {}, end {}, after {2};
+  Pipeline tasks; // Always drained before the storage it borrows is destroyed.
+
+  explicit DeskBatch (int count)
+    : threads {count}, lanes (4 * count) {}
+
+  void discard (int index)
+  {
+    tasks.stop ();
+    end = 0;
+    after = index + 2;
+  }
+
+  DeskLane const* take (int index, int count, float const* candidates, bool variable,
+                        int pass, int imetric, CandidateMetricPlan plan)
+  {
+    // After a success, run the next candidate serially. The owner keeps
+    // its original newdat policy for refreshing or reusing the long FFT.
+    if (index < after) return nullptr;
+    if (index >= end)
+      {
+        tasks.stop ();
+        if (stage4_should_cancel () || stage4_remaining_ms () < 25) return nullptr;
+        int const waves = index - after < 6 || stage4_remaining_ms () < 100 ? 1
+                        : index - after < 18 ? 2 : 4;
+        int const limit = std::min ({count - index, int (lanes.size ()), waves * threads});
+        int width = 0;
+        for (; width < limit; ++width)
+          {
+            auto const* c = candidates + 4 * (index + width);
+            if (c[3] >= 2.9f || !std::isfinite (c[0]) || !std::isfinite (c[1])) break;
+          }
+        if (width < 2) return nullptr;
+        auto const* spectrum = ftx_ft8_desk_spectrum_c (variable);
+        if (!spectrum) return nullptr;
+        first = index;
+        end = index + width;
+        auto* const records = lanes.data ();
+        auto const capture = [records, plan, imetric] (int job) {
+          if (stage4_should_cancel ()) return;
+          int const n = plan.retry ? job / 2 : job;
+          int const alt = plan.retry ? job % 2 : 0;
+          auto& lane = records[n];
+          if (!lane.timed) return;
+          auto& m = lane.capture[alt];
+          auto const& base = lane.base;
+          ftx_ft8_bitmetrics_capture_c (base.samples.data (), kFt8A7Np2, base.start, imetric,
+                                        kFt8BitMetricScale, plan.deep, plan.equalized || alt,
+                                        nullptr, m.spectra.data (), m.magnitude.data (), &m.matches,
+                                        m.a.data (), m.b.data (), m.c.data (), m.d.data (), m.e.data ());
+          m.ready = true;
+        };
+
+        // Only this synchronous stage borrows the long spectrum. No helper
+        // reads mutable audio or its owner's FFT during candidate validation.
+        auto& pool = decodium::ft8::deskPool ();
+        pool.run (threads, width, [&] (int i) {
+          auto& lane = records[i];
+          lane.timed = lane.capture[0].ready = lane.capture[1].ready = false;
+          if (stage4_should_cancel ()) return;
+          auto const* c = candidates + 4 * (index + i);
+          bool const high = ft8_var_high_sensitivity (pass, c[2]);
+          auto& base = lane.base;
+          if (!ftx_ft8_desk_frozen_c (spectrum, c[0], variable, high, base.samples.data ())) return;
+          ftx_ft8_a7_search_initial_c (base.samples.data (), kFt8A7Np2, kFt8A7Fs2,
+                                      c[1], &base.start, &base.offset);
+          if (stage4_should_cancel ()) return;
+          if (base.offset != 0.f && !ftx_ft8_desk_frozen_c (spectrum, c[0] + base.offset,
+                                                            variable, high, base.samples.data ())) return;
+          float dt;
+          ftx_ft8_a7_refine_search_c (base.samples.data (), kFt8A7Np2, kFt8A7Fs2,
+                                      base.start, &base.start, &base.score, &dt);
+          lane.timed = true;
+        });
+        if (stage4_should_cancel ())
+          {
+            discard (index);
+            return nullptr;
+          }
+        tasks.start (pool, threads, width * (plan.retry ? 2 : 1), capture);
+      }
+    int const i = index - first;
+    auto const& lane = lanes[i];
+    if (!tasks.take (plan.retry ? 2 * i : i) || (plan.retry && !tasks.take (2 * i + 1))
+        || stage4_should_cancel ()
+        || !lane.capture[0].ready || (plan.retry && !lane.capture[1].ready))
+      {
+        discard (index);
+        return nullptr;
+      }
+    return &lane;
+  }
+};
+
 bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& request,
                                 int decode_pass, bool use_var_downsample,
                                 bool equalized_pipeline, int imetric, int lsubtract,
@@ -7456,7 +7607,8 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
                                 int jseq, int* primeMatches = nullptr,
                                 decodium::prime8::Baseband const* prepared = nullptr,
                                 decodium::prime8::Observation* capture = nullptr,
-                                float* pilotScore = nullptr)
+                                float* pilotScore = nullptr,
+                                DeskLane const* desk = nullptr)
 {
   sync = 0.0f;
   f1 = 0.0f;
@@ -7542,21 +7694,9 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
     }
   xdt += 0.5f;
 
-  bool const live_weak_bitmetrics =
-      request.nzhsym >= 50
-      && request.ndepth >= 3
-      && !request.supplemental
-      && request.lft8lowth
-      && (request.lft8subpass || request.nft8cycles >= 3 || request.nft8rxfsens >= 3);
-  bool const deep_bitmetrics =
-      (request.ndepth >= 4 && request.supplemental)
-      || live_weak_bitmetrics;
-  bool const try_equalized_metrics =
-      !equalized_pipeline
-      &&
-      request.nzhsym >= 41
-      && request.ndepth >= 3
-      && !request.supplemental;
+  auto const plan = candidate_metric_plan (request, equalized_pipeline);
+  bool const deep_bitmetrics = plan.deep;
+  bool const try_equalized_metrics = plan.retry;
   int const metric_attempts = equalized_pipeline ? 1 : (try_equalized_metrics ? 2 : 1);
   // One more round for the phase-tracking metrics, after everything else
   // failed. It works on the spectra of the plain (not tone-equalised) capture.
@@ -7592,13 +7732,26 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
       if (!trellis_attempt)
         {
           nsync = 0;
-          ftx_ft8_bitmetrics_capture_c (cd0.data (), kFt8A7Np2, ibest, imetric,
-                                        kFt8BitMetricScale,
-                                        deep_bitmetrics ? 1 : 0,
-                                        equalized_metrics ? 1 : 0,
-                                        nullptr, current_cs.data (),
-                                        s8.data (), &nsync, llra.data (), llrb.data (),
-                                        llrc.data (), llrd.data (), llre.data ());
+          if (desk)
+            {
+              auto const& m = desk->capture[metric_attempt];
+              current_cs = m.spectra;
+              s8 = m.magnitude;
+              nsync = m.matches;
+              llra = m.a;
+              llrb = m.b;
+              llrc = m.c;
+              llrd = m.d;
+              llre = m.e;
+            }
+          else
+            ftx_ft8_bitmetrics_capture_c (cd0.data (), kFt8A7Np2, ibest, imetric,
+                                          kFt8BitMetricScale,
+                                          deep_bitmetrics ? 1 : 0,
+                                          equalized_metrics ? 1 : 0,
+                                          nullptr, current_cs.data (),
+                                          s8.data (), &nsync, llra.data (), llrb.data (),
+                                          llrc.data (), llrd.data (), llre.data ());
           // Accept a duplicate only after refining both coordinates and checking
           // the data tones against the payload already decoded in this slot.
           if(auto* pkt=decodium::prime8::checking11; pkt && metric_attempt==0 && nsync>=7){
@@ -9178,6 +9331,17 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
           // In isolated passes state.dd is read-only until the OpenMP barrier.
           if (fp_isolate) fp_dd_bin.assign (state.dd.cbegin (), state.dd.cend ());
           float* const fp_dd = fp_isolate ? fp_dd_bin.data () : state.dd.data ();
+          std::unique_ptr<DeskBatch> desk;
+          if (!fp_isolate && !shifted_pass && freqpart_order.empty () && ncand >= 4
+              && request.nzhsym == 50 && request.ndepth >= 3 && !request.lft8subpass
+              && !request.nagain && !request.ncontest && !request.emedelay
+              && !request.lft8lowth && !stage4_superfox_enabled ().load (std::memory_order_relaxed)
+              && !decodium::prime8::adaptive && !decodium::prime8::checking11
+              && parallel_ft8_candidates_enabled ())
+            {
+              int const threads = std::min (ft8_thread_budget ().load (), decodium::ft8::Ft8DeskPool::maxThreads);
+              if (threads > 1) desk = std::make_unique<DeskBatch> (threads);
+            }
           int pass_newdat = 1;
           Ft8CqSignalHistoryState fp_cq_hist;
           Ft8CallGridHistoryState fp_cg_hist;
@@ -9249,6 +9413,15 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
               || active_candidate_request->nft8rxfsens > 1;
           int originalMatches = 0;
           float pilotScore = 0;
+          DeskLane const* lane = nullptr;
+          if (desk)
+            {
+              if (pass_newdat || locked_known_cq_candidate)
+                desk->discard (fp_k);
+              else
+                lane = desk->take (fp_k, ncand, candidate.data (), use_var_downsample, ipass, imetric,
+                                   candidate_metric_plan (request, equalized_pipeline));
+            }
           const bool rankPilots = prime_profile::flag("DECODIUM_PRIME_RANK");
           decode_main_candidate_cpp (fp_dd, &pass_newdat,
                                      *active_candidate_request, ipass,
@@ -9260,8 +9433,9 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                                      dmin, nbadcrc, candidate_pass, iaptype,
                                      msg37, xsnr, itone, message77,
                                      &fp_a7_ref[static_cast<size_t> (jseq)],
-                                     &fp_cq_ref, &fp_cg_ref, jseq, &originalMatches, nullptr, nullptr,
-                                     rankPilots && request.retryQueue ? &pilotScore : nullptr);
+                                     &fp_cq_ref, &fp_cg_ref, jseq, &originalMatches,
+                                     lane ? &lane->base : nullptr, nullptr,
+                                     rankPilots && request.retryQueue ? &pilotScore : nullptr, lane);
           if (stage4_should_cancel ())
             {
               if (shifted_pass)
@@ -9451,6 +9625,10 @@ void run_main_passes (Ft8Stage4State& state, Ft8Request const& request, int jseq
                   break;
                 }
             }
+
+          // A successful main or companion decode can change the residual
+          // and launch a rescue with a fresh FFT. Drop the whole suffix first.
+          if (desk && nbadcrc == 0) desk->discard (fp_k);
 
           if (request.retryQueue && nbadcrc != 0 && !locked_known_cq_candidate
               && !shifted_pass && !stage4_should_cancel ())

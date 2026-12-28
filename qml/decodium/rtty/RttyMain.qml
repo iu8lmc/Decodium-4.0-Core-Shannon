@@ -126,6 +126,7 @@ GlassApplicationWindow {
 
         ModeWorkspaceHeader {
             currentMode: "RTTY"
+            waterfall: modeWaterfallLoader.item
             integratedLayout: window.integratedLayout
             onLayoutRequested: (integrated) => window.workspaceLayoutRequested(integrated)
             onModeRequested: (mode) => window.workspaceModeRequested(mode)

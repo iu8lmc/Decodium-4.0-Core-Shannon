@@ -144,10 +144,32 @@ void TestCwWindow::manualWeatherFieldsPersistAndFeedMacroContext()
     window->show();
     auto *wx = window->findChild<QQuickItem *>(QStringLiteral("cwWeatherField"));
     auto *temp = window->findChild<QQuickItem *>(QStringLiteral("cwTemperatureField"));
-    QVERIFY(wx && temp);
-    QTRY_VERIFY(wx->width() > 0 && temp->width() > 0);
-    QVERIFY(wx->mapToScene(QPointF(wx->width(), 0)).x() <= window->width());
-    QVERIFY(temp->mapToScene(QPointF(temp->width(), 0)).x() <= window->width());
+    auto *send = window->findChild<QQuickItem *>(QStringLiteral("cwSendWeatherButton"));
+    auto *log = window->findChild<QQuickItem *>(QStringLiteral("cwLogQsoButton"));
+    QVERIFY(wx && temp && send && log);
+    // TextField::boundingRect() covers the text, not the full input control.
+    const auto bounds = [](QQuickItem *item) {
+        return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    };
+    for (int width : {640, 700, 820, 920, 1500, 1600}) {
+        QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+        window->setWidth(width);
+        window->requestUpdate();
+        QTRY_VERIFY(!frames.isEmpty());
+        QTRY_VERIFY(wx->width() > 0 && temp->width() > 0 && send->width() > 0);
+        QTRY_VERIFY(bounds(send).right() <= window->width());
+        QTRY_VERIFY(bounds(log).right() <= window->width());
+        QTRY_VERIFY(bounds(temp).left() >= bounds(wx).right());
+        QTRY_VERIFY(bounds(send).left() >= bounds(temp).right());
+        QTRY_VERIFY(qAbs(bounds(send).center().y() - bounds(temp).center().y()) <= 1);
+        QCOMPARE(send->height(), log->height());
+        if (width >= 1500) {
+            QTRY_VERIFY(qAbs(bounds(send).center().y() - bounds(log).center().y()) <= 1);
+            QVERIFY(bounds(wx).left() >= bounds(log).right());
+        } else if (width >= 820) {
+            QTRY_VERIFY(bounds(wx).top() >= bounds(log).bottom());
+        }
+    }
     wx->forceActiveFocus();
     for (char c : QByteArray("SUNNY")) QTest::keyClick(window, static_cast<Qt::Key>(c));
     temp->forceActiveFocus();
@@ -159,11 +181,6 @@ void TestCwWindow::manualWeatherFieldsPersistAndFeedMacroContext()
     const QVariantMap map = context.value<QJSValue>().toVariant().toMap();
     QCOMPARE(map.value(QStringLiteral("wx")).toString(), QStringLiteral("sunny"));
     QCOMPARE(map.value(QStringLiteral("temp")).toString(), QStringLiteral("17.4 deg c"));
-    window->setWidth(1600);
-    auto *log = window->findChild<QQuickItem *>(QStringLiteral("cwLogQsoButton"));
-    QVERIFY(log);
-    QTRY_VERIFY(qAbs(wx->mapToScene(QPointF()).y() - log->mapToScene(QPointF()).y()) < 20);
-    QVERIFY(temp->mapToScene(QPointF(temp->width(), 0)).x() <= window->width());
     object.reset();
     object.reset(component.create());
     QVERIFY2(object != nullptr, qPrintable(component.errorString()));
@@ -187,6 +204,10 @@ void TestCwWindow::compactWindowKeepsStopFixedAndTranscriptsReachable()
         QtObject {
             property bool sending: false
             property bool canSend: true
+            property bool errorProsignSupported: true
+            property string errorShortcut: "Ctrl+H"
+            property string weatherShortcut: "Ctrl+W"
+            function isCwActionKey(key, modifiers) { return (key === Qt.Key_H || key === Qt.Key_W) && modifiers === Qt.ControlModifier }
             property bool remoteKey: false
             property bool decoderOn: true
             property int toneHz: 700
@@ -316,7 +337,16 @@ void TestCwWindow::waterfallOnlyReservesSpaceInIntegratedView()
 
     // Keep the real Loader and layout, without requiring the radio's PanadapterItem.
     QQmlComponent waterfall(&engine);
-    waterfall.setData("import QtQuick\nItem { property real controlsHeight: 166 }", QUrl());
+    waterfall.setData(R"(
+        import QtQuick
+        Item {
+            property bool showControls: true
+            property bool controlsExpanded: true
+            property bool controlsOverflow: false
+            readonly property real controlsHeight: controlsExpanded ? 166 : 0
+            function setControlsExpanded(expanded) { controlsExpanded = expanded }
+        }
+    )", QUrl());
     QVERIFY2(waterfall.isReady(), qPrintable(waterfall.errorString()));
     QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(
         DECODIUM_SOURCE_DIR "/qml/decodium/components/CwWindow.qml")));
@@ -335,7 +365,9 @@ void TestCwWindow::waterfallOnlyReservesSpaceInIntegratedView()
     QTRY_VERIFY(header->height() > 0 && radio->height() > 0);
     auto *mode = header->findChild<QQuickItem *>("workspaceModeCombo");
     auto *view = header->findChild<QQuickItem *>("workspaceLayoutCombo");
-    QVERIFY(mode && view);
+    auto *show = header->findChild<QQuickItem *>("workspaceShowWaterfallControls");
+    QVERIFY(mode && view && show);
+    QVERIFY(!show->isVisible());
     QTRY_COMPARE(mode->size(), QSizeF(112, 32));
     QTRY_COMPARE(view->size(), mode->size());
     QTRY_VERIFY(qAbs(gap() - 8.0) <= 1.0);
@@ -347,13 +379,36 @@ void TestCwWindow::waterfallOnlyReservesSpaceInIntegratedView()
     QTRY_VERIFY(qAbs(gap() - loader->height() - 16.0) <= 1.0);
     auto *item = loader->property("item").value<QObject *>();
     QVERIFY(item);
-    QVERIFY(item->setProperty("controlsHeight", 0.0));
+    QVERIFY(!show->isVisible());
+    QVERIFY(item->setProperty("controlsExpanded", false));
     QTRY_VERIFY(loader->height() >= 100 && loader->height() <= 190);
     QTRY_VERIFY(qAbs(gap() - loader->height() - 16.0) <= 1.0);
+    QTRY_VERIFY(show->isVisible() && show->width() > 0);
+    QCOMPARE(show->property("text").toString(), QStringLiteral("Show waterfall controls"));
+    QVERIFY(show->x() >= mode->x() + mode->width());
+    QVERIFY(show->x() + show->width() < view->x());
+    QVERIFY(qAbs(show->y() + show->height() / 2 - view->y() - view->height() / 2) <= 1.0);
+    const auto centre = show->mapToScene(show->boundingRect().center()).toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centre);
+    QTRY_VERIFY(item->property("controlsExpanded").toBool());
+    QTRY_VERIFY(!show->isVisible() && loader->height() >= 266);
 
+    // A wrapped toolbar in a short slot must still be collapsible from its header.
+    QVERIFY(item->setProperty("controlsOverflow", true));
+    QTRY_VERIFY(show->isVisible());
+    QCOMPARE(show->property("text").toString(), QStringLiteral("Hide waterfall controls"));
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      show->mapToScene(show->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!item->property("controlsExpanded").toBool());
+    QCOMPARE(show->property("text").toString(), QStringLiteral("Show waterfall controls"));
+    QVERIFY(item->setProperty("showControls", false));
+    QTRY_VERIFY(!show->isVisible());
+    QVERIFY(item->setProperty("showControls", true));
+    QTRY_VERIFY(show->isVisible());
     QVERIFY(window->setProperty("integratedLayout", false));
     QTRY_VERIFY(qAbs(gap() - 8.0) <= 1.0);
     QVERIFY(!loader->isVisible());
+    QVERIFY(!show->isVisible());
     QVERIFY(bridge.cwInAscolto());
 }
 

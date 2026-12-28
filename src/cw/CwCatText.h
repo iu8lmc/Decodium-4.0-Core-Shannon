@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CwProsign.h"
+
 #include <QString>
 
 namespace decodium::cw {
@@ -21,6 +23,7 @@ inline constexpr int icomTextLimit = 30;
 inline QLatin1StringView icomJoinedMorse(QChar c)
 {
     switch (c.unicode()) {
+    case errorProsign.unicode(): return QLatin1StringView("^HH"); // ........
     case '&': return QLatin1StringView("^AS"); // .-...
     case '$': return QLatin1StringView("^SX"); // ...-..-
     case '!': return QLatin1StringView("^KW"); // -.-.--
@@ -79,7 +82,7 @@ inline QString ft991MorsePayload(QString text)
 {
     if (text.endsWith(QLatin1Char('}')))
         text.chop(1);
-    if (text.trimmed().isEmpty() || text.size() > ft991TextLimit
+    if (text.trimmed().isEmpty() || text.size() > ft991TextLimit || text.contains(errorProsign)
         || text.contains(QLatin1Char(';')) || text.contains(QLatin1Char('}')))
         return {};
     return text.toUpper() + QLatin1Char('}');

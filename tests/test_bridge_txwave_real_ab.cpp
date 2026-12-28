@@ -3,12 +3,14 @@
 #include <QFile>
 #include <QString>
 #include <QVector>
+#include <cmath>
 #include <iostream>
 
 #include "Modulator/FtxMessageEncoder.hpp"
 #include "Modulator/FtxWaveformGenerator.hpp"
 #include "src/bridge/DecodiumBridgeTxWave.h"
 #include "src/bridge/DecodiumBridgeTxTimingMath.h"
+#include "src/cw/CwProsign.h"
 
 #define q65PeriodSecondsFromModeLabel originalQ65Period
 #define q65SubmodeIndexFromModeLabel originalQ65Submode
@@ -33,8 +35,61 @@
 #undef decodiumBridgeQ65SamplesPerSymbol
 #undef decodiumBridgeQ65SubmodeIndex
 
+static bool cwErrorProsignHasEightDits()
+{
+    using decodium::txwave::generateCwWaveWpm;
+    constexpr int samplesPerDit = 48000 * 12 / (10 * 20); // 20 WPM
+    const auto wave = generateCwWaveWpm(QString(decodium::cw::errorProsign), 600, 20);
+    const auto letters = generateCwWaveWpm(QStringLiteral("HH"), 600, 20);
+    // Ordinary HH retains two more silent units between the two letters.
+    if (wave.size() < 15 * samplesPerDit || letters.size() != wave.size() + 2 * samplesPerDit)
+        return false;
+    for (int unit = 0; unit < 15; ++unit) {
+        // Avoid the shaped edges of the keying envelope.
+        const int centre = unit * samplesPerDit + samplesPerDit / 2;
+        bool keyed = false;
+        for (int i = centre; i < centre + samplesPerDit / 4; ++i)
+            keyed |= std::abs(wave.at(i)) > 0.5f;
+        if (keyed != (unit % 2 == 0))
+            return false;
+    }
+    return true;
+}
+
+static bool cwWeatherReportReachesFinalLetter()
+{
+    using decodium::txwave::generateCwWaveWpm;
+    const auto wave = generateCwWaveWpm(
+        QStringLiteral("WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C"), 600, 20);
+    constexpr int samplesPerDit = 48000 * 12 / (10 * 20);
+    // Ten words including the repeated temperature, plus nine word gaps.
+    constexpr int units = 23 + 2 * 47 + 31 + 2 * (67 + 23 + 11) + 9 * 7;
+    if (wave.size() < units * samplesPerDit)
+        return false;
+    // Verify the final C (-.-.) in the audio, well beyond the old 250-unit limit.
+    constexpr char finalC[] = "11101011101";
+    constexpr int length = sizeof(finalC) - 1;
+    for (int unit = 0; unit < length; ++unit) {
+        const int centre = (units - length + unit) * samplesPerDit + samplesPerDit / 2;
+        bool keyed = false;
+        for (int i = centre; i < centre + samplesPerDit / 4; ++i)
+            keyed |= std::abs(wave.at(i)) > 0.5f;
+        if (keyed != (finalC[unit] == '1'))
+            return false;
+    }
+    return true;
+}
+
 int main()
 {
+    if (!cwErrorProsignHasEightDits()) {
+        std::cerr << "CW error prosign must be eight dits with one-unit gaps\n";
+        return 1;
+    }
+    if (!cwWeatherReportReachesFinalLetter()) {
+        std::cerr << "CW weather report truncated before the final temperature\n";
+        return 1;
+    }
     QFile source(QStringLiteral(DECODIUM_SOURCE_DIR "/src/bridge/DecodiumBridgeTxTimingMath.cpp"));
     QFile fixture(QStringLiteral(DECODIUM_SOURCE_DIR "/tests/bridge_refactor_fixtures/txwave_timing_before.inc"));
     if (!source.open(QIODevice::ReadOnly) || !fixture.open(QIODevice::ReadOnly)) return 1;

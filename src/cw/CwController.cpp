@@ -1,4 +1,5 @@
 #include "CwController.h"
+#include "CwAudioLimits.h"
 #include "CwCatText.h"
 #include <QKeySequence>
 
@@ -26,6 +27,31 @@ constexpr int kRigDispatchWatchdogMs = 30000;
 // Allow for Hamlib's FIFO polling, CAT latency and some keyer speed drift.
 constexpr int kIcomRefillLeadMs = 1500;
 const char kGroup[] = "CW";
+
+// The physical Control key maps to Meta on macOS. Leave Command+H/W alone.
+#ifdef Q_OS_MACOS
+constexpr auto kCwControl = Qt::MetaModifier;
+#else
+constexpr auto kCwControl = Qt::ControlModifier;
+#endif
+
+bool cwActionKey(int key)
+{
+    return key == Qt::Key_H || key == Qt::Key_W;
+}
+
+Qt::Key reservedActionShortcut(const QString& text)
+{
+    const auto sequence = QKeySequence::fromString(text.trimmed(), QKeySequence::PortableText);
+    // A longer sequence sharing this prefix would also intercept the key.
+    // The macro editor uses portable names even for settings moved between
+    // systems. Reserve the displayed spelling as well as the physical chord.
+    if (!sequence.isEmpty() && cwActionKey(sequence[0].key())
+        && (sequence[0].keyboardModifiers() == kCwControl
+            || sequence[0].keyboardModifiers() == Qt::ControlModifier))
+        return sequence[0].key();
+    return Qt::Key_unknown;
+}
 
 bool looksLikeCwCallsign(const QString& token)
 {
@@ -183,6 +209,10 @@ void CwController::start(QSettings* settings)
         m_remoteKey = m_settings->value(QStringLiteral("remoteKey"), true).toBool();
         m_toneHz = std::clamp(m_settings->value(QStringLiteral("toneHz"), 700).toInt(), 400, 1000);
         m_macros = macrosFromJson(m_settings->value(QStringLiteral("macros")).toString());
+        for (auto& macro : m_macros) {
+            if (reservedActionShortcut(macro.shortcut) != Qt::Key_unknown)
+                macro.shortcut.clear();
+        }
         m_settings->endGroup();
     }
     if (m_backend != QLatin1String("serial") && m_backend != QLatin1String("winkeyer"))
@@ -699,6 +729,74 @@ void CwController::testKeyer()
     sendText(QStringLiteral("V"), {});
 }
 
+QString CwController::errorShortcut() const
+{
+    return QKeySequence(kCwControl | Qt::Key_H).toString(QKeySequence::PortableText);
+}
+
+QString CwController::weatherShortcut() const
+{
+    return QKeySequence(kCwControl | Qt::Key_W).toString(QKeySequence::PortableText);
+}
+
+bool CwController::isCwActionKey(int key, int modifiers) const
+{
+    return cwActionKey(key) && modifiers == int(kCwControl);
+}
+
+bool CwController::errorProsignSupported() const
+{
+    return effectiveBackend() != QLatin1String("rigkey")
+        || (m_hooks.usesIcomMorseJoins && m_hooks.usesIcomMorseJoins());
+}
+
+bool CwController::sendErrorProsign()
+{
+    if (!errorProsignSupported()) {
+        emit message(tr("This CAT keyer cannot send the eight-dot error signal."), QStringLiteral("warning"));
+        return false;
+    }
+    if (m_sending || !canSend())
+        return false;
+    setSending(true, -1);
+    sendExpanded(QString(errorProsign));
+    return m_sending;
+}
+
+bool CwController::sendWeather(const QVariantMap& context)
+{
+    // This is a one-shot action. Never append a second report to a busy keyer.
+    if (m_sending || !canSend())
+        return false;
+    const Context fields = contextFrom(context);
+    if (fields.wx.trimmed().isEmpty() || fields.temp.trimmed().isEmpty()) {
+        emit message(tr("Enter both WX and Temp before sending."), QStringLiteral("warning"));
+        return false;
+    }
+    // Validate the manual values before expansion so that braces cannot be
+    // mistaken for additional macro placeholders or silently dropped.
+    const QString input = (fields.wx + fields.temp).toUpper();
+    for (QChar ch : input) {
+        if (!ch.isSpace() && (ch == errorProsign || CwKeyer::morseOf(ch).isEmpty())) {
+            emit message(tr("Unsupported CW character in WX or Temp. Use DEG C or DEG F for degrees."),
+                         QStringLiteral("warning"));
+            return false;
+        }
+    }
+    const QString ready = expand(QStringLiteral("WX {WX} {WX} TEMP {TEMP} {TEMP}"), fields);
+    // The audio waveform includes one trailing dit and a short shaping tail.
+    const int tailMs = (1200 + m_wpm - 1) / m_wpm + 10;
+    if (effectiveBackend() == QLatin1String("audio")
+        && CwKeyer::millisFor(ready, m_wpm) + tailMs > maxCwAudioMs) {
+        emit message(tr("Weather report exceeds the CW audio limit. Shorten it or increase WPM."),
+                     QStringLiteral("warning"));
+        return false;
+    }
+    setSending(true, -1);
+    sendExpanded(ready);
+    return m_sending;
+}
+
 Context CwController::contextFrom(const QVariantMap& map) const
 {
     Context c;
@@ -724,7 +822,7 @@ void CwController::sendMacro(int index, const QVariantMap& context)
     if (index < 0 || index >= m_macros.size())
         return;
     const Macro& macro = m_macros.at(index);
-    const QString ready = expand(macro.text, contextFrom(context));
+    const QString ready = expand(macro.text, contextFrom(context)).remove(errorProsign);
     qInfo().noquote() << "[CW-MACRO] index=" << index
                       << "label=" << macro.label
                       << "template_chars=" << macro.text.size()
@@ -743,7 +841,7 @@ void CwController::sendMacro(int index, const QVariantMap& context)
 
 void CwController::sendText(const QString& text, const QVariantMap& context)
 {
-    const QString ready = expand(text, contextFrom(context));
+    const QString ready = expand(text, contextFrom(context)).remove(errorProsign);
     if (ready.isEmpty())
         return;
     if (!canSend()) {
@@ -757,6 +855,7 @@ void CwController::sendText(const QString& text, const QVariantMap& context)
 bool CwController::sendTypedText(const QString& text)
 {
     QString ready = text.toUpper();
+    ready.remove(errorProsign);
     ready.replace(QRegularExpression(QStringLiteral("\\s")), QStringLiteral(" "));
     if (ready.trimmed().isEmpty() || !canSend() || m_sending)
         return false;
@@ -889,8 +988,12 @@ void CwController::finishRigKey(bool disarm)
     m_audioDone.stop();
     if (m_rigPttOwned && m_hooks.rigPtt) m_hooks.rigPtt(false);
     m_rigPttOwned = false;
-    if (disarm)
+    if (disarm) {
+        // A failed command or a lost CAT acknowledgement is not normal
+        // completion. Discard pending corrections before notifying the UI.
         m_rigStopArmed = false;
+        emit stopRequested();
+    }
     setSending(false, -1);
 }
 
@@ -926,6 +1029,7 @@ void CwController::pumpRemoteKey()
     while (!m_keyQueue.isEmpty() && m_keySentMs - elapsed < lookahead) {
         const QVector<KeyEvent> piece = takeWindow(m_keyQueue, lookahead);
         if (piece.isEmpty() || !m_hooks.sendKey || !m_hooks.sendKey(piece, m_toneHz)) {
+            emit stopRequested();
             emit message(tr("The CW key did not reach the remote radio"), QStringLiteral("warning"));
             finishRemoteKey(true);
             return;
@@ -1013,6 +1117,7 @@ void CwController::setSending(bool on, int macroIndex)
 void CwController::appendTxTranscript(const QString& text)
 {
     QString clean = text;
+    clean.replace(errorProsign, QStringLiteral("<HH>"));
     clean.replace(QRegularExpression(QStringLiteral("[\\r\\n]+")), QStringLiteral(" "));
     clean = clean.trimmed();
     if (clean.isEmpty())
@@ -1050,16 +1155,24 @@ void CwController::setMacro(int index, const QString& label, const QString& text
     emit macrosChanged();
 }
 
-void CwController::setMacroShortcut(int index, const QString& shortcut)
+bool CwController::setMacroShortcut(int index, const QString& shortcut)
 {
     if (index < 0 || index >= m_macros.size())
-        return;
+        return false;
     const QString normalized = shortcut.trimmed();
+    const auto reserved = reservedActionShortcut(normalized);
+    if (reserved != Qt::Key_unknown) {
+        emit message(reserved == Qt::Key_W ? tr("Ctrl+W is reserved for Send WX.")
+                                           : tr("Ctrl+H is reserved for the CW error signal."),
+                     QStringLiteral("warning"));
+        return false;
+    }
     if (m_macros[index].shortcut == normalized)
-        return;
+        return true;
     m_macros[index].shortcut = normalized;
     save();
     emit macrosChanged();
+    return true;
 }
 
 int CwController::macroForKey(int key, int modifiers) const

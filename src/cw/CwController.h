@@ -87,6 +87,9 @@ class CwController : public QObject {
     Q_PROPERTY(bool keyerOn READ keyerOn NOTIFY txChanged)
     Q_PROPERTY(int wpm READ wpm WRITE setWpm NOTIFY txChanged)
     Q_PROPERTY(bool canSend READ canSend NOTIFY txChanged)
+    Q_PROPERTY(bool errorProsignSupported READ errorProsignSupported NOTIFY txChanged)
+    Q_PROPERTY(QString errorShortcut READ errorShortcut CONSTANT)
+    Q_PROPERTY(QString weatherShortcut READ weatherShortcut CONSTANT)
     Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
 
     // ── macro ────────────────────────────────────────────────────────────
@@ -213,6 +216,12 @@ public:
     int wpm() const { return m_wpm; }
     void setWpm(int wpm);
     bool canSend() const;
+    bool errorProsignSupported() const;
+    QString errorShortcut() const;
+    QString weatherShortcut() const;
+    Q_INVOKABLE bool isCwActionKey(int key, int modifiers) const;
+    Q_INVOKABLE bool sendErrorProsign();
+    Q_INVOKABLE bool sendWeather(const QVariantMap& context);
     bool sending() const { return m_sending; }
     // Lo stato del keyer CAT dipende dalla radio e puo' cambiare dopo che il
     // controller CW e' stato avviato. Forza il refresh delle proprieta' QML.
@@ -243,7 +252,7 @@ public:
     // backend, so an already-created CW window can safely be used again.
     Q_INVOKABLE void suspend();
     Q_INVOKABLE void setMacro(int index, const QString& label, const QString& text);
-    Q_INVOKABLE void setMacroShortcut(int index, const QString& shortcut);
+    Q_INVOKABLE bool setMacroShortcut(int index, const QString& shortcut);
     Q_INVOKABLE int macroForKey(int key, int modifiers) const;
     Q_INVOKABLE void addMacro();
     Q_INVOKABLE void removeMacro(int index);

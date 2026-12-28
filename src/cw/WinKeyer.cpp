@@ -1,4 +1,5 @@
 #include "WinKeyer.h"
+#include "CwProsign.h"
 #include "../net/DecodiumSerialPortRegistry.h"
 
 #include <QCoreApplication>
@@ -12,6 +13,11 @@ QByteArray textBytes(const QString& text)
 {
     QByteArray out;
     for (const QChar c : text.toUpper()) {
+        if (c == errorProsign) {
+            // K1EL buffered Merge Letters joins both Hs into one character.
+            out += "\x1bHH";
+            continue;
+        }
         const char ch = c.toLatin1();
         // Lettere, cifre, spazio e la punteggiatura che il WinKeyer conosce.
         if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == ' '

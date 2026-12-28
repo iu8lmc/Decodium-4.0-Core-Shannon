@@ -16,7 +16,9 @@ Item {
     signal txFrequencySelected(int freq)     // Sinistro = TX
 
     property bool showControls: true
-    property bool controlsExpanded: true
+    // A newly detached view must have the right header on its first frame,
+    // before the deferred palette and spectrum settings are applied.
+    property bool controlsExpanded: boolSetting("uiWaterfallControlsExpanded", true)
     property int  minFreq: 200
     property int  maxFreq: 3200
     property int  spectrumHeight: 150
@@ -39,10 +41,12 @@ Item {
     // 1.0.288 — vincoli rilassati: spettro e cascata ridimensionabili quasi liberamente
     // (decidere quale aprire di più). Spettro 40..(altezza-24), cascata ≥24.
     readonly property bool controlsVisible: showControls && controlsExpanded
+    // A short slot can clip the inline Hide button after the controls wrap.
+    readonly property bool controlsOverflow: controlsVisible && controlsViewport.contentHeight > controlsViewport.height
     // The toolbar wraps as the window narrows. Hosts that reserve space
     // for the spectrum need the actual height of all rows above it.
     readonly property real controlsHeight: Math.max(0, waterfallLayout.implicitHeight
-                                                      - waterfallDisplay.implicitHeight)
+        - Math.max(waterfallDisplay.implicitHeight, waterfallDisplay.Layout.minimumHeight))
     readonly property int spectrumMinHeight: 40
     // IU8LMC FIX — era un 4000 FISSO: il drag poteva portare spectrumHeight molto oltre
     // l'altezza reale del pannello (es. 2808 salvato con pannello alto 152). Il render
@@ -546,6 +550,9 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            Layout.maximumHeight: Layout.preferredHeight
             // L'altezza segue i comandi: quando vanno a capo la barra cresce,
             // invece di restare alta 46 con le righe in piu' tagliate via.
             Layout.preferredHeight: waterfallPanel.controlsVisible
@@ -554,6 +561,18 @@ Item {
             color: wfToolbarBg; visible: waterfallPanel.controlsVisible
             border.color: wfFrame; border.width: 1
             clip: true
+
+            Flickable {
+                id: controlsViewport
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: filaComandiWf.implicitHeight + 8
+                interactive: waterfallPanel.controlsOverflow
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {
+                    policy: waterfallPanel.controlsOverflow ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                }
+            }
 
             // I comandi vanno a capo quando non ci stanno. Dove il pannello e'
             // largo — la finestra principale — restano su una riga sola come
@@ -567,6 +586,7 @@ Item {
             // alle loro dimensioni naturali.
             Flow {
                 id: filaComandiWf
+                parent: controlsViewport.contentItem
                 x: 6
                 y: 3
                 width: parent.width - 12
@@ -1318,6 +1338,10 @@ Item {
             id: waterfallDisplay
             Layout.fillWidth: true
             Layout.fillHeight: true
+            // Scroll the wrapped toolbar before it consumes the entire spectrum.
+            Layout.minimumHeight: waterfallPanel.controlsVisible
+                                  ? Math.min(waterfallPanel.spectrumMinHeight + waterfallPanel.waterfallMinHeight,
+                                             Math.max(0, waterfallPanel.height / 3)) : 0
 
             // Decoder audio uses the familiar 200..3200 Hz axis. When the
             // RTL-SDR RF path is active the incoming bins are absolute RF,
@@ -1368,12 +1392,9 @@ Item {
             autoRange:      autoRangeCheck.checked
             peakHold:       true
 
-            readonly property real rxFilterHz: 300
             readonly property real txSignalBandwidthHz: waterfallPanel.txSignalBandwidthHz(bridge.mode)
             readonly property real viewRangeHz: Math.max(1, bandwidth) / Math.max(0.001, zoomFactor)
             readonly property real viewStartHz: startFreq + Math.max(1, bandwidth) * 0.5 + panHz - viewRangeHz * 0.5
-            readonly property real rxFilterLeftX: Math.max(0, Math.min(width, freqToPixel(rxFreq - rxFilterHz * 0.5)))
-            readonly property real rxFilterRightX: Math.max(0, Math.min(width, freqToPixel(rxFreq + rxFilterHz * 0.5)))
             readonly property real txSignalLeftX: freqToPixel(txFreq - txSignalBandwidthHz * 0.5)
             readonly property real txSignalRightX: freqToPixel(txFreq + txSignalBandwidthHz * 0.5)
             readonly property bool txSignalGuideVisible: showTxMarker && showTxBrackets
@@ -1717,15 +1738,6 @@ Item {
                         rowRight[row] = textX + it.widthHint
                     }
                     return laidOut
-                }
-
-                Rectangle {
-                    x: waterfallDisplay.rxFilterLeftX
-                    y: 0
-                    width: Math.max(0, waterfallDisplay.rxFilterRightX - waterfallDisplay.rxFilterLeftX)
-                    height: parent.height
-                    visible: !spectrumGpuOverlay.cppOverlayEnabled && width > 0
-                    color: Qt.rgba(0.31, 0.43, 0.47, 0.09)
                 }
 
                 Repeater {
@@ -2209,19 +2221,6 @@ Item {
                 }
             }
 
-            Rectangle {
-                id: rxFilterWaterfallOverlay
-                x: waterfallDisplay.rxFilterLeftX
-                y: waterfallDisplay.spectrumHeight
-                z: 2
-                width: Math.max(0, waterfallDisplay.rxFilterRightX - waterfallDisplay.rxFilterLeftX)
-                height: Math.max(0, waterfallDisplay.height - waterfallDisplay.spectrumHeight)
-                visible: (bridge.monitoring || bridge.transmitting || bridge.tuning) && width > 0 && height > 0
-                color: Qt.rgba(0.31, 0.43, 0.47, 0.10)
-                border.color: Qt.rgba(0.55, 0.80, 0.90, 0.16)
-                border.width: 1
-            }
-
             // 1.0.288 — Linea TX ROSSA animata NELLA CASCATA (al centro della portante TX),
             // visibile SOLO in trasmissione/tune. Sostituisce la vecchia guida magenta
             // (nascosta come nello spettro). Solo visuale, niente mouse.
@@ -2375,108 +2374,6 @@ Item {
 	        }
 	    }
 
-    Rectangle {
-        id: waterfallControlsToggle
-        visible: waterfallPanel.showControls && !waterfallPanel.controlsExpanded
-        // Posizione libera (mobile): -1 = non impostato \u2192 default top-right come prima.
-        property real userX: -1
-        property real userY: -1
-        x: userX >= 0 ? Math.max(0, Math.min(userX, parent.width - width)) : (parent.width - width - 72)
-        y: userY >= 0 ? Math.max(0, Math.min(userY, parent.height - height)) : 8
-        width: Math.min(158, Math.max(134, parent.width - 88))
-        height: 30
-        z: 200
-        radius: 7
-        color: toggleMouse.containsMouse
-               ? Qt.rgba(accentCyan.r, accentCyan.g, accentCyan.b, 0.30)
-               : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.90)
-        border.color: accentCyan
-        border.width: toggleMouse.containsMouse ? 2 : 1
-
-        // Ripristina posizione salvata all'avvio (stesso helper bridge.getSetting delle altre graph-settings)
-        Component.onCompleted: {
-            var sx = bridge.getSetting("uiWfControlsToggleX", -1)
-            var sy = bridge.getSetting("uiWfControlsToggleY", -1)
-            if (sx >= 0) userX = waterfallPanel.clampNumber(sx, 0, Math.max(0, parent.width - width), -1)
-            if (sy >= 0) userY = waterfallPanel.clampNumber(sy, 0, Math.max(0, parent.height - height), -1)
-        }
-
-        Row {
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: 9
-            spacing: 7
-            Text {
-                text: qsTr("\u2630")
-                color: accentCyan
-                font.pixelSize: 14
-                font.bold: true
-            }
-            Text {
-                text: qsTr("Show controls")
-                color: accentCyan
-                font.pixelSize: 11
-                font.bold: true
-            }
-        }
-
-        MouseArea {
-            id: toggleMouse
-            anchors.fill: parent
-            anchors.leftMargin: 20
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: waterfallPanel.setControlsExpanded(!waterfallPanel.controlsExpanded)
-        }
-
-        // Maniglia di trascinamento (pattern World Clock / MamWindow): solo questa muove il pulsante.
-        Rectangle {
-            id: wfToggleHandle
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: 3
-            width: 16
-            height: 24
-            radius: 4
-            color: wfToggleHandleMA.containsMouse
-                   ? Qt.rgba(accentCyan.r, accentCyan.g, accentCyan.b, 0.25)
-                   : "transparent"
-            Text {
-                anchors.centerIn: parent
-                text: qsTr("\u283f")
-                color: accentCyan
-                font.pixelSize: 12
-            }
-            MouseArea {
-                id: wfToggleHandleMA
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.SizeAllCursor
-                property point clickPos: Qt.point(0, 0)
-                onPressed: function(mouse) {
-                    clickPos = Qt.point(mouse.x, mouse.y)
-                    if (waterfallControlsToggle.userX < 0) waterfallControlsToggle.userX = waterfallControlsToggle.x
-                    if (waterfallControlsToggle.userY < 0) waterfallControlsToggle.userY = waterfallControlsToggle.y
-                }
-                onPositionChanged: function(mouse) {
-                    if (!pressed) return
-                    var nx = waterfallControlsToggle.userX + (mouse.x - clickPos.x)
-                    var ny = waterfallControlsToggle.userY + (mouse.y - clickPos.y)
-                    var p = waterfallControlsToggle.parent
-                    waterfallControlsToggle.userX = Math.max(0, Math.min(nx, p.width - waterfallControlsToggle.width))
-                    waterfallControlsToggle.userY = Math.max(0, Math.min(ny, p.height - waterfallControlsToggle.height))
-                }
-                onReleased: {
-                    waterfallPanel.persistGraphSetting("uiWfControlsToggleX", Math.round(waterfallControlsToggle.userX))
-                    waterfallPanel.persistGraphSetting("uiWfControlsToggleY", Math.round(waterfallControlsToggle.userY))
-                }
-            }
-        }
-
-        DecoTemplates.ToolTip.visible: toggleMouse.containsMouse
-        DecoTemplates.ToolTip.delay: 450
-        DecoTemplates.ToolTip.text: qsTr("Show waterfall controls")
-    }
-
     // Sync Bridge → PanadapterItem
     Connections {
         target: bridge
@@ -2561,14 +2458,6 @@ Item {
                 waterfallDisplay.labelColor = preset.color
             } else if (key === "uiWaterfallShowCallsigns") {
                 waterfallPanel.setShowDecodeCallsigns(waterfallPanel.coerceBool(value, true), false)
-            } else if (key === "uiWfControlsToggleX") {
-                var tx = Number(value)
-                if (isFinite(tx) && tx >= 0)
-                    waterfallControlsToggle.userX = waterfallPanel.clampNumber(tx, 0, Math.max(0, waterfallControlsToggle.parent.width - waterfallControlsToggle.width), waterfallControlsToggle.userX)
-            } else if (key === "uiWfControlsToggleY") {
-                var ty = Number(value)
-                if (isFinite(ty) && ty >= 0)
-                    waterfallControlsToggle.userY = waterfallPanel.clampNumber(ty, 0, Math.max(0, waterfallControlsToggle.parent.height - waterfallControlsToggle.height), waterfallControlsToggle.userY)
             } else {
                 waterfallPanel.restoringSettings = false
                 return

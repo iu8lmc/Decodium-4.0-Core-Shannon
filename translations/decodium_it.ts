@@ -2820,6 +2820,38 @@ Hamlib ripristinato verrà utilizzato dopo il riavvio</translation>
 <context>
     <name>CwWindow</name>
     <message>
+        <source>Send WX</source>
+        <translation>Invia WX</translation>
+    </message>
+    <message>
+        <source>Ctrl+W — Send WX and Temp twice each in CW.</source>
+        <translation>Ctrl+W — Trasmette in CW le condizioni meteo e la temperatura, ripetendo ciascun dato due volte.</translation>
+    </message>
+    <message>
+        <source>Enter both WX and Temp before sending.</source>
+        <translation>Compila WX e Temp prima di trasmettere.</translation>
+    </message>
+    <message>
+        <source>Error (HH)</source>
+        <translation>Errore (HH)</translation>
+    </message>
+    <message>
+        <source>Send CW error signal</source>
+        <translation>Invia il segnale di errore CW</translation>
+    </message>
+    <message>
+        <source>Ctrl+H — Send eight dots as a single CW error signal.</source>
+        <translation>Ctrl+H — Invia otto punti come unico segnale di errore CW.</translation>
+    </message>
+    <message>
+        <source>This CAT keyer cannot send the eight-dot error signal.</source>
+        <translation>Questo manipolatore CAT non può inviare il segnale di errore a otto punti.</translation>
+    </message>
+    <message>
+        <source>CW error signal could not be sent.</source>
+        <translation>Impossibile inviare il segnale di errore CW.</translation>
+    </message>
+    <message>
         <location filename="../qml/decodium/components/CwWindow.qml" line="+757"/>
         <source>Center CW</source>
         <translation>Centra CW</translation>
@@ -9111,6 +9143,10 @@ scrivi dal vivo.</translation>
 </context>
 <context>
     <name>HamlibTransceiver</name>
+    <message>
+        <source>This CAT keyer cannot send the eight-dot error signal.</source>
+        <translation>Questo manipolatore CAT non può inviare il segnale di errore a otto punti.</translation>
+    </message>
     <message>
         <location filename="../Transceiver/HamlibTransceiver.cpp" line="+495"/>
         <location line="+48"/>
@@ -39689,6 +39725,30 @@ Fare clic con il tasto destro per inserire ed eliminare le opzioni.</translation
 </context>
 <context>
     <name>decodium::cw::CwController</name>
+    <message>
+        <source>Ctrl+W is reserved for Send WX.</source>
+        <translation>Ctrl+W è riservato a Invia WX.</translation>
+    </message>
+    <message>
+        <source>Enter both WX and Temp before sending.</source>
+        <translation>Compila WX e Temp prima di trasmettere.</translation>
+    </message>
+    <message>
+        <source>Unsupported CW character in WX or Temp. Use DEG C or DEG F for degrees.</source>
+        <translation>Carattere CW non supportato in WX o Temp. Per i gradi usa DEG C o DEG F.</translation>
+    </message>
+    <message>
+        <source>Weather report exceeds the CW audio limit. Shorten it or increase WPM.</source>
+        <translation>Il bollettino meteo supera il limite audio CW. Abbrevialo o aumenta la velocità in WPM.</translation>
+    </message>
+    <message>
+        <source>Ctrl+H is reserved for the CW error signal.</source>
+        <translation>Ctrl+H è riservato al segnale di errore CW.</translation>
+    </message>
+    <message>
+        <source>This CAT keyer cannot send the eight-dot error signal.</source>
+        <translation>Questo manipolatore CAT non può inviare il segnale di errore a otto punti.</translation>
+    </message>
     <message>
         <location filename="../src/cw/CwController.cpp" line="+242"/>
         <source>Cannot tune: check CAT connection and stop transmitting.</source>

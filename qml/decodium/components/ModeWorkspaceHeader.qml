@@ -7,6 +7,7 @@ RowLayout {
 
     property string currentMode: "CW"
     property bool integratedLayout: false
+    property Item waterfall: null
     readonly property var modeCodes: ["FT8", "FT4", "FT2", "CW", "RTTY", "JTTY", "SSTV"]
     signal modeRequested(string mode)
     signal layoutRequested(bool integrated)
@@ -39,6 +40,14 @@ RowLayout {
     }
 
     Item { Layout.fillWidth: true }
+
+    WaterfallControlsButton {
+        objectName: "workspaceShowWaterfallControls"
+        waterfall: root.waterfall
+        Layout.preferredHeight: 32
+        Layout.minimumWidth: 24
+        font.pixelSize: 12
+    }
 
     Label {
         text: qsTr("View")

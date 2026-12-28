@@ -112,6 +112,55 @@ private slots:
         c.stop();
     }
 
+    void weatherActionRequiresACompleteReportAndAnIdleKeyer()
+    {
+        QStringList reports;
+        bool available = false;
+        CwController c;
+        CwController::Hooks hooks;
+        hooks.canTransmit = [&] { return available; };
+        hooks.sendAudio = [&](const QString& text, int) { reports << text; return true; };
+        c.setHooks(hooks);
+        c.setWpm(20);
+        const QVariantMap values{{"wx", "  sunny "}, {"temp", "17.4 deg c"}};
+        QVERIFY(!c.sendWeather(values));
+        available = true;
+        QVERIFY(!c.sendWeather({{"wx", "SUNNY"}}));
+        QVERIFY(!c.sendWeather({{"wx", " "}, {"temp", "17.4 DEG C"}}));
+        QVERIFY(!c.sendWeather({{"wx", "{TEMP}"}, {"temp", "17.4 DEG C"}}));
+        QVERIFY(!c.sendWeather({{"wx", "SUNNY"}, {"temp", QString(errorProsign)}}));
+        c.setWpm(10);
+        QVERIFY(!c.sendWeather(values));
+        QVERIFY(reports.isEmpty() && !c.sending() && c.txText().isEmpty());
+        c.setWpm(20);
+        QVERIFY(c.sendWeather(values));
+        QVERIFY(!c.sendWeather(values));
+        QCOMPARE(reports, QStringList{"WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C"});
+        QCOMPARE(c.activeMacroIndex(), -1);
+        c.stop();
+    }
+
+    void weatherActionUsesTheNormalCatChunkQueue()
+    {
+        QStringList chunks;
+        CwController c;
+        CwController::Hooks hooks;
+        hooks.rigKeyerAvailable = [] { return true; };
+        hooks.usesIcomMorseJoins = [] { return true; };
+        hooks.rigMorseTextLimit = [] { return icomTextLimit; };
+        hooks.sendRigMorse = [&](const QString& text, int) { chunks << text; return true; };
+        c.setHooks(hooks);
+        c.setWpm(60);
+        const QVariantMap values{{"wx", "sunny"}, {"temp", "17.4 deg c"}};
+        QVERIFY(c.sendWeather(values));
+        QVERIFY(!c.sendWeather(values));
+        QCOMPARE(chunks.size(), 1);
+        QCOMPARE(chunks.first().size(), icomTextLimit);
+        QTRY_COMPARE_WITH_TIMEOUT(chunks.size(), 2, 9000);
+        QCOMPARE(chunks.join(QString()), QStringLiteral("WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C"));
+        c.stop();
+    }
+
     void vfoRejectsInvalidTargets()
     {
         CwController c;
@@ -1069,6 +1118,60 @@ private slots:
         QVERIFY2(c.decoderText().contains("IU8LMC"), qPrintable(c.decoderText()));
         QVERIFY(c.decoderWpm() >= 15 && c.decoderWpm() <= 25);
         QVERIFY(c.decoderTone() > 600 && c.decoderTone() < 800);
+    }
+
+    void actionShortcutsAreNotEditableMacros_data()
+    {
+        QTest::addColumn<int>("key");
+        QTest::newRow("error") << int(Qt::Key_H);
+        QTest::newRow("weather") << int(Qt::Key_W);
+    }
+
+    void actionShortcutsAreNotEditableMacros()
+    {
+        QFETCH(int, key);
+        QSettings settings(iniPath(), QSettings::IniFormat);
+        CwController c;
+        const QString shortcut = key == Qt::Key_H ? c.errorShortcut() : c.weatherShortcut();
+        settings.setValue("CW/macros", macrosToJson({{"Report", "579", shortcut}}));
+        c.start(&settings);
+        QCOMPARE(c.macros().size(), 1);
+        QCOMPARE(c.macros().first().toMap().value("text").toString(), QStringLiteral("579"));
+        QVERIFY(c.macros().first().toMap().value("shortcut").toString().isEmpty());
+        QVERIFY(c.setMacroShortcut(0, "F4"));
+        QVERIFY(!c.setMacroShortcut(0, QStringLiteral(" ctrl+%1 ").arg(QChar(key).toLower())));
+        QVERIFY(!c.setMacroShortcut(0, shortcut));
+        QVERIFY(!c.setMacroShortcut(0, shortcut + ", F1"));
+        QCOMPARE(c.macroForKey(Qt::Key_F4, Qt::NoModifier), 0);
+        QCOMPARE(c.macroForKey(key, Qt::ControlModifier), -1);
+        QVERIFY(c.setMacroShortcut(0, QStringLiteral("Ctrl+Shift+%1").arg(QChar(key))));
+    }
+
+    void errorSignalChecksTheKeyerBeforeArming()
+    {
+        CwController c;
+        CwController::Hooks hooks;
+        int ptt = 0, cat = 0;
+        QStringList audio;
+        hooks.rigKeyerAvailable = [] { return true; };
+        hooks.rigPtt = [&](bool) { ++ptt; };
+        hooks.sendRigMorse = [&](const QString&, int) { ++cat; return true; };
+        hooks.sendAudio = [&](const QString& text, int) { audio << text; return true; };
+        c.setHooks(hooks);
+        QVERIFY(!c.errorProsignSupported());
+        QVERIFY(!c.sendErrorProsign());
+        QVERIFY(!c.sending() && c.txText().isEmpty() && audio.isEmpty());
+        QCOMPARE(ptt, 0);
+        QCOMPARE(cat, 0);
+
+        hooks.rigKeyerAvailable = [] { return false; };
+        c.setHooks(hooks);
+        QVERIFY(c.errorProsignSupported());
+        QVERIFY(c.sendErrorProsign());
+        QVERIFY(!c.sendErrorProsign());
+        QCOMPARE(audio, QStringList{QString(errorProsign)});
+        QVERIFY(c.txText().endsWith("<HH>"));
+        c.stop();
     }
 
     void configuredMacroKeysMatchModifiers()

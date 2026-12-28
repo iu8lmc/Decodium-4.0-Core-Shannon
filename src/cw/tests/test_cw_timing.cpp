@@ -1,4 +1,5 @@
 #include "CwKeyer.h"
+#include "CwProsign.h"
 #include "CwTiming.h"
 
 #include <QTest>
@@ -32,6 +33,16 @@ private slots:
         const auto a = timelineFor("A", 20);                   // .-
         QCOMPARE(a.size(), 4);
         QCOMPARE(int(a[2].deltaMs), 60);
+    }
+
+    void errorProsignKeysEightEvenlySpacedDots()
+    {
+        const auto events = timelineFor(QString(errorProsign), 20);
+        QCOMPARE(events.size(), 16);
+        for (int i = 0; i < events.size(); ++i) {
+            QCOMPARE(events[i].down, i % 2 == 0);
+            QCOMPARE(int(events[i].deltaMs), i == 0 ? 0 : 60);
+        }
     }
 
     void alwaysEndsWithTheKeyUp()

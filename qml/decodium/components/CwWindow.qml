@@ -67,6 +67,9 @@ GlassWindow {
     readonly property string mono:   (typeof decodiumMonoFontFamily !== 'undefined') ? decodiumMonoFontFamily : "monospace"
     property bool transmitWhileTyping: false
     property string queuedTypedText: ""
+    // Keep the correction between earlier and later keystrokes, even when
+    // a macro is still being keyed. A negative offset means no pending HH.
+    property int queuedErrorAt: -1
     property bool flushingTypedInput: false
     property int lastTypedPosition: 0
     property string lastTypedText: ""
@@ -78,6 +81,17 @@ GlassWindow {
     readonly property int trafficDividerWidth: 14
 
     readonly property bool canSend: !!(cw && cw.canSend)
+    readonly property bool cwKeysActive: !!cw && win.active && !macroEditor.visible && !setup.visible
+    readonly property bool weatherComplete: wxField.text.trim().length > 0 && tempField.text.trim().length > 0
+    readonly property bool weatherReady: canSend && !cw.sending && queuedErrorAt < 0
+                                         && queuedTypedText.trim().length === 0 && weatherComplete
+    function requestWeather() {
+        if (weatherReady) cw.sendWeather(ctx())
+        else if (!weatherComplete) say(qsTr("Enter both WX and Temp before sending."), "warning")
+    }
+    function cwActionKey(event) {
+        return cwKeysActive && cw.isCwActionKey(event.key, event.modifiers)
+    }
     function macroKeyIndex(event) {
         if (!cw || !win.active || !canSend || macroEditor.visible || setup.visible
                 || typeof cw.macroForKey !== "function" || event.isAutoRepeat
@@ -90,12 +104,19 @@ GlassWindow {
             event.accepted = true
             return
         }
-        if (macroKeyIndex(event) >= 0) event.accepted = true
+        if (cwActionKey(event) || macroKeyIndex(event) >= 0) event.accepted = true
     }
     function handleMacroKey(event) {
         if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier && cw && cw.sending) {
             event.accepted = true
             stopSending()
+            return
+        }
+        if (cwActionKey(event)) {
+            event.accepted = true
+            if (event.isAutoRepeat) return
+            if (event.key === Qt.Key_W) requestWeather()
+            else requestErrorSignal()
             return
         }
         var index = macroKeyIndex(event)
@@ -131,6 +152,7 @@ GlassWindow {
     // Il decodificatore riceve l'audio solo mentre la finestra e' aperta.
     onVisibleChanged: {
         if (eng) eng.cwInAscolto = visible
+        if (!visible) clearTypingQueue()
         if (!visible && multiCw) multiCw.active = false
     }
     onClosing: function(close) {
@@ -244,21 +266,52 @@ GlassWindow {
             flushTypedInput()
         }
     }
-    function stopSending() {
+    function clearTypingQueue() {
+        queuedErrorAt = -1
         queuedTypedText = ""
+    }
+    function stopSending() {
+        clearTypingQueue()
         if (cw) cw.stop()
     }
+    function requestErrorSignal() {
+        if (!cw || queuedErrorAt >= 0 || !cw.errorProsignSupported || (!canSend && !cw.sending))
+            return
+        queuedErrorAt = queuedTypedText.length
+        flushTypedInput()
+    }
     function flushTypedInput() {
-        if (!transmitWhileTyping || !cw || cw.sending || !canSend || queuedTypedText.length === 0) return
+        if (!cw || cw.sending || flushingTypedInput) return
+        if (queuedErrorAt >= 0 && (!canSend || !cw.errorProsignSupported)) {
+            clearTypingQueue()
+            win.say(qsTr("CW error signal could not be sent."), "warning")
+            return
+        }
+        var count = queuedErrorAt >= 0 ? queuedErrorAt : queuedTypedText.length
+        var chunk = queuedTypedText.slice(0, count)
+        if (queuedErrorAt >= 0 && chunk.trim().length === 0) {
+            queuedErrorAt = -1
+            // Send it on its own so even a long message cannot truncate it.
+            if (!cw.sendErrorProsign()) {
+                clearTypingQueue()
+                win.say(qsTr("CW error signal could not be sent."), "warning")
+            }
+            return
+        }
+        if (!transmitWhileTyping || !canSend) return
         // Keep a standalone space until the next letter, so each chunk
         // preserves the word boundary rather than losing it in macro expansion.
-        if (queuedTypedText.trim().length === 0) return
-        var chunk = queuedTypedText
-        queuedTypedText = ""
+        if (chunk.trim().length === 0) return
+        queuedTypedText = queuedTypedText.slice(count)
         flushingTypedInput = true
         var accepted = cw.sendTypedText(chunk)
         flushingTypedInput = false
-        if (!accepted) queuedTypedText = chunk + queuedTypedText
+        if (!accepted) {
+            queuedTypedText = chunk + queuedTypedText
+            queuedErrorAt = -1
+        } else if (queuedErrorAt >= 0) {
+            queuedErrorAt = 0
+        }
     }
 
     Connections {
@@ -272,9 +325,10 @@ GlassWindow {
     Timer { id: statusTimer; interval: 7000; onTriggered: statusText.text = "" }
     Connections {
         target: win.cw
-        function onStopRequested() { win.queuedTypedText = "" }
+        function onStopRequested() { win.clearTypingQueue() }
         function onSendingChanged() {
-            if (!win.flushingTypedInput && win.transmitWhileTyping && win.cw && !win.cw.sending && win.queuedTypedText.length > 0)
+            if (!win.flushingTypedInput && win.cw && !win.cw.sending
+                    && (win.queuedErrorAt >= 0 || (win.transmitWhileTyping && win.queuedTypedText.length > 0)))
                 Qt.callLater(win.flushTypedInput)
         }
     }
@@ -294,6 +348,7 @@ GlassWindow {
         property bool danger: false
         property bool live: true
         property bool armed: false
+        readonly property bool hovered: btnMA.containsMouse
         signal clicked()
         implicitWidth: btnTxt.implicitWidth + 22
         implicitHeight: 28
@@ -339,6 +394,7 @@ GlassWindow {
     // ── Le macro si scrivono qui ──────────────────────────────────────────
     Popup {
         id: macroEditor
+        objectName: "cwMacroEditor"
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -387,7 +443,10 @@ GlassWindow {
                         Layout.preferredWidth: 100
                         placeholderText: qsTr("No shortcut")
                         text: modelData.shortcut || ""
-                        onEditingFinished: win.cw.setMacroShortcut(index, text)
+                        onEditingFinished: {
+                            if (!win.cw.setMacroShortcut(index, text))
+                                text = modelData.shortcut || ""
+                        }
                     }
                     Field {
                         Layout.fillWidth: true
@@ -419,6 +478,7 @@ GlassWindow {
     // ── Come si manda il CW ───────────────────────────────────────────────
     Popup {
         id: setup
+        objectName: "cwSetupPopup"
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -642,6 +702,7 @@ GlassWindow {
         ModeWorkspaceHeader {
             objectName: "cwWorkspaceHeader"
             currentMode: "CW"
+            waterfall: integratedWaterfallLoader.item
             integratedLayout: win.integratedLayout
             onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
             onModeRequested: (mode) => win.workspaceModeRequested(mode)
@@ -788,7 +849,7 @@ GlassWindow {
         // ── Con chi si parla ────────────────────────────────────────────
         GridLayout {
             Layout.fillWidth: true
-            columns: win.width < 820 ? 6 : (win.width < 1500 ? 13 : 17)
+            columns: win.width < 820 ? 6 : (win.width < 1500 ? 13 : 14)
             columnSpacing: 6
             rowSpacing: 4
             Lbl { text: qsTr("Call") }
@@ -809,21 +870,38 @@ GlassWindow {
                 live: !!win.eng && callField.text.trim().length > 0
                 onClicked: win.logCwQso()
             }
-            Lbl { text: qsTr("WX") }
-            Field {
-                id: wxField
-                objectName: "cwWeatherField"
-                Layout.preferredWidth: 105
-                text: win.eng ? String(win.eng.getSetting("cwManualWeather", "")) : ""
-                onTextEdited: if (win.eng) win.eng.setSetting("cwManualWeather", text)
-            }
-            Lbl { text: qsTr("Temp") }
-            Field {
-                id: tempField
-                objectName: "cwTemperatureField"
-                Layout.preferredWidth: 120
-                text: win.eng ? String(win.eng.getSetting("cwManualTemperature", "")) : ""
-                onTextEdited: if (win.eng) win.eng.setSetting("cwManualTemperature", text)
+            // Wrap the whole weather report together, including its action.
+            RowLayout {
+                Layout.columnSpan: parent.columns === 14 ? 1 : 5
+                Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                spacing: 6
+                Lbl { text: qsTr("WX") }
+                Field {
+                    id: wxField
+                    objectName: "cwWeatherField"
+                    Layout.preferredWidth: 105
+                    text: win.eng ? String(win.eng.getSetting("cwManualWeather", "")) : ""
+                    onTextEdited: if (win.eng) win.eng.setSetting("cwManualWeather", text)
+                }
+                Lbl { text: qsTr("Temp") }
+                Field {
+                    id: tempField
+                    objectName: "cwTemperatureField"
+                    Layout.preferredWidth: 120
+                    text: win.eng ? String(win.eng.getSetting("cwManualTemperature", "")) : ""
+                    onTextEdited: if (win.eng) win.eng.setSetting("cwManualTemperature", text)
+                }
+                Btn {
+                    objectName: "cwSendWeatherButton"
+                    label: qsTr("Send WX")
+                    live: win.weatherReady
+                    Accessible.name: label
+                    DecoTemplates.ToolTip.visible: hovered
+                    DecoTemplates.ToolTip.text: win.weatherComplete
+                        ? qsTr("Ctrl+W — Send WX and Temp twice each in CW.")
+                        : qsTr("Enter both WX and Temp before sending.")
+                    onClicked: win.requestWeather()
+                }
             }
         }
 
@@ -1475,7 +1553,9 @@ GlassWindow {
                         font.letterSpacing: 1.0
                     }
                     CheckBox {
-                        text: qsTr("TX while typing")
+                        objectName: "cwTxWhileTyping"
+                        text: txTrafficPane.width < 260 ? "" : qsTr("TX while typing")
+                        Accessible.name: qsTr("TX while typing")
                         implicitHeight: 32
                         font.pixelSize: 10
                         spacing: 2
@@ -1484,12 +1564,24 @@ GlassWindow {
                         DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
                         onToggled: {
                             win.transmitWhileTyping = checked
-                            win.queuedTypedText = ""
+                            win.clearTypingQueue()
                             win.lastTypedPosition = freeText.text.length
                             win.lastTypedText = freeText.text
                         }
                     }
-                    Btn { label: qsTr("Clear TX"); onClicked: win.cw.clearTxTranscript() }
+                    Btn {
+                        objectName: "cwErrorSignal"
+                        label: txTrafficPane.width < 340 ? "HH" : qsTr("Error (HH)")
+                        armed: win.queuedErrorAt >= 0
+                        live: !!win.cw && win.cw.errorProsignSupported && (win.canSend || win.cw.sending) && !armed
+                        Accessible.name: qsTr("Send CW error signal")
+                        DecoTemplates.ToolTip.visible: hovered
+                        DecoTemplates.ToolTip.text: win.cw && !win.cw.errorProsignSupported
+                            ? qsTr("This CAT keyer cannot send the eight-dot error signal.")
+                            : qsTr("Ctrl+H — Send eight dots as a single CW error signal.")
+                        onClicked: win.requestErrorSignal()
+                    }
+                    Btn { objectName: "cwClearTx"; label: qsTr("Clear TX"); onClicked: win.cw.clearTxTranscript() }
                 }
                 Rectangle {
                     id: txTranscriptBox
@@ -1553,6 +1645,22 @@ GlassWindow {
         context: Qt.WindowShortcut
         enabled: win.active && !!win.cw
         onActivated: win.stopSending()
+    }
+
+    Shortcut {
+        sequence: win.cw ? win.cw.errorShortcut : ""
+        context: Qt.WindowShortcut
+        enabled: win.cwKeysActive
+        autoRepeat: false
+        onActivated: win.requestErrorSignal()
+    }
+
+    Shortcut {
+        sequence: win.cw ? win.cw.weatherShortcut : ""
+        context: Qt.WindowShortcut
+        enabled: win.cwKeysActive
+        autoRepeat: false
+        onActivated: win.requestWeather()
     }
 
     // Shortcut configurabili delle macro, quando la finestra ha il fuoco.

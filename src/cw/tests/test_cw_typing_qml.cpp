@@ -178,6 +178,174 @@ private slots:
         QVERIFY(cw.txText().endsWith(text));
     }
 
+    void weatherButtonAndShortcutSendOnlyOneCompleteReport()
+    {
+        QStringList sent;
+        CwController cw;
+        CwController::Hooks hooks;
+        hooks.sendAudio = [&](const QString& text, int) { sent << text; return true; };
+        cw.setHooks(hooks);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(920, 700);
+        window->show();
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        auto *wx = window->findChild<QQuickItem *>("cwWeatherField");
+        auto *temp = window->findChild<QQuickItem *>("cwTemperatureField");
+        auto *button = window->findChild<QQuickItem *>("cwSendWeatherButton");
+        auto *typing = window->findChild<QQuickItem *>("cwTxWhileTyping");
+        QVERIFY(wx && temp && button && typing);
+        QTRY_VERIFY(button->isVisible() && button->width() > 0);
+#ifdef Q_OS_MACOS
+        constexpr auto control = Qt::MetaModifier;
+#else
+        constexpr auto control = Qt::ControlModifier;
+#endif
+        const auto shortcut = [&] { QTest::keyClick(window, Qt::Key_W, control); };
+        wx->setProperty("text", "sunny");
+        temp->forceActiveFocus();
+        shortcut();
+        QVERIFY(!button->property("live").toBool() && sent.isEmpty());
+        temp->setProperty("text", "17.4 deg c");
+        QTRY_VERIFY(button->property("live").toBool());
+        shortcut();
+        const QString report = QStringLiteral("WX SUNNY SUNNY TEMP 17.4 DEG C 17.4 DEG C");
+        QCOMPARE(sent, QStringList{report});
+        QCOMPARE(temp->property("text").toString(), QStringLiteral("17.4 deg c"));
+        QVERIFY(window->isVisible() && !button->property("live").toBool());
+        shortcut();
+        QCOMPARE(sent.size(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(button->property("live").toBool());
+
+        temp->setProperty("text", "40 DEG F");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          button->mapToScene(button->boundingRect().center()).toPoint());
+        QCOMPARE(sent.size(), 2);
+        QCOMPARE(sent.last(), QStringLiteral("WX SUNNY SUNNY TEMP 40 DEG F 40 DEG F"));
+        cw.stop();
+        typing->forceActiveFocus();
+        shortcut();
+        QCOMPARE(sent.size(), 3);
+        QVERIFY(window->isVisible());
+        cw.stop();
+        for (const char *name : {"cwMacroEditor", "cwSetupPopup"}) {
+            auto *popup = window->findChild<QObject *>(QString::fromLatin1(name));
+            QVERIFY(popup);
+            QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+            QTRY_VERIFY(popup->property("visible").toBool());
+            shortcut();
+            QCOMPARE(sent.size(), 3);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        }
+    }
+
+    void errorSignalButtonAndShortcutKeepTypingInOrder()
+    {
+        QStringList frames;
+        CwController::Hooks::MorseCompletion pending;
+        CwController cw;
+        CwController::Hooks hooks;
+        hooks.rigKeyerAvailable = [] { return true; };
+        hooks.usesIcomMorseJoins = [] { return true; };
+        hooks.rigMorseTextLimit = [] { return icomTextLimit; };
+        hooks.rigCwRequiresExplicitPtt = [] { return false; };
+        hooks.sendRigMorseAsync = [&](const QString& text, int, auto done) {
+            frames.append(icomMorsePayload(text));
+            if (text == "E")
+                pending = done;
+            else
+                done(QString());
+            return true;
+        };
+        cw.setHooks(hooks);
+        cw.setWpm(60);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(640, 640);
+        window->show();
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        auto *field = window->findChild<QQuickItem *>("cwFreeText");
+        auto *typing = window->findChild<QQuickItem *>("cwTxWhileTyping");
+        auto *error = window->findChild<QQuickItem *>("cwErrorSignal");
+        auto *clear = window->findChild<QQuickItem *>("cwClearTx");
+        auto *viewport = window->findChild<QQuickItem *>("cwControlsViewport");
+        QVERIFY(field && typing && error && clear && viewport);
+        QTRY_VERIFY(error->isVisible() && error->width() > 0 && clear->x() > 0);
+        // The bottom of the compact window is reached by scrolling.
+        QVERIFY(viewport->setProperty("contentY", qMax(0.0, viewport->property("contentHeight").toReal() - viewport->height())));
+        QTRY_VERIFY(viewport->boundingRect().contains(error->mapRectToItem(viewport, error->boundingRect())));
+        QVERIFY(error->x() >= typing->x() + typing->width());
+        QVERIFY(clear->x() >= error->x() + error->width());
+        QVERIFY(clear->mapRectToScene(clear->boundingRect()).right() <= window->width());
+
+        cw.setMacro(0, "Report", "579");
+        cw.sendMacro(0, {});
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          error->mapToScene(error->boundingRect().center()).toPoint());
+        QCOMPARE(frames, QStringList{"579"});
+        QTRY_VERIFY_WITH_TIMEOUT(frames.size() == 2 && !cw.sending(), 4000);
+        QCOMPARE(frames.last(), QStringLiteral("^HH"));
+        QVERIFY(cw.txText().endsWith("<HH>"));
+
+#ifdef Q_OS_MACOS
+        constexpr auto control = Qt::MetaModifier;
+#else
+        constexpr auto control = Qt::ControlModifier;
+#endif
+        window->setProperty("transmitWhileTyping", true);
+        field->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A);
+        QTest::keyClick(window, Qt::Key_B);
+        QTest::keyClick(window, Qt::Key_H, control);
+        QTest::keyClick(window, Qt::Key_C);
+        QTRY_VERIFY_WITH_TIMEOUT(frames.size() >= 6 && !cw.sending(), 5000);
+        QCOMPARE(frames, QStringList({"579", "^HH", "A", "B", "^HH", "C"}));
+        QCOMPARE(field->property("text").toString().toUpper(), QStringLiteral("ABC"));
+
+        QTest::keyClick(window, Qt::Key_D);
+        QTest::keyClick(window, Qt::Key_H, control);
+        QVERIFY(window->property("queuedErrorAt").toInt() >= 0);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCoreApplication::processEvents();
+        QCOMPARE(window->property("queuedErrorAt").toInt(), -1);
+        QCOMPARE(frames.last(), QStringLiteral("D"));
+        QVERIFY(!cw.sending());
+
+        // A CAT failure is not permission to transmit the queued correction.
+        QTest::keyClick(window, Qt::Key_E);
+        QVERIFY(bool(pending));
+        QTest::keyClick(window, Qt::Key_H, control);
+        QVERIFY(window->property("queuedErrorAt").toInt() >= 0);
+        pending(QStringLiteral("CAT timeout"));
+        QCoreApplication::processEvents();
+        QCOMPARE(window->property("queuedErrorAt").toInt(), -1);
+        QCOMPARE(frames.last(), QStringLiteral("E"));
+        QVERIFY(!cw.sending());
+
+        // The window shortcut also works outside text fields with typing off.
+        window->setProperty("transmitWhileTyping", false);
+        typing->forceActiveFocus();
+        const int before = frames.size();
+        QTest::keyClick(window, Qt::Key_H, control);
+        QTRY_COMPARE(frames.size(), before + 1);
+        QCOMPARE(frames.last(), QStringLiteral("^HH"));
+        cw.stop();
+    }
+
     void stopButtonAlwaysRequestsEmergencyRelease()
     {
         CwController cw;

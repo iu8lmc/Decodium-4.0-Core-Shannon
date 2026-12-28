@@ -373,6 +373,14 @@ target_link_libraries (test_prime_history PRIVATE Qt6::Core)
 set_target_properties (test_prime_history PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test (NAME test_prime_history COMMAND $<TARGET_FILE:test_prime_history>)
 
+find_package (Threads REQUIRED)
+add_executable (test_ft8_desk_pool test_ft8_desk_pool.cpp)
+target_include_directories (test_ft8_desk_pool PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_ft8_desk_pool Qt6::Core Threads::Threads)
+set_target_properties (test_ft8_desk_pool PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test (NAME test_ft8_desk_pool COMMAND $<TARGET_FILE:test_ft8_desk_pool>)
+set_tests_properties (test_ft8_desk_pool PROPERTIES TIMEOUT 30)
+
 add_executable (test_ft8_coherent test_ft8_coherent.cpp)
 target_link_libraries (test_ft8_coherent wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
 add_test (NAME test_ft8_coherent COMMAND $<TARGET_FILE:test_ft8_coherent>)
@@ -1432,6 +1440,7 @@ set (_decodium_regression_test_targets
   test_udp_client_id
   test_ftx_weak_decode
   test_ft8_coherent
+  test_ft8_desk_pool
   test_q65_doppler
   test_q65_decoder_continuity
   test_ft2_qso_sim

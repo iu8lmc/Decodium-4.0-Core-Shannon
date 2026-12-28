@@ -96,6 +96,7 @@ GlassWindow {
 
         ModeWorkspaceHeader {
             currentMode: "SSTV"
+            waterfall: integratedWaterfallLoader.item
             integratedLayout: win.integratedLayout
             onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
             onModeRequested: (mode) => win.workspaceModeRequested(mode)

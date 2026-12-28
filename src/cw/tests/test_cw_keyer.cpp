@@ -4,11 +4,13 @@
 // sono; quello che si prova e' tutto il resto — che il codice sia quello giusto
 // e che la durata di un messaggio torni con i conti che fa ogni operatore CW.
 #include "CwKeyer.h"
+#include "CwProsign.h"
 
 #include <QSignalSpy>
 #include <QTest>
 
 using decodium::cw::CwKeyer;
+using decodium::cw::errorProsign;
 
 class TestCwKeyer : public QObject {
     Q_OBJECT
@@ -34,6 +36,13 @@ private slots:
         // Quello che non si sa mandare non si manda: niente, non un errore.
         QCOMPARE(CwKeyer::morseOf(QChar(0x00E8)), QString());   // e accentata
         QCOMPARE(CwKeyer::morseOf('#'), QString());
+    }
+
+    void errorProsignHasNoLetterGap()
+    {
+        QCOMPARE(CwKeyer::morseOf(errorProsign), QStringLiteral("........"));
+        QCOMPARE(CwKeyer::millisFor(QString(errorProsign), 20), 15 * 60);
+        QCOMPARE(CwKeyer::millisFor(QStringLiteral("HH"), 20), 17 * 60);
     }
 
     // PARIS a 20 parole al minuto dura tre secondi: e' la definizione stessa

@@ -512,7 +512,8 @@ void compute_ft8var_long_fft (Ft8VarDownsampleWorkspace& ws, float const* dd)
   ws.long_valid = true;
 }
 
-void ft8_downsample_impl (float const* dd, bool* newdat, float f0, Complex* c1)
+void ft8_downsample_impl (float const* dd, bool* newdat, float f0, Complex* c1,
+                          fftwf_complex const* frozen = nullptr)
 {
   auto& ws = downsample_workspace ();
   ensure_taper (ws);
@@ -530,7 +531,7 @@ void ft8_downsample_impl (float const* dd, bool* newdat, float f0, Complex* c1)
     }
 
   bool const need_fft = !ws.long_valid || (newdat && *newdat);
-  if (need_fft)
+  if (!frozen && need_fft)
     {
       compute_long_fft (ws, dd);
       if (!ws.long_valid)
@@ -561,11 +562,12 @@ void ft8_downsample_impl (float const* dd, bool* newdat, float f0, Complex* c1)
       ws.short_time[i][0] = 0.0f;
       ws.short_time[i][1] = 0.0f;
     }
+  auto const* spectrum = frozen ? frozen : ws.long_freq;
   int k = 0;
   for (int i = ib; i <= it && k < kFt8Nfft2; ++i)
     {
-      ws.short_time[k][0] = ws.long_freq[i][0];
-      ws.short_time[k][1] = ws.long_freq[i][1];
+      ws.short_time[k][0] = spectrum[i][0];
+      ws.short_time[k][1] = spectrum[i][1];
       ++k;
     }
 
@@ -780,7 +782,8 @@ void zero_ft8var_output (Complex* out)
 
 void ft8var_downsample_impl (float const* dd, bool* newdat, float f0, int nqso,
                              Complex* c0, Complex* c2, Complex* c3, bool lhighsens,
-                             bool* lsubtracted, int* npos, float const* freqsub)
+                             bool* lsubtracted, int* npos, float const* freqsub,
+                             fftwf_complex const* frozen = nullptr)
 {
   auto& ws = ft8var_downsample_workspace ();
   ensure_ft8var_taper (ws);
@@ -809,7 +812,7 @@ void ft8var_downsample_impl (float const* dd, bool* newdat, float f0, int nqso,
     }
 
   bool const need_fft = !ws.long_valid || (newdat && *newdat) || redo_fft;
-  if (need_fft)
+  if (!frozen && need_fft)
     {
       compute_ft8var_long_fft (ws, dd);
       if (!ws.long_valid)
@@ -841,11 +844,12 @@ void ft8var_downsample_impl (float const* dd, bool* newdat, float f0, int nqso,
       ws.short_time[i][1] = 0.0f;
     }
 
+  auto const* spectrum = frozen ? frozen : ws.long_freq;
   int const k = it - ib;
   for (int i = 0; i <= k && i < kFt8Nfft2; ++i)
     {
-      ws.short_time[i][0] = ws.long_freq[ib + i][0];
-      ws.short_time[i][1] = ws.long_freq[ib + i][1];
+      ws.short_time[i][0] = spectrum[ib + i][0];
+      ws.short_time[i][1] = spectrum[ib + i][1];
     }
   if (k < 0)
     {
@@ -1018,6 +1022,39 @@ void ft8_filter_impl (float f0, int nslots, float width, float* wave)
     }
 }
 
+}
+
+// Only borrowed during a synchronous preparation batch. The caller owns
+// the long FFT and newdat. Each thread owns its inverse FFT and scratch.
+extern "C" fftwf_complex const* ftx_ft8_desk_spectrum_c (bool variable)
+{
+  if (variable)
+    {
+      auto& ws = ft8var_downsample_workspace ();
+      return ws.ready && ws.long_valid ? ws.long_freq : nullptr;
+    }
+  auto& ws = downsample_workspace ();
+  return ws.ready && ws.long_valid ? ws.long_freq : nullptr;
+}
+
+extern "C" bool ftx_ft8_desk_frozen_c (fftwf_complex const* spectrum, float hz, bool variable,
+                                       bool high, Complex* out)
+{
+  if (!spectrum || !out || !std::isfinite (hz)) return false;
+  if (variable)
+    {
+      if (!ft8var_downsample_workspace ().ready) return false;
+      thread_local std::array<Complex, kFt8VarSize> temp {};
+      ft8var_downsample_impl (nullptr, nullptr, hz, 1, temp.data (), nullptr, nullptr,
+                             high, nullptr, nullptr, nullptr, spectrum);
+      std::copy_n (temp.data () + kFt8VarOffset, kFt8Nfft2, out);
+    }
+  else
+    {
+      if (!downsample_workspace ().ready) return false;
+      ft8_downsample_impl (nullptr, nullptr, hz, out, spectrum);
+    }
+  return true;
 }
 
 extern "C" void ftx_ft8_downsample_c (float const* dd, int* newdat, float f0, fftwf_complex* c1)

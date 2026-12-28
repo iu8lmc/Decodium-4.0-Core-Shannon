@@ -117,7 +117,7 @@ namespace
   constexpr int kExternalA7PairSeedLimit {48};
   constexpr int kExternalA7InsertLimit {104};
   constexpr int kHashSeedPriorityMonths {6};
-  [[maybe_unused]] constexpr int kMaxDecodeThreads {24};
+  constexpr int kMaxDecodeThreads {24};
 
   // Il numero di thread OpenMP si imposta UNA VOLTA SOLA e non si cambia piu'.
   // Con libgomp, cambiarlo distrugge e ricrea il pool: i thread che muoiono
@@ -141,12 +141,9 @@ namespace
       return true;
     } ();
     (void) fissato;
-    // Il limite richiesto viaggia in una variabile che la regione parallela
-    // legge con num_threads: rispetta il carico voluto senza ridimensionare.
-    ftx_ft8_set_thread_budget_c (std::max (1, std::min (threads, kMaxDecodeThreads)));
-#else
-    (void) threads;
 #endif
+    // Anche senza OpenMP il pool QThread dei candidati FT8 usa questo limite.
+    ftx_ft8_set_thread_budget_c (std::clamp (threads, 1, kMaxDecodeThreads));
   }
 
   int active_decode_thread_limit ()

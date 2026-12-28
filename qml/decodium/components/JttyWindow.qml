@@ -250,6 +250,7 @@ GlassWindow {
 
         ModeWorkspaceHeader {
             currentMode: "JTTY"
+            waterfall: integratedWaterfallLoader.item
             integratedLayout: win.integratedLayout
             onLayoutRequested: (integrated) => win.workspaceLayoutRequested(integrated)
             onModeRequested: (mode) => win.workspaceModeRequested(mode)
