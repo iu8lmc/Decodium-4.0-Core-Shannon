@@ -19,6 +19,7 @@ Item {
 
     // Required property - reference to the app engine
     required property var engine
+    property var primeStatus: null
     property var ft2LinkToolPanel: null
     property bool handleLogPrompt: true
     property bool showAsyncIcon: true
@@ -29,6 +30,8 @@ Item {
     property bool detachedSurface: false
     // 1.0.342 — nascondi la band-bar interna quando un'altra (es. DX-Pedition ROW2) e' gia' presente.
     property bool showBandBar: true
+    readonly property bool primeControlsVisible: showBandBar && engine
+            && ["FT8", "FT4", "FT2"].indexOf(String(engine.mode)) >= 0
     property int modeSelectionApplySerial: 0
     property int modeUiRefreshSerial: 0
 
@@ -70,6 +73,44 @@ Item {
     property int editingTxNum: 0
     property string editingTxError: ""
     readonly property real compactTxButtonWidth: Math.max(104, Math.min(220, (width - 56) / 6))
+
+    component PrimeControl: DecoTemplates.Button {
+        id: primeControl
+        width: Math.max(text === "PrimeSync" ? 64 : 96, Math.ceil(primeCaption.implicitWidth) + 10)
+        height: 16
+        checkable: true
+        hoverEnabled: true
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+
+        background: Rectangle {
+            color: primeControl.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18)
+                                        : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
+            border.color: primeControl.checked ? "#f0ae33" : glassBorder
+            border.width: 1
+            radius: 2
+        }
+        contentItem: Item {
+            Row {
+                id: primeCaption
+                anchors.centerIn: parent
+                spacing: 2
+                Text {
+                    text: "⚡"
+                    font.pixelSize: 8
+                    color: primeControl.checked ? "#ffd48a" : secondaryCyan
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+                Text {
+                    text: primeControl.text
+                    font.pixelSize: Math.max(7, Math.min(9, Math.round(9 * txPanel.toolbarScale)))
+                    font.bold: true
+                    color: primeControl.checked ? "#ffd48a" : textPrimary
+                    anchors.verticalCenter: parent.verticalCenter
+                }
+            }
+        }
+        DecoTemplates.ToolTip.visible: hovered
+    }
 
     function refreshLogPreview() {
         var preview = engine && engine.pendingLogQsoPreview ? engine.pendingLogQsoPreview() : ({})
@@ -862,8 +903,25 @@ Item {
                                     }
                                 }
                             }
+
+                            PrimeControl {
+                                text: "PrimeSync"
+                                visible: txPanel.primeControlsVisible
+                                checked: !!txPanel.engine && txPanel.engine.primeSyncEnabled
+                                DecoTemplates.ToolTip.text: qsTr("PrimeSync %1").arg(txPanel.engine ? txPanel.engine.mode : "")
+                                                              + (checked ? " ON" : " OFF")
+                                onToggled: if (txPanel.engine) txPanel.engine.primeSyncEnabled = checked
+                            }
+                            PrimeControl {
+                                text: "Prime Advanced"
+                                visible: txPanel.primeControlsVisible
+                                checked: !!txPanel.primeStatus && txPanel.primeStatus.advanced
+                                DecoTemplates.ToolTip.text: qsTr("Prime Advanced also enables PrimeSync. Use Deep Search for weak signals.")
+                                onToggled: if (txPanel.primeStatus) txPanel.primeStatus.advanced = checked
+                            }
                         }
                     }
+
                 }
 
                 Item {

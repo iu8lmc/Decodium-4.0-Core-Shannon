@@ -1,5 +1,21 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1064] - 2026-12-28
+
+### English (UK)
+
+- Places PrimeSync and Prime Advanced directly after the last enabled band in the band-selector row for FT8, FT4 and FT2.
+- Keeps the Prime toggles compact and in the same horizontally scrollable row as the selectable bands, so they remain reachable when the band list exceeds the available width.
+- Removes the duplicate Prime controls from the radio-control area and wires both embedded and detached TX panels to the shared Prime status.
+- Full bilingual details and verification limits: [release notes](doc/GITHUB_RELEASE_BODY_1.0.1064.md).
+
+### Italiano
+
+- Colloca PrimeSync e Prime Advanced subito dopo l’ultima banda abilitata nella riga del selettore bande per FT8, FT4 e FT2.
+- Mantiene i pulsanti Prime compatti e nella stessa riga orizzontale scorrevole delle bande selezionabili, così restano raggiungibili anche quando l’elenco supera lo spazio disponibile.
+- Rimuove i comandi Prime duplicati dall’area dei controlli radio e collega al medesimo stato Prime sia il pannello TX integrato sia quello separato.
+- Dettagli bilingui e limiti di verifica: [note di rilascio](doc/GITHUB_RELEASE_BODY_1.0.1064.md).
+
 ## [1.0.1063] - 2026-12-28
 
 ### English (UK)

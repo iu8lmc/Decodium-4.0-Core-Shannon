@@ -6309,7 +6309,7 @@ GlassApplicationWindow {
 
                 // RX/TX Sliders + LVL/Monitor
                 Item {
-                    width: primeControls.visible ? 310 : 206
+                    width: 206
                     height: Math.max(84, radioControlsColumn.implicitHeight)
 
                     ColumnLayout {
@@ -6615,66 +6615,6 @@ GlassApplicationWindow {
                             RadioQuickButton { label: "PWR OFF"; action: "off"; activeColor: bridge.themeManager.warningColor }
                         }
 
-                        RowLayout {
-                            id: primeControls
-                            visible: ["FT8", "FT4", "FT2"].indexOf(bridge.mode) >= 0
-                            Layout.fillWidth: false
-                            Layout.alignment: Qt.AlignLeft
-                            spacing: 2
-
-                            component PrimeToggle: DecoTemplates.Button {
-                                id: primeToggleControl
-                                Layout.minimumWidth: Math.ceil(primeCaption.implicitWidth) + 10
-                                Layout.preferredHeight: 16
-                                checkable: true
-                                hoverEnabled: true
-                                HoverHandler { cursorShape: Qt.PointingHandCursor }
-
-                                background: Rectangle {
-                                    color: primeToggleControl.checked ? Qt.rgba(0.98, 0.68, 0.20, 0.18) : Qt.rgba(bgDeep.r, bgDeep.g, bgDeep.b, 0.9)
-                                    border.color: primeToggleControl.checked ? "#f0ae33" : glassBorder
-                                    border.width: 1
-                                    radius: 2
-                                }
-                                contentItem: Item {
-                                    Row {
-                                        id: primeCaption
-                                        anchors.centerIn: parent
-                                        spacing: 2
-                                        Text {
-                                            text: "⚡"
-                                            font.pixelSize: 8
-                                            color: primeToggleControl.checked ? "#ffd48a" : secondaryCyan
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
-                                        Text {
-                                            text: primeToggleControl.text
-                                            font.pixelSize: mainWindow.headerFontSize(7, 9)
-                                            font.bold: true
-                                            color: primeToggleControl.checked ? "#ffd48a" : textPrimary
-                                            anchors.verticalCenter: parent.verticalCenter
-                                        }
-                                    }
-                                }
-                                DecoTemplates.ToolTip.visible: hovered
-                            }
-                            PrimeToggle {
-                                id: primeSyncButton
-                                Layout.preferredWidth: 64
-                                text: "PrimeSync"
-                                checked: bridge.primeSyncEnabled
-                                onToggled: bridge.primeSyncEnabled = checked
-                                DecoTemplates.ToolTip.text: qsTr("PrimeSync %1").arg(bridge.mode) + (checked ? " ON" : " OFF")
-                            }
-                            PrimeToggle {
-                                id: primeAdvancedButton
-                                Layout.preferredWidth: 96
-                                text: "Prime Advanced"
-                                checked: primeCoolerStatus.advanced
-                                onToggled: primeCoolerStatus.advanced = checked
-                                DecoTemplates.ToolTip.text: qsTr("Prime Advanced also enables PrimeSync. Use Deep Search for weak signals.")
-                            }
-                        }
                         Label {
                             text: mainWindow.dashboardRadioActionStatus
                             visible: text.length > 0
@@ -12611,6 +12551,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 	                            id: txPanelComponent
 	                            anchors.fill: parent
 	                            engine: bridge
+	                            primeStatus: primeCoolerStatus
 	                            ft2LinkToolPanel: ft2LinkInlineLoader.item
                             showAsyncIcon: mainWindow.asyncIconVisible
                             houndToggleVisible: mainWindow.uiBtnHoundVisible
@@ -18362,6 +18303,7 @@ NumberAnimation {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 	                    engine: bridge
+	                    primeStatus: primeCoolerStatus
 	                    detachedSurface: true
 	                    ft2LinkToolPanel: ft2LinkInlineLoader.item
                     showAsyncIcon: mainWindow.asyncIconVisible
