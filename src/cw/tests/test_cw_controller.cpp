@@ -221,11 +221,102 @@ private slots:
         h.tuneFrequency = [&](double) { ++calls; return true; };
         c.setHooks(h);
         auto audio = morseAudio("CQ CQ CQ DE IU8LMC TEST", 20, 800, 12000);
+        audio.resize(audio.size() - 12000);
         c.setDecoderToneLock(800); c.feedRxAudio(audio, 12000);
+        QVERIFY(!c.toggleDecoderToneHold());
         QVERIFY(!c.centerSignal()); QCOMPARE(calls, 0);
         c.setDecoderToneLock(0); c.feedRxAudio(audio, 12000);
         QTest::qWait(800);
+        QVERIFY(!c.toggleDecoderToneHold());
         QVERIFY(!c.centerSignal()); QCOMPARE(calls, 0);
+    }
+
+    void holdKeepsOriginalMessageWhenStrongerStationArrives()
+    {
+        constexpr int rate = 12000;
+        const QString original = "CQ DE IU8LMC IU8LMC TEST DE IU8LMC IU8LMC TEST DE IU8LMC K";
+        auto mix = morseAudio(original, 20, 641, rate, 4000);
+        const auto other = morseAudio("CQ CQ DX DE W1AW W1AW CQ DX DE W1AW W1AW K", 23, 875, rate, 16000);
+        for (int i = 12 * rate; i < mix.size() && i - 12 * rate < other.size(); ++i)
+            mix[i] += other.at(i - 12 * rate);
+
+        for (bool hold : {false, true}) {
+            CwController c;
+            c.feedRxAudio(mix.first(10 * rate), rate);
+            if (hold) {
+                QVERIFY(c.toggleDecoderToneHold());
+                QCOMPARE(c.heldDecoderTone(), 641);
+            }
+            c.feedRxAudio(mix.sliced(10 * rate), rate);
+            c.setDecoderOn(false); // Flush the final character before dropping Hold.
+            QCOMPARE(c.heldDecoderTone(), 0);
+            if (hold)
+                QCOMPARE(c.decoderText().simplified(), original);
+            else
+                QVERIFY2(c.decoderText().contains("W1AW"), qPrintable(c.decoderText()));
+        }
+    }
+
+    void holdIsTemporaryAndDoesNotTuneOrTransmit()
+    {
+        QSettings settings(iniPath(), QSettings::IniFormat);
+        int tunes = 0, ptt = 0, sends = 0;
+        CwController c;
+        CwController::Hooks hooks;
+        hooks.frequency = [] { return 14025000.; };
+        hooks.tuneFrequency = [&](double) { ++tunes; return true; };
+        hooks.rigPtt = [&](bool) { ++ptt; };
+        hooks.sendRigMorse = [&](const QString&, int) { ++sends; return true; };
+        c.setHooks(hooks);
+        c.start(&settings);
+        QVERIFY(!c.toggleDecoderToneHold());
+        auto audio = morseAudio("CQ CQ CQ DE IU8LMC TEST", 20, 641, 12000);
+        audio.resize(audio.size() - 12000);
+        c.feedRxAudio(audio, 12000);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.decoderToneLock(), 641);
+        QVERIFY(!c.centerSignal());
+        c.setWpm(24); // Saving unrelated settings must not persist Hold.
+        QCOMPARE(settings.value("CW/toneLock", -1).toInt(), 0);
+        c.invalidateTuningSignal();
+        QCOMPARE(c.heldDecoderTone(), 641);
+        c.releaseDecoderToneHold();
+        QCOMPARE(c.decoderToneLock(), 0);
+        QVERIFY(!c.toggleDecoderToneHold());
+        QCOMPARE(tunes, 0);
+        QCOMPARE(ptt, 0);
+        QCOMPARE(sends, 0);
+    }
+
+    void holdRejectsSilenceAndRespectsManualSelection()
+    {
+        QSettings settings(iniPath(), QSettings::IniFormat);
+        CwController c;
+        c.start(&settings);
+        auto audio = morseAudio("CQ CQ CQ DE IU8LMC TEST", 20, 641, 12000);
+        audio.resize(audio.size() - 12000);
+        c.feedRxAudio(audio, 12000);
+        c.feedRxAudio(QVector<short>(4 * 12000, 0), 12000);
+        QVERIFY(!c.toggleDecoderToneHold());
+        c.feedRxAudio(audio, 12000);
+        QVERIFY(c.toggleDecoderToneHold());
+        c.setDecoderToneLock(0); // Waterfall clear.
+        QCOMPARE(c.heldDecoderTone(), 0);
+        QVERIFY(!c.toggleDecoderToneHold());
+        c.feedRxAudio({0}, 12000); // Still no complete Auto frame.
+        QVERIFY(!c.toggleDecoderToneHold());
+        auto next = morseAudio("CQ CQ CQ DE W1AW TEST", 20, 875, 12000);
+        next.resize(next.size() - 12000);
+        c.feedRxAudio(next, 12000);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.heldDecoderTone(), 875);
+        c.setDecoderToneLock(875); // Explicitly pin even the same frequency.
+        QCOMPARE(c.heldDecoderTone(), 0);
+        QCOMPARE(settings.value("CW/toneLock").toInt(), 875);
+        c.releaseDecoderToneHold();
+        QCOMPARE(c.decoderToneLock(), 875);
+        c.setDecoderOn(false);
+        QVERIFY(!c.toggleDecoderToneHold());
     }
 
     void audioBackendSendsTheExpandedMacroThroughTheHook()
@@ -660,8 +751,97 @@ private slots:
         QCOMPARE(sent, QStringLiteral("CQ IU8LMC"));
         QVERIFY(c.txText().contains(QStringLiteral("CQ IU8LMC")));
         QVERIFY(!c.txText().contains(QStringLiteral("{MYCALL}")));
+        QCOMPARE(c.txProgressIndex(), c.txText().indexOf("CQ IU8LMC"));
         c.clearTxTranscript();
         QVERIFY(c.txText().isEmpty());
+        QCOMPARE(c.txProgressIndex(), -1);
+        QVERIFY(c.sending());
+        c.stop();
+    }
+
+    void audioProgressFollowsCharactersWithoutChangingTheTranscript()
+    {
+        CwController c;
+        CwController::Hooks hooks;
+        hooks.sendAudio = [](const QString&, int) { return true; };
+        c.setHooks(hooks);
+        c.setWpm(40);
+        QString shown;
+        connect(&c, &CwController::txProgressIndexChanged, &c, [&] {
+            if (c.txProgressIndex() >= 0)
+                shown += c.txText().at(c.txProgressIndex());
+        });
+        QSignalSpy transcript(&c, &CwController::txTranscriptChanged);
+        c.sendText("e#t o", {});
+        QCOMPARE(shown, QStringLiteral("E"));
+        QTRY_VERIFY_WITH_TIMEOUT(!c.sending(), 2500);
+        QCOMPARE(shown, QStringLiteral("ETO"));
+        QCOMPARE(c.txProgressIndex(), -1);
+        QCOMPARE(transcript.count(), 1);
+        QVERIFY(c.txText().endsWith("E#T O"));
+        QVERIFY(c.sendTypedText("TE"));
+        QCOMPARE(c.txProgressIndex(), -1);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.sending(), 1500);
+        QCOMPARE(shown, QStringLiteral("ETO"));
+    }
+
+    void progressWaitsForCatAndTracksQueuedMacrosAcrossTranscriptChanges()
+    {
+        CwController c;
+        CwController::Hooks hooks;
+        CwController::Hooks::MorseCompletion confirm;
+        QStringList chunks;
+        hooks.rigKeyerAvailable = [] { return true; };
+        hooks.sendRigMorseAsync = [&](const QString& text, int, auto done) {
+            chunks << text;
+            confirm = done;
+            return true;
+        };
+        c.setHooks(hooks);
+        c.setWpm(60);
+        c.sendText(QString(3950, '#') + "O", {});
+        QVERIFY(confirm);
+        QCOMPARE(c.txProgressIndex(), -1);
+        confirm({});
+        QCOMPARE(c.txProgressIndex(), c.txText().size() - 1);
+
+        c.setMacro(0, "Test", QString(80, '#') + "{CALL}");
+        c.sendMacro(0, {{"call", "ABC"}});
+        QCOMPARE(c.txText().size(), 3000);
+        QCOMPARE(c.txProgressIndex(), c.txText().indexOf('O'));
+        QTRY_COMPARE_WITH_TIMEOUT(chunks.size(), 2, 1500);
+        QCOMPARE(chunks.last(), " " + QString(80, '#') + "ABC");
+        QCOMPARE(c.txProgressIndex(), -1);
+        confirm({});
+        c.clearTxTranscript();
+        c.sendText("DE", {});
+        // Even a late mark for 'ABC' must not point into the new text.
+        QTRY_COMPARE_WITH_TIMEOUT(chunks.size(), 3, 2000);
+        QCOMPARE(c.txProgressIndex(), -1);
+        confirm({});
+        QTRY_COMPARE_WITH_TIMEOUT(c.txProgressIndex(), c.txText().indexOf("DE"), 1000);
+        c.stop();
+        QCOMPARE(c.txProgressIndex(), -1);
+        confirm({});
+        QCOMPARE(c.txProgressIndex(), -1);
+    }
+
+    void remoteProgressWaitsForKeyEventsAndStopsOnFailure()
+    {
+        KeyRig rig;
+        CwController c;
+        c.setHooks(rig.hooks());
+        c.setWpm(20);
+        c.sendText("TT", {});
+        QCOMPARE(c.txProgressIndex(), -1);
+        QTRY_VERIFY(!rig.pieces.isEmpty());
+        QCOMPARE(c.txProgressIndex(), c.txText().indexOf("TT"));
+        c.stop();
+        QCOMPARE(c.txProgressIndex(), -1);
+        rig.failSend = true;
+        c.sendText("EE", {});
+        QTRY_VERIFY(!c.sending());
+        QCOMPARE(c.txProgressIndex(), -1);
     }
 
     void explicitHardwareBackendIsNotOverriddenByCat()
@@ -791,11 +971,23 @@ private slots:
         c.start(&s);
         c.setWpm(60);
         const QString text = QString(length - 1, QLatin1Char('E')) + QLatin1Char('9');
+        // A refill is accepted while the preceding 30 characters still play.
+        // The last digit must wait for them and for their final letter gap.
+        QElapsedTimer clock;
+        qint64 digitStarted = -1;
+        connect(&c, &CwController::txProgressIndexChanged, &c, [&] {
+            if (c.txProgressIndex() == c.txText().size() - 1 && digitStarted < 0)
+                digitStarted = clock.elapsed();
+        });
+        clock.start();
         c.sendText(text, {});
         QCOMPARE(sent.size(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(!c.sending(), 8000);
         QCOMPARE(sent.size(), (length + icomTextLimit - 1) / icomTextLimit);
         QCOMPARE(sent.join(QString()), text);
+        // Each E and its following gap take four 20 ms units at 60 WPM.
+        QVERIFY(digitStarted >= qMax(0, (length - 1) * 80 - 20));
+        QCOMPARE(c.txProgressIndex(), -1);
         for (const auto& chunk : sent) {
             QVERIFY(!chunk.isEmpty());
             QVERIFY(chunk.size() <= icomTextLimit);
@@ -1125,6 +1317,7 @@ private slots:
         QTest::addColumn<int>("key");
         QTest::newRow("error") << int(Qt::Key_H);
         QTest::newRow("weather") << int(Qt::Key_W);
+        QTest::newRow("straight key") << int(Qt::Key_Space);
     }
 
     void actionShortcutsAreNotEditableMacros()
@@ -1132,19 +1325,114 @@ private slots:
         QFETCH(int, key);
         QSettings settings(iniPath(), QSettings::IniFormat);
         CwController c;
-        const QString shortcut = key == Qt::Key_H ? c.errorShortcut() : c.weatherShortcut();
+        const QString shortcut = key == Qt::Key_Space ? c.straightKeyShortcut()
+            : key == Qt::Key_H ? c.errorShortcut() : c.weatherShortcut();
+        const QString name = key == Qt::Key_Space ? QStringLiteral("Space") : QString(QChar(key));
         settings.setValue("CW/macros", macrosToJson({{"Report", "579", shortcut}}));
         c.start(&settings);
         QCOMPARE(c.macros().size(), 1);
         QCOMPARE(c.macros().first().toMap().value("text").toString(), QStringLiteral("579"));
         QVERIFY(c.macros().first().toMap().value("shortcut").toString().isEmpty());
         QVERIFY(c.setMacroShortcut(0, "F4"));
-        QVERIFY(!c.setMacroShortcut(0, QStringLiteral(" ctrl+%1 ").arg(QChar(key).toLower())));
+        QVERIFY(!c.setMacroShortcut(0, QStringLiteral(" ctrl+%1 ").arg(name.toLower())));
         QVERIFY(!c.setMacroShortcut(0, shortcut));
         QVERIFY(!c.setMacroShortcut(0, shortcut + ", F1"));
         QCOMPARE(c.macroForKey(Qt::Key_F4, Qt::NoModifier), 0);
         QCOMPARE(c.macroForKey(key, Qt::ControlModifier), -1);
-        QVERIFY(c.setMacroShortcut(0, QStringLiteral("Ctrl+Shift+%1").arg(QChar(key))));
+        QVERIFY(c.setMacroShortcut(0, QStringLiteral("Ctrl+Shift+%1").arg(name)));
+    }
+
+    void straightKeyNeverFallsBackToTextAudioOrPtt()
+    {
+        KeyRig rig;
+        auto h = rig.hooks();
+        int frames = 0;
+        h.sendRigMorse = [&](const QString&, int) { ++frames; return true; };
+        h.rigPtt = [&](bool) { ++frames; };
+        h.rigKeyerAvailable = [] { return true; };
+        h.straightKeySupported = [] { return true; };
+        CwController c;
+        c.setHooks(h);
+        QCOMPARE(c.effectiveBackend(), QStringLiteral("remotekey"));
+        QVERIFY(!c.straightKeyAvailable() && !c.beginStraightKey());
+        rig.remote = false;
+        QCOMPARE(c.effectiveBackend(), QStringLiteral("rigkey"));
+        QVERIFY(!c.straightKeyAvailable() && !c.beginStraightKey());
+        h.rigKeyerAvailable = [] { return false; };
+        c.setHooks(h);
+        QCOMPARE(c.effectiveBackend(), QStringLiteral("audio"));
+        QVERIFY(!c.straightKeyAvailable() && !c.beginStraightKey());
+        c.endStraightKey();
+        QVERIFY(!c.straightKeyDown() && !c.sending() && c.txText().isEmpty());
+        QVERIFY(rig.pieces.isEmpty() && rig.ptt.isEmpty());
+        QCOMPARE(rig.audioCalls, 0);
+        QCOMPARE(frames, 0);
+    }
+
+    void straightKeyKeepsExclusiveOwnershipAndReleasesOriginalContact()
+    {
+        QVector<bool> contact;
+        QVector<int> tone;
+        bool ready = true;
+        int frames = 0;
+        CwController::Hooks h;
+        h.straightKeySupported = [&] { return ready; };
+        h.straightKey = [&](bool down) { contact.append(down); return true; };
+        h.straightKeyMonitor = [&](bool down, int hz) { tone.append(down ? hz : 0); };
+        h.sendAudio = [&](const QString&, int) { ++frames; return true; };
+        {
+            CwController c;
+            c.setHooks(h);
+            c.setToneHz(640);
+            c.sendText("CQ", {});
+            QVERIFY(!c.beginStraightKey());
+            c.stop();
+            const auto prior = c.txText();
+            QVERIFY(prior.endsWith("CQ"));
+            QSignalSpy changed(&c, &CwController::txTranscriptChanged);
+            QVERIFY(c.beginStraightKey());
+            QVERIFY(c.sending() && c.straightKeyDown() && !c.canSend());
+            QVERIFY(!c.beginStraightKey());
+            c.sendMacro(0, {});
+            c.sendText("CQ", {});
+            QVERIFY(!c.sendTypedText("K"));
+            QVERIFY(!c.sendErrorProsign());
+            QVERIFY(!c.sendWeather({{"wx", "SUN"}, {"temp", "20"}}));
+            QCOMPARE(frames, 1);
+            QCOMPARE(contact, QVector<bool>{true});
+            QCOMPARE(tone, QVector<int>{640});
+            ready = false;
+            c.refreshTransmitState();
+            QVERIFY(!c.straightKeyDown() && !c.sending());
+            c.endStraightKey();
+            QVERIFY(!c.beginStraightKey());
+            ready = true;
+            QVERIFY(c.beginStraightKey());
+            c.suspend();
+            QVERIFY(!c.straightKeyDown() && !c.sending());
+            c.start(nullptr);
+            QVERIFY(c.beginStraightKey());
+            c.setHooks(h);
+            QVERIFY(c.beginStraightKey());
+            QCOMPARE(c.txText(), prior);
+            QVERIFY(changed.isEmpty());
+        }
+        QCOMPARE(contact, (QVector<bool>{true, false, true, false, true, false, true, false}));
+        QCOMPARE(tone, (QVector<int>{640, 0, 640, 0, 640, 0, 640, 0}));
+    }
+
+    void failedKeyDownAttemptsReleaseWithoutSendingText()
+    {
+        QVector<bool> edges;
+        CwController::Hooks h;
+        h.straightKeySupported = [] { return true; };
+        h.straightKey = [&](bool down) { edges.append(down); return !down; };
+        CwController c;
+        c.setHooks(h);
+        QVERIFY(!c.beginStraightKey());
+        c.endStraightKey();
+        QCOMPARE(edges, (QVector<bool>{true, false}));
+        QVERIFY(!c.sending() && !c.straightKeyDown() && c.txText().isEmpty());
     }
 
     void errorSignalChecksTheKeyerBeforeArming()

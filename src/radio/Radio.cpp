@@ -1,4 +1,5 @@
 #include "Radio.hpp"
+#include "UsStateSuffix.hpp"
 
 #include <cmath>
 #include <limits>
@@ -162,7 +163,7 @@ namespace Radio
     if (slash_pos >= 0)
       {
         auto right_size = callsign.size () - slash_pos - 1;
-        if (right_size>= slash_pos)
+        if (right_size > slash_pos || (right_size == slash_pos && !hasUsStateSuffix (callsign)))
           {
             callsign = callsign.mid (slash_pos + 1);
           }
@@ -191,7 +192,7 @@ namespace Radio
         else
           {
             prefix = callsign.mid (slash_pos + 1);
-            if (prefix.contains (non_prefix_suffix))
+            if (prefix.contains (non_prefix_suffix) || hasUsStateSuffix (callsign))
               {
                 prefix = callsign.left (slash_pos); // ignore
                                                     // non-prefix

@@ -2,6 +2,7 @@
 // step A3 strangler). Qualsiasi modifica alla logica va fatta QUI.
 #include "Sequencer/MessageTokenRules.hpp"
 #include "Sequencer/HoundExchange.hpp"
+#include "src/radio/UsStateSuffix.hpp"
 
 #include <QRegularExpression>
 
@@ -388,7 +389,7 @@ bool isStrictAmateurCallsignToken(QString const& token)
 
                 t = suffix;
 
-            } else if (prefixIsCall && looksLikePrefixPart(suffix)) {
+            } else if (prefixIsCall && (looksLikePrefixPart(suffix) || Radio::hasUsStateSuffix(t))) {
 
                 t = prefix;
 

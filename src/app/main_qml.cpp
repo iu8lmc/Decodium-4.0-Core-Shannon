@@ -207,6 +207,7 @@ __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #include "models/StationList.hpp"
 #include "models/IARURegions.hpp"
 #include "models/DecodeHighlightingModel.hpp"
+#include "DecodeSequenceCounter.h"
 #include "Transceiver/TransceiverFactory.hpp"
 #include "WaterfallItem.hpp"
 #include "PanadapterItem.hpp"
@@ -6263,6 +6264,17 @@ int main(int argc, char* argv[])
         h.myCall      = [&bridge] { return bridge.callsign (); };
         h.hisCall     = [&bridge] { return bridge.dxCall (); };
         h.canTransmit = [&bridge] { return bridge.cwCanTransmit (); };
+        // A separate physical keyer can work without a CAT connection.
+        // Never translate a held key into PTT, a text message or DATA-U.
+        h.straightKeySupported = [&bridge] {
+            return bridge.mode() == QStringLiteral("CW") && !bridge.decoPortUseRemote()
+                && !bridge.transmitting() && !bridge.tuning() && !bridge.ssbTxActive()
+                && !bridge.rttyTxActive() && !bridge.sstvTxActive();
+        };
+        h.straightKeyMonitor = [&bridge] (bool down, int hz) {
+            // A standalone zero-delay edge controls only the local monitor.
+            bridge.playCwMonitor({{0, down}}, hz);
+        };
         h.remoteRadio = [&bridge] { return bridge.decoPortUseRemote (); };
         h.remoteKeySupported = [&bridge] { return bridge.cwRemoteKeySupported (); };
         h.rigKeyerAvailable = [&bridge] { return bridge.cwRigKeyerAvailable (); };
@@ -6301,6 +6313,8 @@ int main(int argc, char* argv[])
         h.sendAudio   = [&bridge] (QString const& t, int wpm) { return bridge.cwSendAudio (t, wpm); };
         h.abortAudio  = [&bridge] { bridge.cwAbortAudio (); };
         cwModule.setHooks (std::move (h));
+        QObject::connect(&app, &QCoreApplication::aboutToQuit,
+                         &cwModule, &decodium::cw::CwController::endStraightKey);
         // Niente avvio automatico: il modulo parte quando l'operatore apre la finestra CW.
         cwModule.deferStart (&cwSettings);
         QObject::connect (&bridge, &DecodiumBridge::frequencyChanged,
@@ -6363,10 +6377,10 @@ int main(int argc, char* argv[])
         // Cambiando la banda il decodificatore dimentica quello che ha letto:
         // il testo di un'altra banda non e' il seguito del nuovo.
         QObject::connect (&bridge, &DecodiumBridge::frequencyChanged,
-                          &cwModule, [&bridge, &cwModule, &multiCwModule] {
-            static double last = 0.0;
+                          &cwModule, [&bridge, &cwModule, &multiCwModule, last = bridge.frequency ()] () mutable {
             if (std::abs (bridge.frequency () - last) > 100000.0) {
                 last = bridge.frequency ();
+                cwModule.releaseDecoderToneHold ();
                 cwModule.clearDecoder ();
                 if (multiCwModule.active()) multiCwModule.clear();
             }
@@ -6552,6 +6566,7 @@ int main(int argc, char* argv[])
     logQmlFileInfo(QStringLiteral("SettingsDialog"), qmlDir.absoluteFilePath(QStringLiteral("components/SettingsDialog.qml")));
 
     qmlRegisterType<WaterfallItem>("Decodium", 1, 0, "WaterfallItem");
+    qmlRegisterType<DecodeSequenceCounter>("Decodium", 1, 0, "DecodeSequenceCounter");
     qmlRegisterType<PanadapterItem>("Decodium", 1, 0, "PanadapterItem");
     qmlRegisterType<WorldMapItem>("Decodium", 1, 0, "WorldMapItem");
     qmlRegisterType<WorldMapGpuItem>("Decodium", 1, 0, "WorldMapGpuItem");

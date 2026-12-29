@@ -119,6 +119,20 @@ private slots:
         QVERIFY(index.refresh({log}, now_.addSecs(20 * 60)).isEmpty());
     }
 
+    void districtSuffixResolvesOnlyWithUnambiguousEvidence()
+    {
+        QString const unknown = QStringLiteral("KA5ZHG <...> +08");
+        QString const resolved = QStringLiteral("KA5ZHG W1AW/0NE +08");
+        QVector<HashResolveAllTxtCandidate> candidates {
+            {"152145", 1133, resolved, "ALL.TXT"}
+        };
+        QCOMPARE(resolveHashMessageFromCandidates("152145", 1132, unknown, candidates, nullptr),
+                 resolved);
+        candidates.append({"152145", 1133, "KA5ZHG W1AW/1MA +08", "other.txt"});
+        QCOMPARE(resolveHashMessageFromCandidates("152145", 1132, unknown, candidates, nullptr),
+                 unknown);
+    }
+
     void readsOnlyAppendedBytesAndWaitsForWholeLines()
     {
         QString const log = path(QStringLiteral("growing_ALL.TXT"));

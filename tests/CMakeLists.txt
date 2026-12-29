@@ -1248,6 +1248,18 @@ add_executable (test_decode_list_model
 target_link_libraries (test_decode_list_model Qt6::Test Qt6::Core)
 add_test (NAME test_decode_list_model COMMAND $<TARGET_FILE:test_decode_list_model>)
 
+add_executable (test_decode_sequence_counter
+  test_decode_sequence_counter.cpp
+  ../src/models/DecodeSequenceCounter.cpp
+  ../src/models/DecodeListModel.cpp
+  ../src/bridge/DecodeChronology.cpp
+  ../src/bridge/DecodeUtcTime.cpp
+  ../src/bridge/DecodeMessageNormalization.cpp)
+target_compile_options (test_decode_sequence_counter PRIVATE
+  $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-error=deprecated-declarations>)
+target_link_libraries (test_decode_sequence_counter Qt6::Test Qt6::Core)
+add_test (NAME test_decode_sequence_counter COMMAND $<TARGET_FILE:test_decode_sequence_counter>)
+
 add_executable (test_decode_list_reset_qml
   test_decode_list_reset_qml.cpp ../src/models/DecodeListModel.cpp)
 target_link_libraries (test_decode_list_reset_qml Qt6::Test Qt6::Quick Qt6::Qml)
@@ -1450,6 +1462,7 @@ set (_decodium_regression_test_targets
   test_filedownload
   test_streaming_list_model
   test_decode_list_model
+  test_decode_sequence_counter
   test_decode_list_reset_qml
   test_ft_decode_thread_budget
   test_legacy_decode_window

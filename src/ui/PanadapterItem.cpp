@@ -353,6 +353,34 @@ QSize panadapterOverlayTextureSize(int logicalWidth, int logicalHeight, qreal dp
                  qMax(1, qRound(static_cast<qreal>(logicalHeight) * dpr)));
 }
 
+// Keep the CPU spectrum and the GPU overlay on the same RX cursor. Holding a
+// CW tone only overrides the drawing, leaving the actual RX target untouched.
+struct RxMarker {
+    int hz;
+    QColor color;
+    QColor core;
+
+    void drawLine(QPainter& painter, int x, int height) const
+    {
+        QColor stroke = color;
+        stroke.setAlpha(70);
+        painter.setPen(QPen(stroke, 7.0));
+        painter.drawLine(x, 0, x, height);
+        stroke.setAlpha(240);
+        painter.setPen(QPen(stroke, 3.0));
+        painter.drawLine(x, 0, x, height);
+        painter.setPen(QPen(core, 1.0));
+        painter.drawLine(x, 0, x, height);
+    }
+};
+
+RxMarker rxMarkerFor(int rxFreq, int heldToneHz)
+{
+    if (heldToneHz > 0)
+        return {heldToneHz, QColor(255, 255, 0), QColor(255, 255, 180)};
+    return {rxFreq, QColor(0, 229, 255), QColor(180, 255, 255)};
+}
+
 void drawCrispOverlayText(QPainter& painter, int x, int y, const QString& text, const QColor& color)
 {
     painter.setPen(QColor(0, 0, 0, 220));
@@ -3493,19 +3521,10 @@ void PanadapterItem::renderSpectrum()
                    Qt::AlignCenter, text);
     };
 
-    // ── Marker VFO RX: linea verticale ciano #00E5FF (spessa + glow) ──────
-    int const rxX = fToX(m_rxFreq);
-    if (rxX >= 0 && rxX < w) {
-        // Glow esterno (alone ampio)
-        p.setPen(QPen(QColor(0, 229, 255, 70), 7.0));
-        p.drawLine(rxX, 0, rxX, h);
-        // Linea principale spessa
-        p.setPen(QPen(QColor(0, 229, 255, 240), 3.0));
-        p.drawLine(rxX, 0, rxX, h);
-        // Core brillante
-        p.setPen(QPen(QColor(180, 255, 255, 255), 1.0));
-        p.drawLine(rxX, 0, rxX, h);
-    }
+    const auto rx = rxMarkerFor(m_rxFreq, m_cwHeldToneHz);
+    int const rxX = fToX(rx.hz);
+    if (rxX >= 0 && rxX < w)
+        rx.drawLine(p, rxX, h);
 
     // ── Marker TX: magenta (Slice B SmartSDR) — spessa + glow ───────────
     if (txVisible) {
@@ -3676,7 +3695,7 @@ void PanadapterItem::renderSpectrum()
     int const centerY = h / 2;
     if (rxX >= 0 && rxX < w) {
         drawMarkerLabel(rxX, centerY - (txVisible ? 12 : 0),
-                        QString("RX %1").arg(m_rxFreq), QColor(0, 229, 255));
+                        QStringLiteral("RX %1").arg(rx.hz), rx.color);
     }
     if (txVisible) {
         drawMarkerLabel(txX, centerY + 12,
@@ -4220,15 +4239,10 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
         drawCrispOverlayText(p, tx, h - 3, label, QColor(235, 235, 235));
     }
 
-    int const rxX = fToX(static_cast<float>(m_rxFreq));
-    if (rxX >= 0 && rxX < w) {
-        p.setPen(QPen(QColor(0, 229, 255, 70), 7.0));
-        p.drawLine(rxX, 0, rxX, h);
-        p.setPen(QPen(QColor(0, 229, 255, 240), 3.0));
-        p.drawLine(rxX, 0, rxX, h);
-        p.setPen(QPen(QColor(180, 255, 255, 255), 1.0));
-        p.drawLine(rxX, 0, rxX, h);
-    }
+    const auto rx = rxMarkerFor(m_rxFreq, m_cwHeldToneHz);
+    int const rxX = fToX(rx.hz);
+    if (rxX >= 0 && rxX < w)
+        rx.drawLine(p, rxX, h);
 
     struct OverlayLabel {
         int x = 0;
@@ -4386,7 +4400,7 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
     // l'impressione che il click sinistro non impostasse la freq TX).
     bool const txVisible = m_showTxMarker && txX >= 0 && txX < w;
     if (rxX >= 0 && rxX < w)
-        drawMarkerLabel(rxX, h / 2 - (txVisible ? 12 : 0), QStringLiteral("RX %1").arg(m_rxFreq), QColor(0, 229, 255));
+        drawMarkerLabel(rxX, h / 2 - (txVisible ? 12 : 0), QStringLiteral("RX %1").arg(rx.hz), rx.color);
 
     // 1.0.341 — Marker TX magenta nel path GPU-direct overlay. Mancava: era
     // disegnato SOLO in renderSpectrum() (path CPU morto quando gpuDirectReady),

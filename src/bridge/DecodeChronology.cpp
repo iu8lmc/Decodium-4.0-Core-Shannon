@@ -137,12 +137,12 @@ static QString decodeDisplayTimeKey(QString const& time, QString const& mode)
         return normalized;
     }
 
-    qint64 const slotIndex = approxUtc.toMSecsSinceEpoch() / static_cast<qint64>(periodMs);
+    qint64 const slotIndex = decodeSlotForUtcSecond(approxUtc.toSecsSinceEpoch(), periodMs);
     QTime const slotTime = QDateTime::fromMSecsSinceEpoch(slotIndex * static_cast<qint64>(periodMs), Qt::UTC).time();
     return slotTime.toString(QStringLiteral("HHmmss"));
 }
 
-static QString decodeDisplayFrequencyKey(QString const& freq, QString const& mode)
+QString decodeDisplayFrequencyKey(QString const& freq, QString const& mode)
 {
     bool ok = false;
     int const value = freq.trimmed().toInt(&ok);

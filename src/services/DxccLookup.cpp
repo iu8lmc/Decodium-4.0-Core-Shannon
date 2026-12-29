@@ -1,4 +1,5 @@
 #include "DxccLookup.h"
+#include "src/radio/UsStateSuffix.hpp"
 
 #include <QFile>
 #include <QTextStream>
@@ -311,7 +312,7 @@ QString DxccLookup::effectiveCall(const QString& callsign)
         // Right part is shorter → right is the suffix
         // e.g. IU8LMC/VP9 → use "VP9" for lookup
         // But ignore non-prefix suffixes (IU8LMC/P → use "IU8LMC")
-        if (nonPrefixSuffix.contains(right))
+        if (nonPrefixSuffix.contains(right) || Radio::hasUsStateSuffix(call))
             return left;
         return right;
     }

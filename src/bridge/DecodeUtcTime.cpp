@@ -119,9 +119,9 @@ int decodiumBridgeSignedUtcSecondDelta(int earlier, int later)
 }
 
 
-static QDateTime approxUtcDateTimeForDisplayToken(QString const& utcToken)
+static QDateTime approxUtcDateTimeForDisplayToken(QString const& utcToken,
+                                                 QDateTime nowUtc = QDateTime::currentDateTimeUtc())
 {
-    QDateTime nowUtc = QDateTime::currentDateTimeUtc();
     QString const normalized = normalizeUtcDisplayToken(utcToken);
 
     QTime decodedTime;
@@ -136,7 +136,9 @@ static QDateTime approxUtcDateTimeForDisplayToken(QString const& utcToken)
     }
 
     QDate decodedDate = nowUtc.date();
-    if (decodedTime > nowUtc.time().addSecs(60)) {
+    // Adding 60 seconds to a QTime wraps at 23:59 and used to date the
+    // entire last minute of today's decodes as yesterday.
+    if (nowUtc.time().msecsTo(decodedTime) > 60000) {
         decodedDate = decodedDate.addDays(-1);
     }
 
@@ -156,7 +158,9 @@ static qint64 decodeEntryTimestampMsecs(QString const& utcToken, qint64 fallback
         return fallbackMs;
     }
 
-    QDateTime const approxUtc = approxUtcDateTimeForDisplayToken(utcToken);
+    QDateTime const approxUtc = approxUtcDateTimeForDisplayToken(utcToken,
+        fallbackMs > 0 ? QDateTime::fromMSecsSinceEpoch(fallbackMs, QTimeZone::UTC)
+                       : QDateTime::currentDateTimeUtc());
     if (!approxUtc.isValid()) {
         return fallbackMs;
     }

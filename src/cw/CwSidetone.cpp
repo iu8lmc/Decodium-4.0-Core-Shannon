@@ -120,13 +120,26 @@ class CwSidetoneWorker : public QObject {
 public slots:
     void enqueue(const QList<int>& deltasMs, const QList<bool>& down, int toneHz)
     {
+        // A live key sends one immediate edge at a time. Text timelines
+        // always contain complete pairs with a duration on the second edge.
+        const bool live = deltasMs.size() == 1 && down.size() == 1 && deltasMs.first() == 0;
+        if (live && !down.first()) {
+            // Keep the sink warm between elements. The source ramps to zero.
+            if (m_source) m_source->flush();
+            return;
+        }
         ensureSource();
         m_source->setGain(m_volume);
-        if (!ensureSink()) {
+        if (!ensureSink(live)) {
             m_source->flush();
             return;
         }
         m_source->setTone(toneHz > 0 ? toneHz : 700);
+        if (live) {
+            m_source->flush();
+            m_source->push(qint64(m_sampleRate) * 30, true);
+            return;
+        }
         for (int i = 0; i < deltasMs.size() && i < down.size(); ++i) {
             // Lo stato che finisce con questo istante e' l'opposto di quello nuovo.
             m_source->push(static_cast<qint64>(deltasMs.at(i)) * m_sampleRate / 1000,
@@ -211,9 +224,11 @@ private:
                         .arg(static_cast<int>(error)));
     }
 
-    bool ensureSink()
+    bool ensureSink(bool live)
     {
         ensureSource();
+        if (live && m_sink && !m_lowLatency)
+            discardSink();
         if (m_sink) {
             const QAudio::State state = m_sink->state();
             const QAudio::Error error = m_sink->error();
@@ -280,7 +295,8 @@ private:
                     if (m_sink && m_sink->error() != QAudio::NoError)
                         reportSinkError(m_sinkDescription, m_sink->error());
                 });
-        m_sink->setBufferSize(m_sampleRate / 10 * fmt.bytesPerFrame()); // ~100 ms
+        m_lowLatency = live;
+        m_sink->setBufferSize(m_sampleRate * (live ? 12 : 100) / 1000 * fmt.bytesPerFrame());
         m_sink->start(m_source.get());
         const QAudio::Error error = m_sink->error();
         if (error != QAudio::NoError) {
@@ -300,6 +316,7 @@ private:
     double m_volume {0.35};
     int m_sampleRate {kDefaultRate};
     bool m_sinkErrorReported {false};
+    bool m_lowLatency {false};
 };
 
 CwSidetone::CwSidetone(QObject* parent)

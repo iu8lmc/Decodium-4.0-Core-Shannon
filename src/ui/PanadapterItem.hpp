@@ -46,6 +46,7 @@ class PanadapterItem : public QQuickItem
 
     // ── Frequency ───────────────────────────────────────────────────────────
     Q_PROPERTY(int   rxFreq      READ rxFreq      WRITE setRxFreq      NOTIFY rxFreqChanged)
+    Q_PROPERTY(int   cwHeldToneHz READ cwHeldToneHz WRITE setCwHeldToneHz NOTIFY cwHeldToneHzChanged)
     Q_PROPERTY(int   txFreq      READ txFreq      WRITE setTxFreq      NOTIFY txFreqChanged)
     Q_PROPERTY(int   startFreq   READ startFreq   WRITE setStartFreq   NOTIFY startFreqChanged)
     Q_PROPERTY(int   bandwidth   READ bandwidth   WRITE setBandwidth   NOTIFY bandwidthChanged)
@@ -111,6 +112,7 @@ public:
     int   avgFrames()      const { return m_avgFrames; }
     int   spectrumHeight() const { return m_spectrumH; }
     int   rxFreq()         const { return m_rxFreq; }
+    int   cwHeldToneHz()   const { return m_cwHeldToneHz; }
     int   txFreq()         const { return m_txFreq; }
     int   startFreq()      const { return m_startFreq; }
     int   bandwidth()      const { return m_bandwidth; }
@@ -161,6 +163,7 @@ public:
     void setAvgFrames(int v)       { if (m_avgFrames!=v){m_avgFrames=qBound(1,v,32);emit avgFramesChanged();} }
     void setSpectrumHeight(int v)  { if (m_spectrumH!=v){m_spectrumH=v;emit spectrumHeightChanged();markGeomDirty();} }
     void setRxFreq(int v)          { if (m_rxFreq!=v){m_rxFreq=v;emit rxFreqChanged();markAllDirty();} }
+    void setCwHeldToneHz(int v)    { if (m_cwHeldToneHz!=v){m_cwHeldToneHz=v;emit cwHeldToneHzChanged();markAllDirty();} }
     void setTxFreq(int v)          { if (m_txFreq!=v){m_txFreq=v;emit txFreqChanged();markAllDirty();} }
     void setStartFreq(int v)       { if (m_startFreq!=v){m_startFreq=v;emit startFreqChanged();markAllDirty();} }
     void setBandwidth(int v)       { if (m_bandwidth!=v){m_bandwidth=v;emit bandwidthChanged();markAllDirty();} }
@@ -241,6 +244,7 @@ signals:
     void avgFramesChanged();
     void spectrumHeightChanged();
     void rxFreqChanged();
+    void cwHeldToneHzChanged();
     void txFreqChanged();
     void startFreqChanged();
     void bandwidthChanged();
@@ -433,6 +437,7 @@ private:
     int   m_avgFrames    = 1;
     int   m_spectrumH    = 150;
     int   m_rxFreq       = 1500;
+    int   m_cwHeldToneHz = 0; // Display override only, independent of the RX audio frequency.
     int   m_txFreq       = 1500;
     int   m_startFreq    = 200;
     int   m_bandwidth    = 3800;

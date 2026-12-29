@@ -13,6 +13,7 @@ import QtQuick.Window
 // import Qt.labs.settings 1.1  // non disponibile in questa build Qt
 import "components"
 import "components/ModeLabels.js" as ModeLabels
+import Decodium 1.0 as Decodium
 
 GlassApplicationWindow {
     id: mainWindow
@@ -9709,8 +9710,6 @@ GlassApplicationWindow {
                                 decodePanel.bandActivitySnapshotPending = false
                                 decodePanel.bandActivityCountVersion++
                                 decodePanel.decodeListVersion++
-                                decodePanel.updateCurrentPeriodDecodeCountFromCount(
-                                            bridge.bandActivityModel.count())
                             }
                             if (decodePanel.rxSnapshotPending) {
                                 decodePanel.rxSnapshotPending = false
@@ -9723,10 +9722,6 @@ GlassApplicationWindow {
                         ignoreUnknownSignals: true
                         function onModelReset() {
                             decodePanel.bandActivitySnapshotPending = false
-                            decodePanel.lastSyncCount = 0
-                            decodePanel.currentPeriodDecodeCount = 0
-                            decodePanel.heldPeriodDecodeCount = 0
-                            decodePanel.heldPeriodDecodeCountUntilIndex = -1
                             decodePanel.bandActivityCountVersion++
                             decodePanel.decodeListVersion++
                         }
@@ -9746,24 +9741,23 @@ GlassApplicationWindow {
                         }
                     }
                     property int rxDecodeListVersion: 0
-                    property int lastSyncCount: 0
                     property real currentPeriodIndex: -1
-                    property int currentPeriodDecodeCount: 0
-                    property int heldPeriodDecodeCount: 0
-                    property real heldPeriodDecodeCountUntilIndex: -1
+
+                    // The clock drives the period LEDs. Both Full Spectrum
+                    // headers follow the UTC of the received audio instead.
+                    Decodium.DecodeSequenceCounter {
+                        id: fullSpectrumCounter
+                        mode: decodePanel.normalizedMode
+                        periodMs: decodePanel.currentPeriodMs()
+                        model: decodePanel.hasNativeBandActivityModel() ? bridge.bandActivityModel : null
+                    }
 
                     function currentPeriodMs() {
                         return Math.max(1, Math.round(decodePanel.periodLength * 1000))
                     }
 
-                    function displayedDecodeCount() {
-                        if (decodePanel.currentPeriodDecodeCount > 0)
-                            return decodePanel.currentPeriodDecodeCount
-                        if (decodePanel.heldPeriodDecodeCount > 0
-                            && decodePanel.currentPeriodIndex <= decodePanel.heldPeriodDecodeCountUntilIndex)
-                            return decodePanel.heldPeriodDecodeCount
-                        return 0
-                    }
+                    readonly property string sequenceDecodeLabel: fullSpectrumCounter.count === 1
+                        ? qsTr("1 decode") : fullSpectrumCounter.count + " " + qsTr("decodes")
 
                     function fullSpectrumModelCount() {
                         void(decodePanel.decodeListVersion)
@@ -9795,40 +9789,16 @@ GlassApplicationWindow {
                         decodePanel.currentSecond = Math.floor((nowMs % 60000) / 1000)
                         decodePanel.isCurrentPeriodEven = (periodIndex % 2) === 0
                         if (decodePanel.currentPeriodIndex !== periodIndex) {
-                            if (decodePanel.currentPeriodDecodeCount > 0) {
-                                decodePanel.heldPeriodDecodeCount = decodePanel.currentPeriodDecodeCount
-                                decodePanel.heldPeriodDecodeCountUntilIndex = periodIndex
-                            } else if (decodePanel.heldPeriodDecodeCountUntilIndex < periodIndex) {
-                                decodePanel.heldPeriodDecodeCount = 0
-                                decodePanel.heldPeriodDecodeCountUntilIndex = -1
-                            }
                             decodePanel.currentPeriodIndex = periodIndex
-                            decodePanel.currentPeriodDecodeCount = 0
                             decodePanel.decodeListVersion++
                         }
                     }
 
-                    function updateCurrentPeriodDecodeCountFromCount(newCount) {
-                        if (newCount >= decodePanel.lastSyncCount) {
-                            decodePanel.currentPeriodDecodeCount += newCount - decodePanel.lastSyncCount
-                        } else {
-                            decodePanel.currentPeriodDecodeCount = 0
-                            decodePanel.heldPeriodDecodeCount = 0
-                            decodePanel.heldPeriodDecodeCountUntilIndex = -1
-                        }
-                        decodePanel.lastSyncCount = newCount
+                    Component.onCompleted: {
+                        updatePeriodState()
+                        if (!decodePanel.hasNativeBandActivityModel())
+                            fullSpectrumCounter.observeRows(decodePanel.allDecodes)
                     }
-
-                    function updateCurrentPeriodDecodeCount(src) {
-                        updateCurrentPeriodDecodeCountFromCount(src ? src.length : 0)
-                    }
-
-	                    Component.onCompleted: {
-	                        updatePeriodState()
-	                        lastSyncCount = decodePanel.hasNativeBandActivityModel()
-	                            ? bridge.bandActivityModel.count()
-	                            : decodePanel.visibleDecodeEntries(bridge.decodeList).length
-	                    }
 
 	                    function refreshRxDecodeModel(resetCleared) {
 	                        if (resetCleared)
@@ -9888,7 +9858,7 @@ GlassApplicationWindow {
 	                            if (!decodePanel.hasNativeBandActivityModel()) {
 	                                decodePanel.decodeListVersion++
 	                                var src = decodePanel.visibleDecodeEntries(bridge.decodeList)
-	                                decodePanel.updateCurrentPeriodDecodeCount(src)
+	                                fullSpectrumCounter.observeRows(src)
 	                                decodePanel.allDecodes = src
 	                                if (period1Detached) {
 	                                    if (period1FloatingList)
@@ -10748,7 +10718,7 @@ GlassApplicationWindow {
                                         Item { Layout.fillWidth: true }
 
                                         Text {
-                                            text: decodePanel.displayedDecodeCount() + " " + qsTr("decodes")
+                                            text: decodePanel.sequenceDecodeLabel
                                             font.pixelSize: 10
                                             color: textSecondary
                                         }
@@ -16878,7 +16848,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 
 	                            Text {
 	                                visible: period1FloatingWindow.width >= 470
-	                                text: decodePanel.displayedDecodeCount() +" " + qsTr("decodes")
+	                                text: decodePanel.sequenceDecodeLabel
 	                                font.pixelSize: 10
 	                                color: textSecondary
 	                            }

@@ -25,6 +25,7 @@ QByteArray hostOpen();
 QByteArray hostClose();
 QByteArray speed(int wpm);
 QByteArray clearBuffer();
+QByteArray straightKey(bool down);
 } // namespace winkeyer
 
 class WinKeyer : public QObject {
@@ -41,6 +42,7 @@ public:
     bool busy() const { return m_busy; }
 
     void send(const QString& text, int wpm);
+    bool setStraightKey(bool down);
     void setSpeed(int wpm);
     void stop();
 
@@ -51,12 +53,16 @@ signals:
 
 private:
     void onReadyRead();
+    bool writeImmediate(const QByteArray& command);
+    void failPort();
 
     QSerialPort* m_port{nullptr};
     decodium::ports::SerialPortLease m_portLease;
     int m_version{0};
     int m_wpm{0};
     bool m_busy{false};
+    bool m_textPending{false};
+    bool m_straightDown{false};
 };
 
 } // namespace decodium::cw

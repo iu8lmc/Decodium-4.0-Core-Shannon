@@ -9,6 +9,20 @@ class DxccLookupTest final : public QObject
     Q_OBJECT
 
 private slots:
+    void portableUsStatesKeepTheirOperatingEntity()
+    {
+        DxccLookup lookup;
+        QVERIFY(lookup.loadCtyDat(QFINDTESTDATA("../resources/runtime/cty.dat")));
+        for (auto const& call : QStringList {"W1AW/0NE", "W1AW/0MN", "W1MA/1MA",
+                                            "W1AW/1VT", "W1AW/7AZ", "w1aw/4nc"}) {
+            QCOMPARE(lookup.lookup(call).name, QStringLiteral("United States"));
+        }
+        QCOMPARE(lookup.lookup("W1AW/KH6").name, QStringLiteral("Hawaii"));
+        QCOMPARE(lookup.lookup("VP2E/K1ABC").name, QStringLiteral("Anguilla"));
+        QCOMPARE(lookup.lookup("W1AW/1A").name, lookup.lookup("1A").name);
+        QCOMPARE(lookup.lookup("IT9JUI/7AZ").name, QStringLiteral("Indonesia"));
+    }
+
     void bundledIndonesiaPrefixes()
     {
         const QString path = QFINDTESTDATA("../resources/runtime/cty.dat");

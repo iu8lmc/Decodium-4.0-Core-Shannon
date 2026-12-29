@@ -37,6 +37,8 @@ public:
     void setTone(int hz);
     int tone() const { return m_tone; }
     double toneHz() const { return m_toneHz; }
+    // A validated automatic pitch, or zero when there is no recent CW signal.
+    int toneForHold() const;
 
     // 0 lascia che ggmorse misuri la velocita'; altrimenti usa il valore
     // indicato per evitare che un segnale intermittente venga scambiato per

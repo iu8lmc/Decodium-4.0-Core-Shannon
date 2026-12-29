@@ -1336,6 +1336,7 @@ Item {
         // ── PanadapterItem — FlexRadio SmartSDR style ─────────────────────
         PanadapterItem {
             id: waterfallDisplay
+            objectName: "waterfallDisplay"
             Layout.fillWidth: true
             Layout.fillHeight: true
             // Scroll the wrapped toolbar before it consumes the entire spectrum.
@@ -1354,6 +1355,12 @@ Item {
             bandwidth:      bridge.rtlSdrRfView
                             ? bridge.rtlSdrRfSampleRate
                             : waterfallPanel.maxFreq - waterfallPanel.minFreq
+            // Hold overrides the visual RX cursor on the audio axis only.
+            // Leave both frequencies bound to the receiver and transmitter.
+            cwHeldToneHz: waterfallPanel.cwModeActive && !bridge.rtlSdrRfView
+                          && typeof cwModule !== "undefined" && cwModule ? (cwModule.heldDecoderTone || 0) : 0
+            readonly property int rxMarkerHz: cwHeldToneHz > 0 ? cwHeldToneHz : rxFreq
+            readonly property color rxMarkerColor: cwHeldToneHz > 0 ? "#ffff00" : "#00e5ff"
             rxFreq:         bridge.rxFrequency
             txFreq:         bridge.txFrequency
             // CW transmit pitch belongs to the selected keyer/radio, not the
@@ -1886,15 +1893,15 @@ Item {
 
                 Item {
                     id: rxMarkerLine
-                    readonly property real markerX: spectrumGpuOverlay.xForFreq(waterfallDisplay.rxFreq)
+                    readonly property real markerX: spectrumGpuOverlay.xForFreq(waterfallDisplay.rxMarkerHz)
                     x: Math.round(markerX)
                     y: 0
                     width: 1
                     height: parent.height
                     visible: !spectrumGpuOverlay.cppOverlayEnabled && markerX >= 0 && markerX < spectrumGpuOverlay.width
-                    Rectangle { x: -3; width: 7; height: parent.height; color: "#00e5ff"; opacity: 0.27 }
-                    Rectangle { x: -1; width: 3; height: parent.height; color: "#00e5ff"; opacity: 0.94 }
-                    Rectangle { x: 0; width: 1; height: parent.height; color: "#b4ffff" }
+                    Rectangle { x: -3; width: 7; height: parent.height; color: waterfallDisplay.rxMarkerColor; opacity: 0.27 }
+                    Rectangle { x: -1; width: 3; height: parent.height; color: waterfallDisplay.rxMarkerColor; opacity: 0.94 }
+                    Rectangle { x: 0; width: 1; height: parent.height; color: waterfallDisplay.cwHeldToneHz > 0 ? "#ffffb4" : "#b4ffff" }
                 }
 
                 // Il marcatore arancione e' distinto dalla riga RX azzurra:
@@ -1903,6 +1910,7 @@ Item {
                 // il decoder CW quando l'operatore l'ha scelta a mano.
                 Item {
                     id: cwDecoderLockMarker
+                    objectName: "cwDecoderLockMarker"
                     readonly property int toneHz: waterfallPanel.cwSelectedToneHz
                     readonly property real markerX: spectrumGpuOverlay.xForFreq(toneHz)
                     x: Math.round(markerX)
@@ -1910,7 +1918,8 @@ Item {
                     width: 1
                     height: parent.height
                     z: 45
-                    visible: waterfallPanel.cwModeActive && toneHz > 0
+                    visible: waterfallPanel.cwModeActive && !bridge.rtlSdrRfView
+                             && waterfallDisplay.cwHeldToneHz <= 0 && toneHz > 0
                              && markerX >= 0 && markerX < spectrumGpuOverlay.width
                     Rectangle { x: -4; width: 9; height: parent.height; color: "#ffb000"; opacity: 0.20 }
                     Rectangle { x: -1; width: 3; height: parent.height; color: "#ffb000"; opacity: 0.95 }
@@ -2157,7 +2166,7 @@ Item {
 
                 Item {
                     id: rxMarkerLabel
-                    readonly property real markerX: spectrumGpuOverlay.xForFreq(waterfallDisplay.rxFreq)
+                    readonly property real markerX: spectrumGpuOverlay.xForFreq(waterfallDisplay.rxMarkerHz)
                     readonly property real centerY: spectrumGpuOverlay.height / 2 - (spectrumGpuOverlay.txVisible ? 12 : 0)
                     width: rxMarkerText.implicitWidth + 12
                     height: rxMarkerText.implicitHeight + 6
@@ -2168,14 +2177,14 @@ Item {
                         anchors.fill: parent
                         radius: 4
                         color: Qt.rgba(0, 0, 0, 0.70)
-                        border.color: "#00e5ff"
+                        border.color: waterfallDisplay.rxMarkerColor
                         border.width: 1
                     }
                     Text {
                         id: rxMarkerText
                         anchors.centerIn: parent
-                        text: "RX " + Math.round(waterfallDisplay.rxFreq)
-                        color: "#00e5ff"
+                        text: "RX " + waterfallDisplay.rxMarkerHz
+                        color: waterfallDisplay.rxMarkerColor
                         font.pixelSize: 9
                         font.bold: true
                     }

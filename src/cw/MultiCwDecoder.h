@@ -20,6 +20,7 @@ public:
     MultiCwDecoder(const MultiCwDecoder&) = delete;
     MultiCwDecoder& operator=(const MultiCwDecoder&) = delete;
     bool available() const { return m_available; }
+    void reset();
     void feed(const short* samples, int count);
     QList<MultiCwChannel> channels() const;
 private:

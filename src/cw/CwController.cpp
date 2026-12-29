@@ -1,10 +1,12 @@
 #include "CwController.h"
 #include "CwAudioLimits.h"
 #include "CwCatText.h"
+#include <QKeyEvent>
 #include <QKeySequence>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <QDateTime>
 #include <QDebug>
 #include <QPointer>
@@ -37,7 +39,7 @@ constexpr auto kCwControl = Qt::ControlModifier;
 
 bool cwActionKey(int key)
 {
-    return key == Qt::Key_H || key == Qt::Key_W;
+    return key == Qt::Key_H || key == Qt::Key_W || key == Qt::Key_Space;
 }
 
 Qt::Key reservedActionShortcut(const QString& text)
@@ -125,8 +127,19 @@ CwController::CwController(QObject* parent)
 {
     m_audioDone.setSingleShot(true);
     m_audioDone.setTimerType(Qt::PreciseTimer);
+    m_progressTimer.setSingleShot(true);
+    m_progressTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_progressTimer, &QTimer::timeout, this, &CwController::advanceProgress);
     m_keyTimer.setSingleShot(true);
     m_keyerRetryTimer.setSingleShot(true);
+    m_straightTimeout.setSingleShot(true);
+    m_straightTimeout.setTimerType(Qt::PreciseTimer);
+    m_straightTimeout.setInterval(30000);
+    connect(&m_straightTimeout, &QTimer::timeout, this, [this] {
+        endStraightKey();
+        emit message(tr("Straight Key released after 30 seconds. Release and press again to resume."),
+                     QStringLiteral("warning"));
+    });
     connect(&m_keyerRetryTimer, &QTimer::timeout, this, [this] {
         qInfo().noquote() << "[CW] queued keyer reopen attempt"
                           << m_keyerRetryAttempts << "of" << kKeyerRetryLimit;
@@ -166,17 +179,29 @@ CwController::CwController(QObject* parent)
         setSending(false, -1);
     });
 
-    connect(&m_keyer, &CwKeyer::finished, this, [this] { setSending(false, -1); });
+    connect(&m_keyer, &CwKeyer::charStarted, this, [this](quint64 job, int index) {
+        const auto start = m_serialPositions.constFind(job);
+        if (start != m_serialPositions.cend())
+            setProgressPosition(*start + index);
+    });
+    connect(&m_keyer, &CwKeyer::finished, this, [this] {
+        if (!straightKeyDown()) setSending(false, -1);
+    });
     connect(&m_keyer, &CwKeyer::failed, this, [this](const QString& why) {
+        endStraightKey();
         setSending(false, -1);
         emit message(why, QStringLiteral("warning"));
         emit txChanged();
     });
     connect(&m_winKeyer, &WinKeyer::busyChanged, this, [this](bool busy) {
-        if (!busy)
+        if (busy && !m_progressClock.isValid() && !m_progressMarks.isEmpty())
+            advanceProgress();
+        if (!busy && !straightKeyDown())
             setSending(false, -1);
+        emit txChanged();
     });
     connect(&m_winKeyer, &WinKeyer::failed, this, [this](const QString& why) {
+        endStraightKey();
         setSending(false, -1);
         emit message(why, QStringLiteral("warning"));
         emit txChanged();
@@ -186,6 +211,8 @@ CwController::CwController(QObject* parent)
 
 CwController::~CwController()
 {
+    setStraightKeyWindow(nullptr);
+    endStraightKey();
     // Il piedino torna giu' e la coda si svuota: non si lascia mai una radio
     // con il tasto abbassato.
     m_keyer.stop();
@@ -194,6 +221,7 @@ CwController::~CwController()
 
 void CwController::start(QSettings* settings)
 {
+    releaseDecoderToneHold();
     m_settings = settings;
     if (m_settings) {
         m_settings->beginGroup(QLatin1String(kGroup));
@@ -205,6 +233,7 @@ void CwController::start(QSettings* settings)
         m_decoderToneLock = m_settings->value(QStringLiteral("toneLock"), 0).toInt();
         m_decoderSpeedLock = m_settings->value(QStringLiteral("speedLock"), 0).toInt();
         m_decoderOn = m_settings->value(QStringLiteral("decoderOn"), true).toBool();
+        const bool showProgress = m_settings->value(QStringLiteral("showProgress"), true).toBool();
         m_tuningLowerSideband = m_settings->value(QStringLiteral("tuningLowerSideband"), false).toBool();
         m_remoteKey = m_settings->value(QStringLiteral("remoteKey"), true).toBool();
         m_toneHz = std::clamp(m_settings->value(QStringLiteral("toneHz"), 700).toInt(), 400, 1000);
@@ -214,6 +243,10 @@ void CwController::start(QSettings* settings)
                 macro.shortcut.clear();
         }
         m_settings->endGroup();
+        if (m_showProgress != showProgress) {
+            m_showProgress = showProgress;
+            emit showProgressChanged();
+        }
     }
     if (m_backend != QLatin1String("serial") && m_backend != QLatin1String("winkeyer"))
         m_backend = QStringLiteral("audio");
@@ -254,6 +287,7 @@ void CwController::save()
     m_settings->setValue(QStringLiteral("toneLock"), m_decoderToneLock);
     m_settings->setValue(QStringLiteral("speedLock"), m_decoderSpeedLock);
     m_settings->setValue(QStringLiteral("decoderOn"), m_decoderOn);
+    m_settings->setValue(QStringLiteral("showProgress"), m_showProgress);
     m_settings->setValue(QStringLiteral("tuningLowerSideband"), m_tuningLowerSideband);
     m_settings->setValue(QStringLiteral("remoteKey"), m_remoteKey);
     m_settings->setValue(QStringLiteral("toneHz"), m_toneHz);
@@ -275,6 +309,8 @@ void CwController::setDecoderOn(bool on)
         if (!last.isEmpty())
             m_decoderText += last;
         rebuildDecoderCalls();
+        releaseDecoderToneHold();
+        m_lastRxClock.invalidate();
         m_scope.clear();
         emit decoderScopeChanged();
     }
@@ -286,13 +322,54 @@ void CwController::setDecoderOn(bool on)
 void CwController::setDecoderToneLock(int hz)
 {
     const int clean = (hz <= 0) ? 0 : std::clamp(hz, 100, 3000);
+    if (m_heldDecoderTone && !clean) {
+        releaseDecoderToneHold();
+        return;
+    }
     if (m_decoderToneLock == clean)
         return;
+    const bool changeTone = clean != decoderToneLock();
+    m_heldDecoderTone = 0;
     m_decoderToneLock = clean;
-    m_waterfallToken.clear();
-    m_decoder.setTone(clean);
-    m_decoder.reset();
+    if (changeTone) {
+        m_waterfallToken.clear();
+        m_decoder.setTone(clean);
+        m_decoder.reset();
+    }
     save();
+    emit decoderChanged();
+}
+
+bool CwController::toggleDecoderToneHold()
+{
+    if (m_heldDecoderTone) {
+        releaseDecoderToneHold();
+        return true;
+    }
+    if (!m_decoderOn || m_decoderToneLock) {
+        emit message(tr("Enable the CW decoder and set Decoder tone to Auto first."), QStringLiteral("warning"));
+        return false;
+    }
+    const int hz = m_decoder.toneForHold();
+    if (!hz || !m_lastRxClock.isValid() || m_lastRxClock.elapsed() > 750) {
+        emit message(tr("Wait for a stable CW signal before pressing Hold."), QStringLiteral("warning"));
+        return false;
+    }
+    // Keep the analysis window, pending audio and partially decoded callsign.
+    // Rebuilding the decoder here can lose the character being received.
+    m_heldDecoderTone = hz;
+    m_decoder.setTone(hz);
+    emit decoderChanged();
+    return true;
+}
+
+void CwController::releaseDecoderToneHold()
+{
+    if (!m_heldDecoderTone)
+        return;
+    m_heldDecoderTone = 0;
+    m_decoder.setTone(0);
+    m_lastRxClock.invalidate(); // Wait for a new Auto reading before centring.
     emit decoderChanged();
 }
 
@@ -348,7 +425,7 @@ bool CwController::centerSignal()
 {
     // Use the measured pitch, never a fixed decoder filter or the previous station.
     const auto& scope = m_decoder.scope();
-    if (!m_decoderOn || m_decoderToneLock != 0 || !m_lastRxClock.isValid()
+    if (!m_decoderOn || decoderToneLock() != 0 || !m_lastRxClock.isValid()
         || m_lastRxClock.elapsed() > 750 || !scope.reading
         || !std::isfinite(scope.pitch) || scope.pitch < 200 || scope.pitch > 1200
         || (m_retuneClock.isValid() && m_retuneClock.elapsed() < 1500)) {
@@ -380,6 +457,8 @@ void CwController::clearTxTranscript()
 {
     if (m_txText.isEmpty())
         return;
+    setProgressPosition(-1);
+    m_txBase += m_txText.size();
     m_txText.clear();
     emit txTranscriptChanged();
 }
@@ -554,6 +633,7 @@ void CwController::setRemoteKey(bool on)
 {
     if (m_remoteKey == on)
         return;
+    endStraightKey();
     m_remoteKey = on;
     save();
     emit txChanged();
@@ -587,6 +667,7 @@ void CwController::setWpm(int wpm)
 // hanno gia' scelto un'altra strada.
 void CwController::applyBackend()
 {
+    endStraightKey();
     m_keyerRetryTimer.stop();
     m_keyer.close();
     m_winKeyer.close();
@@ -690,6 +771,8 @@ void CwController::clearTxSetupError()
 
 bool CwController::canSend() const
 {
+    if (straightKeyDown())
+        return false;
     const QString backend = effectiveBackend();
     if (backend == QLatin1String("serial"))
         return m_keyer.isOpen();
@@ -705,6 +788,8 @@ bool CwController::canSend() const
 void CwController::refreshTransmitState()
 {
     const QString active = effectiveBackend();
+    if (straightKeyDown() && (active != m_straightBackend || !straightKeyAvailable()))
+        endStraightKey();
     const bool wantsSerial = active == QLatin1String("serial");
     const bool wantsWinKeyer = active == QLatin1String("winkeyer");
     if ((wantsSerial != m_keyer.isOpen()) || (wantsWinKeyer != m_winKeyer.isOpen()))
@@ -739,6 +824,144 @@ QString CwController::weatherShortcut() const
     return QKeySequence(kCwControl | Qt::Key_W).toString(QKeySequence::PortableText);
 }
 
+QString CwController::straightKeyShortcut() const
+{
+    return QKeySequence(kCwControl | Qt::Key_Space).toString(QKeySequence::PortableText);
+}
+
+bool CwController::isStraightKeyShortcut(int key, int modifiers) const
+{
+    return key == Qt::Key_Space && modifiers == int(kCwControl);
+}
+
+void CwController::setStraightKeyWindow(QObject* window)
+{
+    if (m_straightWindow == window)
+        return;
+    if (m_straightWindow)
+        m_straightWindow->removeEventFilter(this);
+    disconnect(m_straightWindowDestroyed);
+    m_spaceCaptured = false;
+    endStraightKey();
+    m_straightWindow = window;
+    if (window) {
+        window->installEventFilter(this);
+        m_straightWindowDestroyed = connect(window, &QObject::destroyed, this, [this] {
+            m_spaceCaptured = false;
+            endStraightKey();
+        });
+    }
+}
+
+// Watch only the CW window. QShortcut has no key-up notification, and the
+// focused editor can change between the press and release of the chord.
+bool CwController::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != m_straightWindow)
+        return false;
+    const auto type = event->type();
+    if (type == QEvent::WindowDeactivate || type == QEvent::FocusOut
+        || type == QEvent::Hide || type == QEvent::Close) {
+        m_spaceCaptured = false;
+        endStraightKey();
+        return false;
+    }
+    if (type != QEvent::KeyPress && type != QEvent::KeyRelease && type != QEvent::ShortcutOverride)
+        return false;
+    auto* key = static_cast<QKeyEvent*>(event);
+    const bool space = key->key() == Qt::Key_Space;
+    const bool chord = isStraightKeyShortcut(key->key(), int(key->modifiers()));
+    const bool escape = key->key() == Qt::Key_Escape && straightKeyDown();
+    if (type == QEvent::KeyRelease) {
+        if (!m_spaceCaptured || key->isAutoRepeat())
+            return m_spaceCaptured && space;
+        if (space || key->key() == Qt::Key_Control || key->key() == Qt::Key_Meta) {
+            // If Control came up first, swallow Space repeats until its real
+            // release, including repeats arriving after a watchdog stop.
+            if (space) m_spaceCaptured = false;
+            emit straightKeyReleased();
+            return space;
+        }
+        return false;
+    }
+    if (!chord && !(space && m_spaceCaptured) && !escape)
+        return false;
+    key->accept();
+    if (type == QEvent::KeyPress && !key->isAutoRepeat()) {
+        if (escape) {
+            stop();
+        } else if (!m_spaceCaptured) {
+            m_spaceCaptured = true;
+            emit straightKeyPressed();
+        }
+    }
+    return true;
+}
+
+bool CwController::straightKeyAvailable() const
+{
+    if (remoteRadio() || (m_hooks.straightKeySupported && !m_hooks.straightKeySupported()))
+        return false;
+    const QString backend = effectiveBackend();
+    if (backend == QLatin1String("serial"))
+        return m_keyer.isOpen();
+    if (backend == QLatin1String("winkeyer"))
+        return m_winKeyer.isOpen() && m_winKeyer.version() > 0;
+    return m_hooks.straightKeySupported && m_hooks.straightKey;
+}
+
+bool CwController::setStraightContact(const QString& backend, bool down)
+{
+    if (backend == QLatin1String("serial"))
+        return m_keyer.setStraightKey(down);
+    if (backend == QLatin1String("winkeyer"))
+        return m_winKeyer.setStraightKey(down);
+    return m_hooks.straightKey && m_hooks.straightKey(down);
+}
+
+bool CwController::beginStraightKey()
+{
+    if (m_sending || straightKeyDown())
+        return false;
+    if (!straightKeyAvailable()) {
+        emit message(tr("Straight Key requires an available serial keyer (DTR/RTS) or WinKeyer."),
+                     QStringLiteral("warning"));
+        return false;
+    }
+    // Capture the owner before key-down. A disconnect or backend change
+    // must release this exact device even if it is no longer selectable.
+    m_straightBackend = effectiveBackend();
+    if (!setStraightContact(m_straightBackend, true) || !straightKeyDown()) {
+        endStraightKey();
+        emit message(tr("Straight Key could not start."), QStringLiteral("warning"));
+        return false;
+    }
+    m_straightTimeout.start();
+    if (m_hooks.straightKeyMonitor)
+        m_hooks.straightKeyMonitor(true, m_toneHz);
+    setSending(true, -1);
+    emit straightKeyChanged();
+    emit txChanged();
+    return straightKeyDown();
+}
+
+void CwController::endStraightKey()
+{
+    if (!straightKeyDown())
+        return;
+    m_straightTimeout.stop();
+    const QString backend = std::exchange(m_straightBackend, QString());
+    const bool released = setStraightContact(backend, false);
+    if (m_hooks.straightKeyMonitor)
+        m_hooks.straightKeyMonitor(false, m_toneHz);
+    setSending(false, -1);
+    emit straightKeyChanged();
+    emit txChanged();
+    if (!released)
+        emit message(tr("Straight Key release failed. Check the keyer and transmitter."),
+                     QStringLiteral("error"));
+}
+
 bool CwController::isCwActionKey(int key, int modifiers) const
 {
     return cwActionKey(key) && modifiers == int(kCwControl);
@@ -759,7 +982,7 @@ bool CwController::sendErrorProsign()
     if (m_sending || !canSend())
         return false;
     setSending(true, -1);
-    sendExpanded(QString(errorProsign));
+    sendExpanded(QString(errorProsign), false);
     return m_sending;
 }
 
@@ -860,28 +1083,29 @@ bool CwController::sendTypedText(const QString& text)
     if (ready.trimmed().isEmpty() || !canSend() || m_sending)
         return false;
     setSending(true, -1);
-    sendExpanded(ready);
+    sendExpanded(ready, false);
     return m_sending;
 }
 
-void CwController::sendExpanded(const QString& ready)
+void CwController::sendExpanded(const QString& ready, bool trackProgress)
 {
-    // Il tempo che il messaggio ci mette: serve a sapere quando l'audio finisce
-    // (non lo dice nessuno) e a non lasciare un tasto acceso per sempre.
-    const int ms = CwKeyer::millisFor(ready, m_wpm);
     const QString backend = effectiveBackend();
     // Keep the expanded text, rather than the macro template, so the
     // operator can see exactly what was submitted to the active CW path.
     // This is intentionally an in-memory transcript: it is not persisted in
     // the settings file and is bounded just like the RX decoder text.
-    appendTxTranscript(ready);
+    const qint64 start = appendTxTranscript(ready);
     if (m_rigActive || backend == QLatin1String("rigkey")) {
+        // A CAT chunk may span two macros with separate timestamps in the transcript.
         if (m_rigActive) {
-            // Another macro must not overwrite the message memory in flight.
-            m_rigQueuedText += QLatin1Char(' ') + ready;
-            return;
+            m_rigQueuedText += QLatin1Char(' ');
+            m_rigQueuedPositions.append(-1);
         }
-        m_rigQueuedText = ready;
+        m_rigQueuedText += ready;
+        for (qsizetype i = 0; i < ready.size(); ++i)
+            m_rigQueuedPositions.append(trackProgress ? start + i : -1);
+        if (m_rigActive)
+            return;
         m_rigStopArmed = true;
         // Keep the DecoDXLog behaviour for the application CAT path: the
         // radio's own CW keyer controls break-in and releases PTT between
@@ -894,16 +1118,42 @@ void CwController::sendExpanded(const QString& ready)
         sendNextRigChunk();
         return;
     }
-    if (backend == QLatin1String("remotekey")) {
-        startRemoteKey(ready);
-        return;
-    }
-    if (backend == QLatin1String("winkeyer")) {
-        m_winKeyer.send(ready, m_wpm);
-        return;
-    }
     if (backend == QLatin1String("serial")) {
-        m_keyer.send(ready, m_wpm);
+        const quint64 job = m_keyer.send(ready, m_wpm);
+        if (job && trackProgress)
+            m_serialPositions.insert(job, start);
+        return;
+    }
+
+    // Audio and remote keying submit a whole message. The WinKeyer buffers
+    // successive sends, adding a word separator after each one.
+    const bool winKeyer = backend == QLatin1String("winkeyer");
+    if (!winKeyer)
+        resetProgress();
+    QVector<CharacterStart> starts;
+    const int ms = CwKeyer::millisFor(ready, m_wpm, trackProgress ? &starts : nullptr);
+    // The audio generator stops at the waveform limit, even for long pasted text.
+    const int endMs = backend == QLatin1String("audio") ? qMin(ms, maxCwAudioMs) : ms;
+    QList<TxMark> marks;
+    for (const auto& ch : starts) {
+        if (ch.atMs >= endMs)
+            break;
+        marks.append({ch.atMs, start + ch.index});
+    }
+    if (!marks.isEmpty())
+        marks.append({endMs, -1});
+    if (winKeyer) {
+        if (!marks.isEmpty() && !ready.endsWith(QLatin1Char(' ')))
+            marks.append({ms + (8400 + m_wpm / 2) / m_wpm, -1});
+        queueProgress(marks);
+        m_winKeyer.send(ready, m_wpm);
+        if (m_winKeyer.busy())
+            advanceProgress();
+        return;
+    }
+    if (backend == QLatin1String("remotekey")) {
+        queueProgress(marks);
+        startRemoteKey(ready);
         return;
     }
     if (!m_hooks.sendAudio || !m_hooks.sendAudio(ready, m_wpm)) {
@@ -916,6 +1166,8 @@ void CwController::sendExpanded(const QString& ready)
     // real canTransmit hook in short intervals instead of adding a fixed 800 ms
     // pause after every short typed chunk.
     m_audioDone.start(ms + 100);
+    queueProgress(marks);
+    advanceProgress();
 }
 
 // ── CW a tasto verso la radio remota ───────────────────────────────────────
@@ -935,7 +1187,17 @@ void CwController::sendNextRigChunk()
         : limit > 0 ? qMin(limit, int(m_rigQueuedText.size())) : int(m_rigQueuedText.size());
     const QString chunk = m_rigQueuedText.left(count);
     m_rigQueuedText.remove(0, count);
-    const int duration = CwKeyer::millisFor(chunk, m_wpm);
+    QVector<CharacterStart> starts;
+    const int duration = CwKeyer::millisFor(chunk, m_wpm, &starts);
+    QList<TxMark> marks;
+    for (const auto& ch : starts) {
+        const auto position = m_rigQueuedPositions.at(ch.index);
+        if (position >= 0)
+            marks.append({ch.atMs, position});
+    }
+    m_rigQueuedPositions.remove(0, count);
+    if (!marks.isEmpty())
+        marks.append({duration, -1});
     const int letterGap = (3600 + m_wpm / 2) / m_wpm;
     const int tail = qMax(100, letterGap);
     const bool icom = limit == icomTextLimit;
@@ -949,18 +1211,21 @@ void CwController::sendNextRigChunk()
     m_rigWaiting = true;
     m_audioDone.start(kRigDispatchWatchdogMs);
     QPointer<CwController> self(this);
-    auto completed = [self, generation, duration, tail, icom, boundaryGap, joinedAtEnd](const QString& error) {
+    auto completed = [self, generation, duration, tail, icom, boundaryGap, joinedAtEnd, marks](const QString& error) {
         if (!self || !self->m_rigActive || generation != self->m_rigGeneration) return;
         self->m_rigWaiting = false;
         if (!error.isEmpty()) {
             self->finishRigKey(true);
             emit self->message(error, QStringLiteral("warning"));
-        } else if (icom) {
+            return;
+        }
+        const int remaining = icom ? qMax(0, int(self->m_icomDrain.remainingTime())) : 0;
+        if (icom) {
             // CI-V accepts 30 characters at a time. Refill before the last
             // mark drains (#111), but never dump the whole macro into the
             // finite FIFO (#109). Carry the unplayed part across ACKs so
             // the lead does not accumulate and the final mark is protected.
-            const int drain = qMax(0, int(self->m_icomDrain.remainingTime())) + duration + boundaryGap;
+            const int drain = remaining + duration + boundaryGap;
             self->m_icomDrain = QDeadlineTimer(drain, Qt::PreciseTimer);
             const int lead = qMin(kIcomRefillLeadMs, duration / 2);
             self->m_audioDone.start(self->m_rigQueuedText.isEmpty() ? drain + tail
@@ -968,6 +1233,8 @@ void CwController::sendNextRigChunk()
         } else {
             self->m_audioDone.start(duration + tail);
         }
+        self->queueProgress(marks, remaining);
+        self->advanceProgress();
     };
     if (m_hooks.sendRigMorseAsync) {
         if (!m_hooks.sendRigMorseAsync(chunk, m_wpm, completed))
@@ -985,6 +1252,7 @@ void CwController::finishRigKey(bool disarm)
     m_rigWaiting = false;
     m_icomDrain = QDeadlineTimer{};
     m_rigQueuedText.clear();
+    m_rigQueuedPositions.clear();
     m_audioDone.stop();
     if (m_rigPttOwned && m_hooks.rigPtt) m_hooks.rigPtt(false);
     m_rigPttOwned = false;
@@ -1035,6 +1303,8 @@ void CwController::pumpRemoteKey()
             return;
         }
         m_keySentMs += totalMs(piece);
+        if (!m_progressClock.isValid())
+            advanceProgress();
     }
     if (m_keyQueue.isEmpty()) {
         // Tutto consegnato: si aspetta che il gateway finisca di suonarlo, piu'
@@ -1064,6 +1334,7 @@ void CwController::finishRemoteKey(bool immediate)
 void CwController::stop()
 {
     emit stopRequested();
+    endStraightKey();
     // This button is an emergency release, not merely a UI-state transition.
     // Always send both stop_morse and PTT OFF: some radios keep draining an
     // internal CW memory after our duration estimate, while others do not
@@ -1099,6 +1370,7 @@ void CwController::suspend()
     m_keyer.close();
     m_winKeyer.close();
     m_started = false;
+    releaseDecoderToneHold();
     m_decoder.reset();
     m_scope.clear();
     emit decoderScopeChanged();
@@ -1107,6 +1379,8 @@ void CwController::suspend()
 
 void CwController::setSending(bool on, int macroIndex)
 {
+    if (!on)
+        resetProgress();
     if (m_sending == on && m_activeMacro == macroIndex)
         return;
     m_sending = on;
@@ -1114,23 +1388,89 @@ void CwController::setSending(bool on, int macroIndex)
     emit sendingChanged();
 }
 
-void CwController::appendTxTranscript(const QString& text)
+void CwController::setShowProgress(bool show)
+{
+    if (m_showProgress == show)
+        return;
+    m_showProgress = show;
+    save();
+    emit showProgressChanged();
+    emit txProgressIndexChanged();
+}
+
+int CwController::txProgressIndex() const
+{
+    const qint64 index = m_progressPosition - m_txBase;
+    return m_showProgress && index >= 0 && index < m_txText.size() ? int(index) : -1;
+}
+
+void CwController::setProgressPosition(qint64 position)
+{
+    const int previous = txProgressIndex();
+    m_progressPosition = position;
+    if (txProgressIndex() != previous)
+        emit txProgressIndexChanged();
+}
+
+void CwController::resetProgress()
+{
+    m_progressTimer.stop();
+    m_progressClock.invalidate();
+    m_progressMarks.clear();
+    m_serialPositions.clear();
+    setProgressPosition(-1);
+}
+
+void CwController::queueProgress(const QList<TxMark>& marks, int delayMs)
+{
+    // Keep an early CAT refill behind the text still playing in the radio.
+    qint64 base = (m_progressClock.isValid() ? m_progressClock.elapsed() : 0) + delayMs;
+    if (!m_progressMarks.isEmpty())
+        base = qMax(base, m_progressMarks.last().atMs);
+    for (const auto& mark : marks)
+        m_progressMarks.append({base + mark.atMs, mark.position});
+}
+
+void CwController::advanceProgress()
+{
+    if (m_progressMarks.isEmpty())
+        return;
+    if (!m_progressClock.isValid())
+        m_progressClock.start();
+    // Absolute deadlines avoid accumulating timer jitter over long messages.
+    const qint64 now = m_progressClock.elapsed();
+    qint64 position = m_progressPosition;
+    while (!m_progressMarks.isEmpty() && m_progressMarks.first().atMs <= now)
+        position = m_progressMarks.takeFirst().position;
+    if (!m_progressMarks.isEmpty())
+        m_progressTimer.start(int(m_progressMarks.first().atMs - now));
+    setProgressPosition(position);
+}
+
+qint64 CwController::appendTxTranscript(const QString& text)
 {
     QString clean = text;
     clean.replace(errorProsign, QStringLiteral("<HH>"));
     clean.replace(QRegularExpression(QStringLiteral("[\\r\\n]+")), QStringLiteral(" "));
     clean = clean.trimmed();
     if (clean.isEmpty())
-        return;
+        return -1;
 
+    const int previous = txProgressIndex();
     const QString line = QStringLiteral("[%1] %2")
                              .arg(QDateTime::currentDateTime().toString(QStringLiteral("HH:mm:ss")), clean);
     if (!m_txText.isEmpty())
         m_txText += QLatin1Char('\n');
     m_txText += line;
-    if (m_txText.size() > 4000)
+    if (m_txText.size() > 4000) {
+        m_txBase += m_txText.size() - 3000;
         m_txText = m_txText.right(3000);
+    }
+    const qint64 start = m_txBase + m_txText.size() - clean.size();
     emit txTranscriptChanged();
+    if (txProgressIndex() != previous)
+        emit txProgressIndexChanged();
+    return start;
 }
 
 // ── macro ──────────────────────────────────────────────────────────────────
@@ -1162,7 +1502,8 @@ bool CwController::setMacroShortcut(int index, const QString& shortcut)
     const QString normalized = shortcut.trimmed();
     const auto reserved = reservedActionShortcut(normalized);
     if (reserved != Qt::Key_unknown) {
-        emit message(reserved == Qt::Key_W ? tr("Ctrl+W is reserved for Send WX.")
+        emit message(reserved == Qt::Key_Space ? tr("Ctrl+Space is reserved for Straight Key.")
+                     : reserved == Qt::Key_W ? tr("Ctrl+W is reserved for Send WX.")
                                            : tr("Ctrl+H is reserved for the CW error signal."),
                      QStringLiteral("warning"));
         return false;

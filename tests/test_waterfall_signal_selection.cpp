@@ -34,6 +34,8 @@ private slots:
     void cwSelectionCanReturnToAutomaticSearch();
     void markerAndOperatorHintRemainVisible();
     void cwHidesTheTransmitMarkerWithoutHidingTheReceiveMarker();
+    void cwHoldOverridesOnlyTheAudioReceiveMarker();
+    void cwHoldReusesTheReceiveLineAndLabelInBothRenderers();
     void cwStationsUseGreenAndRespectCustomColours();
 };
 
@@ -85,6 +87,60 @@ void TestWaterfallSignalSelection::cwHidesTheTransmitMarkerWithoutHidingTheRecei
     QCOMPARE(source.count(QStringLiteral("bool const txVisible = m_showTxMarker && txX >= 0 && txX < w")), 2);
     QVERIFY(source.contains(QStringLiteral("ev->button() == Qt::LeftButton && m_showTxMarker")));
     QVERIFY(source.contains(QStringLiteral("ev->button() == Qt::RightButton")));
+}
+
+void TestWaterfallSignalSelection::cwHoldOverridesOnlyTheAudioReceiveMarker()
+{
+    const QString qml = readSource(QStringLiteral("qml/decodium/components/Waterfall.qml"));
+    // Evaluate the actual QML bindings with independent RX and decoder values.
+    const auto binding = [&](const QString& key, const QString& next) {
+        return functionBody(qml, key, next).mid(key.size()).trimmed();
+    };
+    const QString hzKey = QStringLiteral("readonly property int rxMarkerHz:");
+    const QString colorKey = QStringLiteral("readonly property color rxMarkerColor:");
+    const QString held = binding(QStringLiteral("cwHeldToneHz:"), hzKey);
+    const QString hz = binding(hzKey, colorKey);
+    const QString color = binding(colorKey, QStringLiteral("rxFreq:"));
+    QVERIFY(!held.isEmpty() && !hz.isEmpty() && !color.isEmpty());
+    QJSEngine engine;
+    const auto setup = engine.evaluate(QStringLiteral(
+        "var waterfallPanel = { cwModeActive: true };"
+        "var bridge = { rtlSdrRfView: false, rxFrequency: 1500, txFrequency: 1800 };"
+        "var cwModule = { decoderToneLock: 637, heldDecoderTone: 0 };"
+        "function marker(rxFreq) {"
+        "  var cwHeldToneHz = (%1);"
+        "  return [(%2), (%3)].join(',');"
+        "}").arg(held, hz, color));
+    QVERIFY2(!setup.isError(), qPrintable(setup.toString()));
+    QCOMPARE(engine.evaluate("marker(bridge.rxFrequency)").toString(), QStringLiteral("1500,#00e5ff"));
+    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 637; marker(bridge.rxFrequency)").toString(),
+             QStringLiteral("637,#ffff00"));
+    QCOMPARE(engine.evaluate("bridge.rxFrequency + ',' + bridge.txFrequency").toString(),
+             QStringLiteral("1500,1800"));
+    QCOMPARE(engine.evaluate("bridge.rtlSdrRfView = true; marker(14025000)").toString(),
+             QStringLiteral("14025000,#00e5ff"));
+    QCOMPARE(engine.evaluate("bridge.rtlSdrRfView = false; waterfallPanel.cwModeActive = false; marker(1500)").toString(),
+             QStringLiteral("1500,#00e5ff"));
+    QCOMPARE(engine.evaluate("waterfallPanel.cwModeActive = true; marker(1700)").toString(),
+             QStringLiteral("637,#ffff00"));
+    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 0; marker(1700)").toString(),
+             QStringLiteral("1700,#00e5ff"));
+
+    const auto manual = functionBody(qml, QStringLiteral("id: cwDecoderLockMarker"), QStringLiteral("id: txMarkerLine"));
+    QVERIFY(manual.contains(QStringLiteral("waterfallDisplay.cwHeldToneHz <= 0 && toneHz > 0")));
+    QCOMPARE(qml.count(QStringLiteral("xForFreq(waterfallDisplay.rxMarkerHz)")), 2);
+    QVERIFY(qml.contains(QStringLiteral("text: \"RX \" + waterfallDisplay.rxMarkerHz")));
+}
+
+void TestWaterfallSignalSelection::cwHoldReusesTheReceiveLineAndLabelInBothRenderers()
+{
+    const auto source = readSource(QStringLiteral("src/ui/PanadapterItem.cpp"));
+    QVERIFY(source.contains(QStringLiteral("return {heldToneHz, QColor(255, 255, 0)")));
+    QVERIFY(source.contains(QStringLiteral("return {rxFreq, QColor(0, 229, 255)")));
+    QCOMPARE(source.count(QStringLiteral("rxMarkerFor(m_rxFreq, m_cwHeldToneHz)")), 2);
+    QCOMPARE(source.count(QStringLiteral("rxX = fToX(rx.hz)")), 2);
+    QCOMPARE(source.count(QStringLiteral("rx.drawLine(p, rxX, h)")), 2);
+    QCOMPARE(source.count(QStringLiteral("QStringLiteral(\"RX %1\").arg(rx.hz), rx.color")), 2);
 }
 
 void TestWaterfallSignalSelection::cwStationsUseGreenAndRespectCustomColours()

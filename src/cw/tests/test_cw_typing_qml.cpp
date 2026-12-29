@@ -1,22 +1,122 @@
 #include "CwController.h"
 #include "CwCatText.h"
+#include "MultiCwController.h"
 
+#include <QFile>
 #include <QGuiApplication>
+#include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QtEndian>
+#include <cmath>
 #include <memory>
 
 using namespace decodium::cw;
 
 class TestCwTypingQml : public QObject {
     Q_OBJECT
+
+    static void verifyTxHeader(QQuickWindow *window, bool paired)
+    {
+        auto *box = window->findChild<QQuickItem *>("cwTxTranscriptBox");
+        auto *viewport = window->findChild<QQuickItem *>("cwControlsViewport");
+        auto *typing = window->findChild<QQuickItem *>("cwTxWhileTyping");
+        QVERIFY(box && viewport && typing);
+        const auto bounds = box->mapRectToScene(box->boundingRect());
+        const auto typed = typing->mapRectToScene(typing->boundingRect());
+        QList<QRectF> actions;
+        for (const char *name : {"cwStraightKey", "cwErrorSignal", "cwShowProgress", "cwClearTx"}) {
+            auto *item = window->findChild<QQuickItem *>(name);
+            QVERIFY2(item && item->isVisible() && item->height() > 0, name);
+            QVERIFY2(item->width() + 1 >= item->implicitWidth(), name);
+            QVERIFY2(viewport->boundingRect().contains(item->mapRectToItem(viewport, item->boundingRect())), name);
+            const auto rect = item->mapRectToScene(item->boundingRect());
+            QVERIFY2(rect.left() >= bounds.left() && rect.right() <= bounds.right(), name);
+            QVERIFY2(rect.bottom() <= bounds.top(), name);
+            QVERIFY2(typed.bottom() <= rect.top() || typed.right() <= rect.left(), name);
+            actions.append(rect);
+        }
+        const int columns = paired ? 2 : 4;
+        for (int i = 1; i < actions.size(); ++i) {
+            if (i % columns) {
+                QCOMPARE(actions[i].top(), actions[i - 1].top());
+                QVERIFY(actions[i].left() >= actions[i - 1].right());
+            }
+            if (i >= columns) {
+                QCOMPARE(actions[i].left(), actions[i - columns].left());
+                QVERIFY(actions[i].top() >= actions[i - columns].bottom());
+            }
+        }
+    }
+
 private slots:
+    void clearResetsMultiSignalWithoutSwitchingItOff()
+    {
+        QFile file(QFINDTESTDATA("../../../tests/fixtures/cw/multicw-5.s16le"));
+        QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.errorString()));
+        const auto bytes = file.readAll();
+        QVector<short> samples(bytes.size() / sizeof(qint16));
+        qFromLittleEndian<qint16>(bytes.constData(), samples.size(), samples.data());
+
+        CwController cw;
+        MultiCwController multi;
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        engine.rootContext()->setContextProperty("multiCwModule", &multi);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(1280, 900);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *clear = window->findChild<QQuickItem *>("cwClearDecoders");
+        auto *list = window->findChild<QQuickItem *>("cwMultiSignalList");
+        auto *toggle = window->findChild<QQuickItem *>("cwMultiSignal");
+        QVERIFY(clear && list && toggle);
+        const auto clickClear = [&] {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              clear->mapToScene(clear->boundingRect().center()).toPoint());
+        };
+
+        multi.setActive(true);
+        multi.feed(samples, 12000);
+        QTRY_COMPARE(list->property("count").toInt(), 5);
+        QVERIFY(list->isVisible());
+        QSignalSpy singleCleared(&cw, &CwController::decodedStationsCleared);
+        QSignalSpy toggled(&multi, &MultiCwController::activeChanged);
+        // More audio may still be waiting for the throttled display update.
+        multi.feed(samples.first(12000), 12000);
+        clickClear();
+        QCOMPARE(singleCleared.count(), 1);
+        QCOMPARE(list->property("count").toInt(), 0);
+        QVERIFY(!list->isVisible());
+        QCOMPARE(toggled.count(), 0);
+        QVERIFY(toggle->property("checked").toBool());
+        multi.feed(QVector<short>(36000, 0), 12000);
+        QTest::qWait(250);
+        QVERIFY(multi.channels().isEmpty());
+
+        // New signals are still decoded. Clear also removes hidden results.
+        multi.feed(samples, 12000);
+        QTRY_COMPARE(list->property("count").toInt(), 5);
+        multi.setActive(false);
+        QVERIFY(!multi.channels().isEmpty());
+        clickClear();
+        QVERIFY(!multi.active());
+        QVERIFY(multi.channels().isEmpty());
+        multi.setActive(true);
+        QCOMPARE(list->property("count").toInt(), 0);
+    }
+
     void centerTargetIsLocalAndExplained_data()
     {
         QTest::addColumn<int>("width");
@@ -82,6 +182,62 @@ private slots:
         QCOMPARE(pttChanges, 0);
     }
 
+    void holdButtonCapturesAutoToneAndReleasesIt()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings settings(dir.filePath("cw.ini"), QSettings::IniFormat);
+        CwController cw;
+        cw.deferStart(&settings);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(640, 800);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *tone = window->findChild<QQuickItem *>("cwDecoderTone");
+        auto *hold = window->findChild<QQuickItem *>("cwHoldDecoderTone");
+        QVERIFY(hold && tone);
+        QTRY_VERIFY(hold->isVisible() && hold->isEnabled());
+        const auto bounds = hold->mapRectToScene(hold->boundingRect());
+        const auto combo = tone->mapRectToScene(tone->boundingRect());
+        QVERIFY(bounds.left() >= combo.right() && bounds.right() <= window->width());
+        QVERIFY(combo.top() <= bounds.center().y() && combo.bottom() >= bounds.center().y());
+        auto clickHold = [&] {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              hold->mapToScene(hold->boundingRect().center()).toPoint());
+        };
+        QVector<short> audio(6000, 0);
+        bool down = false;
+        for (const auto& event : timelineFor("CQ CQ CQ DE IU8LMC TEST", 20)) {
+            for (int i = 0; i < event.deltaMs * 12; ++i)
+                audio.append(down ? short(8000 * std::sin(audio.size() * 2.0 * 3.141592653589793 * 641 / 12000)) : 0);
+            down = event.down;
+        }
+        cw.feedRxAudio(audio, 12000);
+        clickHold();
+        QCOMPARE(cw.heldDecoderTone(), 641);
+        QVERIFY(window->property("toneHeld").toBool());
+        QCOMPARE(tone->property("currentText").toString(), QStringLiteral("641 Hz"));
+        clickHold();
+        QCOMPARE(cw.decoderToneLock(), 0);
+        QVERIFY(!window->property("toneHeld").toBool());
+        QCOMPARE(tone->property("currentText").toString(), QStringLiteral("Auto"));
+        cw.setDecoderToneLock(637);
+        QCOMPARE(tone->property("currentText").toString(), QStringLiteral("637 Hz"));
+        QVERIFY(!hold->isEnabled());
+        cw.setDecoderToneLock(0);
+        cw.feedRxAudio(audio, 12000);
+        clickHold();
+        QCOMPARE(cw.heldDecoderTone(), 641);
+        window->close();
+        QTRY_COMPARE(cw.decoderToneLock(), 0);
+    }
+
     void wideWindowFitsOperatingControlsAndMacrosOnOneRowEach()
     {
         QTemporaryDir dir;
@@ -120,7 +276,7 @@ private slots:
         QVERIFY(centre);
         const auto centreLine = centre->mapToScene(centre->boundingRect().center()).y();
         qreal right = 0;
-        for (const char *name : {"cwCenterTarget", "cwReceiveSideband", "cwDecoderTone",
+        for (const char *name : {"cwCenterTarget", "cwReceiveSideband", "cwDecoderTone", "cwHoldDecoderTone",
                                  "cwDecoderSpeed", "cwKeySpeed", "cwMultiSignal",
                                  "cwVfoFrequency", "cwAutoCenter"}) {
             auto *control = window->findChild<QQuickItem *>(QString::fromLatin1(name));
@@ -167,6 +323,17 @@ private slots:
         auto *field = window->findChild<QQuickItem *>("cwFreeText");
         QVERIFY(field);
         field->forceActiveFocus();
+        // The IC-7100 text path cannot drive an immediate contact. Swallow
+        // the reserved chord without typing a space, sending HH or keying.
+        auto* manual = window->findChild<QQuickItem*>("cwStraightKey");
+        QVERIFY(manual && !manual->property("live").toBool());
+#ifdef Q_OS_MACOS
+        QTest::keyClick(window, Qt::Key_Space, Qt::MetaModifier);
+#else
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+#endif
+        QVERIFY(frames.isEmpty() && cw.txText().isEmpty() && !cw.sending());
+        QVERIFY(field->property("text").toString().isEmpty());
         const QString text = QStringLiteral("&$!_;");
         for (QChar c : text)
             QTest::keyClick(window, c.toLatin1());
@@ -288,9 +455,7 @@ private slots:
         // The bottom of the compact window is reached by scrolling.
         QVERIFY(viewport->setProperty("contentY", qMax(0.0, viewport->property("contentHeight").toReal() - viewport->height())));
         QTRY_VERIFY(viewport->boundingRect().contains(error->mapRectToItem(viewport, error->boundingRect())));
-        QVERIFY(error->x() >= typing->x() + typing->width());
-        QVERIFY(clear->x() >= error->x() + error->width());
-        QVERIFY(clear->mapRectToScene(clear->boundingRect()).right() <= window->width());
+        verifyTxHeader(window, false);
 
         cw.setMacro(0, "Report", "579");
         cw.sendMacro(0, {});
@@ -344,6 +509,252 @@ private slots:
         QTRY_COMPARE(frames.size(), before + 1);
         QCOMPARE(frames.last(), QStringLiteral("^HH"));
         cw.stop();
+    }
+
+    void showProgressFollowsTextWithoutEditingIt()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QSettings settings(dir.filePath("cw.ini"), QSettings::IniFormat);
+        CwController cw;
+        CwController::Hooks hooks;
+        hooks.sendAudio = [](const QString&, int) { return true; };
+        cw.setHooks(hooks);
+        cw.start(&settings);
+        cw.setWpm(40);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(1280, 900);
+        window->show();
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        auto *box = window->findChild<QQuickItem *>("cwTxTranscriptBox");
+        auto *tx = window->findChild<QQuickItem *>("cwTxTranscriptText");
+        auto *progress = window->findChild<QQuickItem *>("cwShowProgress");
+        auto *mark = window->findChild<QQuickItem *>("cwTxProgressMark");
+        auto *typing = window->findChild<QQuickItem *>("cwTxWhileTyping");
+        auto *clear = window->findChild<QQuickItem *>("cwClearTx");
+        QVERIFY(box && tx && progress && mark && typing && clear);
+        QTRY_VERIFY(progress->isEnabled() && progress->width() > 0);
+        verifyTxHeader(window, false);
+        const auto click = [window](QQuickItem *item) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        QVERIFY(cw.showProgress() && progress->property("checked").toBool());
+        QVERIFY(!mark->isVisible());
+        click(progress);
+        QTRY_VERIFY(!cw.showProgress() && !progress->property("checked").toBool());
+        settings.sync();
+        {
+            CwController restored;
+            restored.start(&settings);
+            QVERIFY(!restored.showProgress());
+        }
+
+        // Force soft wrapping and a transcript taller than its scroll area.
+        window->setProperty("trafficSplitRatio", 1.0);
+        QTRY_COMPARE(box->width(), 180.0);
+        // GridLayout rearranges the controls on its next polish pass.
+        QTRY_VERIFY(progress->x() + progress->width() <= box->width());
+        verifyTxHeader(window, true);
+        cw.sendText(QString(900, QLatin1Char('T')), {});
+        QTRY_VERIFY(cw.sending() && tx->height() > box->height());
+        QVERIFY(!mark->isVisible());
+        const QString transcript = cw.txText();
+        click(progress);
+        QTRY_VERIFY(cw.showProgress() && mark->isVisible() && mark->width() > 1);
+        QTRY_VERIFY(box->boundingRect().contains(mark->mapRectToItem(box, mark->boundingRect())));
+        const auto firstIndex = cw.txProgressIndex();
+        QVERIFY(firstIndex >= 0);
+        const auto firstPosition = mark->position();
+        QVERIFY(QMetaObject::invokeMethod(tx, "select", Q_ARG(int, 1), Q_ARG(int, 3)));
+        QTRY_VERIFY_WITH_TIMEOUT(cw.txProgressIndex() > firstIndex && mark->position() != firstPosition, 2000);
+        QCOMPARE(tx->property("selectedText").toString(), transcript.mid(1, 2));
+        QCOMPARE(tx->property("text").toString(), transcript);
+
+        click(typing);
+        QTRY_VERIFY(!progress->isEnabled() && !mark->isVisible());
+        click(progress);
+        QVERIFY(cw.showProgress() && progress->property("checked").toBool());
+        click(typing);
+        QTRY_VERIFY(progress->isEnabled() && mark->isVisible());
+        cw.stop();
+        QTRY_VERIFY(!mark->isVisible());
+        QCOMPARE(cw.txText(), transcript);
+        cw.sendText("TTTTTT", {});
+        QTRY_VERIFY(mark->isVisible());
+        click(clear);
+        QTRY_VERIFY(!mark->isVisible() && cw.txText().isEmpty());
+        cw.stop();
+    }
+
+    void straightKeyKeepsTypingAndTranscriptUntouched()
+    {
+        QVector<bool> edges;
+        QStringList sent;
+        CwController cw;
+        CwController::Hooks hooks;
+        hooks.straightKeySupported = [] { return true; };
+        hooks.straightKey = [&](bool down) { edges.append(down); return true; };
+        hooks.sendAudio = [&](const QString& text, int) { sent << text; return true; };
+        cw.setHooks(hooks);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->show();
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        auto *field = window->findChild<QQuickItem *>("cwFreeText");
+        auto *typing = window->findChild<QQuickItem *>("cwTxWhileTyping");
+        auto *button = window->findChild<QQuickItem *>("cwStraightKey");
+        auto *error = window->findChild<QQuickItem *>("cwErrorSignal");
+        QVERIFY(field && typing && button && error);
+        QTRY_VERIFY(button->property("live").toBool());
+        window->setProperty("transmitWhileTyping", true);
+        field->setProperty("text", "CQ");
+        field->forceActiveFocus();
+        QSignalSpy transcript(&cw, &CwController::txTranscriptChanged);
+#ifdef Q_OS_MACOS
+        constexpr auto control = Qt::MetaModifier;
+        constexpr auto controlKey = Qt::Key_Meta;
+#else
+        constexpr auto control = Qt::ControlModifier;
+        constexpr auto controlKey = Qt::Key_Control;
+#endif
+        const auto press = [&] { QTest::keyPress(window, Qt::Key_Space, control); };
+        const auto release = [&] { QTest::keyRelease(window, Qt::Key_Space, control); };
+        press();
+        QCOMPARE(edges, QVector<bool>{true});
+        QVERIFY(cw.straightKeyDown() && cw.sending());
+        QVERIFY(button->property("armed").toBool() && button->property("danger").toBool());
+        QVERIFY(!error->property("live").toBool());
+        for (auto type : {QEvent::KeyRelease, QEvent::KeyPress}) {
+            QKeyEvent repeat(type, Qt::Key_Space, control, QStringLiteral(" "), true);
+            QCoreApplication::sendEvent(window, &repeat);
+        }
+        QCOMPARE(edges, QVector<bool>{true});
+        release();
+        QCOMPARE(edges, (QVector<bool>{true, false}));
+        QVERIFY(!cw.straightKeyDown() && !cw.sending());
+        QVERIFY(!button->property("armed").toBool());
+        QCOMPARE(field->property("text").toString(), QStringLiteral("CQ"));
+
+        // A non-editor can also own focus. Releasing Control first must
+        // unkey immediately, before the Space release arrives.
+        typing->forceActiveFocus();
+        press();
+        QVERIFY(cw.straightKeyDown());
+        QTest::keyRelease(window, controlKey);
+        QVERIFY(!cw.straightKeyDown());
+        QTest::keyRelease(window, Qt::Key_Space);
+        QCOMPARE(edges.size(), 4);
+        press();
+        QVERIFY(cw.straightKeyDown());
+        QTest::keyClick(window, Qt::Key_Escape, control);
+        QVERIFY(!cw.straightKeyDown());
+        release();
+        QCOMPARE(edges.size(), 6);
+
+        // A blocked press must never turn into a delayed transmission.
+        window->setProperty("queuedTypedText", "K");
+        press();
+        window->setProperty("queuedTypedText", "");
+        release();
+        for (const char *name : {"cwMacroEditor", "cwSetupPopup"}) {
+            auto *popup = window->findChild<QObject *>(QString::fromLatin1(name));
+            QVERIFY(popup);
+            QVERIFY(QMetaObject::invokeMethod(popup, "open"));
+            QTRY_VERIFY(popup->property("visible").toBool());
+            press();
+            release();
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(!popup->property("visible").toBool());
+        }
+        QCOMPARE(edges.size(), 6);
+        press();
+        QVERIFY(cw.straightKeyDown());
+        QEvent deactivate(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(window, &deactivate);
+        QVERIFY(!cw.straightKeyDown());
+        release();
+        QCOMPARE(edges.size(), 8);
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        press();
+        QVERIFY(cw.straightKeyDown());
+        window->hide();
+        QTRY_VERIFY(!cw.straightKeyDown());
+        QCOMPARE(edges.size(), 10);
+        QVERIFY(window->property("queuedTypedText").toString().isEmpty());
+        QCOMPARE(window->property("queuedErrorAt").toInt(), -1);
+        QVERIFY(sent.isEmpty() && cw.txText().isEmpty() && transcript.isEmpty());
+    }
+
+    void straightKeyMouseReleaseAndDragOutside()
+    {
+        QVector<bool> edges;
+        CwController cw;
+        CwController::Hooks hooks;
+        hooks.straightKeySupported = [] { return true; };
+        hooks.straightKey = [&](bool down) { edges.append(down); return true; };
+        hooks.sendAudio = [](const QString&, int) { return true; };
+        cw.setHooks(hooks);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("cwModule", &cw);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(CW_WINDOW_QML)));
+        std::unique_ptr<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.get());
+        QVERIFY(window);
+        window->resize(640, 640);
+        window->setProperty("trafficSplitRatio", 1.0);
+        window->show();
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        auto *button = window->findChild<QQuickItem *>("cwStraightKey");
+        auto *error = window->findChild<QQuickItem *>("cwErrorSignal");
+        auto *clear = window->findChild<QQuickItem *>("cwClearTx");
+        auto *box = window->findChild<QQuickItem *>("cwTxTranscriptBox");
+        auto *viewport = window->findChild<QQuickItem *>("cwControlsViewport");
+        QVERIFY(button && error && clear && box && viewport);
+        QTRY_VERIFY(button->property("live").toBool() && button->width() > 0);
+        QTRY_COMPARE(box->width(), 180.0);
+        QVERIFY(viewport->setProperty("contentY", qMax(0.0, viewport->property("contentHeight").toReal() - viewport->height())));
+        QTRY_VERIFY(viewport->boundingRect().contains(button->mapRectToItem(viewport, button->boundingRect())));
+        QCOMPARE(button->property("label").toString(), QStringLiteral("Straight Key"));
+        verifyTxHeader(window, true);
+        const auto point = button->mapToScene(button->boundingRect().center()).toPoint();
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, point);
+        QVERIFY(edges.isEmpty());
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, point);
+        QVERIFY(cw.straightKeyDown());
+        // A competing keyboard press/release must not unkey the mouse.
+#ifdef Q_OS_MACOS
+        QTest::keyClick(window, Qt::Key_Space, Qt::MetaModifier);
+#else
+        QTest::keyClick(window, Qt::Key_Space, Qt::ControlModifier);
+#endif
+        QCOMPARE(edges, QVector<bool>{true});
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
+        QCOMPARE(edges, (QVector<bool>{true, false}));
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, point);
+        QVERIFY(cw.straightKeyDown());
+        QTest::mouseMove(window, point - QPoint(0, 40), 20);
+        QTRY_VERIFY(!cw.straightKeyDown());
+        QTest::mouseMove(window, point, 20);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
+        QCOMPARE(edges, (QVector<bool>{true, false, true, false}));
+        QVERIFY(cw.txText().isEmpty());
     }
 
     void stopButtonAlwaysRequestsEmergencyRelease()

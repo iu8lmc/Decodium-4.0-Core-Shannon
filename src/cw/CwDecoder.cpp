@@ -77,8 +77,28 @@ void CwDecoder::setSampleRate(int sampleRate)
 
 void CwDecoder::setTone(int hz)
 {
+    // A fixed pitch is not an Auto measurement. Wait for updateScope() to
+    // process a full frame, keeping the Morse history and pending samples.
+    if (m_tone > 0 && hz <= 0)
+        m_scope.reading = false;
     m_tone = hz > 0 ? hz : 0;
     applyDecodeParameters();
+}
+
+int CwDecoder::toneForHold() const
+{
+    // toneHz() deliberately survives silence. Require a current reading that
+    // passed the same stability and quality checks as decoded characters.
+    if (m_tone || m_qualityStreak < kRequiredQualityFrames || !m_scope.reading
+        || m_toneHz < 200 || m_toneHz > 1200)
+        return 0;
+    // The analysis window spans three seconds. Look for an actual mark
+    // in the last second, allowing the operator to click between letters.
+    const auto& signal = m_scope.signal;
+    const auto recent = signal.cend() - signal.size() / 3;
+    const bool active = std::any_of(recent, signal.cend(),
+        [this](float value) { return value > m_scope.level; });
+    return active ? qRound(m_toneHz) : 0;
 }
 
 void CwDecoder::setSpeed(int wpm)

@@ -3182,6 +3182,8 @@ add_executable (decodium_qml
   src/services/UsStateDataManager.h
   src/models/DecodeListModel.cpp
   src/models/DecodeListModel.h
+  src/models/DecodeSequenceCounter.cpp
+  src/models/DecodeSequenceCounter.h
   lib/persistence/DecodeHistoryWorker.cpp
   lib/persistence/DecodeHistoryWorker.h
   Web/DecodiumWebServer.cpp

@@ -6,6 +6,7 @@
 #include <QtTest>
 #include "Sequencer/Ft2TimerRules.hpp"
 #include "Sequencer/HoundExchange.hpp"
+#include "Radio.hpp"
 
 #include "Sequencer/QsoSequencerRules.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -439,6 +440,32 @@ private slots:
     using decodium::seq::directedPeerTokenFromMessage;
     QCOMPARE (directedPeerTokenFromMessage ("IU8LMC IK8OLM -10", "IU8LMC", "IU8LMC"),
               QString ("IK8OLM"));
+  }
+
+  void districtAndStateCallsignSuffixes ()
+  {
+    using namespace decodium::seq;
+    // America250 uses the district and state as a suffix on a US call (issue 136).
+    for (QString const& call : QStringList {"W1AW/0NE", "W1AW/0MN", "W1AW/0KS", "W1AW/0IA",
+                                          "W1AW/0CO", "W1AW/1MA", "W1AW/1VT", "W1MA/1MA",
+                                          "W1AW/7UT", "K1A/0NE", "W1AW/0", "1A/K1ABC"}) {
+      QVERIFY2 (isStrictAmateurCallsignToken (call), qPrintable (call));
+      QVERIFY2 (isPlausibleDecodedCallsignToken (call), qPrintable (call));
+    }
+    QVERIFY (isPlausibleDecodedCallsignToken ("<w1aw/0mn>"));
+    QCOMPARE (Radio::base_callsign ("K1A/0NE"), QString ("K1A"));
+    QCOMPARE (Radio::effective_prefix ("w1aw/1ma"), QString ("W1AW"));
+    QCOMPARE (Radio::effective_prefix ("W1AW/7AZ"), QString ("W1AW"));
+    QCOMPARE (Radio::effective_prefix ("W1AW/KH6"), QString ("KH6"));
+    QCOMPARE (Radio::effective_prefix ("IT9JUI/7AZ"), QString ("7AZ"));
+    QCOMPARE (decodedDxCallToken ("CQ W1AW/0NE"), QString ("W1AW/0NE"));
+    QCOMPARE (decodedDxCallToken ("<K3RH> W1AW/0NE RRR"), QString ("W1AW/0NE"));
+
+    for (QString const& call : QStringList {"0NE/W1AW", "1MA/W1AW", "W1AW/0Z4", "W1AW/1M",
+                                          "W1AW/00", "W1AW/0NE/P", "ABCD/0NE", "W1AW/0ZZ",
+                                          "W1AW/0MA", "W1AW/1NE", "IT9JUI/0NE"}) {
+      QVERIFY2 (!isPlausibleDecodedCallsignToken (call), qPrintable (call));
+    }
   }
 
   void uncommonAndPortableCallsignParsing ()

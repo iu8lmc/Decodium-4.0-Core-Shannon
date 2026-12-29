@@ -35,6 +35,8 @@ GlassWindow {
         if (cw) {
             cw.ensureStarted()
             cw.refreshTransmitState()
+            if (typeof cw.setStraightKeyWindow === "function")
+                cw.setStraightKeyWindow(win)
         }
     }
     readonly property var tm: eng ? eng.themeManager : null
@@ -81,7 +83,35 @@ GlassWindow {
     readonly property int trafficDividerWidth: 14
 
     readonly property bool canSend: !!(cw && cw.canSend)
+    readonly property bool toneHeld: !!cw && cw.heldDecoderTone > 0
     readonly property bool cwKeysActive: !!cw && win.active && !macroEditor.visible && !setup.visible
+    readonly property bool straightKeyAvailable: !!(cw && cw.straightKeyAvailable)
+    readonly property bool straightKeyDown: !!(cw && cw.straightKeyDown)
+    readonly property string straightKeyRequirement: qsTr("Straight Key requires a serial DTR/RTS keyer or a WinKeyer.")
+    readonly property bool straightKeyReady: cwKeysActive && visible && straightKeyAvailable
+                                              && !cw.sending && !straightKeyDown && !(eng && eng.transmitting)
+                                              && !flushingTypedInput && queuedErrorAt < 0 && queuedTypedText.length === 0
+    // Only the input that started this press may release it. A second
+    // input while busy is ignored, never queued for later transmission.
+    property string straightKeySource: ""
+    function pressStraightKey(source) {
+        if (!cwKeysActive || !visible || straightKeySource !== "") return
+        if (!straightKeyAvailable) {
+            win.say(straightKeyRequirement, "warning")
+            return
+        }
+        if (!straightKeyReady) return
+        straightKeySource = source
+        if (!cw.beginStraightKey()) straightKeySource = ""
+    }
+    function releaseStraightKey(source) {
+        if (!straightKeySource || (source && source !== straightKeySource)) return
+        straightKeySource = ""
+        if (cw) cw.endStraightKey()
+    }
+    onStraightKeyDownChanged: if (!straightKeyDown) straightKeySource = ""
+    onStraightKeyAvailableChanged: if (!straightKeyAvailable) releaseStraightKey()
+    onCwKeysActiveChanged: if (!cwKeysActive) releaseStraightKey()
     readonly property bool weatherComplete: wxField.text.trim().length > 0 && tempField.text.trim().length > 0
     readonly property bool weatherReady: canSend && !cw.sending && queuedErrorAt < 0
                                          && queuedTypedText.trim().length === 0 && weatherComplete
@@ -90,7 +120,8 @@ GlassWindow {
         else if (!weatherComplete) say(qsTr("Enter both WX and Temp before sending."), "warning")
     }
     function cwActionKey(event) {
-        return cwKeysActive && cw.isCwActionKey(event.key, event.modifiers)
+        return cwKeysActive && typeof cw.isCwActionKey === "function"
+               && cw.isCwActionKey(event.key, event.modifiers)
     }
     function macroKeyIndex(event) {
         if (!cw || !win.active || !canSend || macroEditor.visible || setup.visible
@@ -116,7 +147,7 @@ GlassWindow {
             event.accepted = true
             if (event.isAutoRepeat) return
             if (event.key === Qt.Key_W) requestWeather()
-            else requestErrorSignal()
+            else if (event.key === Qt.Key_H) requestErrorSignal()
             return
         }
         var index = macroKeyIndex(event)
@@ -152,10 +183,13 @@ GlassWindow {
     // Il decodificatore riceve l'audio solo mentre la finestra e' aperta.
     onVisibleChanged: {
         if (eng) eng.cwInAscolto = visible
+        if (!visible) releaseStraightKey()
         if (!visible) clearTypingQueue()
         if (!visible && multiCw) multiCw.active = false
     }
     onClosing: function(close) {
+        releaseStraightKey()
+        if (toneHeld) cw.decoderToneLock = 0
         if (eng) eng.cwInAscolto = false
         if (multiCw) multiCw.active = false
         // Closing a window during a macro is also an explicit emergency stop.
@@ -164,6 +198,7 @@ GlassWindow {
         releaseRequested()
     }
     Component.onDestruction: {
+        releaseStraightKey()
         if (eng) eng.cwInAscolto = false
         if (multiCw) multiCw.active = false
     }
@@ -275,7 +310,7 @@ GlassWindow {
         if (cw) cw.stop()
     }
     function requestErrorSignal() {
-        if (!cw || queuedErrorAt >= 0 || !cw.errorProsignSupported || (!canSend && !cw.sending))
+        if (!cw || straightKeyDown || queuedErrorAt >= 0 || !cw.errorProsignSupported || (!canSend && !cw.sending))
             return
         queuedErrorAt = queuedTypedText.length
         flushTypedInput()
@@ -318,6 +353,14 @@ GlassWindow {
         target: win.cw
         function onMessage(text, level) { win.say(text, level) }
     }
+    // The window event filter receives both edges even when a text field
+    // or a checkbox owns focus. A Shortcut would consume only the press.
+    Connections {
+        target: win.cw
+        ignoreUnknownSignals: true
+        function onStraightKeyPressed() { win.pressStraightKey("keyboard") }
+        function onStraightKeyReleased() { win.releaseStraightKey("keyboard") }
+    }
     Connections {
         target: win.eng
         function onDxCallChanged() { if (win.eng) callField.text = win.eng.dxCall }
@@ -348,9 +391,12 @@ GlassWindow {
         property bool danger: false
         property bool live: true
         property bool armed: false
+        property bool momentary: false
+        property bool compact: false
         readonly property bool hovered: btnMA.containsMouse
         signal clicked()
-        implicitWidth: btnTxt.implicitWidth + 22
+        signal held(bool down)
+        implicitWidth: btnTxt.implicitWidth + (compact ? 10 : 22)
         implicitHeight: 28
         radius: 5
         opacity: btn.live ? 1.0 : 0.4
@@ -371,8 +417,13 @@ GlassWindow {
             id: btnMA
             anchors.fill: parent
             hoverEnabled: true
+            preventStealing: btn.momentary
             cursorShape: btn.live ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: if (btn.live) btn.clicked()
+            onPressed: if (btn.momentary && btn.live) btn.held(true)
+            onReleased: if (btn.momentary) btn.held(false)
+            onCanceled: if (btn.momentary) btn.held(false)
+            onExited: if (btn.momentary) btn.held(false)
+            onClicked: if (btn.live && !btn.momentary) btn.clicked()
         }
     }
     component Field: TextField {
@@ -839,7 +890,7 @@ GlassWindow {
 
         Text {
             Layout.fillWidth: true
-            visible: !win.canSend
+            visible: !win.canSend && !win.straightKeyDown
             wrapMode: Text.Wrap
             color: win.cWarn
             font.pixelSize: 12
@@ -1007,12 +1058,56 @@ GlassWindow {
             ColumnLayout {
                 spacing: 1
                 Lbl { text: qsTr("Decoder tone") }
-                CwCombo {
-                    objectName: "cwDecoderTone"
-                    readonly property var choices: [0, 400, 500, 550, 570, 575, 600, 610, 615, 620, 625, 630, 650, 700, 800, 1000]
-                    model: choices.map(hz => hz === 0 ? qsTr("Auto") : hz + " Hz")
-                    currentIndex: win.cw ? choices.indexOf(win.cw.decoderToneLock) : 0
-                    onActivated: (row) => win.cw.decoderToneLock = choices[row]
+                RowLayout {
+                    spacing: 5
+                    CwCombo {
+                        objectName: "cwDecoderTone"
+                        readonly property int selectedHz: win.cw ? win.cw.decoderToneLock : 0
+                        readonly property var presets: [0, 400, 500, 550, 570, 575, 600, 610, 615, 620, 625, 630, 650, 700, 800, 1000]
+                        // Hold and waterfall clicks can land between the presets.
+                        readonly property var choices: presets.includes(selectedHz) ? presets
+                            : presets.concat([selectedHz]).sort((a, b) => a - b)
+                        model: choices.map(hz => hz === 0 ? qsTr("Auto") : hz + " Hz")
+                        currentIndex: choices.indexOf(selectedHz)
+                        onActivated: (row) => win.cw.decoderToneLock = choices[row]
+                    }
+                    DecoTemplates.Button {
+                        id: holdToneButton
+                        objectName: "cwHoldDecoderTone"
+                        text: qsTr("Hold")
+                        implicitWidth: holdLabel.implicitWidth + 18
+                        implicitHeight: 36
+                        enabled: !!win.cw && win.cw.decoderOn && (win.toneHeld || win.cw.decoderToneLock === 0)
+                        opacity: enabled ? 1 : 0.45
+                        hoverEnabled: true
+                        Accessible.name: qsTr("Hold decoder tone")
+                        Accessible.checkable: true
+                        Accessible.checked: win.toneHeld
+                        Accessible.description: win.toneHeld
+                            ? qsTr("Holding %1 Hz. Click to return to Auto.").arg(win.cw.heldDecoderTone)
+                            : qsTr("With Decoder tone on Auto, hold the current CW signal without retuning the radio.")
+                        DecoTemplates.ToolTip.visible: hovered
+                        DecoTemplates.ToolTip.delay: 450
+                        DecoTemplates.ToolTip.text: Accessible.description
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        background: Rectangle {
+                            radius: 5
+                            border.width: holdToneButton.visualFocus ? 2 : 1
+                            border.color: win.toneHeld ? "#ffdf36" : win.cAccent
+                            color: win.toneHeld ? "#ffdf36" : (holdToneButton.hovered
+                                   ? Qt.rgba(win.cAccent.r, win.cAccent.g, win.cAccent.b, 0.16) : "transparent")
+                        }
+                        contentItem: Text {
+                            id: holdLabel
+                            text: holdToneButton.text
+                            color: win.toneHeld ? "#18212a" : win.cAccent
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
+                        onClicked: win.cw.toggleDecoderToneHold()
+                    }
                 }
             }
             ColumnLayout {
@@ -1109,7 +1204,7 @@ GlassWindow {
                     Btn {
                         objectName: "cwAutoCenter"
                         label: qsTr("Center CW")
-                        live: win.tuneReady && win.cw.decoderOn
+                        live: win.tuneReady && win.cw.decoderOn && !win.toneHeld
                         onClicked: win.cw.centerSignal()
                     }
                 }
@@ -1148,11 +1243,19 @@ GlassWindow {
                 font.family: win.mono
                 font.pixelSize: 11
             }
-            Btn { label: qsTr("Clear"); onClicked: win.cw.clearDecoder() }
+            Btn {
+                objectName: "cwClearDecoders"
+                label: qsTr("Clear")
+                onClicked: {
+                    if (win.cw) win.cw.clearDecoder()
+                    if (win.multiCw) win.multiCw.clear()
+                }
+            }
         }
 
         ListView {
             id: multiCwList
+            objectName: "cwMultiSignalList"
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(125, Math.max(28, contentHeight))
             visible: !!win.multiCw && win.multiCw.active && count > 0
@@ -1356,9 +1459,11 @@ GlassWindow {
                 Layout.minimumHeight: 42
                 font.capitalization: Font.AllUppercase
                 placeholderText: qsTr("write here and press Enter: it goes out in CW")
-                enabled: win.canSend || (win.transmitWhileTyping && win.cw && win.cw.sending)
+                enabled: win.straightKeyDown || win.canSend || (win.transmitWhileTyping && win.cw && win.cw.sending)
+                readOnly: win.straightKeyDown
                 onTextEdited: win.queueTypedInput(text)
                 onAccepted: {
+                    if (win.straightKeyDown) return
                     if (win.transmitWhileTyping) { win.flushTypedInput(); text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
                     else if (win.canSend) { win.cw.sendText(text, win.ctx()); text = ""; win.lastTypedPosition = 0; win.lastTypedText = "" }
                 }
@@ -1538,42 +1643,88 @@ GlassWindow {
                 width: cwTraffic.txPaneWidth
                 height: cwTraffic.height
                 spacing: 4
-                RowLayout {
+                GridLayout {
                     id: txHeader
+                    // First move the actions below the labelled checkbox,
+                    // then use two pairs when the divider leaves only 180 px.
+                    readonly property bool stacked: txTrafficPane.width < 550
+                    readonly property bool paired: stacked && txTrafficPane.width <
+                        straightButton.implicitWidth + errorButton.implicitWidth
+                        + showProgress.implicitWidth + clearTxButton.implicitWidth + 3 * columnSpacing
+                    columns: paired ? 2 : (stacked ? 4 : 5)
+                    columnSpacing: 4
+                    rowSpacing: 2
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.preferredHeight: cwTraffic.headerHeight
-                    Text {
-                        text: qsTr("TX / TRANSMITTED")
+                    RowLayout {
+                        Layout.columnSpan: txHeader.stacked ? txHeader.columns : 1
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        elide: Text.ElideRight
-                        color: win.cWarn
-                        font.pixelSize: 11
-                        font.bold: true
-                        font.letterSpacing: 1.0
-                    }
-                    CheckBox {
-                        objectName: "cwTxWhileTyping"
-                        text: txTrafficPane.width < 260 ? "" : qsTr("TX while typing")
-                        Accessible.name: qsTr("TX while typing")
-                        implicitHeight: 32
-                        font.pixelSize: 10
-                        spacing: 2
-                        checked: win.transmitWhileTyping
-                        DecoTemplates.ToolTip.visible: hovered
-                        DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
-                        onToggled: {
-                            win.transmitWhileTyping = checked
-                            win.clearTypingQueue()
-                            win.lastTypedPosition = freeText.text.length
-                            win.lastTypedText = freeText.text
+                        spacing: 4
+                        Text {
+                            text: txTrafficPane.width >= (txHeader.stacked ? 260 : 650)
+                                  ? qsTr("TX / TRANSMITTED") : qsTr("TX")
+                            Accessible.name: qsTr("TX / TRANSMITTED")
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            color: win.cWarn
+                            font.pixelSize: 11
+                            font.bold: true
+                            font.letterSpacing: 1.0
+                        }
+                        CheckBox {
+                            objectName: "cwTxWhileTyping"
+                            text: qsTr("TX while typing")
+                            Accessible.name: qsTr("TX while typing")
+                            implicitHeight: 32
+                            font.pixelSize: 10
+                            spacing: 2
+                            checked: win.transmitWhileTyping
+                            DecoTemplates.ToolTip.visible: hovered
+                            DecoTemplates.ToolTip.text: qsTr("Transmit each new character as soon as the keyer is ready.")
+                            onToggled: {
+                                win.transmitWhileTyping = checked
+                                win.clearTypingQueue()
+                                win.lastTypedPosition = freeText.text.length
+                                win.lastTypedText = freeText.text
+                            }
                         }
                     }
                     Btn {
+                        id: straightButton
+                        objectName: "cwStraightKey"
+                        Layout.fillWidth: txHeader.stacked
+                        label: qsTr("Straight Key")
+                        compact: txHeader.stacked
+                        momentary: true
+                        armed: win.straightKeyDown
+                        danger: armed
+                        live: armed || win.straightKeyReady
+                        Accessible.role: Accessible.Button
+                        Accessible.name: label
+                        Accessible.pressed: armed
+                        Accessible.description: win.straightKeyAvailable
+                            ? qsTr("Hold Ctrl+Space or the left mouse button to key CW. Release to stop. Automatic release after 30 seconds.")
+                            : win.straightKeyRequirement
+                        DecoTemplates.ToolTip.visible: hovered && !armed
+                        DecoTemplates.ToolTip.delay: 450
+                        DecoTemplates.ToolTip.text: Accessible.description
+                        onHeld: function(down) {
+                            if (down) win.pressStraightKey("mouse")
+                            else win.releaseStraightKey("mouse")
+                        }
+                    }
+                    Btn {
+                        id: errorButton
                         objectName: "cwErrorSignal"
-                        label: txTrafficPane.width < 340 ? "HH" : qsTr("Error (HH)")
+                        Layout.fillWidth: txHeader.stacked
+                        label: txTrafficPane.width < 420 ? "HH" : qsTr("Error (HH)")
+                        compact: txHeader.stacked
                         armed: win.queuedErrorAt >= 0
-                        live: !!win.cw && win.cw.errorProsignSupported && (win.canSend || win.cw.sending) && !armed
+                        live: !!win.cw && !win.straightKeyDown && win.cw.errorProsignSupported
+                              && (win.canSend || win.cw.sending) && !armed
                         Accessible.name: qsTr("Send CW error signal")
                         DecoTemplates.ToolTip.visible: hovered
                         DecoTemplates.ToolTip.text: win.cw && !win.cw.errorProsignSupported
@@ -1581,7 +1732,70 @@ GlassWindow {
                             : qsTr("Ctrl+H — Send eight dots as a single CW error signal.")
                         onClicked: win.requestErrorSignal()
                     }
-                    Btn { objectName: "cwClearTx"; label: qsTr("Clear TX"); onClicked: win.cw.clearTxTranscript() }
+                    DecoTemplates.Button {
+                        id: showProgress
+                        objectName: "cwShowProgress"
+                        Layout.fillWidth: txHeader.stacked
+                        implicitWidth: progressCaption.implicitWidth + (txHeader.stacked ? 10 : 22)
+                        implicitHeight: 28
+                        text: qsTr("Show progress")
+                        checkable: true
+                        checked: !!(win.cw && win.cw.showProgress)
+                        enabled: !!win.cw && !win.transmitWhileTyping
+                        opacity: enabled ? 1 : 0.4
+                        hoverEnabled: true
+                        onToggled: win.cw.showProgress = checked
+                        Accessible.name: text
+                        Accessible.description: qsTr("Underline the current CW character. Progress is estimated when the keyer provides no feedback.")
+                        DecoTemplates.ToolTip.visible: hovered
+                        DecoTemplates.ToolTip.delay: 450
+                        DecoTemplates.ToolTip.text: Accessible.description
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        background: Rectangle {
+                            radius: 5
+                            color: showProgress.checked || showProgress.hovered
+                                   ? Qt.rgba(win.cAccent.r, win.cAccent.g, win.cAccent.b, showProgress.checked ? 0.30 : 0.16)
+                                   : "transparent"
+                            border.color: win.cAccent
+                            border.width: showProgress.visualFocus ? 2 : 1
+                        }
+                        contentItem: Item {
+                            Row {
+                                id: progressCaption
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 10
+                                    height: 10
+                                    radius: 2
+                                    color: "transparent"
+                                    border.color: win.cAccent
+                                    Rectangle {
+                                        visible: showProgress.checked
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        color: win.cAccent
+                                    }
+                                }
+                                Text {
+                                    text: showProgress.text
+                                    color: win.cAccent
+                                    font.bold: true
+                                    font.pixelSize: 11
+                                }
+                            }
+                        }
+                    }
+                    Btn {
+                        id: clearTxButton
+                        objectName: "cwClearTx"
+                        Layout.fillWidth: txHeader.stacked
+                        label: txHeader.stacked ? qsTr("Clear") : qsTr("Clear TX")
+                        compact: txHeader.stacked
+                        Accessible.name: qsTr("Clear TX")
+                        onClicked: win.cw.clearTxTranscript()
+                    }
                 }
                 Rectangle {
                     id: txTranscriptBox
@@ -1610,6 +1824,7 @@ GlassWindow {
                             width: txScroll.availableWidth
                             height: Math.max(txScroll.availableHeight, implicitHeight)
                             readOnly: true
+                            textFormat: TextEdit.PlainText
                             wrapMode: TextArea.WrapAnywhere
                             leftPadding: 8
                             rightPadding: 8
@@ -1620,7 +1835,54 @@ GlassWindow {
                             font.family: win.mono
                             font.pixelSize: 14
                             background: Item { }
-                            onTextChanged: cursorPosition = length
+                            // Keep the transcript and any selection intact. Coordinates
+                            // come from the laid-out plain text, including timestamps,
+                            // newlines and soft wraps. No progress markup enters TX.
+                            readonly property int progressIndex: showProgress.enabled && showProgress.checked
+                                && win.cw && win.cw.sending && !win.straightKeyDown
+                                && typeof win.cw.txProgressIndex === "number" ? win.cw.txProgressIndex : -1
+                            function placeProgressMark() {
+                                const i = progressIndex
+                                if (i < 0 || i >= length || width <= 0) return
+                                const here = positionToRectangle(i)
+                                const next = positionToRectangle(i + 1)
+                                // At a soft wrap the next caret starts on another line.
+                                const advance = next.y === here.y && next.x > here.x
+                                              ? next.x - here.x : txMetrics.advanceWidth(text.charAt(i))
+                                progressMark.x = here.x
+                                progressMark.y = Math.round(here.y + here.height) - progressMark.height
+                                progressMark.width = Math.max(1, advance)
+                                // A long macro starts well above the end of the text.
+                                // Scroll only when the current character leaves view.
+                                const view = txScroll.contentItem
+                                if (!view || view.height <= 0) return
+                                if (here.y < view.contentY)
+                                    view.contentY = Math.max(0, here.y - topPadding)
+                                else if (here.y + here.height > view.contentY + view.height)
+                                    view.contentY = Math.min(Math.max(0, view.contentHeight - view.height),
+                                                            here.y + here.height + bottomPadding - view.height)
+                            }
+                            onProgressIndexChanged: Qt.callLater(placeProgressMark)
+                            onWidthChanged: Qt.callLater(placeProgressMark)
+                            onHeightChanged: Qt.callLater(placeProgressMark)
+                            onContentSizeChanged: Qt.callLater(placeProgressMark)
+                            Connections {
+                                target: txScroll
+                                function onAvailableHeightChanged() { Qt.callLater(transmitted.placeProgressMark) }
+                            }
+                            onTextChanged: {
+                                cursorPosition = length
+                                Qt.callLater(placeProgressMark)
+                            }
+                            FontMetrics { id: txMetrics; font: transmitted.font }
+                            Rectangle {
+                                id: progressMark
+                                objectName: "cwTxProgressMark"
+                                visible: transmitted.progressIndex >= 0 && transmitted.progressIndex < transmitted.length
+                                height: 2
+                                color: win.cAccent
+                                z: 1
+                            }
                         }
                     }
                 }

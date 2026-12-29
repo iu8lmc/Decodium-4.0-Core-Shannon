@@ -16,6 +16,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 #include <atomic>
 #include <memory>
 
@@ -23,6 +24,11 @@ class QThread;
 class QSerialPort;
 
 namespace decodium::cw {
+
+struct CharacterStart {
+    int index; // UTF-16 position in text.toUpper()
+    int atMs;
+};
 
 class CwKeyerWorker;
 
@@ -41,7 +47,10 @@ public:
     QString portName() const { return m_port; }
 
     // Manda il testo in CW. Se ne sta gia' mandando uno, questo si accoda.
-    void send(const QString& text, int wpm);
+    // Returns the queued generation, or zero when no job was accepted.
+    quint64 send(const QString& text, int wpm);
+    // Immediate manual keying. A press never waits behind a text transmission.
+    bool setStraightKey(bool down);
     // Tutto fermo, subito: il piedino torna giu' e la coda si svuota.
     void stop();
     bool sending() const { return m_sending; }
@@ -53,9 +62,10 @@ public:
     // Quanto dura questo messaggio a questa velocita', in millisecondi: serve
     // a sapere se una macro ci sta nel giro prima che il corrispondente
     // ricominci a chiamare.
-    static int millisFor(const QString& text, int wpm);
+    static int millisFor(const QString& text, int wpm, QVector<CharacterStart>* starts = nullptr);
 
 signals:
+    void charStarted(quint64 generation, int index);
     // Mandato per davvero, carattere per carattere: l'interfaccia lo mostra
     // mentre esce, non dopo.
     void charSent(const QString& character);
@@ -69,6 +79,7 @@ private:
     QString m_port;
     bool m_open{false};
     bool m_sending{false};
+    bool m_straightDown{false};
     // Ogni invio ha un numero nuovo. Ferma invalida tutti quelli precedenti,
     // senza che un invio appena arrivato possa riattivarli per errore.
     std::atomic<quint64> m_generation{0};

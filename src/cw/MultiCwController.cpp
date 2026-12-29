@@ -52,10 +52,11 @@ void MultiCwController::publish()
 }
 void MultiCwController::clear()
 {
-    const bool wasActive = active();
-    if (wasActive) setActive(false);
+    m_publishTimer.stop();
+    m_uiClock.invalidate();
+    if (m_decoder) m_decoder->reset();
+    if (m_channels.isEmpty()) return;
     m_channels.clear();
     emit channelsChanged();
-    if (wasActive) setActive(true);
 }
 }

@@ -9,6 +9,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import QtQuick.Window
+import Decodium 1.0 as Decodium
 // import Qt.labs.settings 1.1  // non disponibile in questa build Qt
 
 GlassWindow {
@@ -21,6 +22,10 @@ GlassWindow {
 
     // Carica posizione/dimensioni da bridge
     Component.onCompleted: {
+        if (!decodeWindow.hasNativeBandActivityModel())
+            fullSpectrumCounter.observeRows(bandActivityModel)
+        if (!decodeWindow.hasNativeRxDecodeModel())
+            rxDecodeModel = currentRxDecodes()
         if (bridge.uiDecodeWinWidth  > 0) decodeWindow.width  = bridge.uiDecodeWinWidth
         if (bridge.uiDecodeWinHeight > 0) decodeWindow.height = bridge.uiDecodeWinHeight
         if (bridge.uiDecodeWinX     !== 0) decodeWindow.x = bridge.uiDecodeWinX
@@ -152,6 +157,17 @@ GlassWindow {
         return bridge && bridge.rxDecodeModel
     }
 
+    Decodium.DecodeSequenceCounter {
+        id: fullSpectrumCounter
+        mode: appEngine.mode
+        periodMs: bridge.periodMilliseconds
+        model: decodeWindow.hasNativeBandActivityModel() ? bridge.bandActivityModel : null
+    }
+    onBandActivityModelChanged: {
+        if (!decodeWindow.hasNativeBandActivityModel())
+            fullSpectrumCounter.observeRows(bandActivityModel)
+    }
+
     function bandActivityCount() {
         void(decodeWindow.decodeListVersion)
         if (decodeWindow.hasNativeBandActivityModel())
@@ -260,10 +276,6 @@ GlassWindow {
         rxDecodeListVersion++
         if (rxFrequencyList)
             rxFrequencyList.followTailAfterModelUpdate()
-    }
-    Component.onCompleted: {
-        if (!decodeWindow.hasNativeRxDecodeModel())
-            rxDecodeModel = currentRxDecodes()
     }
 
     Connections {
@@ -1020,7 +1032,7 @@ GlassWindow {
                             Item { Layout.fillWidth: true }
 
                             Text {
-                                text: decodeWindow.bandActivityCount() + " " + qsTr("decodes")
+                                text: fullSpectrumCounter.count === 1 ? qsTr("1 decode") : fullSpectrumCounter.count + " " + qsTr("decodes")
                                 font.pixelSize: 11
                                 color: textSecondary
                             }

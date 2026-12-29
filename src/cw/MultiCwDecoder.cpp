@@ -15,6 +15,7 @@ int* cw_events(void);
 int cw_event_count(void);
 const char* cw_revision_text(int);
 void cw_events_clear(void);
+void cw_retune(void);
 void cw_set_decode(int);
 void cw_set_range(double, double);
 }
@@ -33,6 +34,15 @@ MultiCwDecoder::~MultiCwDecoder()
 {
     QMutexLocker lock(&mutex);
     if (owner == this) owner = nullptr;
+}
+void MultiCwDecoder::reset()
+{
+    QMutexLocker lock(&mutex);
+    if (owner != this) return;
+    // Drop in-progress transmissions too: a later revision can replay their full text.
+    cw_retune();
+    cw_events_clear();
+    m_channels.clear();
 }
 void MultiCwDecoder::feed(const short* samples, int count)
 {

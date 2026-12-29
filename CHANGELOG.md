@@ -1,5 +1,10 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1066] - 2026-12-29
+
+- CW Hold, straight key and operating improvements, cumulative Full Spectrum counts and valid US state suffix callsigns.
+- Full bilingual details: [release notes](doc/GITHUB_RELEASE_BODY_1.0.1066.md).
+
 ## [1.0.1065] - 2026-12-28
 
 - FT8 parallel candidate preparation enabled across desktop platforms.

@@ -93,6 +93,16 @@ public slots:
             return false;
         }
         key(false);
+        connect(m_port, &QSerialPort::errorOccurred, m_port,
+                [this](QSerialPort::SerialPortError error) {
+            if (m_manualGeneration && (error == QSerialPort::ResourceError
+                || error == QSerialPort::ReadError || error == QSerialPort::WriteError)) {
+                const auto generation = m_manualGeneration;
+                m_manualGeneration = 0;
+                emit manualFault(generation, m_port->errorString());
+                key(false);
+            }
+        });
         return true;
     }
 
@@ -100,11 +110,28 @@ public slots:
     {
         if (!m_port)
             return;
+        m_manualGeneration = 0;
         key(false);
         m_port->close();
         delete m_port;
         m_port = nullptr;
         m_portLease.release();
+    }
+
+    bool setStraightKey(bool down, quint64 generation)
+    {
+        if (!m_port || (down && cancelled(generation)))
+            return false;
+        m_activeGeneration.store(down ? generation : 0);
+        m_manualGeneration = 0;
+        if (!key(down)) {
+            const auto why = m_port->errorString();
+            closePort(); // retry key-up before relinquishing the port
+            emit failed(tr("Cannot switch the CW keying line: %1").arg(why));
+            return false;
+        }
+        m_manualGeneration = down ? generation : 0;
+        return true;
     }
 
     void enqueue(const QString& text, int wpm, quint64 generation)
@@ -144,6 +171,7 @@ public slots:
         if (m_busy)
             return;
         m_busy = true;
+        quint64 last = 0;
         forever {
             Job next;
             {
@@ -154,17 +182,21 @@ public slots:
             }
             if (cancelled(next.generation))
                 continue;
+            last = next.generation;
             if (sendNow(next.text, next.wpm, next.generation))
                 emit textSent(next.text);
         }
         m_busy = false;
-        emit finished();
+        if (last)
+            emit finished(last);
     }
 
 signals:
+    void charStarted(quint64 generation, int index);
     void charSent(const QString& character);
     void textSent(const QString& text);
-    void finished();
+    void finished(quint64 generation);
+    void manualFault(quint64 generation, const QString& why);
     void failed(const QString& why);
 
 private:
@@ -181,14 +213,13 @@ private:
         return m_cancelledThrough.load() >= generation;
     }
 
-    void key(bool down)
+    bool key(bool down)
     {
         if (!m_port)
-            return;
+            return false;
         if (m_line == Line::Rts)
-            m_port->setRequestToSend(down);
-        else
-            m_port->setDataTerminalReady(down);
+            return m_port->setRequestToSend(down);
+        return m_port->setDataTerminalReady(down);
     }
 
     bool sendNow(const QString& text, int wpm, quint64 generation)
@@ -199,7 +230,9 @@ private:
         bool complete = true;
         // Il punto: 1200 diviso le parole al minuto, come dice PARIS.
         const qint64 dot = 1200'000 / wpm;     // microsecondi
-        for (const QChar raw : text.toUpper()) {
+        const QString upper = text.toUpper();
+        for (qsizetype index = 0; index < upper.size(); ++index) {
+            const QChar raw = upper.at(index);
             if (cancelled(generation)) {
                 complete = false;
                 break;
@@ -224,6 +257,8 @@ private:
                     break;
                 }
                 key(true);
+                if (i == 0)
+                    emit charStarted(generation, static_cast<int>(index));
                 waitFor(code.at(i) == QLatin1Char('-') ? dot * 3 : dot, m_cancelledThrough, generation);
                 key(false);
                 if (cancelled(generation)) {
@@ -258,6 +293,7 @@ private:
     QMutex m_mutex;
     std::atomic<quint64> m_cancelledThrough{0};
     std::atomic<quint64> m_activeGeneration{0};
+    quint64 m_manualGeneration{0};
     bool m_busy{false};
 };
 
@@ -270,10 +306,19 @@ CwKeyer::CwKeyer(QObject* parent)
 {
     m_worker->moveToThread(m_thread);
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(m_worker, &CwKeyerWorker::charStarted, this, &CwKeyer::charStarted);
     connect(m_worker, &CwKeyerWorker::charSent, this, &CwKeyer::charSent);
     connect(m_worker, &CwKeyerWorker::textSent, this, &CwKeyer::textSent);
     connect(m_worker, &CwKeyerWorker::failed, this, &CwKeyer::failed);
-    connect(m_worker, &CwKeyerWorker::finished, this, [this] {
+    connect(m_worker, &CwKeyerWorker::manualFault, this, [this](quint64 generation, const QString& why) {
+        if (m_straightDown && generation == m_generation.load()) {
+            close();
+            emit failed(why);
+        }
+    });
+    connect(m_worker, &CwKeyerWorker::finished, this, [this](quint64 generation) {
+        if (generation != m_generation.load())
+            return;
         m_sending = false;
         emit finished();
     });
@@ -303,6 +348,8 @@ CwKeyer::~CwKeyer()
 
 bool CwKeyer::open(const QString& port, const QString& line)
 {
+    if (m_open)
+        close();
     if (port.trimmed().isEmpty()) {
         emit failed(tr("No serial port chosen for the CW keyer"));
         return false;
@@ -327,17 +374,43 @@ void CwKeyer::close()
     m_port.clear();
 }
 
-void CwKeyer::send(const QString& text, int wpm)
+quint64 CwKeyer::send(const QString& text, int wpm)
 {
-    if (!m_open || text.trimmed().isEmpty())
-        return;
+    if (!m_open || m_straightDown || text.trimmed().isEmpty())
+        return 0;
     m_sending = true;
     const quint64 generation = m_generation.fetch_add(1) + 1;
     m_worker->enqueue(text, wpm, generation);
+    return generation;
+}
+
+bool CwKeyer::setStraightKey(bool down)
+{
+    if (down == m_straightDown)
+        return true;
+    if (!m_open || m_sending)
+        return false;
+    // The port belongs to the worker. Complete each edge before returning so
+    // neither a queued press nor an old text completion can outlive key-up.
+    const quint64 generation = m_generation.fetch_add(1) + 1;
+    bool ok = false;
+    const bool invoked = QMetaObject::invokeMethod(m_worker, "setStraightKey",
+        Qt::BlockingQueuedConnection, Q_RETURN_ARG(bool, ok),
+        Q_ARG(bool, down), Q_ARG(quint64, generation));
+    if (!invoked || !ok) {
+        m_worker->cancelThrough(generation);
+        m_straightDown = false;
+        m_open = false;
+        return false;
+    }
+    m_straightDown = down;
+    return true;
 }
 
 void CwKeyer::stop()
 {
+    if (m_straightDown)
+        setStraightKey(false);
     const quint64 generation = m_generation.fetch_add(1) + 1;
     m_worker->cancelThrough(generation);
     m_sending = false;
@@ -348,12 +421,17 @@ QStringList CwKeyer::ports()
     return availableSerialPorts();
 }
 
-int CwKeyer::millisFor(const QString& text, int wpm)
+int CwKeyer::millisFor(const QString& text, int wpm, QVector<CharacterStart>* starts)
 {
+    if (starts)
+        starts->clear();
     const int speed = qBound(5, wpm, 60);
     qint64 units = 0;
+    const auto elapsedMs = [&] { return static_cast<int>((units * 1200 + speed / 2) / speed); };
     bool first = true;
-    for (const QChar c : text.toUpper()) {
+    const QString upper = text.toUpper();
+    for (qsizetype index = 0; index < upper.size(); ++index) {
+        const QChar c = upper.at(index);
         if (c == QLatin1Char(' ')) {
             units += 7;                // sette punti fra due parole
             first = true;
@@ -364,6 +442,8 @@ int CwKeyer::millisFor(const QString& text, int wpm)
             continue;
         if (!first)
             units += 3;                // tre punti fra una lettera e l'altra
+        if (starts)
+            starts->append(CharacterStart{static_cast<int>(index), elapsedMs()});
         first = false;
         for (qsizetype i = 0; i < code.size(); ++i) {
             units += code.at(i) == QLatin1Char('-') ? 3 : 1;
@@ -374,7 +454,7 @@ int CwKeyer::millisFor(const QString& text, int wpm)
     // Keep fractional dot durations until the end. Integer 1200/WPM shortened
     // every unit (for example 66 ms instead of 66.67 ms at 18 WPM), making
     // character and word gaps progressively too short in duration estimates.
-    return static_cast<int>((units * 1200 + speed / 2) / speed);
+    return elapsedMs();
 }
 
 QString CwKeyer::morseOf(QChar c)

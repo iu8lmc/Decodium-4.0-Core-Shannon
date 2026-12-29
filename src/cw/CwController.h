@@ -29,7 +29,9 @@
 
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QSettings>
 #include <QStringList>
 #include <QTimer>
@@ -56,9 +58,12 @@ class CwController : public QObject {
     // separate from decoderText so RX and TX can be shown with different
     // colours without mixing operator input with received decoding.
     Q_PROPERTY(QString txText READ txText NOTIFY txTranscriptChanged)
+    Q_PROPERTY(bool showProgress READ showProgress WRITE setShowProgress NOTIFY showProgressChanged)
+    Q_PROPERTY(int txProgressIndex READ txProgressIndex NOTIFY txProgressIndexChanged)
     Q_PROPERTY(int decoderWpm READ decoderWpm NOTIFY decoderChanged)
     Q_PROPERTY(int decoderTone READ decoderTone NOTIFY decoderChanged)
     Q_PROPERTY(int decoderToneLock READ decoderToneLock WRITE setDecoderToneLock NOTIFY decoderChanged)
+    Q_PROPERTY(int heldDecoderTone READ heldDecoderTone NOTIFY decoderChanged)
     Q_PROPERTY(int decoderSpeedLock READ decoderSpeedLock WRITE setDecoderSpeedLock NOTIFY decoderChanged)
     Q_PROPERTY(QVariantMap decoderScope READ decoderScope NOTIFY decoderScopeChanged)
 
@@ -90,6 +95,9 @@ class CwController : public QObject {
     Q_PROPERTY(bool errorProsignSupported READ errorProsignSupported NOTIFY txChanged)
     Q_PROPERTY(QString errorShortcut READ errorShortcut CONSTANT)
     Q_PROPERTY(QString weatherShortcut READ weatherShortcut CONSTANT)
+    Q_PROPERTY(QString straightKeyShortcut READ straightKeyShortcut CONSTANT)
+    Q_PROPERTY(bool straightKeyAvailable READ straightKeyAvailable NOTIFY txChanged)
+    Q_PROPERTY(bool straightKeyDown READ straightKeyDown NOTIFY straightKeyChanged)
     Q_PROPERTY(bool sending READ sending NOTIFY sendingChanged)
 
     // ── macro ────────────────────────────────────────────────────────────
@@ -144,12 +152,17 @@ public:
         std::function<void(bool on)> remotePtt;
         // ...e dice quanto tempo ci mette un comando ad arrivare (ms).
         std::function<int()> remoteLeadMs;
+        // A direct key contact is independent of send_morse and PTT. An
+        // embedding with its own contact must explicitly supply both hooks.
+        std::function<bool()> straightKeySupported;
+        std::function<bool(bool down)> straightKey;
+        std::function<void(bool down, int toneHz)> straightKeyMonitor;
     };
 
     explicit CwController(QObject* parent = nullptr);
     ~CwController() override;
 
-    void setHooks(Hooks hooks) { m_hooks = std::move(hooks); }
+    void setHooks(Hooks hooks) { endStraightKey(); m_hooks = std::move(hooks); }
     // Carica le impostazioni (gruppo "CW") e apre il manipolatore scelto.
     void start(QSettings* settings);
     // Il modulo non parte all'avvio di Decodium: si attiva la prima volta che
@@ -170,10 +183,16 @@ public:
     QString decoderText() const { return m_decoderText; }
     QStringList decoderCalls() const { return m_decoderCalls; }
     QString txText() const { return m_txText; }
+    bool showProgress() const { return m_showProgress; }
+    void setShowProgress(bool show);
+    int txProgressIndex() const;
     int decoderWpm() const { return m_decoder.wpm(); }
     int decoderTone() const { return static_cast<int>(m_decoder.toneHz()); }
-    int decoderToneLock() const { return m_decoderToneLock; }
+    int decoderToneLock() const { return m_heldDecoderTone ? m_heldDecoderTone : m_decoderToneLock; }
     void setDecoderToneLock(int hz);
+    int heldDecoderTone() const { return m_heldDecoderTone; }
+    Q_INVOKABLE bool toggleDecoderToneHold();
+    void releaseDecoderToneHold();
     int decoderSpeedLock() const { return m_decoderSpeedLock; }
     void setDecoderSpeedLock(int wpm);
     QVariantMap decoderScope() const { return m_scope; }
@@ -219,6 +238,13 @@ public:
     bool errorProsignSupported() const;
     QString errorShortcut() const;
     QString weatherShortcut() const;
+    QString straightKeyShortcut() const;
+    bool straightKeyAvailable() const;
+    bool straightKeyDown() const { return !m_straightBackend.isEmpty(); }
+    Q_INVOKABLE bool isStraightKeyShortcut(int key, int modifiers) const;
+    Q_INVOKABLE void setStraightKeyWindow(QObject* window);
+    Q_INVOKABLE bool beginStraightKey();
+    Q_INVOKABLE void endStraightKey();
     Q_INVOKABLE bool isCwActionKey(int key, int modifiers) const;
     Q_INVOKABLE bool sendErrorProsign();
     Q_INVOKABLE bool sendWeather(const QVariantMap& context);
@@ -264,8 +290,13 @@ signals:
     void decodedStationsCleared();
     void decoderScopeChanged();
     void txTranscriptChanged();
+    void showProgressChanged();
+    void txProgressIndexChanged();
     void txChanged();
     void sendingChanged();
+    void straightKeyChanged();
+    void straightKeyPressed();
+    void straightKeyReleased();
     void stopRequested();
     void macrosChanged();
     // Per la barra di stato: cosa e' successo, e quanto e' grave.
@@ -279,14 +310,21 @@ private:
     bool rejectNetworkKeyerPort(const QString& port, const QString& keyerName);
     bool rejectReservedKeyerPort(const QString& port, const QString& keyerName);
     void clearTxSetupError();
-    void sendExpanded(const QString& ready);
+    void sendExpanded(const QString& ready, bool trackProgress = true);
     void sendNextRigChunk();
     void finishRigKey(bool disarm = false);
     void startRemoteKey(const QString& text);
     void pumpRemoteKey();
     void finishRemoteKey(bool immediate);
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    bool setStraightContact(const QString& backend, bool down);
     void setSending(bool on, int macroIndex);
-    void appendTxTranscript(const QString& text);
+    qint64 appendTxTranscript(const QString& text);
+    struct TxMark { qint64 atMs; qint64 position; };
+    void queueProgress(const QList<TxMark>& marks, int delayMs = 0);
+    void advanceProgress();
+    void resetProgress();
+    void setProgressPosition(qint64 position);
     void rebuildDecoderCalls();
     void publishScope(bool force = false);
     void save();
@@ -301,8 +339,17 @@ private:
     QString m_waterfallToken;
     int m_waterfallTokenHz {0};
     QString m_txText;
+    // Absolute transcript positions stay valid when old lines are trimmed.
+    qint64 m_txBase {0};
+    qint64 m_progressPosition {-1};
+    bool m_showProgress {true};
+    QTimer m_progressTimer;
+    QElapsedTimer m_progressClock;
+    QList<TxMark> m_progressMarks;
+    QHash<quint64, qint64> m_serialPositions;
     bool m_decoderOn {true};
     int m_decoderToneLock {0};
+    int m_heldDecoderTone {0}; // Session only. Never persist an Auto measurement.
     int m_decoderSpeedLock {0};
     QVariantMap m_scope;
     QElapsedTimer m_scopeClock;
@@ -322,6 +369,11 @@ private:
     int m_wpm {20};
     QTimer m_keyerRetryTimer;
     int m_keyerRetryAttempts {0};
+    QTimer m_straightTimeout;
+    QString m_straightBackend;
+    QPointer<QObject> m_straightWindow;
+    QMetaObject::Connection m_straightWindowDestroyed;
+    bool m_spaceCaptured {false};
 
     // CW a tasto verso la radio remota
     bool m_remoteKey {true};
@@ -340,6 +392,7 @@ private:
     QTimer m_audioDone;   // completion timer / CAT dispatch watchdog
     QDeadlineTimer m_icomDrain;  // estimated end of text already in the keyer
     QString m_rigQueuedText;
+    QList<qint64> m_rigQueuedPositions;
     bool m_rigActive {false};
     bool m_rigWaiting {false};
     bool m_rigPttOwned {false};
