@@ -396,14 +396,13 @@ jobs:
             printf "# Decodium 4 FT2 %s\n\nSee CHANGELOG.md for details.\n" "${VERSION}" > "${NOTES_FILE}"
           fi
 
-          BASE="release-assets/decodium4-ft2-${VERSION}-${ASSET_SUFFIX}"
-          ASSETS=("${BASE}.dmg" "${BASE}-sha256.txt")
+          DMG="release-assets/decodium4-ft2-${VERSION}-${ASSET_SUFFIX}.dmg"
 
           if gh release view "${RELEASE_REF}" --repo "${REPO}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_REF}" "${ASSETS[@]}" --repo "${REPO}" --clobber
+            gh release upload "${RELEASE_REF}" "${DMG}" --repo "${REPO}" --clobber
             gh release edit "${RELEASE_REF}" --repo "${REPO}" --notes-file "${NOTES_FILE}"
           else
-            gh release create "${RELEASE_REF}" "${ASSETS[@]}" \
+            gh release create "${RELEASE_REF}" "${DMG}" \
               --repo "${REPO}" \
               --title "Decodium 4 FT2 ${VERSION} (macOS Intel)" \
               --notes-file "${NOTES_FILE}"

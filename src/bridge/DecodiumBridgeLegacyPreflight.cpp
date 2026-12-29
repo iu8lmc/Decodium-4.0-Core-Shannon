@@ -46,7 +46,7 @@ bool DecodiumBridge::preflightLegacyBridgeTxBeforePtt(const QString& reason)
                 m_mode, now, period, m_monitoring && !m_ft2LinkTxActive,
                 shouldAlignTxAudioToCurrentSyncSlot(), m_asyncTxEnabled,
                 m_ft2ConservativeTiming, m_foxElasticTxNow, m_ftxImmediateClickTx,
-                isOperatorFt8LateCurrentRequest());
+                !multiStreamActive());
             if (window.periodMs) {
                 elapsedMs = int(now - window.slotStartMs);
                 latestStartMs = window.deadlineMs;

@@ -875,6 +875,9 @@ private:
   WSPRBandHopping m_WSPR_band_hopping;
   bool m_WSPR_tx_next;
   MessageBox m_rigErrorMessageBox;
+  quint64 m_rigErrorGeneration {0};
+  bool m_rigErrorIsDisconnect {false};
+  QPointer<MessageBox> m_swrAlert;
   bool m_embeddedShellMode {false};
   bool m_embeddedRigControlEnabled {true};
   bool m_embeddedUiUpdatesEnabled {true};
@@ -1756,6 +1759,7 @@ private:
   void fixStop();
   bool shortList(QString callsign) const;
   void transmit (double snr = 99.);
+  void dismissRigError ();
   void rigFailure (QString const& reason, bool allowAutoRetry = false);
   void pskSetLocal ();
   void pskPost(DecodedText const& decodedtext);

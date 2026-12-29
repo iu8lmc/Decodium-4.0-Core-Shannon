@@ -17,6 +17,8 @@ namespace decodium::cw {
 namespace {
 constexpr int kMinWpm = 5;
 constexpr int kMaxWpm = 60;
+constexpr int kRxTimeoutMs = 750;
+constexpr double kAutoPitchSpanHz = 1200.0 - 200.0;
 constexpr int kKeyerRetryIntervalMs = 250;
 constexpr int kKeyerRetryLimit = 120;
 // A native keyer request normally completes in a few milliseconds, but a
@@ -352,7 +354,8 @@ bool CwController::toggleDecoderToneHold()
         return false;
     }
     const int hz = m_decoder.toneForHold();
-    if (!hz || !m_lastRxClock.isValid() || m_lastRxClock.elapsed() > 750) {
+    if (!hz || hz != m_autoDecoderTone || !m_lastRxClock.isValid()
+        || m_lastRxClock.elapsed() > kRxTimeoutMs) {
         emit message(tr("Wait for a stable CW signal before pressing Hold tone."), QStringLiteral("warning"));
         return false;
     }
@@ -374,6 +377,7 @@ void CwController::releaseDecoderToneHold(bool keepMarker)
     // Only the second button press keeps the former tone as a reference.
     // Publish the new position and the return to Auto in a single update.
     m_autoDecoderTone = keepMarker ? m_heldDecoderTone : 0;
+    m_autoToneDialHz = keepMarker && m_hooks.frequency ? m_hooks.frequency() : 0;
     m_heldDecoderTone = 0;
     m_decoder.setTone(0);
     m_lastRxClock.invalidate(); // Wait for a new Auto reading before centring.
@@ -385,6 +389,7 @@ void CwController::clearAutoDecoderTone()
     if (!m_autoDecoderTone)
         return;
     m_autoDecoderTone = 0;
+    m_decoder.invalidateToneReading();
     emit decoderChanged();
 }
 
@@ -408,15 +413,30 @@ void CwController::setTuningLowerSideband(bool lower)
     emit txChanged();
 }
 
+void CwController::dialFrequencyChanged(double hz)
+{
+    // Keep the visual reference during fine tuning. Compare with the last
+    // measured dial, so repeated small steps cannot carry it across the band.
+    if (!(m_autoToneDialHz > 0 && hz > 0 && std::abs(hz - m_autoToneDialHz) <= kAutoPitchSpanHz))
+        clearAutoDecoderTone();
+    resetTuningAnalysis();
+}
+
 void CwController::invalidateTuningSignal()
 {
     clearAutoDecoderTone();
+    resetTuningAnalysis();
+}
+
+void CwController::resetTuningAnalysis()
+{
+    // Even when the line stays put, Hold and Center require post-QSY audio.
+    m_lastRxClock.invalidate();
+    m_retuneClock.restart();
     m_waterfallToken.clear();
     emit decodedStationsCleared();
     m_decoder.reset();
     m_scope.clear();
-    m_lastRxClock.invalidate();
-    m_retuneClock.restart();
     emit decoderScopeChanged();
 }
 
@@ -427,7 +447,7 @@ bool CwController::tuneTo(double hz)
         emit message(tr("Cannot tune: check CAT connection and stop transmitting."), QStringLiteral("warning"));
         return false;
     }
-    invalidateTuningSignal();
+    dialFrequencyChanged(std::round(hz));
     return true;
 }
 
@@ -442,7 +462,7 @@ bool CwController::centerSignal()
     // Use the measured pitch, never a fixed decoder filter or the previous station.
     const auto& scope = m_decoder.scope();
     if (!m_decoderOn || decoderToneLock() != 0 || !m_lastRxClock.isValid()
-        || m_lastRxClock.elapsed() > 750 || !scope.reading
+        || m_lastRxClock.elapsed() > kRxTimeoutMs || !scope.reading
         || !std::isfinite(scope.pitch) || scope.pitch < 200 || scope.pitch > 1200
         || (m_retuneClock.isValid() && m_retuneClock.elapsed() < 1500)) {
         emit message(tr("Wait for a CW signal with Decoder tone set to Auto."), QStringLiteral("warning"));
@@ -490,13 +510,15 @@ void CwController::feedRxAudio(const QVector<short>& samples, int sampleRate)
     }
     // Discard queued pre-QSY audio while the CAT/remote stream settles.
     if (m_retuneClock.isValid() && m_retuneClock.elapsed() < 1000) return;
+    if (m_lastRxClock.isValid() && m_lastRxClock.elapsed() > kRxTimeoutMs)
+        m_decoder.invalidateToneReading(); // A partial packet cannot revive a stopped stream.
     m_lastRxClock.restart();
     const QString text = m_decoder.feed(reinterpret_cast<const qint16*>(samples.constData()),
                                         static_cast<int>(samples.size()));
-    // Retain the last position between characters and across silent packets.
-    // This is a display value only. Hold still requires a live reading.
-    if (const int hz = m_decoder.newMarkerTone(); hz > 0)
+    if (const int hz = m_decoder.newMarkerTone(); hz > 0) {
         m_autoDecoderTone = hz;
+        m_autoToneDialHz = m_hooks.frequency ? m_hooks.frequency() : 0;
+    }
     if (!m_decoderLogClock.isValid() || m_decoderLogClock.elapsed() >= 2000) {
         m_decoderLogClock.restart();
         const auto& scope = m_decoder.scope();

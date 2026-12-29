@@ -2014,6 +2014,10 @@ filtro della radio e&apos; piu&apos; largo del necessario.</translation>
         <source>Connect</source>
         <translation>Connetti</translation>
     </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
 </context>
 <context>
     <name>Cloudlog::impl</name>
@@ -6102,6 +6106,13 @@ Controlla che il dispositivo di uscita selezionato sia collegato e disponibile i
     </message>
 </context>
 <context>
+    <name>CatBaudProbe</name>
+    <message>
+        <source>CAT: Before changing any settings, check that the radio is switched on and try again. No valid frequency reply on %1 at %2–%3 baud. If the problem persists, check the model, port, handshake and CI-V address or set the baud rate manually.</source>
+        <translation>CAT: Prima di modificare le impostazioni CAT, verifica che la radio sia accesa e riprova. Nessuna risposta valida alla richiesta di frequenza su %1 (%2–%3 baud). Se il problema persiste, controlla il modello, la porta, l’handshake e l’indirizzo CI-V oppure imposta manualmente la velocità.</translation>
+    </message>
+</context>
+<context>
     <name>DecodiumTransceiverManager</name>
     <message>
         <location filename="../src/radio/DecodiumTransceiverManager.cpp" line="+1744"/>
@@ -6175,6 +6186,10 @@ Controlla che il dispositivo di uscita selezionato sia collegato e disponibile i
         <location line="+20"/>
         <source>Sending CAT power-on wake-up to %1…</source>
         <translation>Invio della sveglia CAT di accensione a %1…</translation>
+    </message>
+    <message>
+        <source>CAT settings changed. Power on cancelled.</source>
+        <translation>Impostazioni CAT modificate. Accensione annullata.</translation>
     </message>
 </context>
 <context>
@@ -14250,6 +14265,10 @@ Disattivalo se vedi decodifiche che sembrano sbagliate.</translation>
         <source>Open FlexRadio connection</source>
         <translation>Apri il collegamento FlexRadio</translation>
     </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -21730,6 +21749,14 @@ Suggerimento: chiudi OmniRig dall&apos;icona nella tray di Windows, poi premi di
         <source>Disconnect</source>
         <translation>Disconnetti</translation>
     </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <source>Tip: close OmniRig from the Windows tray icon, then press Connect again.</source>
+        <translation>Chiudi OmniRig dall’area di notifica di Windows, poi premi di nuovo Connetti.</translation>
+    </message>
 </context>
 <context>
     <name>RigDetectResults</name>
@@ -21793,6 +21820,18 @@ Suggerimento: chiudi OmniRig dall&apos;icona nella tray di Windows, poi premi di
         <location line="+27"/>
         <source>Close</source>
         <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>CAT is already connected. Disconnect before applying changes.</source>
+        <translation>CAT già collegata. Disconnettila prima di applicare le modifiche.</translation>
+    </message>
+    <message>
+        <source>CAT is connecting. Wait for it to finish or cancel the connection before applying changes.</source>
+        <translation>Connessione CAT in corso. Attendi che termini o annullala prima di applicare le modifiche.</translation>
+    </message>
+    <message>
+        <source>Detecting radios…</source>
+        <translation>Ricerca delle radio in corso…</translation>
     </message>
 </context>
 <context>
@@ -26740,6 +26779,10 @@ Nel dubbio, usa Alta.</translation>
     <message>
         <source>Native network connection to a FlexRadio (SmartSDR API and DAX): opens its window</source>
         <translation>Collegamento nativo in rete a un FlexRadio (API SmartSDR e DAX): apre la sua finestra</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
     </message>
 </context>
 <context>

@@ -118,10 +118,11 @@ DecodiumBridge::DecodiumBridge(QObject* parent)
     m_nativeCatShare  = new DecodiumNativeCatShare(this);
     m_hamlibCat->setCatLineRedirect(
         [this](const QString& port, const QString& rigName, const DecoPortLineSettings& line,
-               bool pttOnCatLines, QString* why) {
-            return m_nativeCatShare
-                ? m_nativeCatShare->redirect(port, rigName, line, pttOnCatLines, why)
-                : QString();
+               bool pttOnCatLines, DecodiumTransceiverManager::CatLineReady ready) {
+            if (m_nativeCatShare)
+                m_nativeCatShare->redirect(port, rigName, line, pttOnCatLines, std::move(ready));
+            else
+                ready({}, {});
         },
         [this]() {
             if (m_nativeCatShare)

@@ -299,6 +299,29 @@ private Q_SLOTS:
     QCOMPARE (report, QStringLiteral ("-10"));
   }
 
+  void dualReplyReportBelongsOnlyToSecondHound ()
+  {
+    QString const prefix = QStringLiteral ("004230 -11  0.1  607 ~  ");
+    QString const fox = QStringLiteral ("LZ2PL");
+    DecodedText const dual {prefix + QStringLiteral ("DL1NB RR73; G7LFC <LZ2PL> +04")};
+    QString sender, grid;
+    dual.deCallAndGrid (sender, grid);
+    QCOMPARE (sender, fox);
+
+    QString report = QStringLiteral ("-11");
+    for (QString const& local : {QStringLiteral ("IK7YCE"), QStringLiteral ("DL1NB")}) {
+      QVERIFY (dual.report (local, fox, report));
+      QCOMPARE (report, QStringLiteral ("-11"));
+    }
+    QVERIFY (dual.report (QStringLiteral ("G7LFC"), fox, report));
+    QCOMPARE (report, QStringLiteral ("+04"));
+
+    // Ordinary replies retain the existing fallback to the selected DX.
+    DecodedText const ordinary {prefix + QStringLiteral ("G7LFC LZ2PL -08")};
+    QVERIFY (ordinary.report (QStringLiteral ("IK7YCE"), fox, report));
+    QCOMPARE (report, QStringLiteral ("-08"));
+  }
+
   void eligibility ()
   {
     using decodium::ft8::allowMyCallAp;

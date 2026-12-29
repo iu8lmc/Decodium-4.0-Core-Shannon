@@ -209,17 +209,11 @@ jobs:
           : "${VERSION:?missing VERSION}"
           : "${RELEASE_REF:?missing RELEASE_REF}"
           REPO="${GITHUB_REPOSITORY}"
-          ASSETS=(
-            "dist-linux-appimage-qt611/decodium4-ft2-${VERSION}-linux-x86_64.AppImage"
-            "dist-linux-appimage-qt611/decodium4-ft2-${VERSION}-linux-x86_64.AppImage.sha256.txt"
-          )
-
-          for asset in "${ASSETS[@]}"; do
-            test -f "${asset}"
-          done
+          APPIMAGE="dist-linux-appimage-qt611/decodium4-ft2-${VERSION}-linux-x86_64.AppImage"
+          sha256sum --check "${APPIMAGE}.sha256.txt"
 
           if gh release view "${RELEASE_REF}" --repo "${REPO}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_REF}" "${ASSETS[@]}" --repo "${REPO}" --clobber
+            gh release upload "${RELEASE_REF}" "${APPIMAGE}" --repo "${REPO}" --clobber
           else
             NOTES_FILE="$(mktemp)"
             NOTES_TEMPLATE="doc/GITHUB_RELEASE_BODY_${VERSION}.md"
@@ -230,7 +224,7 @@ jobs:
             else
               printf "# Decodium 4 FT2 %s\n\nLinux x86_64 AppImage built with Qt %s.\n" "${VERSION}" "${QT_VERSION}" > "${NOTES_FILE}"
             fi
-            gh release create "${RELEASE_REF}" "${ASSETS[@]}" \
+            gh release create "${RELEASE_REF}" "${APPIMAGE}" \
               --repo "${REPO}" \
               --title "Decodium 4 FT2 ${VERSION}" \
               --notes-file "${NOTES_FILE}"

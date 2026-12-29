@@ -13,7 +13,7 @@ bool decodiumBridgeLooksLikeCallsignToken(const QString&);
 
 QString DecodiumBridge::extractDecodedCallsign(const QString& msg, bool isCQ) const
 {
-    if (decodium::seq::isFoxCombinedMessage(msg))
+    if (decodium::seq::hasFoxCombinedMarker(msg))
         return decodium::seq::decodedDxCallToken(msg);
     QStringList parts = msg.toUpper().split(' ', Qt::SkipEmptyParts);
     if (parts.isEmpty())

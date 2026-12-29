@@ -2,7 +2,10 @@
 """Compare CAT backend switching and SSTV safety guards."""
 import os,shlex,subprocess,tempfile
 from pathlib import Path
-r=Path(__file__).resolve().parents[2];old=(r/'tests/bridge_refactor_fixtures/catbackendswitch_before.inc').read_text();s=(r/'src/bridge/DecodiumBridgeCatBackendSwitch.cpp').read_text();mark='void DecodiumBridge::setCatBackend(';new=(mark+s.split(mark,1)[1]).replace('decodiumBridgeEmbeddedLegacyRigEnabled(', 'embeddedLegacyRigControlEnabledForBackend(');assert old==new
+r=Path(__file__).resolve().parents[2];old=(r/'tests/bridge_refactor_fixtures/catbackendswitch_before.inc').read_text();s=(r/'src/bridge/DecodiumBridgeCatBackendSwitch.cpp').read_text();mark='void DecodiumBridge::setCatBackend(';new=(mark+s.split(mark,1)[1]).replace('decodiumBridgeEmbeddedLegacyRigEnabled(', 'embeddedLegacyRigControlEnabledForBackend(')
+# No dispatch of unrelated GUI input while CAT ownership is changing.
+assert 'processEvents' not in new and 'QEventLoop' not in new
+
 source=r'''
 #include <QCoreApplication>
 #include <QEventLoop>

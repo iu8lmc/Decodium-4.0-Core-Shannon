@@ -31,8 +31,8 @@ inline bool legacyReportedTxIsAuthoritative(bool bridgeManagedAudioPath)
     return !bridgeManagedAudioPath;
 }
 
-// The macOS bridge sends a whole waveform. Even an immediate click
-// cannot borrow time from the next receive period.
+// The macOS bridge either plays a whole frame or seeks to the remaining
+// FT8 samples. Neither path can borrow time from the next receive period.
 struct LegacyFrameWindow
 {
     qint64 slotStartMs = 0;
@@ -70,6 +70,18 @@ struct LegacyFrameWindow
         return elapsedSilence(nowMs, leadMs, preparedMs)
             + int(qMax<qint64>(0, elapsed - leadMs));
     }
+
+    // Both the CAT worker and the audio callback count down to the same
+    // absolute instants, even if opening the output device takes time.
+    int remainingMs(qint64 nowMs, int tailMs = 0) const
+    {
+        qint64 const end = slotStartMs + qMin(periodMs, deadlineMs + tailMs);
+        if (nowMs < slotStartMs || nowMs >= end) return 0;
+        return int(end - nowMs);
+    }
+
+    static constexpr int releaseTailMs = 300;
+    static constexpr int pttTailMs = 350;
 
     bool allows(qint64 nowMs) const
     {

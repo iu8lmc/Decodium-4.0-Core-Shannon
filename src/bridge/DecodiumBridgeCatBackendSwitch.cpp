@@ -2,8 +2,6 @@
 #include "DecodiumProfileSettings.h"
 #include "DecodiumLegacyBackend.h"
 #include "Q65DopplerTracker.h"
-#include <QCoreApplication>
-#include <QEventLoop>
 #include <QSettings>
 
 bool decodiumBridgeEmbeddedLegacyRigEnabled(const QString& backend, bool legacyTxBackendRequested);
@@ -32,10 +30,8 @@ void DecodiumBridge::setCatBackend(const QString& v)
     if (m_cat4OmCat)  m_cat4OmCat->disconnectRig();
     if (m_omniRigCat) m_omniRigCat->disconnectRig();
     if (m_hamlibCat)  m_hamlibCat->disconnectRig();
-    // Lasciamo girare gli eventi in modo che i deleteLater() dei QAxObject
-    // OmniRig e la chiusura della porta seriale del backend nativo si
-    // completino prima di cedere il controllo al nuovo backend.
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
+    // Managers serialise their own shutdown. Processing GUI events here
+    // would allow another Connect to re-enter with the old backend.
     m_catConnected = false;
     emit catConnectedChanged();
     refreshPskReporterLocalStation();

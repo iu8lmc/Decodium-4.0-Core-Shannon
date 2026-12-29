@@ -21,14 +21,26 @@ Rectangle {
     property var cat: bridge.catManager
     CatSerialOptions { id: serialOptions; controller: cat }
     readonly property bool catConnecting: !!cat && !!cat.connecting
-    readonly property bool canCancelCat: catConnecting && bridge.catBackend === "hamlib"
+    readonly property bool canCancelCat: catConnecting && typeof cat.disconnectRig === "function"
     readonly property bool networkRig: !!cat && cat.portType === "network"
     readonly property bool serialRig: !!cat && cat.portType === "serial"
     readonly property bool usesDevicePort: serialRig || (!!cat && cat.portType === "usb")
 
+    // Keep Cancel reachable even in the smallest detached window.
+    Flickable {
+        id: rigViewport
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: connectionActions.top; margins: 16 }
+        contentWidth: width
+        contentHeight: rigFields.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+    }
+
     ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 16
+        id: rigFields
+        parent: rigViewport.contentItem
+        width: Math.max(0, rigViewport.width - 10)
         spacing: 14
 
         // ── Status bar ──────────────────────────────────────────
@@ -65,6 +77,25 @@ Rectangle {
                     color: secondaryCyan
                 }
             }
+        }
+
+        Text {
+            id: rigErrorText
+            Layout.fillWidth: true
+            Layout.preferredWidth: 0
+            visible: text.length > 0
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: "#ffb45b"
+            font.pixelSize: 12
+            text: {
+                const error = String(bridge.lastCatError || "").trim()
+                if (Qt.platform.os === "windows" && bridge.catBackend === "hamlib" && serialRig
+                        && /\b(occupata|busy|in use|access is denied)\b/i.test(error))
+                    return error + "\n" + qsTr("Tip: close OmniRig from the Windows tray icon, then press Connect again.")
+                return error
+            }
+            onTextChanged: if (rigErrorText.text.length && rigViewport) rigViewport.contentY = 0
         }
 
         // ── Configuration grid ──────────────────────────────────
@@ -340,53 +371,52 @@ Rectangle {
             textColor: textSecondary
             accent: secondaryCyan
         }
+    }
 
-        Item { Layout.fillHeight: true }
+    // ── Connect / Disconnect buttons ─────────────────────────
+    RowLayout {
+        id: connectionActions
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 16 }
+        spacing: 10
 
-        // ── Connect / Disconnect buttons ─────────────────────────
-        RowLayout {
+        Button {
             Layout.fillWidth: true
-            spacing: 10
+            implicitHeight: 42
+            text: qsTr("Save")
+            background: Rectangle { radius: 6; color: Qt.rgba(1,1,1,0.07); border.color: glassBorder }
+            contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: textSecondary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            onClicked: if (cat) cat.saveSettings()
+        }
 
-            Button {
-                Layout.fillWidth: true
-                implicitHeight: 42
-                text: qsTr("Save")
-                background: Rectangle { radius: 6; color: Qt.rgba(1,1,1,0.07); border.color: glassBorder }
-                contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: textSecondary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                onClicked: if (cat) cat.saveSettings()
-            }
-
-            Button {
-                id: connectButton
-                Layout.fillWidth: true
-                implicitHeight: 42
-                enabled: !!cat && !cat.connected && !catConnecting
-                text: qsTr("Connect")
-                background: Rectangle {
-                    radius: 6
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: connectButton.enabled ? primaryBlue : Qt.rgba(0.3,0.3,0.3,0.5) }
-                        GradientStop { position: 1.0; color: connectButton.enabled ? secondaryCyan : Qt.rgba(0.3,0.3,0.3,0.5) }
-                    }
+        Button {
+            id: connectButton
+            Layout.fillWidth: true
+            implicitHeight: 42
+            enabled: !!cat && !cat.connected && !catConnecting
+            text: qsTr("Connect")
+            background: Rectangle {
+                radius: 6
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: connectButton.enabled ? primaryBlue : Qt.rgba(0.3,0.3,0.3,0.5) }
+                    GradientStop { position: 1.0; color: connectButton.enabled ? secondaryCyan : Qt.rgba(0.3,0.3,0.3,0.5) }
                 }
-                contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: textPrimary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                onClicked: if (cat) cat.connectRig()
             }
+            contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: textPrimary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            onClicked: if (cat) cat.connectRig()
+        }
 
-            Button {
-                Layout.fillWidth: true
-                implicitHeight: 42
-                enabled: canCancelCat || (!!cat && cat.connected)
-                text: canCancelCat ? qsTr("Cancel") : qsTr("Disconnect")
-                background: Rectangle {
-                    radius: 6
-                    color: parent.enabled ? Qt.rgba(errorRed.r, errorRed.g, errorRed.b, 0.25) : Qt.rgba(0.3,0.3,0.3,0.3)
-                    border.color: parent.enabled ? errorRed : glassBorder
-                }
-                contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: parent.enabled ? errorRed : textSecondary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                onClicked: if (cat) cat.disconnectRig()
+        Button {
+            Layout.fillWidth: true
+            implicitHeight: 42
+            enabled: canCancelCat || (!!cat && cat.connected)
+            text: canCancelCat ? qsTr("Cancel") : qsTr("Disconnect")
+            background: Rectangle {
+                radius: 6
+                color: parent.enabled ? Qt.rgba(errorRed.r, errorRed.g, errorRed.b, 0.25) : Qt.rgba(0.3,0.3,0.3,0.3)
+                border.color: parent.enabled ? errorRed : glassBorder
             }
+            contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: parent.enabled ? errorRed : textSecondary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+            onClicked: if (cat) cat.disconnectRig()
         }
     }
 

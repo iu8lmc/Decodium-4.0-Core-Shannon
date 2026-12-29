@@ -144,7 +144,7 @@ void DecodiumBridge::precomputeTxAudioForCurrentMessage(const QString& reason)
             auto const window = decodium::tx::legacyAudioWindow(
                 m_mode, correctedUtcEpochMs(), effectivePeriodMsForMode(m_mode),
                 m_monitoring, shouldAlignTxAudioToCurrentSyncSlot(), m_asyncTxEnabled,
-                m_ft2ConservativeTiming, m_foxElasticTxNow, m_ftxImmediateClickTx);
+                m_ft2ConservativeTiming, m_foxElasticTxNow, m_ftxImmediateClickTx, !multiStreamActive());
             if (window.periodMs && !txAudioPrecomputeRetryDelayMs(m_mode, true)) {
                 QElapsedTimer timer;
                 timer.start();

@@ -2,6 +2,7 @@
 
 #include "CatSerialDefaults.h"
 
+#include <QCoreApplication>
 #include <QSerialPort>
 #include <QTimer>
 #include <functional>
@@ -90,8 +91,10 @@ private:
         // adapters that first echo a command or need to lock to the speed.
         if (attempt_++ % 2 == 0) {
             if (++index_ >= rates_.size()) {
-                finish(0, tr("No valid frequency reply on %1 at %2–%3 baud. Check the "
-                             "model, port, CAT rate, handshake and CI-V address, or select a manual rate.")
+                finish(0, QCoreApplication::translate("CatBaudProbe",
+                       "CAT: Before changing any settings, check that the radio is switched on and try again. "
+                       "No valid frequency reply on %1 at %2–%3 baud. If the problem persists, check the "
+                       "model, port, handshake and CI-V address or set the baud rate manually.")
                        .arg(port_.portName()).arg(settings_.minimum).arg(settings_.maximum));
                 return;
             }

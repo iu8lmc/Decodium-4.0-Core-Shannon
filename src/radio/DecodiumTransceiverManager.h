@@ -110,15 +110,12 @@ public:
     explicit DecodiumTransceiverManager(QObject* parent = nullptr);
     ~DecodiumTransceiverManager();
 
-    // Condivisione nel protocollo della radio (DecoPort). Prima di aprire una
-    // radio seriale il CAT chiede qui la porta da dare a Hamlib: se torna un
-    // indirizzo, la seriale la tiene il multiplexer e Hamlib gli parla da una
-    // presa locale; se torna vuoto si apre la COM come sempre, e `why` dice
-    // perche' la condivisione non e' partita. `release` si chiama quando il
-    // CAT e' chiuso davvero, e la seriale deve tornare libera.
-    using CatLineRedirect = std::function<QString(const QString& port, const QString& rigName,
-                                                  const DecoPortLineSettings& settings,
-                                                  bool pttOnCatLines, QString* why)>;
+    // Decide the endpoint on the manager thread, once the shared serial
+    // worker has opened the multiplexer or finished releasing the port.
+    using CatLineReady = std::function<void(const QString& address, const QString& why)>;
+    using CatLineRedirect = std::function<void(const QString& port, const QString& rigName,
+                                               const DecoPortLineSettings& settings,
+                                               bool pttOnCatLines, CatLineReady ready)>;
     void setCatLineRedirect(CatLineRedirect redirect, std::function<void()> release)
     {
         m_catLineRedirect = std::move(redirect);
@@ -328,6 +325,7 @@ private:
     decodium::cat::ConfigurationSnapshot catConfigurationSnapshot() const;
     void loadSerialHistory(bool restoreChoices);
     void rememberSerialSettings(int verifiedBaud);
+    void openRigSession(const QString& shared, const QString& why);
     void startRigSession();
     void noteCatConfigurationChanged(const QString& reason, bool resetRadioIdentity = false);
     void disconnectRigInternal(bool reconnectAfterDisconnect);
@@ -436,8 +434,7 @@ private:
     // Identita' fisica della radio sulla porta CAT (deviceKey del rilevatore):
     // resta la stessa quando Windows cambia numero COM dopo uno spegnimento.
     QString m_serialDeviceKey;
-    bool followRadioToNewPort();
-    void rememberSerialDevice();
+    void continueRigConnection(bool portAvailable);
     quint64 m_transientCatReconnectSerial {0};
     QElapsedTimer m_connectAttemptTimer;
 };

@@ -7,9 +7,9 @@ import "components"
 Dialog {
     id: catDialog
     CatSerialOptions { id: serialOptions; controller: bridge.catManager }
-    readonly property bool canCancelCat: bridge.catBackend === "hamlib" && !!bridge.catManager.connecting
+    readonly property bool canCancelCat: !!(bridge.catManager && bridge.catManager.connecting)
     title: qsTr("CAT - Radio Settings")
-    modal: true
+    modal: false
     standardButtons: Dialog.Ok | Dialog.Cancel
     width: 440
     height: 360

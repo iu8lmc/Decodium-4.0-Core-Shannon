@@ -1,6 +1,7 @@
 #include "DecodiumBridge.h"
 #include "AdifDocumentInternal.h"
 #include "DecodiumBridgeWorkedHistory.h"
+#include "DecodeGeometry.h"
 #include "DecodeMessageNormalization.h"
 #include "DecodeUnresolved.h"
 #include "DecodeTokenClassifier.h"
@@ -195,12 +196,8 @@ void DecodiumBridge::enrichDecodeEntry(QVariantMap& entry, bool countAsReceived)
     QString const usState = unresolvedNonOperationalDecode
         ? QString()
         : lookupUsStateForDecode(rightCall, dxGridExtracted);
-    double distKm = -1.0;
-    double bearing = -1.0;
-    if (!selfEntry && !dxGridExtracted.isEmpty() && !m_grid.isEmpty()) {
-        bearing = calcBearing(m_grid, dxGridExtracted);
-        distKm = calcDistance(m_grid, dxGridExtracted);
-    }
+    auto const geometry = decodium::decode_geometry::received(
+        localTxEntry, myBase, rightCall, m_grid, dxGridExtracted);
 
     bool dxIsNewGrid     = false;
     bool dxIsNewGridBand = false;
@@ -253,8 +250,7 @@ void DecodiumBridge::enrichDecodeEntry(QVariantMap& entry, bool countAsReceived)
     entry["dxIsNewCall"]          = !isWorkedEver && !selfEntry && !dxStatusCall.isEmpty();
     entry["dxIsNewCallBand"]      = dxIsNewCallBand;
     entry["dxIsMostWanted"] = entry.value("dxIsMostWanted", false);
-    entry["dxBearing"] = bearing;
-    entry["dxDistance"] = distKm;
+    decodium::decode_geometry::write(entry, geometry, selfEntry);
     entry["dxGrid"] = dxGridExtracted;
     entry[QStringLiteral("isPartialHashDecode")] = unresolvedGridOnlyDecode || unresolvedFst4wHash;
 

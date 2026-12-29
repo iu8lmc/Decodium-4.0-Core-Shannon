@@ -1,7 +1,5 @@
 #include "DecodiumBridge.h"
 #include "DecodiumLegacyBackend.h"
-#include <QCoreApplication>
-#include <QEventLoop>
 
 void decodiumBridgeAudioLevelLog(const QString&);
 bool decodiumBridgeLegacyOwnsRigControl(DecodiumLegacyBackend*);
@@ -30,7 +28,6 @@ bool DecodiumBridge::resetCatConnection()
     if (m_hamlibCat) {
         m_hamlibCat->disconnectRig();
     }
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
 
     // Keep the selected backend and its profile intact.  retryRigConnection()
     // applies the same ownership rules used by the normal Connect button and
@@ -59,7 +56,6 @@ void DecodiumBridge::retryRigConnection()
     if (m_catBackend != "cat4om"  && m_cat4OmCat)  m_cat4OmCat->disconnectRig();
     if (m_catBackend != "omnirig" && m_omniRigCat) m_omniRigCat->disconnectRig();
     if (!isHamlibFamilyBackend(m_catBackend) && m_hamlibCat)  m_hamlibCat->disconnectRig();
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
 
     if (m_catBackend == "cat4om" && m_cat4OmCat) {
         m_cat4OmCat->connectRig();

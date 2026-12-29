@@ -100,6 +100,32 @@ inline bool combined(QStringList const& words)
 
 } // namespace hound_detail
 
+// Catch incomplete replies as well, so callers never fall back to treating
+// one of the recipients as the sender. Leave contest "TU;" messages alone.
+inline bool hasFoxCombinedMarker(QString const& message)
+{
+    return message.contains(QLatin1Char(';'))
+        && message.contains(QStringLiteral("RR73;"), Qt::CaseInsensitive);
+}
+
+// FT8 type 0.1 is one transmission with two independent recipients.
+// The Fox is the sender even when the receiving station is not a Hound.
+struct FoxCombinedReply {
+    QString sender;
+    QString signoffTo;
+    QString reportTo;
+    QString report;
+};
+
+inline FoxCombinedReply parseFoxCombinedReply(QString const& message)
+{
+    if (!message.contains(QLatin1Char(';'))) return {};
+    using namespace hound_detail;
+    auto const words = fields(message);
+    if (!combined(words)) return {};
+    return {resolved(words[3]), resolved(words[0]), resolved(words[2]), words[4]};
+}
+
 inline bool isFoxCombinedMessage(QString const& message)
 {
     return message.contains(QLatin1Char(';')) && hound_detail::combined(hound_detail::fields(message));

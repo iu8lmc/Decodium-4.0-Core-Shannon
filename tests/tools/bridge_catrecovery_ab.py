@@ -2,7 +2,10 @@
 """Compare safe CAT recovery and backend selection."""
 import os,shlex,subprocess,tempfile
 from pathlib import Path
-r=Path(__file__).resolve().parents[2];old=(r/'tests/bridge_refactor_fixtures/catrecovery_before.inc').read_text();s=(r/'src/bridge/DecodiumBridgeCatRecovery.cpp').read_text();mark='bool DecodiumBridge::resetCatConnection()';new=mark+s.split(mark,1)[1].split('#undef bridgeLog',1)[0];assert old==new
+r=Path(__file__).resolve().parents[2];old=(r/'tests/bridge_refactor_fixtures/catrecovery_before.inc').read_text();s=(r/'src/bridge/DecodiumBridgeCatRecovery.cpp').read_text();mark='bool DecodiumBridge::resetCatConnection()';new=mark+s.split(mark,1)[1].split('#undef bridgeLog',1)[0]
+# No dispatch of unrelated GUI input while CAT ownership is changing.
+assert 'processEvents' not in new and 'QEventLoop' not in new
+
 source=r'''
 #include <QString>
 #include <QStringList>
@@ -24,10 +27,11 @@ with tempfile.TemporaryDirectory(prefix='decodium-catrecovery-ab-') as d:
  p=Path(d);(p/'main.cpp').write_text(source);out=[]
  for body in (old,new):
   (p/'methods.inc').write_text(body);subprocess.run([*shlex.split(os.environ.get('CXX','c++')),'-std=c++17',str(p/'main.cpp'),*flags,'-o',str(p/'test')],check=True);out.append(subprocess.check_output([str(p/'test')],text=True))
-assert out[0]==out[1];lines=out[0].splitlines();assert len(lines)==12
+assert out[0].replace(';events;', ';') == out[1], out
+lines=out[1].splitlines();assert len(lines)==12
 assert lines[0]=='tx-result:0' and 'postponed' in lines[1] and lines[2]=='tune-result:0' and 'postponed' in lines[3]
 assert lines[4]=='owner|legacy-retry' and lines[5]=='fallback|legacy-retry'
-assert lines[6]=='hamlib|disconnect:cat4;disconnect:omni;events;connect:hamlib' and lines[7]=='tci|disconnect:cat4;disconnect:omni;events;connect:hamlib'
-assert lines[8]=='cat4om|disconnect:omni;disconnect:hamlib;events;connect:cat4' and lines[9]=='omnirig|disconnect:cat4;disconnect:hamlib;events;connect:omni'
-assert lines[10]=='reset-result:1' and 'disconnect:cat4;disconnect:omni;disconnect:hamlib;events;' in lines[11] and 'connect:hamlib' in lines[11]
+assert lines[6]=='hamlib|disconnect:cat4;disconnect:omni;connect:hamlib' and lines[7]=='tci|disconnect:cat4;disconnect:omni;connect:hamlib'
+assert lines[8]=='cat4om|disconnect:omni;disconnect:hamlib;connect:cat4' and lines[9]=='omnirig|disconnect:cat4;disconnect:hamlib;connect:omni'
+assert lines[10]=='reset-result:1' and 'disconnect:cat4;disconnect:omni;disconnect:hamlib;' in lines[11] and 'connect:hamlib' in lines[11]
 print('CAT recovery A/B: TX/tune guards, legacy ownership and backend release/reconnect passed')

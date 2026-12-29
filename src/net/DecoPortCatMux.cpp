@@ -273,24 +273,39 @@ void DecoPortCatMux::takeTapCommands(int tapId)
         // Un programma dimenticato non deve poter mandare in trasmissione la
         // radio di qualcun altro: il comando si ferma qui. Abbassare il PTT
         // invece passa sempre.
-        if (c.ptt == 1 && !m_pttAllowed && !it->trusted) {
-            ++m_pttRefused;
-            if (m_dialect == Dialect::Civ && it->io)
-                it->io->write(QByteArray("\xFE\xFE", 2) + char(c.civFrom) + char(c.civTo)
-                              + QByteArray("\xFA\xFD", 2));
-            emit pttRefused(it->name);
+        if (refusePtt(*it, c))
             continue;
-        }
         m_queue.enqueue({tapId, c});
     }
     pump();
+}
+
+bool DecoPortCatMux::refusePtt(const Tap& tap, const Command& c)
+{
+    if (c.ptt != 1 || tap.trusted || pttAllowed())
+        return false;
+    ++m_pttRefused;
+    if (m_dialect == Dialect::Civ && tap.io)
+        tap.io->write(QByteArray("\xFE\xFE", 2) + char(c.civFrom) + char(c.civTo)
+                      + QByteArray("\xFA\xFD", 2));
+    emit pttRefused(tap.name);
+    return true;
 }
 
 void DecoPortCatMux::pump()
 {
     if (m_inFlight || m_queue.isEmpty() || !m_line.isOpen() || !m_line.device())
         return;
+    // Permission may have been withdrawn while another query was in flight.
     Pending p = m_queue.dequeue();
+    while (p.cmd.ptt == 1) {
+        const auto tap = m_taps.constFind(p.tapId);
+        if (tap != m_taps.cend() && !refusePtt(*tap, p.cmd))
+            break;
+        if (m_queue.isEmpty())
+            return;
+        p = m_queue.dequeue();
+    }
     m_line.device()->write(p.cmd.bytes);
     ++m_sent;
 

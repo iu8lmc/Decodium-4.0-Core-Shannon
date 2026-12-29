@@ -48,6 +48,8 @@ constexpr int kRequiredQualityFrames = 3;
 // Five consecutive 32 ms readings are independent of the audio packet size.
 constexpr int kMarkerFrames = 5;
 constexpr double kFrameSeconds = GGMorse::kDefaultSamplesPerFrame / double(GGMorse::kBaseSampleRate);
+// Include the confirming frame and up to one second of subsequent audio.
+constexpr int kHoldFrames = 1 + static_cast<int>(1.0 / kFrameSeconds);
 
 } // namespace
 
@@ -79,19 +81,25 @@ void CwDecoder::setSampleRate(int sampleRate)
     rebuild();
 }
 
+void CwDecoder::invalidateToneReading()
+{
+    // Wait for a complete analysis frame before allowing Center again.
+    // Preserve Morse history and any partially received character.
+    m_scope.reading = false;
+    m_markerFrames = 0;
+    m_markerTone = 0;
+    m_holdFramesLeft = 0;
+    m_markerUpdated = false;
+}
+
 void CwDecoder::setTone(int hz)
 {
-    m_markerFrames = 0;
-    m_newMarkerTone = 0;
-    // A fixed pitch is not an Auto measurement. Wait for updateScope() to
-    // process a full frame, keeping the Morse history and pending samples.
-    if (m_tone > 0 && hz <= 0)
-        m_scope.reading = false;
+    invalidateToneReading();
     m_tone = hz > 0 ? hz : 0;
     applyDecodeParameters();
 }
 
-int CwDecoder::validatedAutoTone(double recentSeconds) const
+int CwDecoder::currentFrameTone() const
 {
     // toneHz() deliberately survives silence. Require a current reading that
     // passed the same stability and quality checks as decoded characters.
@@ -99,7 +107,7 @@ int CwDecoder::validatedAutoTone(double recentSeconds) const
         || m_toneHz < 200 || m_toneHz > 1200)
         return 0;
     const auto& signal = m_scope.signal;
-    const auto recent = signal.cend() - qRound(signal.size() * recentSeconds / GGMorse::kMaxWindowToAnalyze_s);
+    const auto recent = signal.cend() - qRound(signal.size() * kFrameSeconds / GGMorse::kMaxWindowToAnalyze_s);
     const bool active = std::any_of(recent, signal.cend(),
         [this](float value) { return value > m_scope.level; });
     return active ? qRound(m_toneHz) : 0;
@@ -272,6 +280,10 @@ void CwDecoder::updateScope(const std::vector<float>& signal)
     m_scope.cost = stats.costFunction;
     m_scope.reading = stats.costFunction < kMaxCost && stats.estimatedPitch_Hz > 0;
 
+    // Age the last confirmed tone even through bad frames and trailing
+    // silence within a single large packet. A tentative pitch cannot replace it.
+    if (m_holdFramesLeft > 0)
+        --m_holdFramesLeft;
     if (m_tone || m_qualityStreak < kRequiredQualityFrames) {
         m_markerFrames = 0;
         return;
@@ -280,14 +292,17 @@ void CwDecoder::updateScope(const std::vector<float>& signal)
     // Only a mark in this frame may move the cursor. Keep the last
     // valid position even if a large packet ends in silence.
     if (m_markerFrames >= kMarkerFrames) {
-        if (const int hz = validatedAutoTone(kFrameSeconds); hz > 0)
-            m_newMarkerTone = hz;
+        if (const int hz = currentFrameTone(); hz > 0) {
+            m_markerTone = hz;
+            m_markerUpdated = true;
+            m_holdFramesLeft = kHoldFrames;
+        }
     }
 }
 
 QString CwDecoder::feed(const qint16* samples, int count)
 {
-    m_newMarkerTone = 0;
+    m_markerUpdated = false;
     if (!m_morse || !samples || count <= 0)
         return {};
     m_pending.append(reinterpret_cast<const char*>(samples),

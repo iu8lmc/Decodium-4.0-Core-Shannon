@@ -31,7 +31,8 @@
 #include <QSettings>
 #include <QThread>
 #include <QTimer>
-#include <QScopeGuard>
+#include <QPointer>
+#include <memory>
 #include <QDebug>
 #include <QVariant>
 
@@ -146,15 +147,10 @@ QString omniRigMockMode()
     return mode.isEmpty() ? QStringLiteral("DATA-U") : mode;
 }
 
-[[maybe_unused]] void settleComServer()
-{
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-    QThread::msleep(50);
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-}
-}
+} // namespace
 
 #if defined(Q_OS_WIN) && DECODIUM_HAS_QAXOBJECT
+#include <objbase.h>
 // OmniRig COM ProgID
 static const char* OMNIRIG_PROGID = "OmniRig.OmniRigX";
 
@@ -169,35 +165,115 @@ QAxObject* createOmniRigObject(QObject* parent)
     return object;
 }
 
-bool ensureOmniRigComServerAvailable(QObject* parent)
+} // namespace
+
+// Keep the slow server activation, readiness checks and periodic reads on
+// one STA. Only values cross threads. The command interface (including PTT)
+// stays in its original apartment and is bound once the server is online.
+struct DecodiumOmniRigManager::Reader final : QObject
 {
-    if (auto* test = createOmniRigObject(parent)) {
-        delete test;
-        return true;
+    explicit Reader(DecodiumOmniRigManager* manager)
+        : owner(manager), session(manager->m_session), name(manager->rigName()) {}
+
+    ~Reader() override
+    {
+        delete rig;
+        delete server;
+        if (comInitialized) CoUninitialize();
     }
 
-    const QStringList paths {
-        QStringLiteral("C:/Program Files (x86)/Afreet/OmniRig/OmniRig.exe"),
-        QStringLiteral("C:/Program Files/Afreet/OmniRig/OmniRig.exe")
-    };
-    for (const QString& path : paths) {
-        if (!QFileInfo::exists(path))
-            continue;
+    template<typename Callback>
+    void post(Callback callback)
+    {
+        if (thread()->isInterruptionRequested()) return;
+        // Check the guarded pointer only in the GUI thread. A queued answer
+        // can outlive a cancellation, a backend switch or the manager itself.
+        QMetaObject::invokeMethod(qApp, [weak = owner, id = session, callback] {
+            if (weak && weak->m_session == id) callback(weak.data());
+        }, Qt::QueuedConnection);
+    }
 
-        QProcess::startDetached(path, {});
-        for (int i = 0; i < 10; ++i) {
-            QThread::msleep(500);
-            if (auto* test = createOmniRigObject(parent)) {
-                delete test;
-                return true;
-            }
+    void fail(const QString& message)
+    {
+        post([message](auto* manager) { manager->connectionFailed(message); });
+    }
+
+    void start()
+    {
+        if (thread()->isInterruptionRequested()) return;
+        comInitialized = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        if (!comInitialized) {
+            fail(QStringLiteral("OmniRig: impossibile inizializzare COM."));
+            return;
         }
-        break;
+        openServer();
     }
 
-    return false;
-}
-}
+    void openServer()
+    {
+        if (thread()->isInterruptionRequested()) return;
+        server = createOmniRigObject(this);
+        if (thread()->isInterruptionRequested()) return;
+        if (!server) {
+            if (retriesLeft < 0) {
+                for (const QString& path : {QStringLiteral("C:/Program Files (x86)/Afreet/OmniRig/OmniRig.exe"),
+                                            QStringLiteral("C:/Program Files/Afreet/OmniRig/OmniRig.exe")}) {
+                    if (!QFileInfo::exists(path)) continue;
+                    QProcess::startDetached(path, {});
+                    retriesLeft = 10;
+                    break;
+                }
+            }
+            if (retriesLeft > 0) {
+                --retriesLeft;
+                QTimer::singleShot(500, this, &Reader::openServer);
+                return;
+            }
+            fail(QStringLiteral("OmniRig non trovato. Verifica che OmniRig.exe sia installato e configurato."));
+            return;
+        }
+        rig = server->querySubObject(name == "OmniRig Rig 2" ? "Rig2" : "Rig1");
+        if (!rig || rig->isNull()) {
+            fail(QStringLiteral("OmniRig: impossibile ottenere l'interfaccia del rig."));
+            return;
+        }
+        checkStatus();
+    }
+
+    void checkStatus()
+    {
+        if (thread()->isInterruptionRequested()) return;
+        const int status = rig->property("Status").toInt();
+        if (thread()->isInterruptionRequested()) return;
+        if (status == OMNI_ST_ONLINE) {
+            const int readable = rig->property("ReadableParams").toInt();
+            const int writable = rig->property("WriteableParams").toInt();
+            post([readable, writable](auto* manager) { manager->bindOnlineRig(readable, writable); });
+            return;
+        }
+        if (checks == 3) {
+            post([status](auto* manager) {
+                emit manager->statusUpdate(QStringLiteral("OmniRig: attesa rig (%1)...")
+                                           .arg(omniRigStatusName(status)));
+            });
+        }
+        if (checks++ < 24) {
+            QTimer::singleShot(250, this, &Reader::checkStatus);
+            return;
+        }
+        fail("OmniRig: stato rig = " + omniRigStatusName(status)
+             + ". Verifica configurazione OmniRig, radio accesa e porta libera.");
+    }
+
+    const QPointer<DecodiumOmniRigManager> owner;
+    const quint64 session;
+    const QString name;
+    bool comInitialized = false;
+    QAxObject* server = nullptr;
+    QAxObject* rig = nullptr;
+    int retriesLeft = -1;
+    int checks = 0;
+};
 
 // Mappa param OmniRig → stringa modo
 QString DecodiumOmniRigManager::modeFromParam(int param) const
@@ -256,14 +332,10 @@ void DecodiumOmniRigManager::connectRig()
         emit statusUpdate(QStringLiteral("OmniRig: connessione già in corso, retry ignorato."));
         return;
     }
+    const auto session = ++m_session;
     m_connecting = true;
-    auto connectingGuard = qScopeGuard([this]() { m_connecting = false; });
-
-    delete m_portBits; m_portBits = nullptr;
-    delete m_rig;      m_rig      = nullptr;
-    delete m_omniRig;  m_omniRig  = nullptr;
-    m_readableParams = 0;
-    m_writableParams = 0;
+    emit connectingChanged();
+    if (session != m_session) return;
 
     m_mockEnabled = omniRigMockRequested();
     if (m_mockEnabled) {
@@ -278,6 +350,9 @@ void DecodiumOmniRigManager::connectRig()
                          | OMNI_PM_AM | OMNI_PM_FM;
         m_writableParams = m_readableParams;
         m_connected = true;
+        m_connecting = false;
+        emit connectingChanged();
+        if (session != m_session) return;
         emit connectedChanged();
         emit frequencyChanged();
         emit txFrequencyChanged();
@@ -288,94 +363,89 @@ void DecodiumOmniRigManager::connectRig()
         return;
     }
 
+    auto* worker = new QThread;
+    worker->setObjectName(QStringLiteral("OmniRigReader"));
+    m_reader = new Reader(this);
+    m_reader->moveToThread(worker);
+    connect(worker, &QThread::started, m_reader, &Reader::start, Qt::QueuedConnection);
+    connect(worker, &QThread::finished, m_reader, &QObject::deleteLater);
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
     emit statusUpdate("Connessione a OmniRig (" + m_rigName + ")…");
+}
 
-    if (!ensureOmniRigComServerAvailable(this)) {
-        emit errorOccurred("OmniRig non trovato. Verifica che OmniRig.exe sia installato e configurato.");
+void DecodiumOmniRigManager::connectionFailed(const QString& message)
+{
+    const auto nextSession = m_session + 1;
+    disconnectRig();
+    if (m_session == nextSession) emit errorOccurred(message);
+}
+
+void DecodiumOmniRigManager::bindOnlineRig(int readable, int writable)
+{
+    if (!m_connecting || !m_reader) return;
+    if (m_reader->name != m_rigName) {
+        disconnectRig();
         return;
     }
-
-    m_omniRig = createOmniRigObject(this);
-    if (!m_omniRig) {
-        emit errorOccurred("Impossibile avviare il server COM di OmniRig.");
+    const auto session = m_session;
+    std::unique_ptr<QAxObject> server(createOmniRigObject(this));
+    if (m_session != session) return;
+    if (!server) {
+        connectionFailed(QStringLiteral("Impossibile avviare il server COM di OmniRig."));
         return;
     }
-
-    // Ottieni il riferimento al rig richiesto
-    if (m_rigName == "OmniRig Rig 2")
-        m_rig = m_omniRig->querySubObject("Rig2");
-    else
-        m_rig = m_omniRig->querySubObject("Rig1");
-
-    if (!m_rig || m_rig->isNull()) {
-        delete m_rig; m_rig = nullptr;
-        delete m_omniRig; m_omniRig = nullptr;
-        emit errorOccurred("OmniRig: impossibile ottenere l'interfaccia del rig.");
+    auto* rig = server->querySubObject(m_rigName == "OmniRig Rig 2" ? "Rig2" : "Rig1");
+    if (session != m_session) return;
+    if (!rig || rig->isNull()) {
+        connectionFailed(QStringLiteral("OmniRig: impossibile ottenere l'interfaccia del rig."));
         return;
     }
-
-    int status = m_rig->property("Status").toInt();
-    for (int i = 0; i < 24 && status != OMNI_ST_ONLINE; ++i) {
-        // OmniRig can be slow to settle when another COM client (Log4OM,
-        // OmniRig settings window, etc.) is already attached. Treat the
-        // intermediate states as handshake progress, not as a fatal error.
-        if (i == 3) {
-            emit statusUpdate(QStringLiteral("OmniRig: attesa rig (%1)...")
-                              .arg(omniRigStatusName(status)));
-        }
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 80);
-        QThread::msleep(250);
-        if (!m_rig) {
-            emit errorOccurred(QStringLiteral("OmniRig: connessione annullata durante l'attesa rig."));
-            return;
-        }
-        status = m_rig->property("Status").toInt();
-    }
-
-    const QString statusName = omniRigStatusName(status);
-    if (status != OMNI_ST_ONLINE) {
-        emit errorOccurred("OmniRig: stato rig = " + statusName +
-                           ". Verifica configurazione OmniRig, radio accesa e porta libera.");
-        delete m_rig; m_rig = nullptr;
-        delete m_omniRig; m_omniRig = nullptr;
-        settleComServer();
-        return;
-    }
-
-    m_readableParams = m_rig->property("ReadableParams").toInt();
-    m_writableParams = m_rig->property("WriteableParams").toInt();
-
+    QAxObject* portBits = nullptr;
     const QString ptt = normalizePttMethod(m_pttMethod);
     if (ptt == "DTR" || ptt == "RTS") {
-        m_portBits = m_rig->querySubObject("PortBits");
-        if (!m_portBits || m_portBits->isNull()) {
-            delete m_portBits; m_portBits = nullptr;
-            emit errorOccurred("OmniRig: impossibile accedere a PortBits per PTT " + ptt + ".");
-            delete m_rig; m_rig = nullptr;
-            delete m_omniRig; m_omniRig = nullptr;
+        portBits = rig->querySubObject("PortBits");
+        if (session != m_session) return;
+        if (!portBits || portBits->isNull()) {
+            connectionFailed("OmniRig: impossibile accedere a PortBits per PTT " + ptt + ".");
             return;
         }
 
         // Stato iniziale sicuro: non keyare la radio appena si connette.
         if (ptt == "DTR")
-            m_portBits->dynamicCall("SetDtr(bool)", false);
+            portBits->dynamicCall("SetDtr(bool)", false);
         else
-            m_portBits->dynamicCall("SetRts(bool)", false);
+            portBits->dynamicCall("SetRts(bool)", false);
+        if (session != m_session) return;
     }
 
+    m_omniRig = server.release();
+    m_rig = rig;
+    m_portBits = portBits;
+    m_readableParams = readable;
+    m_writableParams = writable;
     m_connected = true;
+    m_connecting = false;
+    emit connectingChanged();
+    if (session != m_session) return;
     emit connectedChanged();
-    emit statusUpdate("OmniRig connesso: " + m_rigName + " — " + statusName);
-
-    // Lettura immediata frequenza
-    onPollTimer();
+    if (session != m_session) return;
     m_pollTimer->start();
+    onPollTimer();
+    emit statusUpdate("OmniRig connesso: " + m_rigName + " — " + omniRigStatusName(OMNI_ST_ONLINE));
 }
 
 void DecodiumOmniRigManager::disconnectRig()
 {
-    if (m_connecting && !m_connected) {
-        m_connecting = false;
+    ++m_session;
+    const bool wasConnecting = m_connecting;
+    m_connecting = false;
+    m_pollPending = false;
+    if (m_reader) {
+        auto* worker = m_reader->thread();
+        worker->requestInterruption();
+        worker->quit();
+        m_reader = nullptr;
     }
     m_pollTimer->stop();
     m_notRespondingPolls = 0;  // 1.0.303: la tolleranza NOTRESPONDING riparte pulita al prossimo connect
@@ -391,6 +461,7 @@ void DecodiumOmniRigManager::disconnectRig()
             emit connectedChanged();
             emit statusUpdate(QStringLiteral("OmniRig mock disconnesso."));
         }
+        if (wasConnecting) emit connectingChanged();
         return;
     }
 
@@ -405,55 +476,50 @@ void DecodiumOmniRigManager::disconnectRig()
         emit connectedChanged();
         emit statusUpdate("OmniRig disconnesso.");
     }
+    if (wasConnecting) emit connectingChanged();
 }
 
 void DecodiumOmniRigManager::onPollTimer()
 {
-    if (m_mockEnabled) {
-        return;
-    }
-
-    if (!m_rig || m_rig->isNull()) return;
-
-    // Frequenza RX
-    double freq = m_rig->property("FreqA").toDouble();
-    if (freq <= 0) freq = m_rig->property("Freq").toDouble();
-    if (freq > 0 && m_frequency != freq) {
-        m_frequency = freq;
-        emit frequencyChanged();
-    }
-
-    // Frequenza TX (VFO B se split)
-    double txFreq = m_rig->property("FreqB").toDouble();
-    if (txFreq > 0 && m_txFrequency != txFreq) {
-        m_txFrequency = txFreq;
-        emit txFrequencyChanged();
-    }
-
-    // Modo
-    int modeParam = m_rig->property("Mode").toInt();
-    QString modeStr = modeFromParam(modeParam);
-    if (m_mode != modeStr) {
-        m_mode = modeStr;
-        emit modeChanged();
-    }
-
-    // Status: tollera NOTRESPONDING transitori (idle/blip della radio o della porta)
-    // prima di staccare. 1.0.303 — feedback tester "OmniRig si disconnette dopo
-    // inattività": prima bastava UN poll NOTRESPONDING per fare disconnectRig() one-way.
-    // Ora servono N poll consecutivi (~10 s a 2 s/poll); il reconnect runtime lato bridge
-    // (su connectedChanged=false) ritenta comunque la riconnessione.
-    static constexpr int kOmniNotRespondingTolerance = 5;
-    int status = m_rig->property("Status").toInt();
-    if (status == OMNI_ST_NOTRESPONDING && m_connected) {
-        ++m_notRespondingPolls;
-        if (m_notRespondingPolls >= kOmniNotRespondingTolerance) {
-            emit errorOccurred("OmniRig: rig non risponde, disconnesso.");
-            disconnectRig();
-        }
-    } else if (m_notRespondingPolls != 0) {
-        m_notRespondingPolls = 0;  // primo poll buono → azzera il contatore
-    }
+    if (!m_connected || !m_reader || m_pollPending) return;
+    m_pollPending = true;
+    // One outstanding poll at most, even if the server is stalled. A QSY
+    // or mode change made during the read takes precedence over that sample.
+    QMetaObject::invokeMethod(m_reader, [reader = m_reader, oldFreq = m_frequency, oldMode = m_mode] {
+        auto* rig = reader->rig;
+        double freq = rig->property("FreqA").toDouble();
+        if (reader->thread()->isInterruptionRequested()) return;
+        if (freq <= 0) freq = rig->property("Freq").toDouble();
+        const double txFreq = rig->property("FreqB").toDouble();
+        const int modeParam = rig->property("Mode").toInt();
+        const int status = rig->property("Status").toInt();
+        reader->post([=, id = reader->session](auto* m) {
+            m->m_pollPending = false;
+            if (freq > 0 && m->m_frequency == oldFreq && oldFreq != freq) {
+                m->m_frequency = freq;
+                emit m->frequencyChanged();
+                if (id != m->m_session) return;
+            }
+            if (txFreq > 0 && m->m_txFrequency != txFreq) {
+                m->m_txFrequency = txFreq;
+                emit m->txFrequencyChanged();
+                if (id != m->m_session) return;
+            }
+            const auto mode = m->modeFromParam(modeParam);
+            if (m->m_mode == oldMode && oldMode != mode) {
+                m->m_mode = mode;
+                emit m->modeChanged();
+                if (id != m->m_session) return;
+            }
+            // Tolerate five consecutive NOTRESPONDING polls as before.
+            if (status != OMNI_ST_NOTRESPONDING) {
+                m->m_notRespondingPolls = 0;
+            } else if (++m->m_notRespondingPolls >= 5) {
+                emit m->errorOccurred("OmniRig: rig non risponde, disconnesso.");
+                if (id == m->m_session) m->disconnectRig();
+            }
+        });
+    }, Qt::QueuedConnection);
 }
 
 void DecodiumOmniRigManager::setRigFrequency(double hz)

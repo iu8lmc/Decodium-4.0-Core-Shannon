@@ -1961,6 +1961,7 @@ public:
     // sistema gia' sa (identita' USB delle porte, nomi delle schede audio).
     // Non apre porte e non invia comandi, quindi e' sicuro anche in TX.
     Q_INVOKABLE QVariantList detectConnectedRigs() const;
+    Q_INVOKABLE int requestRigDetection();
     Q_INVOKABLE QVariantMap ft2LinkEmailGatewayPasswordStatus(const QVariantMap& config) const;
     Q_INVOKABLE QVariantMap setFt2LinkEmailGatewayPassword(const QVariantMap& config,
                                                            const QString& password);
@@ -2398,6 +2399,7 @@ signals:
     void processGpuUsageChanged();
     void panadapterGpuFftActiveChanged();
     void lastCatErrorChanged();
+    void rigDetectionFinished(int requestId, const QVariantList& candidates);
     void dxClusterConnectedChanged();
     void dxClusterSpotsChanged();
     void dxClusterHostChanged();
@@ -3461,6 +3463,8 @@ private:
     bool m_catConnected {false};
     QString m_catRigName;
     QString m_lastCatError;
+    int m_rigDetectionId {0};
+    bool m_rigDetectionPending {false};
     quint64 m_omniRigReconnectSerial {0};
     bool    m_omniRigReconnectInProgress {false};
     bool    m_catTelemetryReconnectPending {false};

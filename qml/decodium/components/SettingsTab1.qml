@@ -10,7 +10,7 @@ SettingsPageScroll {
     readonly property var bridge: dialog ? dialog.appBridge : null
     readonly property var parentBridge: bridge
     readonly property bool catConnecting: !!dialog && dialog.catConnectionInProgress()
-    readonly property bool canCancelCat: catConnecting && bridge.catBackend === "hamlib"
+    readonly property bool canCancelCat: catConnecting && typeof dialog.activeCatController().disconnectRig === "function"
 
     // Applica in un colpo solo lo stato dei quattro comandi della CAT
     // condivisa: il server apre o chiude la porta di conseguenza.
@@ -341,11 +341,11 @@ SettingsPageScroll {
             }
         }
 
-        // Banner: porta seriale occupata da altro software
+        // Keep the complete CAT error available after the global notice closes.
         Item {
             Layout.columnSpan: pageColumns
             Layout.fillWidth: true
-            visible: bridge.lastCatError.indexOf("occupata") !== -1
+            visible: settingsBannerText.text.length > 0
             implicitHeight: visible ? (settingsBannerText.implicitHeight + 16) : 0
             Rectangle {
                 anchors.fill: parent
@@ -357,10 +357,18 @@ SettingsPageScroll {
                     id: settingsBannerText
                     anchors.fill: parent
                     anchors.margins: 8
-                    wrapMode: Text.WordWrap
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
                     color: textPrimary
                     font.pixelSize: 11
-                    text: bridge.lastCatError + "\n" + qsTr("Tip: close OmniRig from the Windows tray icon, then press Connect again.")
+                    text: {
+                        const error = String(bridge.lastCatError || "").trim()
+                        if (Qt.platform.os === "windows" && bridge.catBackend === "hamlib"
+                                && bridge.catManager && bridge.catManager.portType === "serial"
+                                && /\b(occupata|busy|in use|access is denied)\b/i.test(error))
+                            return error + "\n" + qsTr("Tip: close OmniRig from the Windows tray icon, then press Connect again.")
+                        return error
+                    }
                 }
             }
         }
@@ -854,7 +862,8 @@ SettingsPageScroll {
             }
         }
         Connections {
-            target: bridge ? bridge.catManager : null
+            target: bridge && bridge.catManager && bridge.catManager.civAddress !== undefined
+                    ? bridge.catManager : null
             function onCivAddressChanged() {
                 if (!civAddrField.activeFocus)
                     civAddrField.text = dialog.civAddressText()
@@ -897,7 +906,7 @@ SettingsPageScroll {
         CheckBox {
             id: hrdStrictRadioMatchCheck
             visible: bridge.catManager && bridge.catManager.rigName === "Ham Radio Deluxe"
-            checked: bridge.catManager ? bridge.catManager.hrdStrictRadioMatch : true
+            checked: !bridge.catManager || bridge.catManager.hrdStrictRadioMatch !== false
             text: qsTr("Strict match (abort if configured radio is not current in HRD)")
             Layout.fillWidth: true
             Layout.columnSpan: Math.max(1, pageColumns - 1)
@@ -951,7 +960,7 @@ SettingsPageScroll {
         }
         CheckBox {
             visible: dialog.usesTciControls()
-            checked: bridge.catManager ? bridge.catManager.tciAudioEnabled : true
+            checked: !bridge.catManager || bridge.catManager.tciAudioEnabled !== false
             text: qsTr("RX/TX via TCI")
             Layout.fillWidth: true
             Layout.columnSpan: Math.max(1, pageColumns - 1)
@@ -990,7 +999,8 @@ SettingsPageScroll {
                 from: -40
                 to: 6
                 stepSize: 1
-                value: bridge.catManager ? bridge.catManager.tciRxGainDb : -20
+                value: bridge.catManager && bridge.catManager.tciRxGainDb !== undefined
+                       ? bridge.catManager.tciRxGainDb : -20
                 onMoved: {
                     if (bridge.catManager) bridge.catManager.setTciRxGainDb(value)
                     dialog.scheduleCatPersist()
@@ -1123,7 +1133,7 @@ SettingsPageScroll {
         }
         CheckBox {
             visible: dialog.usesSerialControls()
-            checked: bridge.catManager ? bridge.catManager.catKeepAlive : false
+            checked: !!(bridge.catManager && bridge.catManager.catKeepAlive)
             text: qsTr("Light polling for interface activity LEDs")
             Layout.fillWidth: true
             Layout.columnSpan: Math.max(1, pageColumns - 1)

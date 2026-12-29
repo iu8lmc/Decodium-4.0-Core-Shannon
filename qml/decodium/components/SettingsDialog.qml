@@ -1076,7 +1076,6 @@ Dialog {
     function toggleCatConnection() {
         var controller = activeCatController()
         if (!controller) return
-        if (controller.connecting && bridge.catBackend !== "hamlib") return
         if (controller.connecting || bridge.catConnected) controller.disconnectRig()
         else controller.connectRig()
     }

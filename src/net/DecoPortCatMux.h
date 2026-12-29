@@ -11,7 +11,10 @@
 #include <QVariantList>
 #include <QVector>
 
+#include <atomic>
+#include <memory>
 #include <optional>
+#include <utility>
 
 class QIODevice;
 class QTcpServer;
@@ -71,7 +74,11 @@ public:
     // arrivano alla radio (su CI-V ricevono "non capito", FA). Vale solo dove
     // il dialetto permette di riconoscerli: kenwood, newcat, civ.
     void setPttAllowed(bool allowed) { m_pttAllowed = allowed; }
-    bool pttAllowed() const { return m_pttAllowed; }
+    // Installed before open. The owner's thread can revoke permission
+    // without waiting for the serial driver or touching this QObject.
+    void setPttPermission(std::shared_ptr<const std::atomic_bool> permission)
+    { m_pttPermission = std::move(permission); }
+    bool pttAllowed() const { return m_pttAllowed && (!m_pttPermission || m_pttPermission->load()); }
 
     // Una mappa per presa: name, kind, endpoint, clients, keyed, error.
     QVariantList taps() const;
@@ -126,6 +133,7 @@ private:
     void onPhysicalData();
     void onTapData(int tapId);
     void takeTapCommands(int tapId);
+    bool refusePtt(const Tap& tap, const decoport::cat::Command& command);
     void pump();
     void finish(bool timedOut);
     void deliver(int tapId, const QByteArray& bytes);
@@ -153,6 +161,7 @@ private:
     int    m_keyedTap {-1};
     quint8 m_keyedCiv {0};
     bool   m_pttAllowed {true};
+    std::shared_ptr<const std::atomic_bool> m_pttPermission;
 
     qint64 m_sent {0};
     qint64 m_routed {0};

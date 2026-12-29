@@ -145,6 +145,7 @@
 #include <QAudioDevice>
 #include <QMediaDevices>
 #include <QDialog>
+#include <QPointer>
 #include <QAbstractButton>
 #include <QAction>
 #include <QButtonGroup>
@@ -685,7 +686,11 @@ private:
       (rig_params_.split_mode != TransceiverFactory::split_mode_none);
   }
   void set_cached_mode ();
-  bool open_rig (bool force = false);
+  bool open_rig (bool force = false, QString * open_error = nullptr);
+  void finish_accept (TransceiverFactory::ParameterPack const&, bool rig_open_failed);
+  void dismiss_rig_message ();
+  MessageBox * make_rig_message (QString const& title, QString const& info = {}, bool confirm = false);
+  void reset_failed_rig ();
   //bool set_mode ();
   void close_rig ();
   TransceiverFactory::ParameterPack gather_rig_data ();
@@ -951,6 +956,7 @@ private:
   bool rig_active_;
   bool have_rig_;
   bool rig_changed_;
+  QPointer<MessageBox> rig_message_;
   TransceiverState cached_rig_state_;
   int rig_resolution_;          // see Transceiver::resolution signal
   CalibrationParams calibration_;
@@ -3243,6 +3249,7 @@ void Configuration::impl::initialize_models ()
 
 void Configuration::impl::done (int r)
 {
+  dismiss_rig_message ();
   // do this here since window is still on screen at this point
   SettingsGroup g {settings_, "Configuration"};
   settings_->setValue ("window/geometry", saveGeometry ());
@@ -4270,7 +4277,7 @@ bool Configuration::impl::validate ()
   auto * checked_ptt_button = ui_->PTT_method_button_group->checkedButton ();
   if (!checked_ptt_button || !checked_ptt_button->isEnabled ())
     {
-      MessageBox::critical_message (this, tr ("Invalid PTT method"));
+      make_rig_message (tr ("Invalid PTT method"))->showNonModal ();
       return false;
     }
 
@@ -4280,7 +4287,7 @@ bool Configuration::impl::validate ()
       && (ptt_port.isEmpty ()
           || combo_box_item_disabled == ui_->PTT_port_combo_box->itemData (ui_->PTT_port_combo_box->findText (ptt_port), Qt::UserRole - 1)))
     {
-      MessageBox::critical_message (this, tr ("Invalid PTT port"));
+      make_rig_message (tr ("Invalid PTT port"))->showNonModal ();
       return false;
     }
 
@@ -4502,6 +4509,7 @@ TransceiverFactory::ParameterPack Configuration::impl::gather_rig_data ()
 void Configuration::impl::accept ()
 {
   // Called when OK button is clicked.
+  dismiss_rig_message ();
   if (!validate ())
     {
       return;			// not accepting
@@ -4525,21 +4533,35 @@ void Configuration::impl::accept ()
   // Nuovo comportamento: se l'apertura rig fallisce, chiediamo all'utente
   // se vuole comunque salvare le impostazioni. Rispondere Sì permette di
   // preparare la configurazione a radio spenta e riconnettersi in seguito.
-  bool rig_open_failed = false;
-  if (temp_rig_params != rig_params_ && !open_rig ())
+  QString open_error;
+  if (temp_rig_params != rig_params_ && !open_rig (false, &open_error))
     {
-      if (MessageBox::Yes != MessageBox::query_message (
-              this,
-              tr ("Rig connection failed"),
-              tr ("The transceiver could not be opened with the selected "
-                  "settings.\n\nSave the configuration anyway? You can "
-                  "reconnect later from the main window.")))
-        {
-          return;         // not accepting — user wants to keep editing
-        }
-      rig_open_failed = true;
+      auto * question = make_rig_message (
+          tr ("Rig connection failed"),
+          tr ("The transceiver could not be opened with the selected "
+              "settings.\n\nSave the configuration anyway? You can "
+              "reconnect later from the main window."), true);
+      question->setDetailedText (open_error);
+      question->setDefaultButton (MessageBox::No);
+      connect (question, &QDialog::finished, this, [this, question, temp_rig_params] (int result) {
+        // A retry, a new prompt or closing Settings invalidates this decision.
+        if (rig_message_ != question || result != MessageBox::Yes || !isVisible ()
+            || rig_active_ || gather_rig_data () != temp_rig_params || !validate ()) return;
+        // Validation may have shown another dialog and dispatched events.
+        if (rig_message_ != question || !isVisible () || rig_active_
+            || gather_rig_data () != temp_rig_params) return;
+        rig_message_.clear ();
+        finish_accept (temp_rig_params, true);
+      });
+      question->showNonModal ();
+      return;
     }
+  finish_accept (temp_rig_params, false);
+}
 
+void Configuration::impl::finish_accept (TransceiverFactory::ParameterPack const& temp_rig_params,
+                                          bool rig_open_failed)
+{
   QDialog::accept();            // do this before accessing custom
                                 // models so that any changes in
                                 // delegates in views get flushed to
@@ -5026,6 +5048,7 @@ void Configuration::impl::reject ()
 
   initialize_models ();		// reverts to settings as at exec ()
 
+  QString restore_error;
   // check if the Transceiver instance changed, in which case we need
   // to re open any prior Transceiver type
   if (rig_changed_)
@@ -5034,7 +5057,7 @@ void Configuration::impl::reject ()
         {
           // we have to do this since the rig has been opened since we
           // were exec'ed even though it might fail
-          open_rig ();
+          open_rig (false, &restore_error);
         }
       else
         {
@@ -5050,6 +5073,8 @@ void Configuration::impl::reject ()
   //           << "reset o/p:" << restart_sound_output_device_;
 
   QDialog::reject ();
+  // A child notification shown just before reject() would disappear with Settings.
+  if (!restore_error.isEmpty ()) Q_EMIT self_->transceiver_failure (restore_error);
 }
 
 void Configuration::impl::on_font_push_button_clicked ()
@@ -6435,21 +6460,37 @@ void Configuration::impl::on_highlight_blue_callsigns_editingFinished ()
   ui_->highlight_blue_callsigns->setText (ui_->highlight_blue_callsigns->text ().toUpper ());
 }
 
-bool Configuration::impl::have_rig (bool show_error)
+void Configuration::impl::dismiss_rig_message ()
 {
-  if (!open_rig ())
-    {
-      if (show_error)
-        {
-          MessageBox::critical_message (this, tr ("Rig control error")
-                                        , tr ("Failed to open connection to rig"));
-        }
-    }
+  if (!rig_message_) return;
+  auto * previous = rig_message_.data ();
+  rig_message_.clear ();
+  previous->hide ();
+  previous->deleteLater ();
+}
+
+MessageBox * Configuration::impl::make_rig_message (QString const& title, QString const& info, bool confirm)
+{
+  dismiss_rig_message ();
+  auto * box = new MessageBox {confirm ? MessageBox::Question : MessageBox::Critical, title,
+                              confirm ? MessageBox::Yes | MessageBox::No : MessageBox::StandardButtons {MessageBox::Ok}, this};
+  box->setInformativeText (info);
+  box->setAttribute (Qt::WA_DeleteOnClose);
+  rig_message_ = box;
+  return box;
+}
+
+bool Configuration::impl::have_rig (bool /*show_error*/)
+{
+  // The failure handler already notifies Settings or the main window.
+  // Never open a second dialog on the hidden configuration widget.
+  open_rig ();
   return rig_active_;
 }
 
-bool Configuration::impl::open_rig (bool force)
+bool Configuration::impl::open_rig (bool force, QString * open_error)
 {
+  dismiss_rig_message ();
   auto result = false;
 
   auto const rig_data = gather_rig_data ();
@@ -6512,7 +6553,14 @@ bool Configuration::impl::open_rig (bool force)
       catch (std::exception const& e)
         {
           qDebug() << "Configuration::impl::open_rig failed with error " << e.what();
-          handle_transceiver_failure (e.what ());
+          if (open_error)
+            {
+              // The caller will present the error after the dialog transition.
+              reset_failed_rig ();
+              *open_error = QString::fromUtf8 (e.what ());
+            }
+          else
+            handle_transceiver_failure (e.what ());
         }
 
       saved_rig_params_ = rig_data;
@@ -6864,17 +6912,22 @@ void Configuration::impl::handle_transceiver_update (TransceiverState const& sta
     }
 }
 
+void Configuration::impl::reset_failed_rig ()
+{
+  close_rig ();
+  ui_->test_PTT_push_button->setChecked (false);
+  ui_->test_PTT_push_button->setText ("Test PTT");
+}
+
 void Configuration::impl::handle_transceiver_failure (QString const& reason)
 {
   LOG_ERROR ("handle_transceiver_failure: reason: " << reason);
   qDebug() << "Configuration::impl::handle_transceiver_failure called with reason: " << reason << "\n";
-  close_rig ();
-  ui_->test_PTT_push_button->setChecked (false);
-  ui_->test_PTT_push_button->setText("Test PTT");       //avt 2/10/26
+  reset_failed_rig ();
 
   if (isVisible ())
     {
-      MessageBox::critical_message (this, tr ("Rig failure"), reason);
+      make_rig_message (tr ("Rig failure"), reason)->showNonModal ();
     }
   else
     {

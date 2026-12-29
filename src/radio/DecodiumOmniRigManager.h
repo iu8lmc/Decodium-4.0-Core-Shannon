@@ -15,6 +15,7 @@ class DecodiumOmniRigManager : public QObject
 
     // ── Connessione ───────────────────────────────────────────────────────────
     Q_PROPERTY(bool    connected      READ connected      NOTIFY connectedChanged)
+    Q_PROPERTY(bool    connecting     READ connecting     NOTIFY connectingChanged)
     Q_PROPERTY(QString rigName        READ rigName        WRITE setRigName        NOTIFY rigNameChanged)
 
     // ── Porta seriale (stub — OmniRig gestisce la porta internamente) ─────────
@@ -63,6 +64,7 @@ public:
 
     // ── Getter ────────────────────────────────────────────────────────────────
     bool        connected()     const { return m_connected; }
+    bool        connecting()    const { return m_connecting; }
     QString     rigName()       const { return m_rigName; }
     QString     serialPort()    const { return {}; }
     int         baudRate()      const { return 0; }
@@ -133,6 +135,7 @@ public slots:
 
 signals:
     void connectedChanged();
+    void connectingChanged();
     void rigNameChanged();
     void serialPortChanged();
     void baudRateChanged();
@@ -163,10 +166,16 @@ private slots:
     void onPollTimer();
 
 private:
+    struct Reader;
+    void bindOnlineRig(int readable, int writable);
+    void connectionFailed(const QString& message);
     void applyPollInterval();
     QString modeFromParam(int param) const;
     int modeToParam(const QString& mode) const;
 
+    Reader* m_reader {nullptr};
+    quint64 m_session {0};
+    bool m_pollPending {false};
     QAxObject* m_omniRig   {nullptr};
     QAxObject* m_rig        {nullptr};
     QAxObject* m_portBits   {nullptr};

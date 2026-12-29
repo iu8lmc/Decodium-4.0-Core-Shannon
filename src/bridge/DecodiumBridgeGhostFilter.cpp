@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodeGeometry.h"
 #include "DecodeValidationRules.h"
 #include "Detector/CallsignHash28.h"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -211,8 +212,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
         if (isActiveQso) return false;  // QSO attivo: mai filtrare
         if (db <= -14) {
             bool distOk = false;
-            double const distKm = entry.value(QStringLiteral("dxDistance"))
-                                      .toDouble(&distOk);
+            double const distKm = decodium::decode_geometry::filterDistance(entry, distOk);
             if (distOk && distKm > 8000.0) return true;
         }
         // 1.0.222 — strict-callsign ghost filter su pattern myCall + partner
@@ -375,8 +375,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
     // estremi a SNR weak senza B4 sono firma ghost classica.
     if (db <= -19) {
         bool distOk = false;
-        double const distKm = entry.value(QStringLiteral("dxDistance"))
-                                  .toDouble(&distOk);
+        double const distKm = decodium::decode_geometry::filterDistance(entry, distOk);
         if (distOk && distKm > 10000.0) return true;
     }
 
@@ -403,7 +402,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
                     double const entLonEast = -ent.lon;
                     double const mismatchKm = azdist(ent.lat, entLonEast, gridLat, gridLon, mismatchAz);
                     bool distOk = false;
-                    double const localDistKm = entry.value(QStringLiteral("dxDistance")).toDouble(&distOk);
+                    double const localDistKm = decodium::decode_geometry::filterDistance(entry, distOk);
                     if (mismatchKm > 5000.0 && (!distOk || localDistKm > 8000.0)) {
                         decodiumBridgeGhostLog(QStringLiteral("[GhostFilter] call/grid mismatch reject: call=%1 dxcc=%2 grid=%3 mismatch=%4km db=%5")
                                       .arg(callForEntity,

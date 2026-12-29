@@ -6319,8 +6319,6 @@ int main(int argc, char* argv[])
         cwModule.deferStart (&cwSettings);
         QObject::connect (&bridge, &DecodiumBridge::rxFrequencyChanged,
                           &cwModule, &decodium::cw::CwController::clearAutoDecoderTone);
-        QObject::connect (&bridge, &DecodiumBridge::frequencyChanged,
-                          &cwModule, &decodium::cw::CwController::invalidateTuningSignal);
         QObject::connect (&bridge, &DecodiumBridge::catModeChanged,
                           &cwModule, &decodium::cw::CwController::invalidateTuningSignal);
         QObject::connect (&bridge, &DecodiumBridge::catConnectedChanged,
@@ -6380,6 +6378,7 @@ int main(int argc, char* argv[])
         // il testo di un'altra banda non e' il seguito del nuovo.
         QObject::connect (&bridge, &DecodiumBridge::frequencyChanged,
                           &cwModule, [&bridge, &cwModule, &multiCwModule, last = bridge.frequency ()] () mutable {
+            cwModule.dialFrequencyChanged (bridge.frequency ());
             if (std::abs (bridge.frequency () - last) > 100000.0) {
                 last = bridge.frequency ();
                 cwModule.releaseDecoderToneHold ();

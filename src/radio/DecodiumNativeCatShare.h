@@ -34,6 +34,8 @@
 
 #include <QObject>
 #include <QString>
+#include <functional>
+#include <memory>
 
 class DecoPortCatMux;
 class QThread;
@@ -52,7 +54,7 @@ class DecodiumNativeCatShare : public QObject
     Q_PROPERTY(QString traffic          READ traffic          NOTIFY stateChanged)
     Q_PROPERTY(bool    busy             READ busy             NOTIFY stateChanged)
     Q_PROPERTY(bool    com0comInstalled READ com0comInstalled NOTIFY stateChanged)
-    Q_PROPERTY(bool    com0comBundled   READ com0comBundled   CONSTANT)
+    Q_PROPERTY(bool    com0comBundled   READ com0comBundled   NOTIFY stateChanged)
 
 public:
     explicit DecodiumNativeCatShare(QObject* parent = nullptr);
@@ -76,15 +78,16 @@ public:
     void configure(bool enabled, bool allowPtt, int rawPort, const QString& rememberedPair);
     QString rememberedPair() const { return m_pair; }
 
-    // Chiamato dal CAT di Decodium quando apre la radio. Restituisce l'indirizzo
+    // Chiamato dal CAT di Decodium quando apre la radio. Consegna a ready l'indirizzo
     // da dare a Hamlib ("127.0.0.1:porta"), oppure vuoto: allora Decodium apre
     // la COM come sempre, e `why` (se non vuoto) dice perche'.
     // dataBits, stopBits 0 e handshake vuoto vogliono dire "come dichiara
     // Hamlib per quel modello". pttOnCatLines: il PTT usa RTS o DTR della
     // stessa porta CAT, che attraverso una presa di rete non si possono
     // muovere: in quel caso la condivisione non parte.
-    QString redirect(const QString& port, const QString& rigName,
-                     DecoPortLineSettings settings, bool pttOnCatLines, QString* why);
+    void redirect(const QString& port, const QString& rigName,
+                  DecoPortLineSettings settings, bool pttOnCatLines,
+                  std::function<void(const QString& address, const QString& why)> ready);
     // Il CAT di Decodium e' stato chiuso: la seriale torna libera.
     void release();
 
@@ -100,9 +103,11 @@ signals:
     void pairRemembered(const QString& pair);
 
 private:
-    void startMux(const QString& port, const QString& protocol, const DecoPortLineSettings& s,
-                  QString* why);
+    struct Worker;
+    struct Request;
+    void startMux();
     void stopMux();
+    void refreshAvailability();
     void openVirtualTap();
     void onSnapshot(int programs, const QString& traffic, bool open);
     void setStatus(const QString& s);
@@ -113,11 +118,13 @@ private:
     QString m_pair;            // "COM6|CNCB0"
 
     QThread*        m_thread {nullptr};
-    QObject*        m_ctx {nullptr};    // vive nel thread del multiplexer
-    DecoPortCatMux* m_mux {nullptr};    // toccato solo da quel thread
-
-    QString m_key;             // porta e parametri del multiplexer in corso
-    QString m_address;         // la presa per Hamlib
+    Worker*         m_worker {nullptr};
+    std::unique_ptr<Request> m_pending;
+    quint64 m_session {0};
+    quint64 m_virtualRevision {0};
+    bool m_closePending {false};
+    bool m_installed {false};
+    bool m_bundled {false};
     bool    m_active {false};
     QString m_status;
     QString m_vcomVisible;

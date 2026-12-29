@@ -46,6 +46,49 @@ class TestQsoSequencerRules final : public QObject
   Q_OBJECT
 
 private slots:
+  void multistreamFoxIsTheSenderForBothRecipientsAndObservers ()
+  {
+    using namespace decodium::seq;
+    QString const dx = QStringLiteral("LZ2PL");
+    QString const first = QStringLiteral("DL1NB");
+    QString const second = QStringLiteral("G7LFC");
+    QString const observer = QStringLiteral("IK7YCE");
+    for (QString const& text : {QStringLiteral("DL1NB RR73; G7LFC <LZ2PL> +04"),
+                                QStringLiteral("dl1nb rr73;  g7lfc lz2pl +04 a3")}) {
+      QVERIFY (hasFoxCombinedMarker(text));
+      auto const reply = parseFoxCombinedReply(text);
+      QStringList const directed {second, dx, QStringLiteral("+04")};
+      QCOMPARE (foxCombinedClickTokens(text, observer), directed);
+      QCOMPARE (foxCombinedClickTokens(text, second), directed);
+      QVERIFY (foxCombinedClickTokens(text, first).isEmpty());
+      QVERIFY (foxCombinedClickTokens(text, dx).isEmpty());
+      QCOMPARE (reply.sender, dx);
+      QCOMPARE (reply.signoffTo, first);
+      QCOMPARE (reply.reportTo, second);
+      QCOMPARE (reply.report, QStringLiteral("+04"));
+      QCOMPARE (decodedDxCallToken(text), dx);
+      QVERIFY (messageIsSentByCall(text, dx, dx));
+      for (auto const& recipient : {first, second}) {
+        QVERIFY (!messageIsSentByCall(text, recipient, recipient));
+        QCOMPARE (directedPeerTokenFromMessage(text, recipient, recipient), dx);
+      }
+      QVERIFY (directedPeerTokenFromMessage(text, observer, observer).isEmpty());
+      QCOMPARE (houndExchange(text, observer, dx).kind, HoundExchange::Ignore);
+      QCOMPARE (houndExchange(text, first, dx).kind, HoundExchange::Complete);
+      QCOMPARE (houndExchange(text, second, dx).report, QStringLiteral("+04"));
+    }
+    QVERIFY (!hasFoxCombinedMarker(QStringLiteral("TU; G7LFC LZ2PL 579 0012")));
+    for (QString const& bad : {QStringLiteral("DL1NB RR73; G7LFC <...> +04"),
+                               QStringLiteral("DL1NB RR73; G7LFC <LZ2PL>"),
+                               QStringLiteral("DL1NB RR73; G7LFC <LZ2PL> +04 ?")}) {
+      QVERIFY (hasFoxCombinedMarker(bad));
+      QVERIFY (foxCombinedClickTokens(bad, observer).isEmpty());
+      QVERIFY (parseFoxCombinedReply(bad).sender.isEmpty());
+      QVERIFY (decodedDxCallToken(bad).isEmpty());
+      QVERIFY (directedPeerTokenFromMessage(bad, first, first).isEmpty());
+    }
+  }
+
   void houndReportThenSignoff ()
   {
     using namespace decodium::seq;

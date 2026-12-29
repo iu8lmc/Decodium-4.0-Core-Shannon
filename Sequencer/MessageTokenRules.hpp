@@ -69,6 +69,7 @@ bool tokenMatchesCall(QString const& token,
 QStringList normalizedMessageTokens(QString const& message);
 
 QString decodedDxCallToken(QString const& message);
+QStringList foxCombinedClickTokens(QString const& message, QString const& localCall);
 
 bool messageContainsCallToken(QString const& message,
 

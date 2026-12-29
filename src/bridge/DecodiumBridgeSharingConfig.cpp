@@ -40,7 +40,9 @@ void DecodiumBridge::configureNativeCatShare(bool enabled, bool allowPtt, int ra
         && (m_hamlibCat->connected() || m_hamlibCat->connecting())) {
         decodiumBridgeSharingConfigLog(QStringLiteral("Radio-protocol sharing %1: reopening the CAT")
                       .arg(enabled ? QStringLiteral("on") : QStringLiteral("off")));
-        // Con il CAT aperto, connectRig lo chiude e lo riapre.
+        // Cancel pending port checks or redirects as well as a live connection.
+        // The manager queues Connect until its previous worker has finished.
+        m_hamlibCat->disconnectRig();
         m_hamlibCat->connectRig();
     }
 }

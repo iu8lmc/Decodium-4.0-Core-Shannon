@@ -10,17 +10,19 @@ class TestPttTransitionPolicy final : public QObject
     Q_OBJECT
 
 private slots:
-    void operatorFt8StartsAtElapsedSymbolAndStaysInSlot()
+    void automaticAndManualFt8ShareTheOriginalSlot()
     {
         using decodium::tx::legacyAudioWindow;
         constexpr qint64 slot = 30000;
         auto const automatic = legacyAudioWindow("FT8", slot + 56, 15000, true, true,
                                                   false, true, false, false);
-        QCOMPARE(automatic.deadlineMs, 650);
-        QVERIFY(!automatic.alignedFt8);
-        QVERIFY(!automatic.allows(slot + 3000));
+        QVERIFY(automatic.alignedFt8);
+        QCOMPARE(automatic.deadlineMs, 13140);
+        QVERIFY(automatic.allows(slot + 3000));
         auto const manual = legacyAudioWindow("FT8", slot + 3000, 15000, true, true,
-                                               false, true, false, false, true);
+                                               false, true, false, true);
+        QCOMPARE(automatic.slotStartMs, manual.slotStartMs);
+        QCOMPARE(automatic.deadlineMs, manual.deadlineMs);
         QVERIFY(manual.alignedFt8);
         QCOMPARE(manual.deadlineMs, 13140);
         QVERIFY(manual.allows(slot + 3000));
@@ -35,7 +37,7 @@ private slots:
         QCOMPARE(manual.alignedSkipMs(slot + 200, 500, 300), 0);
         QCOMPARE(manual.alignedSkipMs(slot + 500, 500, 300), 300);
     }
-    void clockOffsetsDoNotChangeTheOrdinaryDeadline()
+    void clockOffsetsKeepTheOriginalFt8Slot()
     {
         using namespace decodium::tx;
         constexpr qint64 slot = 30000;
@@ -47,8 +49,10 @@ private slots:
         QCOMPARE(legacyClockBoundary(slot + 80, slot - 1001, 15000), LegacyClockBoundary::Retry);
         auto const retry = legacyAudioWindow("FT8", slot + 700, 15000, true, true,
                                              false, true, false, false);
-        QCOMPARE(retry.deadlineMs, 650);
-        QVERIFY(!retry.allows(slot + 700));
+        QCOMPARE(retry.deadlineMs, 13140);
+        QVERIFY(retry.allows(slot + 700));
+        QVERIFY(!retry.allows(slot - 1));
+        QVERIFY(!retry.allows(slot + 15000));
         for (int period : {7500, 3750}) {
             QCOMPARE(legacyClockBoundary(2 * period + 80, 2 * period - 9, period), LegacyClockBoundary::Retry);
             QCOMPARE(legacyClockBoundary(2 * period - 9, 2 * period + 80, period), LegacyClockBoundary::Skip);
@@ -79,19 +83,30 @@ private slots:
     void ft8DelayedFirstStart()
     {
         using decodium::tx::legacyAudioWindow;
-        // The decision to allow manual late clicks belongs to the original
-        // request, even if the UI, CAT or the sound device subsequently stalls.
+        // A scheduled request can wait for CAT or the first writable audio buffer.
+        // The samples skipped must include any leading silence already prepared.
         constexpr qint64 slot = 30000;
         auto const request = legacyAudioWindow("FT8", slot + 56, 15000, true, true,
-                                               false, true, false, true);
-        QCOMPARE(request.deadlineMs, 650);
-        QVERIFY(request.allows(slot + 56 + 351));
-        QVERIFY(request.allows(slot + 603));
-        QVERIFY(request.allows(slot + 649));
-        QVERIFY(!request.allows(slot + 650));
-        QVERIFY(!request.allows(slot + 809));
+                                               false, true, false, false);
+        QCOMPARE(request.remainingMs(slot + 56), 13084);
+        for (int firstWrite : {500, 649, 650, 809, 1049, 1120, 2000, 3000, 13139}) {
+            qint64 const now = slot + firstWrite;
+            QVERIFY(request.allows(now));
+            for (int silence : {0, 300, 444}) {
+                int const skip = request.alignedSkipMs(now, 500, silence);
+                QCOMPARE(skip, silence + firstWrite - 500);
+                QCOMPARE(12640 + silence - skip, request.remainingMs(now));
+            }
+            QCOMPARE(firstWrite + request.remainingMs(now), 13140);
+            QCOMPARE(firstWrite + request.remainingMs(now, request.releaseTailMs), 13440);
+            QCOMPARE(firstWrite + request.remainingMs(now, request.pttTailMs), 13490);
+        }
+        QCOMPARE(request.alignedSkipMs(slot + 3000, 500, 0), 2500);
+        QCOMPARE(request.remainingMs(slot + 3000), 10140);
+        QVERIFY(!request.allows(slot + 13140));
+        QCOMPARE(request.remainingMs(slot + 13140), 0);
         QVERIFY(!request.allows(slot + 15056));
-        QCOMPARE(request.elapsedSilence(slot + 603, 500, 0), 0);
+        QCOMPARE(request.remainingMs(slot + 15056, request.pttTailMs), 0);
     }
 
     void fullFrameStaysInTheOriginalPeriod()
@@ -118,15 +133,16 @@ private slots:
         QVERIFY(LegacyFrameWindow{}.allows(12000));
     }
 
-    void lateFeedbackDoesNotBecomeAnImmediateClick()
+    void wholeFramePathsKeepTheirStartLimits()
     {
         using decodium::tx::legacyAudioWindow;
-        auto const normal = legacyAudioWindow("FT8", 15076, 15000, true, true, false, true, false, true);
+        auto const normal = legacyAudioWindow("FT8", 15076, 15000, true, true, false, true, false, true, false);
+        QVERIFY(!normal.alignedFt8);
         QCOMPARE(normal.deadlineMs, 650);
         QVERIFY(normal.allows(15350));
         QVERIFY(!normal.allows(16463));
         QVERIFY(!normal.allows(30001));
-        auto const manual = legacyAudioWindow("FT8", 16500, 15000, true, true, false, true, false, true);
+        auto const manual = legacyAudioWindow("FT8", 16500, 15000, true, true, false, true, false, true, false);
         QVERIFY(manual.allows(16500));
         QVERIFY(!manual.allows(16810));
         auto const ft4 = legacyAudioWindow("FT4", 7510, 7500, true, true, false, true, false, false);

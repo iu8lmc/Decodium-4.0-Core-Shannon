@@ -12003,11 +12003,13 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
                            !ftx_ft8_message77_to_itone_c(bits,tones.data())) continue;
                         ++probes;
                         int report=collector.snrs[i];
-                        std::fprintf(stderr,"SNRmonitor outside hz=%.2f\n",collector.freqs[i]);
+                        if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE"))
+                          std::fprintf(stderr,"SNRmonitor outside hz=%.2f\n",collector.freqs[i]);
                         prime_ft8_residual_snr(audio->data(),tones.data(),collector.freqs[i],
                                               collector.dts[i]+0.5f,&report,fitted.data());
                       }
-                    std::fprintf(stderr,"SNRoperational\n");
+                    if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE"))
+                      std::fprintf(stderr,"SNRoperational\n");
                     int remaining = 3;
                     for (int i=0; i<collector.count && remaining>0; ++i)
                       {

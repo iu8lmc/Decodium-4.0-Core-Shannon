@@ -26,7 +26,7 @@ What it does:
   6) Creates versioned assets:
        decodium4-ft2-<version>-<asset-suffix>.dmg
        decodium4-ft2-<version>-<asset-suffix>-sha256.txt
-  7) Optionally creates/updates the GitHub release when --publish is used
+  7) With --publish, attaches only the DMG to the GitHub release
 EOF
 }
 
@@ -696,7 +696,6 @@ See \`CHANGELOG.md\` for full details.
 
 Assets:
 - \`${DMG_OUT}\`
-- \`${SHA_OUT}\`
 
 ## Italiano
 Questa release include aggiornamenti fork fino a \`${VERSION}\`.
@@ -708,7 +707,6 @@ Per i dettagli completi, vedi \`CHANGELOG.md\`.
 
 Asset:
 - \`${DMG_OUT}\`
-- \`${SHA_OUT}\`
 
 ## Espanol
 Esta release incluye actualizaciones del fork hasta \`${VERSION}\`.
@@ -720,21 +718,18 @@ Para todos los detalles, ver \`CHANGELOG.md\`.
 
 Artefactos:
 - \`${DMG_OUT}\`
-- \`${SHA_OUT}\`
 EOF
 
   echo "[publish] Publishing release to ${REPO}..."
   if gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
     gh release upload "$VERSION" \
       "${BUILD_DIR}/${DMG_OUT}" \
-      "${BUILD_DIR}/${SHA_OUT}" \
       --repo "$REPO" \
       --clobber
     gh release edit "$VERSION" --repo "$REPO" --notes-file "$NOTES_FILE"
   else
     gh release create "$VERSION" \
       "${BUILD_DIR}/${DMG_OUT}" \
-      "${BUILD_DIR}/${SHA_OUT}" \
       --repo "$REPO" \
       --title "Decodium 4 FT2 ${VERSION} (macOS)" \
       --notes-file "$NOTES_FILE"

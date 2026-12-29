@@ -380,25 +380,16 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason,
             // therefore not the duration: use the offset captured before the
             // first write and count queued samples as still to be played.
             playbackMs = qMax<qint64>(1, txPlaybackMs - skippedMs);
-            qint64 const slotRemainingMs = qMax<qint64>(0,
-                window.slotStartMs + window.periodMs - correctedUtcEpochMs());
-            // Leave time for the asynchronous PTT-off command after the audio
-            // tail, while retaining the complete remaining nominal waveform.
-            qint64 const offDeadlineMs = qMax<qint64>(0, slotRemainingMs - 550);
-            finishDelayMs = qMin(playbackMs + 350, offDeadlineMs);
+            // Opening or filling the sink must not move either deadline. Give
+            // the normal release a head start on the CAT worker's watchdog.
+            qint64 const utcNowMs = correctedUtcEpochMs();
+            finishDelayMs = window.remainingMs(utcNowMs, window.releaseTailMs);
             qint64 const wallNowMs = QDateTime::currentMSecsSinceEpoch();
-            m_txPlaybackHoldUntilMs = wallNowMs + qMin(playbackMs + 300, offDeadlineMs);
-            m_txPlaybackHardDeadlineMs = wallNowMs + offDeadlineMs;
+            m_txPlaybackHoldUntilMs = wallNowMs + finishDelayMs;
+            m_txPlaybackHardDeadlineMs = wallNowMs + window.remainingMs(utcNowMs, window.pttTailMs);
         }
-        txTimelineLog(QStringLiteral("[TX-TL] legacy_bridge_audio_launch reason=%1 queue_delay_ms=%2 restart_ms=%3 bufPos=%4/%5 msg=[%6]")
-                      .arg(launchReason)
-                      .arg(queueDelayMs)
-                      .arg(restartMs)
-                      .arg(m_txPcmBuffer ? m_txPcmBuffer->pos() : -1)
-                      .arg(m_txPcmBuffer ? m_txPcmBuffer->size() : -1)
-                      .arg(launchMessage));
-
-        QTimer::singleShot(finishDelayMs, this, [this, bufferGuard, playbackMs]() {
+        QTimer::singleShot(finishDelayMs, window.alignedFt8 ? Qt::PreciseTimer : Qt::CoarseTimer,
+                           this, [this, bufferGuard, playbackMs]() {
             if (!m_bridgeAudioLegacyTxActive || !m_transmitting || bufferGuard != m_txPcmBuffer) {
                 return;
             }
@@ -408,6 +399,13 @@ bool DecodiumBridge::startBridgeAudioForLegacyDigitalTx(const QString& reason,
                           .arg(m_txPcmBuffer ? m_txPcmBuffer->size() : -1));
             finishModulatorIdlePlayback(QStringLiteral("legacy-bridge-pcm"));
         });
+        txTimelineLog(QStringLiteral("[TX-TL] legacy_bridge_audio_launch reason=%1 queue_delay_ms=%2 restart_ms=%3 bufPos=%4/%5 msg=[%6] skipped_ms=%7 playback_ms=%8 release_in_ms=%9")
+                      .arg(launchReason)
+                      .arg(queueDelayMs)
+                      .arg(restartMs)
+                      .arg(m_txPcmBuffer ? m_txPcmBuffer->pos() : -1)
+                      .arg(m_txPcmBuffer ? m_txPcmBuffer->size() : -1)
+                      .arg(launchMessage).arg(skippedMs).arg(playbackMs).arg(finishDelayMs));
         if (window.periodMs) {
             recordStart();
             if (!bufferGuard || bufferGuard != m_txPcmBuffer || !m_transmitting) return;

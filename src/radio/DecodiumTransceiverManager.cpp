@@ -16,6 +16,8 @@
 #include <QByteArray>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -864,6 +866,42 @@ bool serialPortCurrentlyAvailable(QString const& port)
     return false;
 }
 
+// Everything in this check is passive. Never touch the live controller or
+// hold a serial lease while waiting for the OS to enumerate USB devices.
+struct SerialPortCheck {
+    QString port;
+    QString deviceKey;
+    bool available;
+};
+
+SerialPortCheck checkSerialPort(QString const& port, QString const& deviceKey)
+{
+    SerialPortCheck result{port, deviceKey, serialPortCurrentlyAvailable(port)};
+    if ((result.available && !deviceKey.isEmpty()) || (!result.available && deviceKey.isEmpty()))
+        return result; // already identified, or no known radio to follow
+
+    QStringList matches;
+    for (auto const& item : DecodiumRigDetector::detect()) {
+        auto const candidate = item.toMap();
+        auto const path = candidate.value(QStringLiteral("catPort")).toString().trimmed();
+        auto const key = candidate.value(QStringLiteral("deviceKey")).toString();
+        if (result.available) {
+            if (path.compare(port.trimmed(), Qt::CaseInsensitive) == 0) {
+                result.deviceKey = key;
+                break;
+            }
+        } else if (key == deviceKey && !path.isEmpty() && serialPortCurrentlyAvailable(path)) {
+            matches << path;
+        }
+    }
+    // Never guess if several interfaces belong to the same USB device.
+    if (matches.size() == 1) {
+        result.port = matches.first();
+        result.available = true;
+    }
+    return result;
+}
+
 bool isSerialPortMissingFailure(QString const& reason)
 {
     static QStringList const markers = {
@@ -945,6 +983,10 @@ struct DecodiumTransceiverManagerPrivate
     TransceiverFactory  factory;
     decodium::cat::SerialDefaults serial;
     QPointer<decodium::cat::BaudProbe> probe;
+    QFutureWatcher<SerialPortCheck>* portCheck = nullptr;
+    std::unique_ptr<TransceiverFactory::ParameterPack> waitingForShare;
+    bool refreshingPorts = false;
+    bool repeatPortRefresh = false;
     int lastGoodRate = 0;
     int probeRate = 0;
     QVariantMap serialOverrides;
@@ -1371,6 +1413,19 @@ void DecodiumTransceiverManager::noteCatConfigurationChanged(const QString& reas
         m_serialDeviceKey.clear();
 
     ++m_catConfigurationRevision;
+    // A one-shot wake belongs only to the radio for which it was requested.
+    // Following the same USB device on a new port does not edit the profile.
+    if (m_coldStartPowerOnPending) {
+        m_coldStartPowerOnPending = false;
+        m_coldStartPowerOnWakeSent = false;
+        emit radioActionCompleted(QStringLiteral("Power on"), false,
+                                  tr("CAT settings changed. Power on cancelled."));
+    }
+    if (m_transientCatReconnectPending) {
+        ++m_transientCatReconnectSerial;
+        m_transientCatReconnectPending = false;
+        m_transientCatRetryCount = 0;
+    }
     d->probeRate = 0;
     emit serialDefaultsChanged();
     m_catConfigurationReconnectPending = true;
@@ -2053,7 +2108,7 @@ static TransceiverFactory::ParameterPack buildParams(const DecodiumTransceiverMa
 // ── connectRig ────────────────────────────────────────────────────────────
 void DecodiumTransceiverManager::connectRig()
 {
-    if (d->probe)
+    if (d->probe || d->portCheck || d->waitingForShare)
         return;
     if (catSuppressedByEnvironment()) {
         if (m_coldStartPowerOnPending) {
@@ -2149,14 +2204,48 @@ void DecodiumTransceiverManager::connectRig()
         emit errorOccurred(tr("Select the radio's CAT serial port first."));
         return;
     }
-    if (serialTransport && !isHamRadioDeluxeRig(m_rigName)) {
-        if (!serialPortCurrentlyAvailable(m_serialPort))
-            followRadioToNewPort();
-        rememberSerialDevice();
+    if (!serialTransport || isHamRadioDeluxeRig(m_rigName)) {
+        continueRigConnection(true);
+        return;
     }
-    if (serialTransport
-        && !isHamRadioDeluxeRig(m_rigName)
-        && !serialPortCurrentlyAvailable(m_serialPort)) {
+
+    auto* watcher = new QFutureWatcher<SerialPortCheck>(this);
+    d->portCheck = watcher;
+    auto const serial = m_transientCatReconnectSerial;
+    auto const revision = m_catConfigurationRevision;
+    connect(watcher, &QFutureWatcher<SerialPortCheck>::finished, this, [this, watcher, serial, revision] {
+        watcher->deleteLater();
+        if (d->portCheck != watcher) return; // cancelled or superseded
+        d->portCheck = nullptr;
+        if (serial != m_transientCatReconnectSerial || revision != m_catConfigurationRevision) {
+            setConnecting(false);
+            return;
+        }
+        auto const result = watcher->result();
+        m_serialDeviceKey = result.deviceKey;
+        if (result.port != m_serialPort) {
+            qInfo().noquote() << "[CATDBG] CAT port followed the radio:" << m_serialPort << "->" << result.port;
+            m_serialPort = result.port;
+            loadSerialHistory(false);
+            emit serialDefaultsChanged();
+            emit serialPortChanged();
+        }
+        if (serial == m_transientCatReconnectSerial && revision == m_catConfigurationRevision)
+            continueRigConnection(result.available);
+    });
+    watcher->setFuture(QtConcurrent::run(checkSerialPort, m_serialPort, m_serialDeviceKey));
+    setConnecting(true);
+}
+
+void DecodiumTransceiverManager::continueRigConnection(bool portAvailable)
+{
+    // Do not drop the busy indication between enumeration, baud probe and open.
+    auto const resetOnFailure = qScopeGuard([this] {
+        if (!d->portCheck && !d->probe && !d->waitingForShare && !d->transceiver)
+            setConnecting(false);
+    });
+    bool const serialTransport = m_portType.trimmed().compare(QStringLiteral("serial"), Qt::CaseInsensitive) == 0;
+    if (!portAvailable) {
         refreshPorts();
         qInfo().noquote()
             << "[CATDBG] Connect deferred: serial port unavailable"
@@ -2252,60 +2341,70 @@ void DecodiumTransceiverManager::connectRig()
 
 void DecodiumTransceiverManager::startRigSession()
 {
+    auto const serial = m_transientCatReconnectSerial;
+    auto const revision = m_catConfigurationRevision;
+    auto const params = buildParams(this, m_coldStartPowerOnPending && !m_coldStartPowerOnWakeSent);
+    d->waitingForShare = std::make_unique<TransceiverFactory::ParameterPack>(params);
+    setConnecting(true);
+    emit statusUpdate("Connessione a " + m_rigName + "…");
+    if (serial != m_transientCatReconnectSerial || revision != m_catConfigurationRevision) return;
+    if (!m_catLineRedirect || m_portType.trimmed().toLower() != QStringLiteral("serial")
+        || isHamRadioDeluxeRig(m_rigName)) {
+        openRigSession({}, {});
+        return;
+    }
+
+    DecoPortLineSettings line;
+    line.baud = params.baud;
+    line.dataBits = params.data_bits == TransceiverFactory::seven_data_bits ? 7
+                  : params.data_bits == TransceiverFactory::eight_data_bits ? 8 : 0;
+    line.stopBits = params.stop_bits == TransceiverFactory::one_stop_bit ? 1
+                  : params.stop_bits == TransceiverFactory::two_stop_bits ? 2 : 0;
+    line.handshake = params.handshake == TransceiverFactory::handshake_none ? QStringLiteral("none")
+                   : params.handshake == TransceiverFactory::handshake_XonXoff ? QStringLiteral("xonxoff")
+                   : params.handshake == TransceiverFactory::handshake_hardware ? QStringLiteral("hardware")
+                   : QString();
+    line.dtr = params.force_dtr ? (params.dtr_high ? 1 : 0) : -1;
+    line.rts = params.force_rts ? (params.rts_high ? 1 : 0) : -1;
+    bool const pttOnCatLines =
+        (params.ptt_type == TransceiverFactory::PTT_method_DTR
+         || params.ptt_type == TransceiverFactory::PTT_method_RTS)
+        && pttPortSharesCatPort(params.serial_port, params.ptt_port);
+    // A redirect may complete inline when sharing is off. While it is
+    // pending Cancel must not wait for a driver or start a second worker.
+    m_catLineRedirect(params.serial_port, params.rig_name, line, pttOnCatLines,
+        [self = QPointer<DecodiumTransceiverManager>(this), serial, revision]
+        (const QString& address, const QString& why) {
+            if (!self || !self->d->waitingForShare || serial != self->m_transientCatReconnectSerial
+                || revision != self->m_catConfigurationRevision) return;
+            self->openRigSession(address, why);
+        });
+}
+
+void DecodiumTransceiverManager::openRigSession(const QString& shared, const QString& why)
+{
+    auto pending = std::move(d->waitingForShare);
+    auto& params = *pending;
     const QString lowerPortType = m_portType.trimmed().toLower();
-    // Keep 'connecting' continuous across the probe-to-worker handoff.
     auto const resetOnFailure = qScopeGuard([this] {
-        if (!d->transceiver && !d->probe)
+        if (!d->transceiver && !d->probe && !d->portCheck && !d->waitingForShare)
             setConnecting(false);
     });
-    emit statusUpdate("Connessione a " + m_rigName + "…");
 
-    // Thread senza parent: sarà gestito via QThread::finished + deleteLater
     auto* thread = new QThread();
     d->xcvThread = thread;
-
-    TransceiverFactory::ParameterPack params;
     Transceiver* xcv = nullptr;
-    bool catLineShared = false;
-    quint64 attemptConfigurationRevision = 0;
+    bool const catLineShared = !shared.isEmpty();
+    quint64 const attemptConfigurationRevision = m_catConfigurationRevision;
+    m_catConfigurationReconnectPending = false;
     try {
-        params = buildParams(this, m_coldStartPowerOnPending && !m_coldStartPowerOnWakeSent);
-        attemptConfigurationRevision = m_catConfigurationRevision;
-        m_catConfigurationReconnectPending = false;
-        // Condivisione nel protocollo della radio (DecoPort): la seriale la
-        // tiene il multiplexer e Hamlib gli parla da una presa locale, cosi'
-        // altri programmi usano la stessa radio da una COM virtuale. Se la
-        // condivisione non c'e' o non parte, si apre la COM come sempre.
-        if (m_catLineRedirect && lowerPortType == QStringLiteral("serial")
-            && !isHamRadioDeluxeRig(m_rigName)) {
-            DecoPortLineSettings line;
-            line.baud = params.baud;
-            line.dataBits = params.data_bits == TransceiverFactory::seven_data_bits ? 7
-                          : params.data_bits == TransceiverFactory::eight_data_bits ? 8 : 0;
-            line.stopBits = params.stop_bits == TransceiverFactory::one_stop_bit ? 1
-                          : params.stop_bits == TransceiverFactory::two_stop_bits ? 2 : 0;
-            line.handshake = params.handshake == TransceiverFactory::handshake_none ? QStringLiteral("none")
-                           : params.handshake == TransceiverFactory::handshake_XonXoff ? QStringLiteral("xonxoff")
-                           : params.handshake == TransceiverFactory::handshake_hardware ? QStringLiteral("hardware")
-                           : QString();
-            line.dtr = params.force_dtr ? (params.dtr_high ? 1 : 0) : -1;
-            line.rts = params.force_rts ? (params.rts_high ? 1 : 0) : -1;
-            bool const pttOnCatLines =
-                (params.ptt_type == TransceiverFactory::PTT_method_DTR
-                 || params.ptt_type == TransceiverFactory::PTT_method_RTS)
-                && pttPortSharesCatPort(params.serial_port, params.ptt_port);
-            QString why;
-            QString const shared = m_catLineRedirect(params.serial_port, params.rig_name, line,
-                                                     pttOnCatLines, &why);
-            if (!shared.isEmpty()) {
-                catLineShared = true;
-                qInfo().noquote() << "[CATDBG] CAT shared in the radio's own protocol:"
-                                  << params.serial_port << "held by DecoPort, Hamlib via" << shared;
-                params.serial_port = shared;
-            } else if (!why.isEmpty()) {
-                qInfo().noquote() << "[CATDBG]" << why;
-                emit statusUpdate(why);
-            }
+        if (catLineShared) {
+            qInfo().noquote() << "[CATDBG] CAT shared in the radio's own protocol:"
+                              << params.serial_port << "held by DecoPort, Hamlib via" << shared;
+            params.serial_port = shared;
+        } else if (!why.isEmpty()) {
+            qInfo().noquote() << "[CATDBG]" << why;
+            emit statusUpdate(why);
         }
 
         // Hamlib opens the CAT endpoint on its own worker thread.  Reserve the
@@ -2892,6 +2991,11 @@ void DecodiumTransceiverManager::disconnectRigInternal(bool reconnectAfterDiscon
     // La sessione si chiude: lo stato "spenta via CAT" non vale per la prossima.
     m_radioPoweredOffByUser = false;
     ++m_transientCatReconnectSerial;
+    d->portCheck = nullptr; // a pending passive check can finish without opening the rig
+    if (d->waitingForShare) {
+        d->waitingForShare.reset();
+        if (m_catLineRelease) m_catLineRelease();
+    }
     m_transientCatReconnectPending = false;
     m_reconnectAfterDisconnect = reconnectAfterDisconnect;
 
@@ -3713,48 +3817,6 @@ void DecodiumTransceiverManager::setCatCapabilities(bool atuControlSupported,
     emit catCapabilitiesChanged();
 }
 
-// La porta CAT si segue per identita' fisica, non per numero COM. Dopo uno
-// spegnimento la radio torna spesso su un'altra COM: si cerca l'unica porta
-// disponibile con la stessa chiave del rilevatore. Con zero o piu' corrispondenze
-// non si indovina niente.
-bool DecodiumTransceiverManager::followRadioToNewPort()
-{
-    if (m_serialDeviceKey.isEmpty() || serialPortCurrentlyAvailable(m_serialPort))
-        return false;
-    QStringList matches;
-    for (QVariant const& item : DecodiumRigDetector::detect()) {
-        QVariantMap const candidate = item.toMap();
-        if (candidate.value(QStringLiteral("deviceKey")).toString() != m_serialDeviceKey)
-            continue;
-        QString const port = candidate.value(QStringLiteral("catPort")).toString().trimmed();
-        if (!port.isEmpty() && serialPortCurrentlyAvailable(port))
-            matches << port;
-    }
-    if (matches.size() != 1)
-        return false;
-    qInfo().noquote() << "[CATDBG] CAT port followed the radio:" << m_serialPort
-                      << "->" << matches.first();
-    m_serialPort = matches.first();
-    loadSerialHistory(false);
-    emit serialDefaultsChanged();
-    emit serialPortChanged();
-    return true;
-}
-
-void DecodiumTransceiverManager::rememberSerialDevice()
-{
-    if (!m_serialDeviceKey.isEmpty() || !serialPortCurrentlyAvailable(m_serialPort))
-        return;
-    for (QVariant const& item : DecodiumRigDetector::detect()) {
-        QVariantMap const candidate = item.toMap();
-        if (candidate.value(QStringLiteral("catPort")).toString()
-                .compare(m_serialPort.trimmed(), Qt::CaseInsensitive) == 0) {
-            m_serialDeviceKey = candidate.value(QStringLiteral("deviceKey")).toString();
-            return;
-        }
-    }
-}
-
 void DecodiumTransceiverManager::requestRadioPowerOn()
 {
     const QString action = QStringLiteral("Power on");
@@ -3779,7 +3841,6 @@ void DecodiumTransceiverManager::requestRadioPowerOn()
         return;
     }
     if (!m_connected || !d->transceiver) {
-        bool const serialCat = transport == QStringLiteral("serial");
         if (!directCat) {
             emit radioActionCompleted(action, false, tr(
                 "Power On while disconnected requires a direct serial or USB Hamlib CAT connection."));
@@ -3796,30 +3857,8 @@ void DecodiumTransceiverManager::requestRadioPowerOn()
                 "Select the radio's CAT port before using Power On."));
             return;
         }
-        // RIG_PORT_USB values are Hamlib endpoints (for example vid:pid),
-        // not QSerialPort names.  Do not reject a valid direct USB CAT wake
-        // because it does not appear in QSerialPortInfo.
-        if (serialCat)
-            followRadioToNewPort();
-        if (serialCat && !serialPortCurrentlyAvailable(m_serialPort)) {
-            refreshPorts();
-            ++m_transientCatReconnectSerial;
-            m_transientCatReconnectPending = false;
-            m_transientCatRetryCount = 0;
-            m_coldStartPowerOnPending = true;
-            m_coldStartPowerOnWakeSent = false;
-            qInfo().noquote()
-                << "[CATDBG] Explicit cold-start Power On waiting for CAT port"
-                << "rig=" << m_rigName
-                << "portType=" << m_portType
-                << "serial=" << m_serialPort;
-            emit statusUpdate(tr("Waiting for configured CAT port %1 after radio power restore…")
-                .arg(m_serialPort.trimmed().isEmpty()
-                     ? QStringLiteral("<not configured>") : m_serialPort.trimmed()));
-            scheduleTransientReconnect(QStringLiteral("configured CAT port unavailable"));
-            return;
-        }
-
+        // connectRig checks serial availability asynchronously and honours
+        // this explicit wake request across bounded USB re-enumeration retries.
         // Hamlib must be told before rig_open(), not after it has sent its
         // normal probe. This uses the model-specific wake-up implementation
         // only for the user's explicit Power On request.
@@ -3950,17 +3989,30 @@ void DecodiumTransceiverManager::stopRigTxAudio(bool quick)
 // ── refreshPorts ──────────────────────────────────────────────────────────
 void DecodiumTransceiverManager::refreshPorts()
 {
-    QElapsedTimer timer;
-    timer.start();
-    QStringList ports = enumerateSerialPorts(m_serialPort, m_pttPort);
-    if (ports != m_portList) {
-        m_portList = ports;
-        emit portListChanged();
+    if (d->refreshingPorts) {
+        d->repeatPortRefresh = true;
+        return;
     }
-    if (timer.elapsed() > 1000) {
-        qWarning("Hamlib serial port enumeration took %lld ms (%lld ports)",
-                 timer.elapsed(), static_cast<long long>(m_portList.size()));
-    }
+    d->refreshingPorts = true;
+    auto* watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcher<QStringList>::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        auto ports = watcher->result();
+        // Keep any selection made while the operating system was enumerating.
+        appendUniqueSerialPort(ports, m_serialPort);
+        appendUniqueSerialPort(ports, m_pttPort);
+        sortSerialPorts(ports);
+        if (ports != m_portList) {
+            m_portList = ports;
+            emit portListChanged();
+        }
+        d->refreshingPorts = false;
+        if (d->repeatPortRefresh) {
+            d->repeatPortRefresh = false;
+            refreshPorts();
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([] { return enumerateSerialPorts({}, {}); }));
 }
 
 // ── Persistenza ───────────────────────────────────────────────────────────

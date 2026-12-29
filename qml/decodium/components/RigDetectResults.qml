@@ -20,7 +20,11 @@ Popup {
     property color bgDeep:        bridge.themeManager.bgDeep
 
     property var candidates: []
-    readonly property bool canConfigureRadio: !!bridge.catManager
+    property int detectionRequest: 0
+    readonly property bool detecting: detectionRequest > 0
+    readonly property bool catConnected: !!bridge.catConnected || !!(bridge.catManager && bridge.catManager.connected)
+    readonly property bool catConnecting: !!(bridge.catManager && bridge.catManager.connecting)
+    readonly property bool canConfigureRadio: !detecting && !catConnected && !catConnecting && !!bridge.catManager
                                               && (!bridge.catBackend || bridge.catBackend === "hamlib")
     // Testo che precede l'elenco: al primo avvio spiega perche' compare da solo.
     property string introText: ""
@@ -33,15 +37,17 @@ Popup {
     // Emesso dopo che l'utente ha applicato una proposta, o ha chiuso senza
     // applicare: serve al primo avvio per non riproporsi piu'.
     signal dismissed()
+    signal detectionReady(var results)
 
     parent: Overlay.overlay
     anchors.centerIn: Overlay.overlay
-    width: 560
-    height: 440
-    modal: true
+    width: parent ? Math.max(0, Math.min(560, parent.width - 24)) : 560
+    height: parent ? Math.max(0, Math.min(440, parent.height - 24)) : 440
+    modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    onAboutToHide: root.detectionRequest = 0
     onClosed: root.dismissed()
 
     // Esegue il rilevamento e mostra l'esito.
@@ -50,8 +56,20 @@ Popup {
         root.activeCatConnected = false
         root.activeCatLabel = ""
         root.emptyStateText = ""
-        root.candidates = bridge.detectConnectedRigs()
+        root.candidates = []
+        root.detectionRequest = bridge.requestRigDetection()
         root.open()
+    }
+
+    Connections {
+        target: bridge
+        function onRigDetectionFinished(requestId, candidates) {
+            if (!root.detecting || requestId !== root.detectionRequest)
+                return
+            root.detectionRequest = 0
+            root.candidates = candidates || []
+            root.detectionReady(root.candidates)
+        }
     }
 
     // A USB chip may be common to several radios. Only an explicit model
@@ -126,7 +144,7 @@ Popup {
         Text {
             Layout.fillWidth: true
             visible: root.introText.length > 0
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
             color: root.textPrimary
             font.pixelSize: 12
             text: root.introText
@@ -134,16 +152,22 @@ Popup {
 
         Text {
             Layout.fillWidth: true
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap
             color: root.textSecondary
             font.pixelSize: 11
-            text: root.candidates.length > 0
-                  ? qsTr("Nothing has been changed yet. Check the proposal, then apply it.")
-                  : (root.emptyStateText.length > 0
-                     ? root.emptyStateText
-                     : (root.activeCatConnected
-                        ? qsTr("CAT is already connected. No passive USB detection is needed.")
-                        : qsTr("No serial device was found. Is the radio on and the USB cable connected?")))
+            text: {
+                if (root.catConnected || root.activeCatConnected)
+                    return root.activeCatConnected && root.emptyStateText.length > 0
+                           ? root.emptyStateText
+                           : qsTr("CAT is already connected. Disconnect before applying changes.")
+                if (root.catConnecting)
+                    return qsTr("CAT is connecting. Wait for it to finish or cancel the connection before applying changes.")
+                if (root.detecting)
+                    return qsTr("Detecting radios…")
+                if (root.candidates.length > 0)
+                    return qsTr("Nothing has been changed yet. Check the proposal, then apply it.")
+                return root.emptyStateText || qsTr("No serial device was found. Is the radio on and the USB cable connected?")
+            }
         }
 
         ListView {
@@ -163,7 +187,7 @@ Popup {
                 readonly property bool canApply: root.canConfigureRadio && !!modelData.catPort
                                                  && (!!rig || bridge.catManager.portType === "serial"
                                                      || bridge.catManager.rigName === "None")
-                width: candidateList.width - 12
+                width: Math.max(0, candidateList.width - 12)
                 height: cardColumn.implicitHeight + 20
                 color: Qt.rgba(1, 1, 1, 0.05)
                 border.color: card.modelData.confidence >= 70 ? root.accentGreen : root.glassBorder
@@ -174,7 +198,7 @@ Popup {
                     id: cardColumn
                     x: 10
                     y: 10
-                    width: parent.width - 20
+                    width: Math.max(0, parent.width - 20)
                     spacing: 4
 
                     RowLayout {
@@ -196,7 +220,7 @@ Popup {
 
                     Text {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         color: root.textPrimary
                         font.pixelSize: 11
                         text: {
@@ -210,9 +234,10 @@ Popup {
 
                     Text {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         color: card.rig ? root.textSecondary : "#ffb45b"
                         font.pixelSize: 11
+                        visible: !root.catConnecting && !root.catConnected
                         text: !card.canApply ? qsTr("Choose a Hamlib serial radio in CAT settings to use this port.")
                               : card.rig ? qsTr("Apply %1 and its port. Check the baud rate in CAT settings.").arg(card.rig)
                                          : qsTr("Model unconfirmed. Only the port will change. Select the radio in CAT settings.")
@@ -221,7 +246,7 @@ Popup {
                     Text {
                         Layout.fillWidth: true
                         visible: !!card.rig && (!!card.modelData.audioInput || !!card.modelData.audioOutput)
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         color: root.textPrimary
                         font.pixelSize: 11
                         text: qsTr("Audio: in %1 / out %2")
@@ -231,7 +256,7 @@ Popup {
 
                     Text {
                         Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
+                        wrapMode: Text.Wrap
                         color: root.textSecondary
                         font.pixelSize: 10
                         text: card.modelData.evidence
@@ -270,15 +295,21 @@ Popup {
             }
         }
 
-        RowLayout {
+        GridLayout {
             Layout.fillWidth: true
+            columns: width < 500 ? 2 : 3
             CheckBox {
                 id: audioCheck
+                Layout.fillWidth: true
+                Layout.columnSpan: parent.columns === 2 ? 2 : 1
+                Layout.preferredWidth: 0
+                enabled: root.canConfigureRadio && root.candidates.length > 0
                 checked: true
                 text: qsTr("Set audio for identified models")
                 contentItem: Text {
                     leftPadding: audioCheck.indicator.width + 6
                     text: audioCheck.text
+                    wrapMode: Text.Wrap
                     color: root.textPrimary
                     font.pixelSize: 11
                     verticalAlignment: Text.AlignVCenter
@@ -298,7 +329,6 @@ Popup {
                     }
                 }
             }
-            Item { Layout.fillWidth: true }
             Button {
                 id: setupButton
                 implicitHeight: 30

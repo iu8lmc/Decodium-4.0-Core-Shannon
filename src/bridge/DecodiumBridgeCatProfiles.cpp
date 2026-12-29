@@ -1,9 +1,7 @@
 #include "DecodiumBridge.h"
 #include "DecodiumProfileSettings.h"
-#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
-#include <QEventLoop>
 #include <QRegularExpression>
 #include <QSettings>
 #include <algorithm>
@@ -364,9 +362,12 @@ bool DecodiumBridge::loadCatProfile(const QString& rawName)
     if (m_cat4OmCat) m_cat4OmCat->disconnectRig();
     if (m_omniRigCat) m_omniRigCat->disconnectRig();
     if (m_hamlibCat) m_hamlibCat->disconnectRig();
-    QCoreApplication::processEvents(QEventLoop::AllEvents, 100);
 
     m_catConnected = false;
+    if (!m_lastCatError.isEmpty()) {
+        m_lastCatError.clear();
+        emit lastCatErrorChanged();
+    }
     m_catRigName.clear();
     m_catMode.clear();
     emit catConnectedChanged();

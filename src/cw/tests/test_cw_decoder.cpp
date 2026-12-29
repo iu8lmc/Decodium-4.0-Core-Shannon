@@ -71,6 +71,40 @@ class TestCw : public QObject {
     Q_OBJECT
 
 private slots:
+    void holdFollowsTheValidatedMarkerAcrossFadingAndInterference()
+    {
+        constexpr int rate = 12000;
+        constexpr int frame = 384; // 32 ms of audio
+        auto audio = morseAudio("CQ TEST DE 9H1SR 9H1SR K", 20, rate, 641);
+        const auto other = morseAudio("TEST DE W1AW K", 23, rate, 875);
+        for (int i = 0; i < other.size() && i + 5 * rate < audio.size(); ++i)
+            audio[i + 5 * rate] = audio[i + 5 * rate] / 3 + other[i];
+
+        CwDecoder decoder(rate);
+        int marker = 0;
+        int age = 0;
+        bool first = false, second = false, changing = false;
+        for (int i = 0; i + frame <= audio.size(); i += frame) {
+            decoder.feed(audio.constData() + i, frame);
+            age += frame;
+            if (const int hz = decoder.newMarkerTone()) {
+                marker = hz;
+                age = 0;
+                first |= hz == 641;
+                second |= hz == 875;
+            }
+            if (marker && age < rate / 2) {
+                changing |= qAbs(marker - decoder.scope().pitch) > 50;
+                QCOMPARE(decoder.toneForHold(), marker);
+            } else if (!marker || age > rate) {
+                QCOMPARE(decoder.toneForHold(), 0);
+            }
+        }
+        QVERIFY(first && second && changing);
+        decoder.reset();
+        QCOMPARE(decoder.toneForHold(), 0);
+    }
+
     void theTableGoesBothWays()
     {
         QCOMPARE(charToMorse(QLatin1Char('A')), QStringLiteral(".-"));

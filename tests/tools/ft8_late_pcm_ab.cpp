@@ -21,7 +21,7 @@ int main()
             int const silence=qMax(0,500-preparedAt);
             QByteArray pcm(int(qint64(rate)*silence/1000*bytesPerFrame),'\0');
             pcm.append(wave);
-            for (int firstWrite : {500, 3000, 7500, 13139, 13140, 15000}) {
+            for (int firstWrite : {500, 650, 1120, 2000, 3000, 7500, 13139, 13140, 15000}) {
                 if(firstWrite<preparedAt)continue;
                 QBuffer input(&pcm);assert(input.open(QIODevice::ReadOnly));
                 if(!w.allows(slot+firstWrite))continue;
@@ -34,17 +34,13 @@ int main()
                 assert(input.readAll()==wave.mid(int(expectedOffset)));
                 qint64 const planMs=12640+silence;
                 qint64 const remainMs=qMax<qint64>(1,planMs-skipped);
-                qint64 const offDeadline=qMax<qint64>(0,15000-firstWrite-550);
-                qint64 const endMs=firstWrite+qMin(remainMs+350,offDeadline);
-                assert(endMs<=15000);
                 assert(firstWrite+remainMs==13140);
-                assert(endMs==13490);
+                assert(firstWrite+w.remainingMs(slot+firstWrite,w.releaseTailMs)==13440);
+                assert(firstWrite+w.remainingMs(slot+firstWrite,w.pttTailMs)==13490);
             }
         }
         assert(!w.allows(slot+13140));
         assert(!w.allows(slot+15000));
     }
-    auto const standard=LegacyFrameWindow::forRequest(slot+50,15000,650,12640);
-    assert(!standard.alignedFt8 && standard.allows(slot+649) && !standard.allows(slot+650));
-    std::cout << "PASS FT8 waveform slices and slot-bounded timer for 48/192 kHz, +0.5/+3/+7.5/+13.139 seconds and delayed start\n";
+    std::cout << "PASS FT8 waveform slices and slot-bounded timers for 48/192 kHz, including +2 and +3 seconds\n";
 }

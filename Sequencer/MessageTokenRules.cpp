@@ -715,12 +715,23 @@ QStringList normalizedMessageTokens(QString const& message)
 }
 
 
+QStringList foxCombinedClickTokens(QString const& message, QString const& localCall)
+{
+    auto const reply = parseFoxCombinedReply(message);
+    QString const localBase = normalizedBaseCall(localCall);
+    // A historical RR73 for us must never reopen the contact. Nor should
+    // we call ourselves or either recipient when the Fox is unresolved.
+    if (normalizedUsableCallToken(reply.sender).isEmpty()
+        || tokenMatchesCall(reply.sender, localCall, localBase)
+        || tokenMatchesCall(reply.signoffTo, localCall, localBase)) return {};
+    return {reply.reportTo, reply.sender, reply.report};
+}
+
 QString decodedDxCallToken(QString const& message)
 
 {
-    if (isFoxCombinedMessage(message)) {
-        return normalizeCallToken(message.simplified().section(QLatin1Char(' '), 3, 3));
-    }
+    if (hasFoxCombinedMarker(message))
+        return parseFoxCombinedReply(message).sender;
 
     QStringList const tokens = normalizedMessageTokens(message);
 
@@ -838,6 +849,10 @@ bool messageIsSentByCall(QString const& message,
 
 {
 
+    if (hasFoxCombinedMarker(message)) {
+        auto const reply = parseFoxCombinedReply(message);
+        return !reply.sender.isEmpty() && tokenMatchesCall(reply.sender, fullCall, baseCall);
+    }
     QStringList const tokens = normalizedMessageTokens(message);
 
     return tokens.size() >= 2
@@ -858,6 +873,12 @@ QString directedPeerTokenFromMessage(QString const& message,
 
 {
 
+    if (hasFoxCombinedMarker(message)) {
+        auto const reply = parseFoxCombinedReply(message);
+        if (tokenMatchesCall(reply.signoffTo, myFullCall, myBaseCall)
+            || tokenMatchesCall(reply.reportTo, myFullCall, myBaseCall)) return reply.sender;
+        return {};
+    }
     QStringList const tokens = normalizedMessageTokens(message);
 
     if (tokens.size() < 2) {

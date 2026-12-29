@@ -37,10 +37,11 @@ public:
     void setTone(int hz);
     int tone() const { return m_tone; }
     double toneHz() const { return m_toneHz; }
-    // Allow the operator to press Hold between letters.
-    int toneForHold() const { return validatedAutoTone(1.0); }
-    // Stable pitch measured during the latest feed, zero if no update.
-    int newMarkerTone() const { return m_newMarkerTone; }
+    // Both consumers use the same validated pitch. The display can keep a
+    // reference after the audio is too old to lock between letters.
+    int toneForHold() const { return m_holdFramesLeft > 0 ? m_markerTone : 0; }
+    int newMarkerTone() const { return m_markerUpdated ? m_markerTone : 0; }
+    void invalidateToneReading();
 
     // 0 lascia che ggmorse misuri la velocita'; altrimenti usa il valore
     // indicato per evitare che un segnale intermittente venga scambiato per
@@ -79,7 +80,7 @@ private:
     void applyDecodeParameters();
     QString drain();
     void updateScope(const std::vector<float>& signal);
-    int validatedAutoTone(double recentSeconds) const;
+    int currentFrameTone() const;
 
     int m_sampleRate{8000};
     int m_tone{0};
@@ -105,7 +106,9 @@ private:
     // affollata, dove un altro segnale puo' sembrare Morse per poco tempo.
     int m_qualityStreak{0};
     int m_markerFrames{0};
-    int m_newMarkerTone{0};
+    int m_markerTone{0};
+    int m_holdFramesLeft{0};
+    bool m_markerUpdated{false};
     float m_lastQualityTone{0.0f};
     float m_lastQualitySpeed{0.0f};
     float m_lastQualityCost{1.0f};

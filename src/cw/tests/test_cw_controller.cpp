@@ -230,6 +230,9 @@ private slots:
         QTest::qWait(800);
         QVERIFY(!c.toggleDecoderToneHold());
         QVERIFY(!c.centerSignal()); QCOMPARE(calls, 0);
+        c.feedRxAudio({0}, 12000);
+        QVERIFY(!c.toggleDecoderToneHold()); // A partial packet after an outage.
+        QVERIFY(!c.centerSignal()); QCOMPARE(calls, 0);
     }
 
     void holdKeepsOriginalMessageWhenStrongerStationArrives()
@@ -344,6 +347,46 @@ private slots:
         QCOMPARE(c.decoderToneLock(), 0);
     }
 
+    void smallDialStepsKeepOnlyTheVisualReference()
+    {
+        CwController c;
+        double dial = 14025000;
+        CwController::Hooks hooks;
+        hooks.frequency = [&] { return dial; };
+        hooks.tuneFrequency = [&](double hz) { dial = hz; return true; };
+        c.setHooks(hooks);
+        auto audio = morseAudio("CQ CQ DE 9H1SR TEST", 20, 617, 12000);
+        audio.resize(audio.size() - 12000);
+        c.feedRxAudio(audio, 12000);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        for (int step : {10, 10, -5}) {
+            QVERIFY(c.tuneBy(step));
+            QCOMPARE(c.autoDecoderTone(), 617);
+            QVERIFY(!c.toggleDecoderToneHold());
+            QVERIFY(!c.centerSignal());
+        }
+        QCOMPARE(dial, 14025015.);
+        c.feedRxAudio(audio, 12000); // Discard any queued pre-QSY samples.
+        QVERIFY(!c.toggleDecoderToneHold());
+        QCOMPARE(c.autoDecoderTone(), 617);
+        dial += 10;
+        c.dialFrequencyChanged(dial); // Physical VFO via CAT.
+        QCOMPARE(c.autoDecoderTone(), 617);
+        QTest::qWait(1050);
+        auto next = morseAudio("CQ CQ DE 9H1SR TEST", 20, 875, 12000);
+        next.resize(next.size() - 12000);
+        c.feedRxAudio(next, 12000);
+        QCOMPARE(c.autoDecoderTone(), 875);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.heldDecoderTone(), 875);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.autoDecoderTone(), 875);
+        QVERIFY(c.tuneBy(10));
+        QCOMPARE(c.autoDecoderTone(), 875);
+        QVERIFY(c.tuneTo(7030000));
+        QCOMPARE(c.autoDecoderTone(), 0);
+    }
+
     void autoMarkerIgnoresNoiseSilenceAndIsolatedPulses()
     {
         CwController c;
@@ -379,6 +422,7 @@ private slots:
         c.feedRxAudio(signal, 12000);
         QCOMPARE(c.autoDecoderTone(), 617);
         c.clearAutoDecoderTone();
+        QVERIFY(!c.toggleDecoderToneHold());
         c.feedRxAudio({0}, 12000);
         QCOMPARE(c.autoDecoderTone(), 0);
         c.feedRxAudio(QVector<short>(1200, 0), 12000);

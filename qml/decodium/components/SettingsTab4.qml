@@ -55,6 +55,16 @@ SettingsPageScroll {
     clip: true
     ScrollBar.horizontal.policy: ScrollBar.AsNeeded
 
+    // The Signal RX header can change these while Display is already open.
+    Connections {
+        target: displaySettingsScroll.bridge
+        function onSettingValueChanged(key, value) {
+            if (key === "uiSignalRxShowFreqColumn") rxShowFreq.checked = displaySettingsScroll.boolSetting(key, true)
+            if (key === "uiSignalRxShowDistColumn") rxShowDist.checked = displaySettingsScroll.boolSetting(key, true)
+            if (key === "uiSignalRxShowAzColumn") rxShowAz.checked = displaySettingsScroll.boolSetting(key, true)
+        }
+    }
+
     GridLayout {
         id: displaySettingsGrid
         width: Math.max(0, parent.width - dialog.scrollLeftMargin - dialog.scrollRightMargin)
@@ -665,6 +675,7 @@ SettingsPageScroll {
 
         Text { text: qsTr("RX Freq:"); color: textSecondary; font.pixelSize: 12; Layout.preferredWidth: 100 }
         CheckBox {
+            id: rxShowFreq
             checked: dialog.boolSetting("uiSignalRxShowFreqColumn", true)
             onToggled: bridge.setSetting("uiSignalRxShowFreqColumn", checked)
             indicator: Rectangle { width: 18; height: 18; radius: 3; color: parent.checked ? primaryBlue : bgMedium; border.color: glassBorder; y: parent.height/2 - height/2 }
@@ -673,6 +684,7 @@ SettingsPageScroll {
 
         Text { text: qsTr("RX Dist:"); color: textSecondary; font.pixelSize: 12; Layout.preferredWidth: 100 }
         CheckBox {
+            id: rxShowDist
             checked: dialog.boolSetting("uiSignalRxShowDistColumn", true)
             onToggled: bridge.setSetting("uiSignalRxShowDistColumn", checked)
             indicator: Rectangle { width: 18; height: 18; radius: 3; color: parent.checked ? primaryBlue : bgMedium; border.color: glassBorder; y: parent.height/2 - height/2 }
@@ -681,6 +693,7 @@ SettingsPageScroll {
 
         Text { text: qsTr("RX Az:"); color: textSecondary; font.pixelSize: 12; Layout.preferredWidth: 100 }
         CheckBox {
+            id: rxShowAz
             checked: dialog.boolSetting("uiSignalRxShowAzColumn", true)
             onToggled: bridge.setSetting("uiSignalRxShowAzColumn", checked)
             indicator: Rectangle { width: 18; height: 18; radius: 3; color: parent.checked ? primaryBlue : bgMedium; border.color: glassBorder; y: parent.height/2 - height/2 }

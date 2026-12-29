@@ -120,7 +120,7 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                 this, [this](bool enabled) {
 #if defined(Q_OS_MAC)
                     // Pin the original slot before any logging, routing or signal
-                    // delivery. A stalled start must never turn into a late click.
+                    // delivery. A stalled start can only use this slot's audio.
                     QElapsedTimer entry;
                     entry.start();
                     qint64 const rawRequestedAt = enabled ? QDateTime::currentMSecsSinceEpoch() : 0;
@@ -171,18 +171,11 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                         auto const mode = m_mode;
                         bool const boundaryRetry = m_legacyBackend
                             && m_legacyBackend->isBoundaryRetryCurrentSlot();
-                        bool const wantsLateOperator = isOperatorFt8LateCurrentRequest();
-                        bool const lateOperator = wantsLateOperator
-                            && decodiumBridgeSharedCatSupportsPttDeadline(m_hamlibCat, m_catBackend, m_legacyBackend)
-                            && !activeCatUsesVoxPtt(this, m_hamlibCat, m_catBackend, m_omniRigCat)
-                            && !catSuppressedByEnvironment();
-                        if (wantsLateOperator && !lateOperator)
-                            consumeOperatorFt8LateRequest();
                         auto const window = decodium::tx::legacyAudioWindow(
                             mode, requestedAt, effectivePeriodMsForMode(mode),
                             m_monitoring && !m_ft2LinkTxActive, shouldAlignTxAudioToCurrentSyncSlot(), m_asyncTxEnabled,
                             m_ft2ConservativeTiming, m_foxElasticTxNow,
-                            m_ftxImmediateClickTx && !boundaryRetry, lateOperator);
+                            m_ftxImmediateClickTx && !boundaryRetry, !multiStreamActive());
                         qint64 const windowUs = entry.nsecsElapsed() / 1000;
                         if (window.periodMs && m_legacyBackend) {
                             auto const boundary = decodium::tx::legacyClockBoundary(
@@ -256,16 +249,21 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                         decodium::tx::PttConfirmationMode const confirmationMode = audioOnly
                             ? decodium::tx::PttConfirmationMode::AudioActivity
                             : decodium::tx::pttConfirmationMode(activePttMethod(), canPtt);
+                        bool const timedPtt = window.alignedFt8 && canPtt && !audioOnly
+                            && decodiumBridgeSharedCatSupportsPttDeadline(m_hamlibCat, m_catBackend, m_legacyBackend);
                         int feedbackTimeoutMs = -1;
-                        if (window.alignedFt8 && window.periodMs > 0) {
-                            qint64 const remaining = window.slotStartMs + window.deadlineMs - correctedUtcEpochMs();
-                            if (remaining <= 0) {
+                        if (window.alignedFt8 && canPtt && !audioOnly) {
+                            feedbackTimeoutMs = window.remainingMs(correctedUtcEpochMs());
+                            if (feedbackTimeoutMs <= 0) {
                                 consumeOperatorFt8LateRequest();
                                 abortLegacyBridgeTxRequest(QStringLiteral("late-ptt-start"));
                                 emit statusMessage(tr("TX skipped because the frame no longer fits this slot."));
                                 return;
                             }
-                            feedbackTimeoutMs = static_cast<int>(qMin<qint64>(remaining, window.periodMs));
+                            // Only a worker with an independent OFF watchdog can
+                            // safely wait through a long loss of CAT feedback.
+                            if (!timedPtt)
+                                feedbackTimeoutMs = qMin(feedbackTimeoutMs, decodium::tx::pttFeedbackTimeoutMs());
                         }
                         consumeOperatorFt8LateRequest();
                         beginLegacyPttTransition(QStringLiteral("legacy-ptt-on"),
@@ -273,7 +271,7 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                                                  startConfirmedBridgeAudio,
                                                  feedbackTimeoutMs);
 
-                        auto dispatchPttOn = [this, window, mode, confirmationMode]() {
+                        auto dispatchPttOn = [this, window, mode, confirmationMode, timedPtt]() {
                             QElapsedTimer pttTimer;
                             pttTimer.start();
                             QElapsedTimer syncTimer;
@@ -290,12 +288,9 @@ bool DecodiumBridge::ensureLegacyBackendAvailable()
                             catTimer.start();
                             m_pttOnDispatched = true;
                             qint64 const catNow = correctedUtcEpochMs();
-                            int const onRemaining = window.alignedFt8 && window.periodMs > 0
-                                ? static_cast<int>(qBound(qint64{0}, window.slotStartMs + window.deadlineMs - catNow, qint64{window.periodMs})) : -1;
-                            qint64 const watchdogOffsetMs = qMin<qint64>(window.periodMs,
-                                txSyncLeadInMsForMode(mode) + estimatedSyncPayloadMs(mode) + 350);
-                            int const offRemaining = onRemaining >= 0
-                                ? static_cast<int>(qBound(qint64{0}, window.slotStartMs + watchdogOffsetMs - catNow, qint64{window.periodMs})) : -1;
+                            int const onRemaining = timedPtt ? window.remainingMs(catNow) : -1;
+                            int const offRemaining = timedPtt
+                                ? window.remainingMs(catNow, window.pttTailMs) : -1;
                             if (onRemaining == 0) {
                                 m_pttOnDispatched = false;
                                 failLegacyPttTransition(tr("PTT arrived too late for this slot."), false);

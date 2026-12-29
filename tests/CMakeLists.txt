@@ -1251,6 +1251,15 @@ add_executable (test_decode_list_model
 target_link_libraries (test_decode_list_model Qt6::Test Qt6::Core)
 add_test (NAME test_decode_list_model COMMAND $<TARGET_FILE:test_decode_list_model>)
 
+add_executable (test_decode_geometry
+  test_decode_geometry.cpp
+  ../Sequencer/MessageTokenRules.cpp
+  ../src/core/helper_functions.cpp
+  ../src/radio/Radio.cpp)
+set_target_properties (test_decode_geometry PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_link_libraries (test_decode_geometry Qt6::Test Qt6::Core)
+add_test (NAME test_decode_geometry COMMAND $<TARGET_FILE:test_decode_geometry>)
+
 add_executable (test_decode_sequence_counter
   test_decode_sequence_counter.cpp
   ../src/models/DecodeSequenceCounter.cpp
@@ -1465,6 +1474,7 @@ set (_decodium_regression_test_targets
   test_filedownload
   test_streaming_list_model
   test_decode_list_model
+  test_decode_geometry
   test_decode_sequence_counter
   test_decode_list_reset_qml
   test_ft_decode_thread_budget

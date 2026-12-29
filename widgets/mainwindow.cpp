@@ -2520,7 +2520,7 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   m_WSPR_band_hopping {m_settings, &m_config, this},
   m_WSPR_tx_next {false},
   m_rigErrorMessageBox {MessageBox::Critical, tr ("Rig Control Error")
-      , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry},
+      , MessageBox::Cancel | MessageBox::Ok | MessageBox::Retry, this},
   m_wideGraph (new WideGraph(m_settings)),
   m_echoGraph (new EchoGraph(m_settings)),
   m_fastGraph (new FastGraph(m_settings)),
@@ -3948,6 +3948,27 @@ MainWindow::MainWindow(QDir const& temp_directory, bool multiple,
   m_multi_settings->create_menu_actions (this, ui->menuConfig);
   m_configurations_button = m_rigErrorMessageBox.addButton (tr ("Configurations...")
                                                             , QMessageBox::ActionRole);
+  connect (&m_rigErrorMessageBox, &QDialog::finished, this, [this] {
+    // Qt resolves the escape button on a window close after finished().
+    // A reconnect or a newer failure also invalidates the queued action.
+    QTimer::singleShot (0, this, [this, generation = m_rigErrorGeneration] {
+      if (generation != m_rigErrorGeneration || m_dataSinkShuttingDown) return;
+      auto const clicked = m_rigErrorMessageBox.clickedButton ();
+      auto const action = m_rigErrorMessageBox.standardButton (clicked);
+      dismissRigError ();
+      if (clicked == m_configurations_button)
+        ui->menuConfig->popup (QCursor::pos ());
+      else if (action == MessageBox::Ok)
+        {
+          m_config.select_tab (1);
+          on_actionSettings_triggered ();
+        }
+      else if (action == MessageBox::Retry)
+        rigOpen ();
+      else if (action == MessageBox::Cancel)
+        close ();
+    });
+  });
 
   // set up message text validators
   ui->tx1->setValidator (new QRegularExpressionValidator {message_alphabet, this});
@@ -9420,6 +9441,7 @@ void MainWindow::on_actionSettings_triggered()           // Setup Dialog (Settin
       return;
     }
 
+  dismissRigError ();
   inSettings = true;
   keep_frequency = true;
   m_config.read_CALL3_version();
@@ -11195,6 +11217,7 @@ void MainWindow::closeEvent(QCloseEvent * e)
 
   m_valid = false;              // suppresses subprocess errors
   m_dataSinkShuttingDown = true;
+  dismissRigError ();
   if (m_ft2DecodeWorker) {
     m_ft2DecodeWorker->beginShutdown ();
   }
@@ -24451,7 +24474,9 @@ void MainWindow::on_actionFT8_triggered()
           legacyRaiseWarning (tr ("Fox/Hound"), warning, QString {});
       });
     } else {
-      MessageBox::critical_message (this, warning, QString {});
+      auto * alert = new MessageBox {MessageBox::Critical, warning, MessageBox::Ok, this};
+      alert->setAttribute (Qt::WA_DeleteOnClose);
+      alert->showNonModal ();
     }
   }
   initExternalCtrl();   //avt 1/3/24
@@ -25704,6 +25729,7 @@ void MainWindow::on_stopTxButton_clicked()                    // Stop Tx
 
 void MainWindow::rigOpen ()
 {
+  dismissRigError ();
   if (m_embeddedShellMode && !m_embeddedRigControlEnabled)
     {
       return;
@@ -25898,18 +25924,25 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
       ui->label->setText("Pwr");
     }
     if (m_rigState.swr() != s.swr()) {
-      static bool s_alreadyShowingSWRAlert = false;
+      static bool handlingSWRAlert = false;
       if (s.swr() > 0) {
         if (s.swr()>150) band_hopping_label.setStyleSheet ("QLabel{color: #000000; background-color: #ffff00}");
         if (s.swr()>200) band_hopping_label.setStyleSheet ("QLabel{color: #ffffff; background-color: #ff0000}");
         if (s.swr()>250 && m_config.check_SWR()) {
-          if (!s_alreadyShowingSWRAlert) {     // avoid recursion
+          if (!handlingSWRAlert) {
+            QScopedValueRollback<bool> guard (handlingSWRAlert, true);
+            // A previous warning still on screen must never suppress a stop.
             on_stopTxButton_clicked();
-            s_alreadyShowingSWRAlert = true;
-            MessageBox::warning_message (this, tr ("SWR > 2.5 !!!\n\n"
-                                                   "Transmission was stopped\n\n"
-                                                   "Check your antenna"));
-            s_alreadyShowingSWRAlert = false;
+            auto const warning = tr ("SWR > 2.5 !!!\n\n"
+                                     "Transmission was stopped\n\n"
+                                     "Check your antenna");
+            if (m_embeddedShellMode) {
+              legacyRaiseWarning (tr ("SWR"), warning, QString {});
+            } else if (!m_swrAlert) {
+              m_swrAlert = new MessageBox {MessageBox::Warning, warning, MessageBox::Ok, this};
+              m_swrAlert->setAttribute (Qt::WA_DeleteOnClose);
+              m_swrAlert->showNonModal ();
+            }
           }
         }
         if (s.swr()<1000) {
@@ -25918,7 +25951,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
           band_hopping_label.setText(QString {"SWR: %1"}.arg (s.swr()/100.,0,'f',1));
         }
       } else {
-        if (!s_alreadyShowingSWRAlert) {      // retain value and color if SWR was > 2.5
+        if (!handlingSWRAlert && !m_swrAlert) {      // retain value and color if SWR was > 2.5
           band_hopping_label.setText("");
           band_hopping_label.setStyleSheet("");
         }
@@ -25926,6 +25959,7 @@ void MainWindow::handle_transceiver_update (Transceiver::TransceiverState const&
     }
   }
 
+  if (s.online () && m_rigErrorIsDisconnect) dismissRigError ();
   m_rigState = s;
   auto old_freqNominal = m_freqNominal;
   if (!old_freqNominal)
@@ -26017,9 +26051,18 @@ void MainWindow::handle_transceiver_failure (QString const& reason)
   rigFailed = true;
 }
 
+void MainWindow::dismissRigError ()
+{
+  ++m_rigErrorGeneration;
+  m_rigErrorIsDisconnect = false;
+  m_rigErrorMessageBox.hide ();
+}
+
 void MainWindow::rigFailure (QString const& reason, bool allowAutoRetry)
 {
-  // absorb short CAT/Hamlib glitches before showing a blocking dialog
+  if (m_dataSinkShuttingDown) return;
+  dismissRigError ();
+  // Absorb short CAT/Hamlib glitches before notifying the operator.
   if (allowAutoRetry && m_rigAutoRetryCount < 3)
     {
       ++m_rigAutoRetryCount;
@@ -26048,33 +26091,8 @@ void MainWindow::rigFailure (QString const& reason, bool allowAutoRetry)
       return;
     }
 
-  // don't call slot functions directly to avoid recursion
-  m_rigErrorMessageBox.exec ();
-  auto const clicked_button = m_rigErrorMessageBox.clickedButton ();
-  if (clicked_button == m_configurations_button)
-    {
-      ui->menuConfig->exec (QCursor::pos ());
-    }
-  else
-    {
-      switch (m_rigErrorMessageBox.standardButton (clicked_button))
-        {
-        case MessageBox::Ok:
-          m_config.select_tab (1);
-          QTimer::singleShot (0, this, SLOT (on_actionSettings_triggered ()));
-          break;
-
-        case MessageBox::Retry:
-          QTimer::singleShot (0, this, SLOT (rigOpen ()));
-          break;
-
-        case MessageBox::Cancel:
-          QTimer::singleShot (0, this, SLOT (close ()));
-          break;
-
-        default: break;     // squashing compile warnings
-        }
-    }
+  m_rigErrorIsDisconnect = allowAutoRetry;
+  m_rigErrorMessageBox.showNonModal ();
   m_first_error = true;     // reset
 }
 

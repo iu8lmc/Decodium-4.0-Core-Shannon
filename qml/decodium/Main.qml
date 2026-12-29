@@ -730,6 +730,7 @@ GlassApplicationWindow {
         savedRxFreqPanelWidth = safeStoredPanelWidth(safeBridgeSetting("uiSignalRxPanelWidth", 400), 400, 360)
         savedLiveMapPanelWidth = safeStoredPanelWidth(safeBridgeSetting("uiLiveMapPanelWidth", 360), 360, 280)
         fsLoadColumns()
+        rxColumns.load()
         startupLog("decode panel settings restored")
 
         var state = safeWindowState("mainWindow")
@@ -4175,15 +4176,10 @@ GlassApplicationWindow {
             wavDecodeFolderDialog.open()
     }
 
-    property string rigErrorDialogTitle: ""
-    property string rigErrorSummary: ""
-    property string rigErrorDetails: ""
-    property bool rigErrorDetailsVisible: false
     property string warningDialogTitle: ""
     property string warningDialogSummary: ""
     property string warningDialogDetails: ""
     property bool warningDialogDetailsVisible: false
-    property bool catFailureDialogShown: false
 
     property bool txPanelDockHighlighted: false
 
@@ -4717,7 +4713,7 @@ GlassApplicationWindow {
     }
 
     function formatBearingDegrees(value) {
-        return value !== undefined && value >= 0 ? Math.round(value) + "°" : ""
+        return value !== undefined && value !== null && value !== "" && isFinite(value) && value >= 0 ? Math.round(value) + "°" : ""
     }
 
     function normalizedCallToken(token) {
@@ -4805,8 +4801,12 @@ GlassApplicationWindow {
             return true
         if (String(modelData.db || "").trim().toUpperCase() === "TX")
             return true
-        if (isOwnCallValue(modelData.fromCall))
-            return true
+        // The first call of an incoming directed message is the recipient.
+        // Prefer the sender resolved by the decoder, including portable calls.
+        if (modelData.dxCallsign)
+            return isOwnCallValue(modelData.dxCallsign)
+        if (modelData.fromCall)
+            return isOwnCallValue(modelData.fromCall)
         return isOwnCallValue(firstMessageCallsign(modelData.message))
     }
 
@@ -4929,6 +4929,280 @@ GlassApplicationWindow {
     property int fsColWidthVer: 0
     // Flip cronologico: true = più recenti in alto (ListView BottomToTop).
     property bool fsNewestFirst: false
+
+    // BEGIN Signal RX columns
+    // One profile for both views. Keep the existing Display settings authoritative
+    // for Freq, Dist and Az, independent of the Full Spectrum preferences.
+    QtObject {
+        id: rxColumns
+        readonly property var defaults: ["utc", "db", "dt", "freq", "drift", "msg", "dist", "dxcc", "az"]
+        readonly property var displayKeys: ({freq: "uiSignalRxShowFreqColumn",
+                                             dist: "uiSignalRxShowDistColumn", az: "uiSignalRxShowAzColumn"})
+        property var order: defaults
+        property var hidden: ["dxcc"]
+        property var widths: ({})
+        property bool newestFirst: false
+        readonly property var visibleIds: order.filter(function(id) {
+            return shown(id) && (id !== "drift" || bridge.mode === "WSPR")
+                             && (id !== "dxcc" || mainWindow.showDxccInfo)
+        })
+
+        function load() {
+            newestFirst = mainWindow.settingBool("uiSignalRxNewestFirst", false)
+            var saved
+            try { saved = JSON.parse(mainWindow.safeBridgeSetting("uiSignalRxColumns", "{}")) }
+            catch (e) { return }
+            if (!saved || !Array.isArray(saved.order)) return
+            var ids = [], sizes = {}
+            saved.order.concat(defaults).forEach(function(id) {
+                if (defaults.indexOf(id) < 0 || ids.indexOf(id) >= 0) return
+                ids.push(id)
+                var w = Number(saved.widths && saved.widths[id])
+                if (isFinite(w) && w > 0) sizes[id] = Math.round(w)
+            })
+            order = ids
+            widths = sizes
+            if (Array.isArray(saved.hidden))
+                hidden = saved.hidden.filter(function(id) { return ids.indexOf(id) >= 0 && id !== "msg" && !displayKeys[id] })
+        }
+        function save() {
+            mainWindow.persistUiSetting("uiSignalRxColumns", JSON.stringify({order: order, hidden: hidden, widths: widths}))
+        }
+        function shown(id) {
+            if (id === "freq") return mainWindow.signalRxShowFreqColumn
+            if (id === "dist") return mainWindow.signalRxShowDistColumn
+            if (id === "az") return mainWindow.signalRxShowAzColumn
+            return hidden.indexOf(id) < 0
+        }
+        function toggle(id) {
+            if (!id || id === "msg") return
+            if (displayKeys[id]) {
+                mainWindow.persistUiSetting(displayKeys[id], !shown(id))
+                return
+            }
+            hidden = shown(id) ? hidden.concat(id) : hidden.filter(function(key) { return id !== key })
+            save()
+        }
+        function move(id, target) {
+            var ids = order.slice()
+            var from = ids.indexOf(id), to = ids.indexOf(target)
+            if (from < 0 || to < 0 || from === to) return
+            ids.splice(to, 0, ids.splice(from, 1)[0])
+            order = ids
+            save()
+        }
+        function resize(id, value) {
+            var sizes = Object.assign({}, widths)
+            sizes[id] = Math.max(mainWindow.fsColMeta(id).minW, Math.round(value))
+            widths = sizes
+        }
+        function reset() {
+            order = defaults
+            widths = ({})
+            hidden = ["dxcc"]
+            for (var id in displayKeys)
+                if (!shown(id)) mainWindow.persistUiSetting(displayKeys[id], true)
+            save()
+        }
+        function toggleNewest() {
+            newestFirst = !newestFirst
+            mainWindow.persistUiSetting("uiSignalRxNewestFirst", newestFirst)
+            rxFrequencyList.forceTailFollow()
+            rxFrequencyFloatingList.forceTailFollow()
+        }
+
+        // Calculate the geometry once per panel. Compress optional padding first,
+        // then put Message on its own line instead of silently dropping columns.
+        function layout(available) {
+            var ids = visibleIds, gap = 3
+            var preferred = {utc: 78, db: 38, dt: 48, freq: 46, drift: 42, dist: 62, dxcc: 132, az: 44}
+            var minimum = {utc: 48, db: 23, dt: 27, freq: 30, drift: 30, dist: 44, dxcc: 58, az: 29}
+            var minSum = 0, automatic = 0, manual = 0
+            var i, id
+            for (i = 0; i < ids.length; ++i) {
+                id = ids[i]
+                if (id === "msg") continue
+                preferred[id] = Math.max(minimum[id], widths[id] || preferred[id])
+                minSum += minimum[id]
+                if (widths[id]) manual += preferred[id] - minimum[id]
+                else automatic += preferred[id] - minimum[id]
+            }
+            var space = Math.max(0, available - gap * (ids.length - 1))
+            var stacked = ids.length > 1 && space < minSum + 105
+            // Honour the user's drag before distributing spare space to other
+            // columns. Message can yield some padding, but remains readable.
+            var budget = stacked ? space + gap : space - 105
+            var spare = Math.max(0, budget - minSum)
+            var manualRatio = Math.min(1, spare / Math.max(1, manual))
+            var autoSpare = stacked ? spare : Math.max(0, space - 142 - minSum)
+            var autoRatio = Math.min(1, Math.max(0, autoSpare - manual) / Math.max(1, automatic))
+            var scale = Math.min(1, budget / Math.max(1, minSum))
+            var cells = {}, used = 0
+            for (i = 0; i < ids.length; ++i) {
+                id = ids[i]
+                if (id === "msg") continue
+                var ratio = widths[id] ? manualRatio : autoRatio
+                var w = Math.floor(minimum[id] * scale + (preferred[id] - minimum[id]) * ratio)
+                cells[id] = {width: w}
+                used += w
+            }
+            cells.msg = {width: Math.max(0, stacked ? available : space - used)}
+            var x = 0
+            for (i = 0; i < ids.length; ++i) {
+                id = ids[i]
+                var separate = stacked && id === "msg"
+                cells[id].x = separate ? 0 : x
+                if (!separate) x += cells[id].width + gap
+            }
+            return {cells: cells, stacked: stacked}
+        }
+    }
+
+    component SignalRxCells: Item {
+        id: strip
+        required property var geometry
+        property bool headings: false
+        property var entry: null
+        Repeater {
+            model: strip.headings || strip.entry ? rxColumns.visibleIds : null
+            delegate: Item {
+                id: cell
+                required property string modelData
+                readonly property var box: strip.geometry.cells[modelData]
+                readonly property var meta: mainWindow.fsColMeta(modelData)
+                x: box ? box.x : 0
+                width: box ? box.width : 0
+                height: strip.geometry.stacked ? strip.height / 2 : strip.height
+                y: strip.geometry.stacked && modelData === "msg" ? height : 0
+                clip: true
+                Loader {
+                    id: badge
+                    active: cell.modelData === "msg" && !!strip.entry && strip.entry.isLotw === true
+                    anchors.verticalCenter: parent.verticalCenter
+                    sourceComponent: fsLotwBadgeComponent
+                }
+                Text {
+                    objectName: (strip.headings ? "rxHeading_" : "rxField_") + cell.modelData
+                    anchors.fill: parent
+                    anchors.leftMargin: badge.active ? badge.width + 2 : 0
+                    text: strip.headings ? cell.meta.label : mainWindow.fsCellText(strip.entry, cell.modelData)
+                    textFormat: Text.PlainText
+                    font.family: mainWindow.decodedTextFontFamily
+                    font.pixelSize: Math.round((strip.headings ? mainWindow.decodedTextHeaderPixelSize
+                                                             : mainWindow.decodedTextFontPixelSize) * mainWindow.fs)
+                    font.bold: strip.headings || mainWindow.fsCellBold(strip.entry, cell.modelData)
+                    font.strikeout: !strip.headings && cell.modelData === "msg" && decodePanel.decodeEntryStrikeout(strip.entry)
+                    color: strip.headings ? mainWindow.primaryBlue
+                         : cell.modelData === "msg" ? mainWindow.getDxccColor(strip.entry)
+                         : mainWindow.fsCellColor(strip.entry, cell.modelData)
+                    horizontalAlignment: cell.meta.align === "right" ? Text.AlignRight : Text.AlignLeft
+                    verticalAlignment: Text.AlignVCenter
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Math.min(font.pixelSize, cell.modelData === "msg" ? 10 : 8)
+                    elide: cell.modelData === "msg" ? mainWindow.messageElideMode(text) : Text.ElideRight
+                }
+                Rectangle {
+                    visible: strip.headings && !cell.meta.fill
+                    anchors.right: parent.right
+                    width: 1
+                    height: parent.height
+                    color: mainWindow.primaryBlue
+                    opacity: 0.35
+                }
+            }
+        }
+    }
+
+    component SignalRxHeader: Rectangle {
+        id: header
+        required property int inset
+        readonly property var geometry: rxColumns.layout(Math.max(0, width - 2 * inset - 8))
+        Layout.fillWidth: true
+        Layout.preferredHeight: (geometry.stacked ? 2 : 1) * Math.max(20, mainWindow.decodedTextHeaderPixelSize * mainWindow.fs + 4)
+        color: Qt.rgba(mainWindow.primaryBlue.r, mainWindow.primaryBlue.g, mainWindow.primaryBlue.b, 0.2)
+        radius: 2
+        function openMenu(id) {
+            menu.targetId = id
+            menu.popup()
+        }
+        Menu {
+            id: menu
+            objectName: "signalRxColumnMenu"
+            popupType: Popup.Window
+            property string targetId: ""
+            readonly property int pos: rxColumns.visibleIds.indexOf(targetId)
+            MenuItem { text: qsTr("◀  Move left"); enabled: menu.pos > 0; onTriggered: rxColumns.move(menu.targetId, rxColumns.visibleIds[menu.pos - 1]) }
+            MenuItem { text: qsTr("Move right  ▶"); enabled: menu.pos >= 0 && menu.pos + 1 < rxColumns.visibleIds.length; onTriggered: rxColumns.move(menu.targetId, rxColumns.visibleIds[menu.pos + 1]) }
+            MenuItem { text: qsTr("Hide this column"); enabled: menu.pos >= 0 && menu.targetId !== "msg"; onTriggered: rxColumns.toggle(menu.targetId) }
+            MenuSeparator {}
+            Instantiator {
+                model: rxColumns.defaults.filter(function(id) { return id !== "drift" || bridge.mode === "WSPR" })
+                delegate: MenuItem {
+                    required property string modelData
+                    objectName: "rxToggle_" + modelData
+                    text: (rxColumns.shown(modelData) ? "✓  " : "      ") + mainWindow.fsColMeta(modelData).label
+                    enabled: modelData !== "msg" && (modelData !== "dxcc" || mainWindow.showDxccInfo)
+                    onTriggered: rxColumns.toggle(modelData)
+                }
+                onObjectAdded: (index, item) => menu.insertItem(4 + index, item)
+                onObjectRemoved: (index, item) => menu.removeItem(item)
+            }
+            MenuSeparator {}
+            MenuItem { text: (rxColumns.newestFirst ? "✓  " : "      ") + qsTr("Newest on top"); onTriggered: rxColumns.toggleNewest() }
+            MenuSeparator {}
+            MenuItem { text: qsTr("Reset columns"); onTriggered: rxColumns.reset() }
+        }
+        SignalRxCells {
+            id: labels
+            anchors.fill: parent
+            anchors.leftMargin: header.inset
+            anchors.rightMargin: header.inset + 8
+            geometry: header.geometry
+            headings: true
+        }
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            hoverEnabled: true
+            preventStealing: true
+            property string grabbed: ""
+            property bool sizing: false
+            property int startWidth: 0
+            property real startX: 0
+            function columnAt(x, y, edge) {
+                var cells = header.geometry.cells
+                if (header.geometry.stacked && y >= height / 2) return edge ? "" : "msg"
+                for (var id in cells) {
+                    if (id === "msg" && (edge || header.geometry.stacked)) continue
+                    var dx = x - header.inset - cells[id].x
+                    if (edge ? Math.abs(dx - cells[id].width) <= 4 : dx >= 0 && dx < cells[id].width + 3) return id
+                }
+                return ""
+            }
+            cursorShape: sizing || columnAt(mouseX, mouseY, true) ? Qt.SplitHCursor : Qt.ArrowCursor
+            onPressed: function(mouse) {
+                if (mouse.button !== Qt.LeftButton) return
+                var edge = columnAt(mouse.x, mouse.y, true)
+                sizing = !!edge
+                grabbed = edge || columnAt(mouse.x, mouse.y, false)
+                startX = mouse.x
+                if (sizing) startWidth = header.geometry.cells[edge].width
+            }
+            onPositionChanged: function(mouse) {
+                if (sizing) rxColumns.resize(grabbed, startWidth + mouse.x - startX)
+            }
+            onReleased: function(mouse) {
+                var target = columnAt(mouse.x, mouse.y, false)
+                if (mouse.button === Qt.RightButton) header.openMenu(target)
+                else if (sizing) rxColumns.save()
+                else if (target && Math.abs(mouse.x - startX) >= 6) rxColumns.move(grabbed, target)
+                sizing = false
+                grabbed = ""
+            }
+            onCanceled: { sizing = false; grabbed = "" }
+        }
+    }
+    // END Signal RX columns
 
     function fsDefaultOrder() {
         return [
@@ -5214,10 +5488,33 @@ GlassApplicationWindow {
         case "msg":  return entry.displayMessage || entry.message || ""
         case "dist": return decodePanel.distanceText(entry)
         case "dxcc": return dxccDisplayText(entry)
-        case "az":   return formatBearingDegrees(entry.dxBearing)
+        case "az":   return isLocalDistanceEntry(entry) ? "" : formatBearingDegrees(entry.dxBearing)
         }
         return ""
     }
+    // Keep an FT8 Fox exchange on one line when it fits. On narrower
+    // panels wrap at the handoff first, without changing the model or the
+    // message passed to the double-click handler.
+    component FullSpectrumCellText: Text {
+        required property string columnId
+        required property string cellText
+        readonly property bool dualMessage: columnId === "msg" && /\bRR73\s*;\s*\S/i.test(cellText)
+        anchors.fill: parent
+        text: dualMessage && fullSpectrumFontMetrics.advanceWidth(cellText) > width
+              ? cellText.replace(/;\s*/, ";\n") : cellText
+        textFormat: dualMessage ? Text.PlainText : Text.AutoText
+        wrapMode: dualMessage ? Text.Wrap : Text.NoWrap
+        maximumLineCount: dualMessage ? undefined : 1
+        elide: dualMessage ? Text.ElideNone
+               : columnId === "msg" ? mainWindow.messageElideMode(cellText)
+               : columnId === "dxcc" ? Text.ElideRight : Text.ElideNone
+        font.family: mainWindow.decodedTextFontFamily
+        font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * mainWindow.fs)
+        verticalAlignment: Text.AlignVCenter
+        fontSizeMode: columnId === "dxcc" ? Text.HorizontalFit : Text.FixedSize
+        minimumPixelSize: columnId === "dxcc" ? Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * mainWindow.fs * 0.65)) : 0
+    }
+
     function fsCellColor(entry, id, knownHex, knownBaseHex) {
         if (!entry) return boostedDecodeTextColor(textSecondary)
         switch (id) {
@@ -11212,7 +11509,9 @@ NumberAnimation {
 	                                            width: evenPeriodList.width
                                             // 1.0.229 — height adattiva via mainWindow.fullSpectrumRowHeight
                                             // (compact 14px / normal 26px). Toggle via toolbar o Ctrl+Shift+C.
-                                            height: isPeriodSeparator ? Math.round(4 * fs) : mainWindow.fullSpectrumTextRowHeight
+                                            height: isPeriodSeparator ? Math.round(4 * fs)
+                                                    : Math.max(mainWindow.fullSpectrumTextRowHeight,
+                                                               fsEmbeddedCells.implicitHeight + (mainWindow.compactFullSpectrum ? 2 : 8))
 	                                            property string baseHighlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeHighlightHex(modelData)
 	                                            property string highlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeRowHighlightHex(modelData, baseHighlightHex)
 	                                            property var highlightFill: (!modelData || isPeriodSeparator) ? null : mainWindow.decodeHighlightFill(modelData, highlightHex)
@@ -11292,6 +11591,7 @@ NumberAnimation {
                                             }
 
                                             RowLayout {
+                                                id: fsEmbeddedCells
                                                 visible: !parent.isPeriodSeparator
                                                 anchors.fill: parent
                                                 anchors.leftMargin: 6
@@ -11309,24 +11609,18 @@ NumberAnimation {
                                                         Layout.preferredWidth: meta.fill ? -1 : mainWindow.fsColWidthForPanel(col.id, period1Panel.width)
                                                         Layout.minimumWidth: meta.fill ? meta.minW : mainWindow.fsColWidthForPanel(col.id, period1Panel.width)
                                                         Layout.fillHeight: true
+                                                        Layout.preferredHeight: fsEmbeddedText.dualMessage ? fsEmbeddedText.implicitHeight : 0
                                                         clip: col.id === "dxcc"
-                                                        Text {
-                                                            anchors.fill: parent
+                                                        FullSpectrumCellText {
+                                                            id: fsEmbeddedText
+                                                            columnId: fsCellE.col.id
                                                             anchors.rightMargin: fsEmbeddedBadge.item
                                                                                  ? fsEmbeddedBadge.width + Math.max(2, Math.round(3 * fs)) : 0
-                                                            text: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
+                                                            cellText: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
                                                             color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id, fsRowEmbedded.highlightHex, fsRowEmbedded.baseHighlightHex)
                                                             font.bold: mainWindow.fsCellBold(fsRowEmbedded.entry, fsCellE.col.id)
                                                             font.strikeout: fsCellE.col.id === "msg" ? decodePanel.decodeEntryStrikeout(fsRowEmbedded.entry) : false
-                                                            font.family: mainWindow.decodedTextFontFamily
-                                                            font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs)
                                                             horizontalAlignment: fsCellE.meta.align === "right" ? Text.AlignRight : Text.AlignLeft
-                                                            verticalAlignment: Text.AlignVCenter
-                                                            maximumLineCount: 1
-                                                            elide: fsCellE.col.id === "msg" ? messageElideMode(fsRowEmbedded.entry.displayMessage || fsRowEmbedded.entry.message)
-                                                                 : (fsCellE.col.id === "dxcc" ? Text.ElideRight : Text.ElideNone)
-                                                            fontSizeMode: fsCellE.col.id === "dxcc" ? Text.HorizontalFit : Text.FixedSize
-                                                            minimumPixelSize: fsCellE.col.id === "dxcc" ? Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * fs * 0.65)) : 0
                                                         }
                                                         Loader {
                                                             id: fsEmbeddedBadge
@@ -11420,17 +11714,7 @@ NumberAnimation {
                         Rectangle {
                             id: rxFreqPanel
                             anchors.fill: parent
-                            readonly property bool compactColumns: width < 450
                             readonly property bool compactHeader: width < 350
-                            readonly property int utcColumnWidth: compactColumns ? 62 : 78
-                            readonly property int dbColumnWidth: compactColumns ? 34 : 38
-                            readonly property int dbDtGapWidth: compactColumns ? 4 : 6
-                            readonly property int dtColumnWidth: compactColumns ? 42 : 48
-                            readonly property int dtFreqGapWidth: mainWindow.signalRxShowFreqColumn ? (compactColumns ? 4 : 6) : 0
-                            readonly property int freqColumnWidth: mainWindow.signalRxShowFreqColumn ? (compactColumns ? 42 : 46) : 0
-                            readonly property int gapColumnWidth: compactColumns ? 8 : 12
-                            readonly property int distanceColumnWidth: mainWindow.signalRxShowDistColumn && !compactColumns ? 56 : 0
-                            readonly property int azColumnWidth: mainWindow.signalRxShowAzColumn && !compactColumns ? 42 : 0
                             // Stadio 1: riempie il suo slot-host (colSlot1 di default). La
                             // larghezza-valore è ora su colSlot1; qui resta solo il contenuto.
                             color: mainWindow.rxFreqDetached ? "transparent" : bgDeep
@@ -11525,6 +11809,11 @@ NumberAnimation {
                                     color: bgDeep
                                     radius: 4
 
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        acceptedButtons: Qt.RightButton
+                                        onClicked: rxHeaderDocked.openMenu("")
+                                    }
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.margins: 6
@@ -11648,29 +11937,9 @@ NumberAnimation {
                                 }
 
                                 // Column headers
-                                Rectangle {
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 20
-                                    color: Qt.rgba(primaryBlue.r, primaryBlue.g, primaryBlue.b, 0.2)
-                                    radius: 2
-
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 4
-                                        anchors.rightMargin: 4
-                                        spacing: 0
-
-                                        Text { text: "UTC"; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; Layout.preferredWidth: rxFreqPanel.utcColumnWidth }
-                                        Text { text: "dB"; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.dbColumnWidth }
-                                        Item { Layout.preferredWidth: rxFreqPanel.dbDtGapWidth }
-                                        Text { text: "DT"; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.dtColumnWidth }
-                                        Item { visible: rxFreqPanel.freqColumnWidth > 0; Layout.preferredWidth: rxFreqPanel.dtFreqGapWidth }
-                                        Text { visible: rxFreqPanel.freqColumnWidth > 0; text: qsTr("Freq"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.freqColumnWidth }
-                                        Item { Layout.preferredWidth: rxFreqPanel.gapColumnWidth }
-                                        Text { text: qsTr("Message"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
-                                        Text { visible: rxFreqPanel.distanceColumnWidth > 0; text: qsTr("Dist"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.distanceColumnWidth }
-                                        Text { visible: rxFreqPanel.azColumnWidth > 0; text: qsTr("Az"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.azColumnWidth }
-                                    }
+                                SignalRxHeader {
+                                    id: rxHeaderDocked
+                                    inset: 6
                                 }
 
                                 // RX Frequency List (filtered)
@@ -11699,6 +11968,7 @@ NumberAnimation {
                                         cacheBuffer: 360  // 1.0.478 — meno delegate offscreen durante pile-up FT8/4/2
 	                                        reuseItems: true
 	                                        interactive: true
+	                                        verticalLayoutDirection: rxColumns.newestFirst ? ListView.BottomToTop : ListView.TopToBottom
 	                                        property bool followTail: true
 	                                        property bool tailFollowPending: false
 	                                        property real tailLastY: 0
@@ -11708,7 +11978,7 @@ NumberAnimation {
 		                                        property int pendingNewDecodes: 0
 		                                        function isNearTail() {
 		                                            return contentHeight <= height + 2
-		                                                || contentY >= tailContentY() - 48
+		                                                || (rxColumns.newestFirst ? contentY <= originY + 48 : contentY >= tailContentY() - 48)
 		                                        }
 	                                        function updateFollowTail() {
 	                                            // Solo l'utente allontana la vista dalla coda: trascinamento,
@@ -11736,6 +12006,7 @@ NumberAnimation {
 	                                            }
 	                                        }
 	                                        function tailContentY() {
+	                                            if (rxColumns.newestFirst) return originY
 	                                            var bottom = originY + contentHeight - height
 	                                            return Math.max(originY, bottom)
 	                                        }
@@ -11881,7 +12152,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                                             // height collassa a 0 -> addDisplaced YAnimator chain crea
                                             // "blocchi neri mobili" durante scroll. Lasciare height
                                             // stabile e affidarsi al guard color in 6171.
-                                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.signalRxRowHeight * fs)
+                                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.signalRxRowHeight * fs) * (rxHeaderDocked.geometry.stacked ? 2 : 1)
                                             color: isPeriodSeparator ? "transparent" :
                                                    mainWindow.decodeUserBgFill(entry) ? mainWindow.decodeUserBgFill(entry) :
                                                    entry.isTx ? mainWindow.boostedDecodeBackgroundColor(Qt.rgba(241/255, 196/255, 15/255, 0.3)) :
@@ -11949,25 +12220,13 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                                                 }
 	                                            }
 
-		                                            RowLayout {
-		                                                visible: rxFrequencyDelegate.hasEntry && !rxFrequencyDelegate.isPeriodSeparator
-		                                                anchors.fill: rxFrequencyDelegate
-		                                                anchors.leftMargin: 4
-		                                                anchors.rightMargin: 4
-	                                                spacing: 0
-
-		                                                Text { text: rxFrequencyDelegate.entry.formattedTime || decodePanel.formatUtcForDisplay(rxFrequencyDelegate.entry.time); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(rxFrequencyDelegate.entry.isTx ? "#f1c40f" : textSecondary); Layout.preferredWidth: rxFreqPanel.utcColumnWidth }
-		                                                Text { text: rxFrequencyDelegate.entry.db || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(rxFrequencyDelegate.entry.snrColor || (rxFrequencyDelegate.entry.isTx ? "#f1c40f" : textSecondary)); font.bold: rxFrequencyDelegate.entry.isTx === true; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.dbColumnWidth }
-	                                                Item { Layout.preferredWidth: rxFreqPanel.dbDtGapWidth }
-		                                                Text { text: rxFrequencyDelegate.entry.dt || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(rxFrequencyDelegate.entry.isTx ? "#f1c40f" : textSecondary); horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.dtColumnWidth }
-	                                                Item { visible: rxFreqPanel.freqColumnWidth > 0; Layout.preferredWidth: rxFreqPanel.dtFreqGapWidth }
-		                                                Text { visible: rxFreqPanel.freqColumnWidth > 0; text: rxFrequencyDelegate.entry.freq || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(rxFrequencyDelegate.entry.isTx ? "#f1c40f" : secondaryCyan); font.bold: rxFrequencyDelegate.entry.isTx === true; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.freqColumnWidth }
-                                                Item { Layout.preferredWidth: rxFreqPanel.gapColumnWidth }
-                                                LotwBadge { visible: rxFrequencyDelegate.entry.isLotw === true; sizeScale: fs; accent: mainWindow.lotwMarkerColor(); Layout.preferredWidth: implicitWidth; Layout.preferredHeight: implicitHeight; Layout.alignment: Qt.AlignVCenter }
-		                                                Text { text: rxFrequencyDelegate.entry.displayMessage || rxFrequencyDelegate.entry.message || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); font.bold: decodePanel.decodeEntryBold(rxFrequencyDelegate.entry); font.strikeout: decodePanel.decodeEntryStrikeout(rxFrequencyDelegate.entry); color: getDxccColor(rxFrequencyDelegate.entry); Layout.fillHeight: true; Layout.fillWidth: true; Layout.minimumWidth: 0; verticalAlignment: Text.AlignVCenter; elide: messageElideMode(rxFrequencyDelegate.entry.displayMessage || rxFrequencyDelegate.entry.message) }
-		                                                Text { visible: rxFreqPanel.distanceColumnWidth > 0; text: decodePanel.distanceText(rxFrequencyDelegate.entry); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(textSecondary); horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.distanceColumnWidth }
-		                                                Text { visible: rxFreqPanel.azColumnWidth > 0; text: formatBearingDegrees(rxFrequencyDelegate.entry.dxBearing); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(secondaryCyan); horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqPanel.azColumnWidth }
-	                                            }
+                                            SignalRxCells {
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 4
+                                                anchors.rightMargin: 4
+                                                geometry: rxHeaderDocked.geometry
+                                                entry: rxFrequencyDelegate.isPeriodSeparator ? null : rxFrequencyDelegate.entry
+                                            }
 	                                        }
 
                                     }
@@ -12838,154 +13097,6 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         }
     }
 
-    Dialog {
-        id: rigErrorDialog
-        modal: true
-        width: 580
-        anchors.centerIn: parent
-        closePolicy: Popup.NoAutoClose
-        title: rigErrorDialogTitle
-
-        background: Rectangle {
-            color: mainWindow.glassDialogSurface(0.98)
-            border.color: accentOrange
-            border.width: 1
-            radius: 14
-        }
-
-        header: Rectangle {
-            height: 62
-            color: mainWindow.glassDialogSurface(0.48)
-            radius: 14
-
-            Row {
-                anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: 12
-
-                Rectangle {
-                    width: 34
-                    height: 34
-                    radius: 17
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Qt.rgba(accentOrange.r, accentOrange.g, accentOrange.b, 0.18)
-                    border.color: accentOrange
-                    border.width: 1
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: "!"
-                        font.pixelSize: 18
-                        font.bold: true
-                        color: accentOrange
-                    }
-                }
-
-                Column {
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
-
-                    Text {
-                        text: rigErrorDialogTitle.length > 0 ? rigErrorDialogTitle : "Rig Control Error"
-                        font.pixelSize: 18
-                        font.bold: true
-                        color: accentOrange
-                    }
-
-                    Text {
-                        text: qsTr("The legacy radio backend reported a problem.")
-                        font.pixelSize: 11
-                        color: textSecondary
-                    }
-                }
-            }
-        }
-
-        contentItem: ColumnLayout {
-            spacing: 14
-
-            Text {
-                Layout.fillWidth: true
-                text: rigErrorSummary
-                font.pixelSize: 15
-                color: textPrimary
-                wrapMode: Text.WordWrap
-            }
-
-            Button {
-                text: rigErrorDetailsVisible ? qsTr("Hide details") : qsTr("Show details")
-                Layout.alignment: Qt.AlignLeft
-                onClicked: rigErrorDetailsVisible = !rigErrorDetailsVisible
-
-                contentItem: Text {
-                    text: parent.text
-                    color: secondaryCyan
-                    font.pixelSize: 12
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    color: Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.1)
-                    border.color: glassBorder
-                    border.width: 1
-                    radius: 8
-                }
-            }
-
-            ScrollView {
-                Layout.fillWidth: true
-                Layout.preferredHeight: rigErrorDetailsVisible ? 150 : 0
-                visible: rigErrorDetailsVisible
-                clip: true
-
-                TextArea {
-                    readOnly: true
-                    wrapMode: TextEdit.WrapAnywhere
-                    text: rigErrorDetails
-                    color: textSecondary
-                    font.pixelSize: 12
-                    background: Rectangle {
-                        color: Qt.rgba(bgMedium.r, bgMedium.g, bgMedium.b, 0.8)
-                        border.color: glassBorder
-                        border.width: 1
-                        radius: 10
-                    }
-                }
-            }
-        }
-
-        footer: DialogButtonBox {
-            alignment: Qt.AlignRight
-
-            Button {
-                text: qsTr("Configure radio")
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                onClicked: {
-                    rigErrorDialog.close()
-                    openSettingsTab(1)
-                }
-            }
-
-            Button {
-                text: qsTr("Retry")
-                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
-                onClicked: {
-                    rigErrorDialog.close()
-                    bridge.retryRigConnection()
-                }
-            }
-
-            Button {
-                text: "Close"
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-                onClicked: rigErrorDialog.close()
-            }
-        }
-    }
-
     // ========== QSO PROGRESS BADGE OVERLAY ==========
     Rectangle {
         id: qsoBadge
@@ -13651,7 +13762,7 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             var prefixMatch = String(msg).match(/^([^:]{1,40}):\s*([\s\S]+)$/)
             var title = prefixMatch ? prefixMatch[1].trim() : "Error"
             var summary = prefixMatch ? prefixMatch[2].trim() : String(msg)
-            mainWindow.openWarningDialog(title, summary, "")
+            mainWindow.openWarningDialog(title, summary, "", false, !!msg && msg === bridge.lastCatError)
         }
         function onWarningRaised(title, summary, details) {
             mainWindow.openWarningDialog(title, summary, details)
@@ -13670,52 +13781,95 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
             mainWindow.close()
         }
         function onRigErrorRaised(title, summary, details) {
-            rigErrorDialogTitle = title
-            rigErrorSummary = summary
-            rigErrorDetails = details
-            rigErrorDetailsVisible = false
-            rigErrorDialog.open()
+            mainWindow.openWarningDialog(title, summary, details, true, true)
         }
+        function onCatConnectedChanged() {
+            if (bridge.catConnected)
+                warningDialog.clearConnectionError()
+        }
+        function onCatBackendChanged() { warningDialog.clearConnectionError() }
+        function onActiveCatProfileChanged() { warningDialog.clearConnectionError() }
     }
 
-    function warningLooksLikeCatFailure(title, summary, details) {
-        var lower = (String(title) + " " + String(summary) + " " + String(details)).toLowerCase()
-        return lower.indexOf("cat failure") >= 0
-                || lower.indexOf("comunicazione cat") >= 0
-                || (lower.indexOf("hamlib") >= 0
-                    && (lower.indexOf("communication") >= 0
-                        || lower.indexOf("timed out") >= 0
-                        || lower.indexOf("bus error") >= 0))
-    }
-
-    function openWarningDialog(title, summary, details) {
-        var safeDetails = details || ""
-        if (warningLooksLikeCatFailure(title, summary, safeDetails)) {
-            if (catFailureDialogShown)
-                return
-            catFailureDialogShown = true
-        }
-        warningDialogTitle = title || "Error"
-        warningDialogSummary = summary || ""
-        warningDialogDetails = safeDetails
+    // Informational warnings require no decision. Present them in the overlay
+    // of the actual top-level window instead of blocking the dashboard behind it.
+    function openWarningDialog(title, summary, details, rigActions, controllerError) {
+        if (applicationClosing) return
+        var headline = controllerError && (!title || title === "Error") ? "CAT" : String(title || "Error")
+        var message = String(summary || "")
+        var extra = String(details || "")
+        var connectionError = !!controllerError
+            || /cat failure|comunicazione cat|rig control error/i.test(headline + " " + message)
+        var key = [headline, message, extra, !!rigActions].join("\n")
+        if (warningDialog.visible && key === warningDialog.messageKey)
+            return
+        if (connectionError && key === warningDialog.dismissedKey && catNoticeCooldown.running)
+            return
+        warningDialog.dragX = 0
+        warningDialog.dragY = 0
+        warningDialog.messageKey = key
+        warningDialog.rigActions = !!rigActions
+        warningDialog.connectionError = connectionError
+        warningDialogTitle = headline
+        warningDialogSummary = message
+        warningDialogDetails = extra
         warningDialogDetailsVisible = false
-        if (warningDialog.visible)
-            warningDialog.close()
-        warningDialog.open()
+        warningDialog.present()
     }
+
+    Timer { id: catNoticeCooldown; interval: 5000 }
 
     Dialog {
         id: warningDialog
-        modal: true
-        width: Math.max(420, Math.min(parent ? parent.width - 48 : 640, 760))
-        anchors.centerIn: parent
+        objectName: "decodiumWarning"
+        property bool rigActions: false
+        property bool connectionError: false
+        property string messageKey: ""
+        property string dismissedKey: ""
+        readonly property var host: settingsFloatingWindow.visible ? settingsFloatingWindow
+                                  : rigFloatingWindow.visible ? rigFloatingWindow : mainWindow
+        onHostChanged: if (visible && !mainWindow.applicationClosing) present()
+
+        function present() {
+            if (!host || mainWindow.applicationClosing) return
+            // A QQuickPopup belongs to exactly one window's overlay. Move it
+            // only while closed, including when Setup restores the rig pop-out.
+            if (parent !== host.contentItem) {
+                if (visible) close()
+                parent = host.contentItem
+            }
+            if (!visible) open()
+            if (Qt.application.state === Qt.ApplicationActive)
+                host.raise()
+        }
+        function clearConnectionError() {
+            dismissedKey = ""
+            catNoticeCooldown.stop()
+            if (connectionError && visible) close()
+        }
+        function dismiss() {
+            if (connectionError) {
+                dismissedKey = messageKey
+                catNoticeCooldown.restart()
+            }
+            close()
+        }
+        modal: false
+        dim: false
+        focus: false
+        z: 100000
+        enter: Transition {}
+        exit: Transition {}
+        width: Math.max(1, Math.min(parent ? parent.width - 24 : 640, 640))
+        property real dragX: 0
+        property real dragY: 0
+        readonly property real freeWidth: parent ? Math.max(0, parent.width - width) : 0
+        readonly property real freeHeight: parent ? Math.max(0, parent.height - height) : 0
+        x: Math.round(Math.max(0, Math.min(freeWidth, freeWidth / 2 + dragX)))
+        y: Math.round(Math.max(0, Math.min(freeHeight, freeHeight / 2 + dragY)))
         closePolicy: Popup.NoAutoClose
         title: warningDialogTitle
-        padding: 18
-
-        Overlay.modal: Rectangle {
-            color: Qt.rgba(0, 0, 0, 0.44)
-        }
+        padding: 14
 
         background: Rectangle {
             color: mainWindow.glassDialogSurface(0.98)
@@ -13726,8 +13880,24 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 
         header: Rectangle {
             implicitHeight: 58
-            color: mainWindow.glassDialogSurface(0.48)
-            radius: 8
+            color: "transparent"
+
+            // Leave all the radio controls reachable even in a small pop-out.
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.SizeAllCursor
+                property point origin
+                onPressed: function(mouse) {
+                    origin = mapToItem(warningDialog.parent, mouse.x, mouse.y)
+                }
+                onPositionChanged: function(mouse) {
+                    if (!pressed) return
+                    var pos = mapToItem(warningDialog.parent, mouse.x, mouse.y)
+                    warningDialog.dragX += pos.x - origin.x
+                    warningDialog.dragY += pos.y - origin.y
+                    origin = pos
+                }
+            }
 
             Row {
                 anchors.fill: parent
@@ -13745,7 +13915,12 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                     border.width: 1
 
                     Text {
-                        anchors.centerIn: parent
+                        property real dragX: 0
+        property real dragY: 0
+        readonly property real freeWidth: parent ? Math.max(0, parent.width - width) : 0
+        readonly property real freeHeight: parent ? Math.max(0, parent.height - height) : 0
+        x: Math.round(Math.max(0, Math.min(freeWidth, freeWidth / 2 + dragX)))
+        y: Math.round(Math.max(0, Math.min(freeHeight, freeHeight / 2 + dragY)))
                         text: "!"
                         font.pixelSize: 17
                         font.bold: true
@@ -13758,7 +13933,8 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
                     spacing: 2
 
                     Text {
-                        text: warningDialogTitle.length > 0 ? warningDialogTitle : "Error"
+                        text: warningDialogTitle
+                        textFormat: Text.PlainText
                         font.pixelSize: 17
                         font.bold: true
                         color: accentOrange
@@ -13784,12 +13960,26 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
         contentItem: ColumnLayout {
             spacing: 16
 
-            Text {
+            ScrollView {
                 Layout.fillWidth: true
-                text: warningDialogSummary
-                font.pixelSize: 15
-                color: textPrimary
-                wrapMode: Text.WordWrap
+                Layout.preferredHeight: Math.min(warningSummary.implicitHeight,
+                                                Math.max(54, Math.min(196, warningDialog.host.height * 0.22)))
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                TextArea {
+                    id: warningSummary
+                    text: warningDialogSummary
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    font.pixelSize: 15
+                    color: textPrimary
+                    wrapMode: TextEdit.Wrap
+                    background: null
+                    onTextChanged: cursorPosition = 0
+                }
             }
 
             Button {
@@ -13817,55 +14007,62 @@ NumberAnimation { properties: "y"; duration: mainWindow.decodeRowSlideAnim ? 100
 
             ScrollView {
                 Layout.fillWidth: true
-                Layout.preferredHeight: warningDialogDetailsVisible ? 150 : 0
+                Layout.preferredHeight: Math.max(50, Math.min(150, warningDialog.host.height * 0.20))
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                 visible: warningDialogDetailsVisible && warningDialogDetails.length > 0
                 clip: true
+                padding: 8
+                background: Rectangle {
+                    color: Qt.rgba(bgMedium.r, bgMedium.g, bgMedium.b, 0.8)
+                    border.color: glassBorder
+                    radius: 8
+                }
 
                 TextArea {
                     readOnly: true
                     wrapMode: TextEdit.WrapAnywhere
                     text: warningDialogDetails
+                    textFormat: TextEdit.PlainText
+                    selectByMouse: true
+                    onTextChanged: cursorPosition = 0
                     color: textSecondary
                     font.pixelSize: 12
-                    background: Rectangle {
-                        color: Qt.rgba(bgMedium.r, bgMedium.g, bgMedium.b, 0.8)
-                        border.color: glassBorder
-                        border.width: 1
-                        radius: 10
-                    }
+                    padding: 0
+                    background: null
                 }
             }
 
         }
 
-        footer: Item {
-            implicitHeight: 64
-
+        footer: DialogButtonBox {
+            background: null
+            alignment: Qt.AlignRight
+            Button {
+                visible: warningDialog.rigActions
+                text: qsTr("Configure radio")
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    warningDialog.close()
+                    mainWindow.openSettingsTab(1)
+                }
+            }
+            Button {
+                visible: warningDialog.rigActions
+                enabled: !bridge.transmitting && !bridge.tuning
+                         && !(bridge.catManager && bridge.catManager.connecting)
+                text: qsTr("Retry")
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    warningDialog.close()
+                    bridge.retryRigConnection()
+                }
+            }
             Button {
                 objectName: "warningDialogOkButton"
-                anchors.right: parent.right
-                anchors.rightMargin: 18
-                anchors.verticalCenter: parent.verticalCenter
-                width: 128
-                height: 40
-                text: "OK"
-                onClicked: warningDialog.close()
-
-                contentItem: Text {
-                    text: parent.text
-                    color: textPrimary
-                    font.pixelSize: 14
-                    font.bold: true
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-                background: Rectangle {
-                    color: parent.hovered ? Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.22)
-                                          : Qt.rgba(secondaryCyan.r, secondaryCyan.g, secondaryCyan.b, 0.12)
-                    border.color: secondaryCyan
-                    border.width: 1
-                    radius: 8
-                }
+                text: warningDialog.rigActions ? qsTr("Close") : "OK"
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: warningDialog.dismiss()
             }
         }
     }
@@ -17306,7 +17503,9 @@ NumberAnimation {
 		                            readonly property bool isPeriodSeparator: !!(modelData && modelData.isSeparator === true)
 		                            readonly property var entry: modelData || ({})
 		                            // 1.0.229 — height adattiva compact mode (vedi mainWindow.fullSpectrumRowHeight)
-	                            height: isPeriodSeparator ? Math.round(4 * fs) : mainWindow.fullSpectrumTextRowHeight
+	                            height: isPeriodSeparator ? Math.round(4 * fs)
+	                                    : Math.max(mainWindow.fullSpectrumTextRowHeight,
+	                                               fsFloatingCells.implicitHeight + (mainWindow.compactFullSpectrum ? 2 : 8))
 		                            radius: 3
 		                            property string baseHighlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeHighlightHex(modelData)
 		                            property string highlightHex: (!modelData || isPeriodSeparator) ? "" : mainWindow.decodeRowHighlightHex(modelData, baseHighlightHex)
@@ -17337,6 +17536,7 @@ NumberAnimation {
 	                            }
 
                             RowLayout {
+	                                id: fsFloatingCells
                                 visible: !parent.isPeriodSeparator
                                 anchors.fill: parent
                                 anchors.leftMargin: 4
@@ -17356,24 +17556,18 @@ NumberAnimation {
                                     Layout.preferredWidth: meta.fill ? -1 : mainWindow.fsColWidthForPanel(col.id, period1FloatingWindow.width)
                                     Layout.minimumWidth: meta.fill ? meta.minW : mainWindow.fsColWidthForPanel(col.id, period1FloatingWindow.width)
                                         Layout.fillHeight: true
+                                        Layout.preferredHeight: fsFloatingText.dualMessage ? fsFloatingText.implicitHeight : 0
                                         clip: col.id === "dxcc"
-                                        Text {
-                                            anchors.fill: parent
+                                        FullSpectrumCellText {
+                                            id: fsFloatingText
+                                            columnId: fsCellF.col.id
                                             anchors.rightMargin: fsFloatingBadge.item
                                                                  ? fsFloatingBadge.width + Math.max(2, Math.round(3 * fs)) : 0
-                                            text: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
+                                            cellText: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
                                             color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id, fsRowFloating.highlightHex, fsRowFloating.baseHighlightHex)
                                             font.bold: mainWindow.fsCellBold(fsRowFloating.entry, fsCellF.col.id)
                                             font.strikeout: fsCellF.col.id === "msg" ? decodePanel.decodeEntryStrikeout(fsRowFloating.entry) : false
-                                            font.family: mainWindow.decodedTextFontFamily
-                                            font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs)
                                             horizontalAlignment: fsCellF.meta.align === "right" ? Text.AlignRight : Text.AlignLeft
-                                            verticalAlignment: Text.AlignVCenter
-                                            maximumLineCount: 1
-                                            elide: fsCellF.col.id === "msg" ? messageElideMode(fsRowFloating.entry.displayMessage || fsRowFloating.entry.message)
-                                                 : (fsCellF.col.id === "dxcc" ? Text.ElideRight : Text.ElideNone)
-                                            fontSizeMode: fsCellF.col.id === "dxcc" ? Text.HorizontalFit : Text.FixedSize
-                                            minimumPixelSize: fsCellF.col.id === "dxcc" ? Math.max(8, Math.round(mainWindow.decodedTextFontPixelSize * fs * 0.65)) : 0
                                         }
                                         Loader {
                                             id: fsFloatingBadge
@@ -17481,16 +17675,6 @@ NumberAnimation {
 	        flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
 	        title: qsTr("Signal RX - Decodium")
 	        color: "transparent"
-	        readonly property bool compactColumns: width < 520
-	        readonly property int utcColumnWidth: compactColumns ? 66 : 84
-	        readonly property int dbColumnWidth: compactColumns ? 34 : 38
-	        readonly property int dbDtGapWidth: compactColumns ? 4 : 6
-	        readonly property int dtColumnWidth: compactColumns ? 42 : 48
-	        readonly property int dtFreqGapWidth: mainWindow.signalRxShowFreqColumn ? (compactColumns ? 4 : 6) : 0
-	        readonly property int freqColumnWidth: mainWindow.signalRxShowFreqColumn ? (compactColumns ? 42 : 46) : 0
-	        readonly property int gapColumnWidth: compactColumns ? 8 : 12
-	        readonly property int distanceColumnWidth: mainWindow.signalRxShowDistColumn && !compactColumns ? 56 : 0
-	        readonly property int azColumnWidth: mainWindow.signalRxShowAzColumn && !compactColumns ? 42 : 0
 
 	        x: mainWindow.x + 300
         y: mainWindow.y + 250
@@ -17539,6 +17723,11 @@ NumberAnimation {
                     color: Qt.rgba(primaryBlue.r, primaryBlue.g, primaryBlue.b, 0.25)
                     radius: 6
 
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.RightButton
+                        onClicked: rxHeaderFloating.openMenu("")
+                    }
                     MouseArea {
                         id: rxDragArea
                         anchors.fill: parent
@@ -17718,30 +17907,10 @@ NumberAnimation {
 	                    }
 	                }
 
-	                Rectangle {
-	                    Layout.fillWidth: true
-	                    Layout.preferredHeight: 20
-	                    color: Qt.rgba(primaryBlue.r, primaryBlue.g, primaryBlue.b, 0.2)
-	                    radius: 2
-
-	                    RowLayout {
-	                        anchors.fill: parent
-	                        anchors.leftMargin: 6
-	                        anchors.rightMargin: 6
-	                        spacing: 0
-
-	                        Text { text: "UTC"; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; Layout.preferredWidth: rxFreqFloatingWindow.utcColumnWidth }
-	                        Text { text: "dB"; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.dbColumnWidth }
-	                        Item { Layout.preferredWidth: rxFreqFloatingWindow.dbDtGapWidth }
-	                        Text { text: "DT"; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.dtColumnWidth }
-	                        Item { visible: rxFreqFloatingWindow.freqColumnWidth > 0; Layout.preferredWidth: rxFreqFloatingWindow.dtFreqGapWidth }
-	                        Text { visible: rxFreqFloatingWindow.freqColumnWidth > 0; text: qsTr("Freq"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.freqColumnWidth }
-	                        Item { Layout.preferredWidth: rxFreqFloatingWindow.gapColumnWidth }
-	                        Text { text: qsTr("Message"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight }
-	                        Text { visible: rxFreqFloatingWindow.distanceColumnWidth > 0; text: qsTr("Dist"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.distanceColumnWidth }
-	                        Text { visible: rxFreqFloatingWindow.azColumnWidth > 0; text: qsTr("Az"); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextHeaderPixelSize * fs); font.bold: true; color: primaryBlue; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.azColumnWidth }
-	                    }
-	                }
+                    SignalRxHeader {
+                        id: rxHeaderFloating
+                        inset: 8
+                    }
 
 	                Rectangle {
                     Layout.fillWidth: true
@@ -17767,6 +17936,7 @@ NumberAnimation {
                         cacheBuffer: 360  // 1.0.478 — meno delegate offscreen durante pile-up FT8/4/2
 	                        reuseItems: true
 	                        interactive: true
+	                        verticalLayoutDirection: rxColumns.newestFirst ? ListView.BottomToTop : ListView.TopToBottom
 	                        property bool followTail: true
 	                        property bool tailFollowPending: false
 	                        property real tailLastY: 0
@@ -17776,7 +17946,7 @@ NumberAnimation {
 		                        property int pendingNewDecodes: 0
 		                        function isNearTail() {
 		                            return contentHeight <= height + 2
-		                                || contentY >= tailContentY() - 48
+		                                || (rxColumns.newestFirst ? contentY <= originY + 48 : contentY >= tailContentY() - 48)
 		                        }
                         function updateFollowTail() {
                             // Solo l'utente allontana la vista dalla coda: trascinamento,
@@ -17804,6 +17974,7 @@ NumberAnimation {
                             }
                         }
 	                        function tailContentY() {
+	                            if (rxColumns.newestFirst) return originY
 	                            var bottom = originY + contentHeight - height
 	                            return Math.max(originY, bottom)
 	                        }
@@ -17929,13 +18100,14 @@ NumberAnimation {
                         }
 
 	                        delegate: Rectangle {
+                                id: rxFloatingDelegate
 	                            width: parent ? parent.width - 8 : 100
 	                            readonly property bool isPeriodSeparator: !!(modelData && modelData.isSeparator === true)
 	                            // 1.0.352 fix: guard !modelData via entry (era in period1FloatingWindow
 	                            // dal 1.0.205, dimenticato in questo 4° delegate). Evita TypeError flood.
 	                            readonly property var entry: modelData || ({})
 	                            // 1.0.253 — height adattiva compact mode Signal RX
-	                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.signalRxRowHeight * fs)
+	                            height: isPeriodSeparator ? Math.round(4 * fs) : Math.round(mainWindow.signalRxRowHeight * fs) * (rxHeaderFloating.geometry.stacked ? 2 : 1)
 	                            radius: 3
 	                            clip: true
 	                            // 1.0.254 fix: guard !modelData mancante (era in evenPeriodList
@@ -17959,23 +18131,13 @@ NumberAnimation {
 	                                color: Qt.rgba(0.85, 0.25, 0.25, 0.55)
 	                            }
 
-	                            RowLayout {
-	                                visible: !parent.isPeriodSeparator
-	                                anchors.fill: parent
-	                                anchors.margins: 4
-		                                spacing: 0
-		                                Text { text: entry.formattedTime || decodePanel.formatUtcForDisplay(entry.time); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(entry.isTx ? "#f1c40f" : textSecondary); Layout.preferredWidth: rxFreqFloatingWindow.utcColumnWidth }
-		                                Text { text: entry.db || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(entry.snrColor || (entry.isTx ? "#f1c40f" : textSecondary)); font.bold: entry.isTx === true; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.dbColumnWidth }
-	                                Item { Layout.preferredWidth: rxFreqFloatingWindow.dbDtGapWidth }
-		                                Text { text: entry.dt || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(entry.isTx ? "#f1c40f" : textSecondary); horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.dtColumnWidth }
-	                                Item { visible: rxFreqFloatingWindow.freqColumnWidth > 0; Layout.preferredWidth: rxFreqFloatingWindow.dtFreqGapWidth }
-			                                Text { visible: rxFreqFloatingWindow.freqColumnWidth > 0; text: entry.freq || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(entry.isTx ? "#f1c40f" : secondaryCyan); font.bold: entry.isTx === true; horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.freqColumnWidth }
-                                Item { Layout.preferredWidth: rxFreqFloatingWindow.gapColumnWidth }
-                                LotwBadge { visible: entry.isLotw === true; sizeScale: fs; accent: mainWindow.lotwMarkerColor(); Layout.preferredWidth: implicitWidth; Layout.preferredHeight: implicitHeight; Layout.alignment: Qt.AlignVCenter }
-                                Text { text: entry.displayMessage || entry.message || ""; font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); font.bold: decodePanel.decodeEntryBold(entry); font.strikeout: decodePanel.decodeEntryStrikeout(entry); color: getDxccColor(entry); Layout.fillWidth: true; Layout.minimumWidth: 0; elide: messageElideMode(entry.displayMessage || entry.message) }
-		                                Text { visible: rxFreqFloatingWindow.distanceColumnWidth > 0; text: decodePanel.distanceText(entry); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(textSecondary); horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.distanceColumnWidth }
-		                                Text { visible: rxFreqFloatingWindow.azColumnWidth > 0; text: formatBearingDegrees(entry.dxBearing); font.family: mainWindow.decodedTextFontFamily; font.pixelSize: Math.round(mainWindow.decodedTextFontPixelSize * fs); color: mainWindow.boostedDecodeTextColor(secondaryCyan); horizontalAlignment: Text.AlignRight; Layout.preferredWidth: rxFreqFloatingWindow.azColumnWidth }
-                            }
+                                SignalRxCells {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 4
+                                    anchors.rightMargin: 4
+                                    geometry: rxHeaderFloating.geometry
+                                    entry: rxFloatingDelegate.isPeriodSeparator ? null : rxFloatingDelegate.entry
+                                }
 
 	                            MouseArea {
 	                                enabled: !parent.isPeriodSeparator
@@ -19203,6 +19365,36 @@ NumberAnimation {
     // porta aperta), e nulla cambia finche' non si preme Applica.
     RigDetectResults {
         id: firstRunRigDetect
+        onDetectionReady: function(found) {
+            if (catConnected || catConnecting)
+                return
+            var worthShowing = false
+            for (var i = 0; i < found.length; ++i) {
+                if (found[i].confidence >= 60) {
+                    worthShowing = true
+                    break
+                }
+            }
+            if (!worthShowing) {
+                // Anche senza una radio collegata il primo avvio deve essere
+                // guidato: l'utente può aprire direttamente Setup e scegliere
+                // manualmente CAT e audio. La chiusura della proposta viene
+                // marcata come gestita da onDismissed, così non ricompare a
+                // ogni avvio.
+                console.log("[RigDetect] prima esecuzione: nessuna radio rilevata, apro il percorso guidato")
+                firstRunRigDetect.candidates = []
+                firstRunRigDetect.emptyStateText = found.length === 0
+                        ? qsTr("No serial device was found. Is the radio on and the USB cable connected?")
+                        : qsTr("Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.")
+                firstRunRigDetect.introText =
+                    qsTr("No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.")
+                return
+            }
+            console.log("[RigDetect] proposta mostrata: " + found.length + " candidati, il primo e' "
+                        + found[0].rigLabel + " su " + found[0].catPort)
+            firstRunRigDetect.introText =
+                qsTr("Decodium found a possible radio connection. Check the model and port below. If the model is uncertain, you can select the port and choose the radio in CAT settings.")
+        }
         onDismissed: {
             bridge.setSetting("RigAutoDetectOffered", true)
             bridge.setSetting("SetupWizardOnNextLaunch", false)
@@ -19264,36 +19456,7 @@ NumberAnimation {
                         + " nominativo='" + callsign
                         + "' porta CAT='" + catPort + "'")
 
-            var found = bridge.detectConnectedRigs()
-            var worthShowing = false
-            for (var i = 0; i < found.length; ++i) {
-                if (found[i].confidence >= 60) {
-                    worthShowing = true
-                    break
-                }
-            }
-            if (!worthShowing) {
-                // Anche senza una radio collegata il primo avvio deve essere
-                // guidato: l'utente può aprire direttamente Setup e scegliere
-                // manualmente CAT e audio. La chiusura della proposta viene
-                // marcata come gestita da onDismissed, così non ricompare a
-                // ogni avvio.
-                console.log("[RigDetect] prima esecuzione: nessuna radio rilevata, apro il percorso guidato")
-                firstRunRigDetect.candidates = []
-                firstRunRigDetect.emptyStateText = found.length === 0
-                        ? qsTr("No serial device was found. Is the radio on and the USB cable connected?")
-                        : qsTr("Serial devices were found, but no radio model could be identified automatically. Open Setup to choose the CAT backend and radio profile.")
-                firstRunRigDetect.introText =
-                    qsTr("No radio was detected automatically. Open Setup to choose the CAT backend, radio profile and audio devices, or connect the radio and try again.")
-                firstRunRigDetect.open()
-                return
-            }
-            console.log("[RigDetect] proposta mostrata: " + found.length + " candidati, il primo e' "
-                        + found[0].rigLabel + " su " + found[0].catPort)
-            firstRunRigDetect.candidates = found
-            firstRunRigDetect.introText =
-                qsTr("Decodium found a possible radio connection. Check the model and port below. If the model is uncertain, you can select the port and choose the radio in CAT settings.")
-            firstRunRigDetect.open()
+            firstRunRigDetect.detectAndOpen("")
         }
     }
 }

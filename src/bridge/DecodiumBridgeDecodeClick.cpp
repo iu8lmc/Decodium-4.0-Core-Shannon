@@ -156,18 +156,15 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
         return QString {};
     };
     bool const ft8Hound = m_houndMode && m_mode == QStringLiteral("FT8");
-    if (ft8Hound) {
-        // A click on a historical RR73 cannot prove a new contact. Only a
-        // live decode may close the QSO, and it must never become TX1.
-        if (message.contains(QLatin1Char(';'))) {
-            if (!isFoxCombinedMessage(message) || tokenIsMine(0)) return;
-            // Keep the second Hound and the actual Fox, dropping the first
-            // Hound's acknowledgement and any trailing AP annotation.
-            parts = parts.mid(2, 3);
-        } else if (tokenIsMine(0) && parts.size() >= 3
-                   && parts.at(2).startsWith(QStringLiteral("RR73"), Qt::CaseInsensitive)) {
-            return;
-        }
+    if (m_mode == QStringLiteral("FT8") && hasFoxCombinedMarker(message)) {
+        // Use the ordinary directed-message path in either mode. Only the
+        // second recipient can use the Fox's report and advance to TX3.
+        parts = foxCombinedClickTokens(message, myCallUpper);
+        if (parts.isEmpty()) return;
+    } else if (ft8Hound && (message.contains(QLatin1Char(';'))
+               || (tokenIsMine(0) && parts.size() >= 3
+                   && parts.at(2).startsWith(QStringLiteral("RR73"), Qt::CaseInsensitive)))) {
+        return;
     }
     bool const incomingDirectedToMe = tokenIsMine(0);
     bool const outgoingFromMe = tokenIsMine(1);

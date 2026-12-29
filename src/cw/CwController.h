@@ -204,6 +204,7 @@ public:
     Q_INVOKABLE bool tuneTo(double hz);
     Q_INVOKABLE bool tuneBy(int hz);
     Q_INVOKABLE bool centerSignal();
+    void dialFrequencyChanged(double hz);
     void invalidateTuningSignal();
     bool tuningLowerSideband() const { return m_tuningLowerSideband; }
     void setTuningLowerSideband(bool lower);
@@ -329,6 +330,7 @@ private:
     void resetProgress();
     void setProgressPosition(qint64 position);
     void rebuildDecoderCalls();
+    void resetTuningAnalysis();
     void publishScope(bool force = false);
     void save();
     Context contextFrom(const QVariantMap& map) const;
@@ -354,6 +356,7 @@ private:
     int m_decoderToneLock {0};
     int m_heldDecoderTone {0}; // Session only. Never persist an Auto measurement.
     int m_autoDecoderTone {0}; // Last stable Auto pitch, for the waterfall only.
+    double m_autoToneDialHz {0}; // Dial associated with this visual reference.
     int m_decoderSpeedLock {0};
     QVariantMap m_scope;
     QElapsedTimer m_scopeClock;

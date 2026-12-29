@@ -147,6 +147,19 @@ MessageBox::MessageBox (Icon icon, QString const& text, StandardButtons buttons
   setStyleSheet (decodiumMessageBoxStyleSheet ());
 }
 
+void MessageBox::showNonModal ()
+{
+  // Native alerts can run a modal loop even when shown asynchronously.
+#if QT_VERSION >= QT_VERSION_CHECK (6, 6, 0)
+  setOption (QMessageBox::Option::DontUseNativeDialog);
+#endif
+  setWindowModality (Qt::NonModal);
+  setTextFormat (Qt::PlainText);
+  show ();
+  raise ();
+  activateWindow ();
+}
+
 void MessageBox::about_message (QWidget * parent, QString const& text)
 {
   MessageBox mb {Information, text, Ok, parent};

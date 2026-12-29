@@ -111,6 +111,18 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
         bridgeLog(QStringLiteral("Hound: report %1 from %2, TX3 selected").arg(exchange.report, m_dxCall));
         return;
     }
+    if (m_mode == QStringLiteral("FT8") && hasFoxCombinedMarker(msg)) {
+        // A multistream station can also answer a normal FT8 caller. Feed
+        // only our part of the selected DX's reply into ordinary sequencing.
+        // Keep the original row intact for display, logging and deduplication.
+        auto const exchange = houndExchange(msg, m_callsign, m_dxCall);
+        if (exchange.kind == HoundExchange::Ignore) return;
+        auto const reply = parseFoxCombinedReply(msg);
+        if (reply.sender.isEmpty()) return;
+        msg = exchange.kind == HoundExchange::Complete
+            ? reply.signoffTo + QLatin1Char(' ') + reply.sender + QStringLiteral(" RR73")
+            : reply.reportTo + QLatin1Char(' ') + reply.sender + QLatin1Char(' ') + reply.report;
+    }
     // A reply decoded from a local virtual-audio simulation cannot prove that
     // the partner received our transmission. Leave it visible for inspection.
     if (m_mode == QStringLiteral("FT2")

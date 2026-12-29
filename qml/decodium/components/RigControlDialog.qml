@@ -11,9 +11,9 @@ import QtQuick.Layouts
 Dialog {
     id: rigDialog
     CatSerialOptions { id: serialOptions; controller: bridge.catManager }
-    readonly property bool canCancelCat: bridge.catBackend === "hamlib" && !!bridge.catManager.connecting
+    readonly property bool canCancelCat: !!(bridge.catManager && bridge.catManager.connecting)
     title: qsTr("CAT — Transceiver Settings")
-    modal: true
+    modal: false
     width: 760
     height: 720
     closePolicy: Popup.CloseOnEscape
@@ -333,7 +333,7 @@ Dialog {
                     Dialog {
                         id: rigPickerDialog
                         title: qsTr("Select Transceiver")
-                        modal: true
+                        modal: false
                         width: 460; height: 500
                         anchors.centerIn: parent
                         closePolicy: Popup.CloseOnEscape
