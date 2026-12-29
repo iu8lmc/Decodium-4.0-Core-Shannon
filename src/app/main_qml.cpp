@@ -6317,6 +6317,8 @@ int main(int argc, char* argv[])
                          &cwModule, &decodium::cw::CwController::endStraightKey);
         // Niente avvio automatico: il modulo parte quando l'operatore apre la finestra CW.
         cwModule.deferStart (&cwSettings);
+        QObject::connect (&bridge, &DecodiumBridge::rxFrequencyChanged,
+                          &cwModule, &decodium::cw::CwController::clearAutoDecoderTone);
         QObject::connect (&bridge, &DecodiumBridge::frequencyChanged,
                           &cwModule, &decodium::cw::CwController::invalidateTuningSignal);
         QObject::connect (&bridge, &DecodiumBridge::catModeChanged,

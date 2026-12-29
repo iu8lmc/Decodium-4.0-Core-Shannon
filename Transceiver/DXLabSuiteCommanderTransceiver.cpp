@@ -119,7 +119,7 @@ int DXLabSuiteCommanderTransceiver::do_start ()
   Frequency f {0};
   if (wait_for_frequency (1500, 0, false, &f))
     {
-      if (!(f % 10))
+      if (!cw_mode_active () && !(f % 10))
         {
           auto test_frequency = f - f % 100 + 55;
           auto f_string = frequency_to_string (test_frequency);

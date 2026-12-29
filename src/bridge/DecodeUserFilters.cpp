@@ -29,7 +29,7 @@ static void addDecodeFilterSubject(QStringList& subjects, QString token)
     addUnique(normalizedBaseCall(usable));
 }
 
-static QString legacyDecodeFilterWord2Subject(const QString& message)
+static QString legacyDecodeFilterWord2Subject(const QString& message, const QString& mode)
 {
     QStringList const words = normalizedMessageTokens(message);
     if (words.size() < 2) {
@@ -39,8 +39,8 @@ static QString legacyDecodeFilterWord2Subject(const QString& message)
     int index = 1;
     QString const word2 = words.at(1);
     if (words.constFirst() == QStringLiteral("CQ")
-        && isDirectedCqModifierToken(word2)
-        && words.size() > 2) {
+        && words.size() > 2
+        && (isDirectedCqModifierToken(word2) || decodium::seq::isFt8FourLetterCq(mode, message))) {
         index = 2;
     } else if (message.contains(QLatin1Char(';')) && words.size() > 3) {
         index = 3;
@@ -55,7 +55,7 @@ static QStringList decodeFilterCallingSubjects(const QVariantMap& entry)
 
     addDecodeFilterSubject(subjects, entry.value(QStringLiteral("fromCall")).toString());
     addDecodeFilterSubject(subjects, entry.value(QStringLiteral("dxCallsign")).toString());
-    addDecodeFilterSubject(subjects, legacyDecodeFilterWord2Subject(message));
+    addDecodeFilterSubject(subjects, legacyDecodeFilterWord2Subject(message, entry.value(QStringLiteral("mode")).toString()));
 
     QStringList const words = normalizedMessageTokens(message);
     for (QString const& word : words) {

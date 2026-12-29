@@ -66,6 +66,9 @@ private slots:
         qFromLittleEndian<qint16>(bytes.constData(), samples.size(), samples.data());
 
         CwController cw;
+        CwController::Hooks hooks;
+        hooks.sendAudio = [](const QString&, int) { return true; };
+        cw.setHooks(hooks);
         MultiCwController multi;
         QQmlEngine engine;
         engine.rootContext()->setContextProperty("cwModule", &cw);
@@ -81,7 +84,9 @@ private slots:
         auto *clear = window->findChild<QQuickItem *>("cwClearDecoders");
         auto *list = window->findChild<QQuickItem *>("cwMultiSignalList");
         auto *toggle = window->findChild<QQuickItem *>("cwMultiSignal");
-        QVERIFY(clear && list && toggle);
+        auto *tx = window->findChild<QQuickItem *>("cwTxTranscriptText");
+        auto *mark = window->findChild<QQuickItem *>("cwTxProgressMark");
+        QVERIFY(clear && list && toggle && tx && mark);
         const auto clickClear = [&] {
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                               clear->mapToScene(clear->boundingRect().center()).toPoint());
@@ -93,10 +98,17 @@ private slots:
         QVERIFY(list->isVisible());
         QSignalSpy singleCleared(&cw, &CwController::decodedStationsCleared);
         QSignalSpy toggled(&multi, &MultiCwController::activeChanged);
+        cw.sendText("CQ TEST", {});
+        QTRY_VERIFY(tx->property("text").toString().endsWith("CQ TEST") && mark->isVisible());
         // More audio may still be waiting for the throttled display update.
         multi.feed(samples.first(12000), 12000);
         clickClear();
         QCOMPARE(singleCleared.count(), 1);
+        QVERIFY(cw.txText().isEmpty());
+        QVERIFY(tx->property("text").toString().isEmpty());
+        QCOMPARE(cw.txProgressIndex(), -1);
+        QVERIFY(!mark->isVisible());
+        QVERIFY(cw.sending()); // Clear must not act as Stop.
         QCOMPARE(list->property("count").toInt(), 0);
         QVERIFY(!list->isVisible());
         QCOMPARE(toggled.count(), 0);
@@ -104,13 +116,20 @@ private slots:
         multi.feed(QVector<short>(36000, 0), 12000);
         QTest::qWait(250);
         QVERIFY(multi.channels().isEmpty());
+        QVERIFY(tx->property("text").toString().isEmpty() && !mark->isVisible());
+        cw.stop();
 
         // New signals are still decoded. Clear also removes hidden results.
         multi.feed(samples, 12000);
         QTRY_COMPARE(list->property("count").toInt(), 5);
         multi.setActive(false);
         QVERIFY(!multi.channels().isEmpty());
+        cw.sendText("73", {});
+        cw.stop();
+        QVERIFY(tx->property("text").toString().endsWith("73"));
+        QVERIFY(!cw.txText().contains("CQ TEST"));
         clickClear();
+        QVERIFY(tx->property("text").toString().isEmpty());
         QVERIFY(!multi.active());
         QVERIFY(multi.channels().isEmpty());
         multi.setActive(true);
@@ -201,12 +220,23 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(window));
         auto *tone = window->findChild<QQuickItem *>("cwDecoderTone");
         auto *hold = window->findChild<QQuickItem *>("cwHoldDecoderTone");
-        QVERIFY(hold && tone);
+        auto *speed = window->findChild<QQuickItem *>("cwDecoderSpeed");
+        auto *viewport = window->findChild<QQuickItem *>("cwControlsViewport");
+        QVERIFY(hold && tone && speed && viewport);
         QTRY_VERIFY(hold->isVisible() && hold->isEnabled());
+        QCOMPARE(hold->property("text").toString(), QStringLiteral("Hold tone"));
+        auto *label = hold->property("contentItem").value<QQuickItem *>();
+        QVERIFY(label && label->isVisible());
+        QCOMPARE(label->property("text").toString(), QStringLiteral("Hold tone"));
+        QTRY_VERIFY(label->width() + 1 >= label->implicitWidth());
+        QVERIFY(viewport->boundingRect().contains(hold->mapRectToItem(viewport, hold->boundingRect())));
         const auto bounds = hold->mapRectToScene(hold->boundingRect());
         const auto combo = tone->mapRectToScene(tone->boundingRect());
         QVERIFY(bounds.left() >= combo.right() && bounds.right() <= window->width());
         QVERIFY(combo.top() <= bounds.center().y() && combo.bottom() >= bounds.center().y());
+        QVERIFY(!bounds.intersects(speed->mapRectToScene(speed->boundingRect())));
+        const auto autoHint = hold->property("toneHint").toString();
+        QVERIFY(autoHint.contains("Auto"));
         auto clickHold = [&] {
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                               hold->mapToScene(hold->boundingRect().center()).toPoint());
@@ -219,15 +249,23 @@ private slots:
             down = event.down;
         }
         cw.feedRxAudio(audio, 12000);
+        QCOMPARE(cw.autoDecoderTone(), 641);
+        QCOMPARE(tone->property("currentText").toString(), QStringLiteral("Auto"));
         clickHold();
+        QCOMPARE(cw.decoderToneLock(), 641);
         QCOMPARE(cw.heldDecoderTone(), 641);
         QVERIFY(window->property("toneHeld").toBool());
+        QVERIFY(hold->property("toneHint").toString().contains("641 Hz"));
         QCOMPARE(tone->property("currentText").toString(), QStringLiteral("641 Hz"));
         clickHold();
         QCOMPARE(cw.decoderToneLock(), 0);
+        QCOMPARE(cw.heldDecoderTone(), 0);
+        QCOMPARE(cw.autoDecoderTone(), 641);
         QVERIFY(!window->property("toneHeld").toBool());
+        QCOMPARE(hold->property("toneHint").toString(), autoHint);
         QCOMPARE(tone->property("currentText").toString(), QStringLiteral("Auto"));
         cw.setDecoderToneLock(637);
+        QCOMPARE(cw.autoDecoderTone(), 0);
         QCOMPARE(tone->property("currentText").toString(), QStringLiteral("637 Hz"));
         QVERIFY(!hold->isEnabled());
         cw.setDecoderToneLock(0);
@@ -236,6 +274,8 @@ private slots:
         QCOMPARE(cw.heldDecoderTone(), 641);
         window->close();
         QTRY_COMPARE(cw.decoderToneLock(), 0);
+        QCOMPARE(cw.heldDecoderTone(), 0);
+        QCOMPARE(cw.autoDecoderTone(), 0);
     }
 
     void wideWindowFitsOperatingControlsAndMacrosOnOneRowEach()

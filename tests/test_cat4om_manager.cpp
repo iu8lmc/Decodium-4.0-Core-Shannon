@@ -245,6 +245,61 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!manager.pttActive(), 3000);
         manager.disconnectRig();
     }
+
+    void cwCancelsOnlyPendingSplitWrites()
+    {
+        m_actions.clear();
+        m_activeVfo = m_txVfo = QStringLiteral("VFOA");
+        m_frequency = 7074000;
+        m_frequencyB = 7075000;
+        m_split = true; // An operator's split must survive even a zero TX request.
+        m_ptt = true;
+        DecodiumCat4OmManager manager;
+        manager.setManagementEndpoint(QStringLiteral("127.0.0.1:%1").arg(m_management.serverPort()));
+        manager.setControlEndpoint(QStringLiteral("127.0.0.1:%1").arg(m_control.serverPort()));
+        manager.setSplitMode(QStringLiteral("rig"));
+        QSignalSpy splitModeSpy(&manager, &DecodiumCat4OmManager::splitModeChanged);
+        QSignalSpy errorSpy(&manager, &DecodiumCat4OmManager::errorOccurred);
+        connect(&manager, &DecodiumCat4OmManager::connectedChanged, &manager, [&manager]() {
+            if (!manager.connected()) return;
+            // The welcome grants slave access. Queue both writes before the
+            // event loop can deliver the reply to getOwnership.
+            QVERIFY(!manager.isMaster());
+            manager.setRigFrequency(7030000);
+            manager.setRigTxFrequency(7076000);
+            manager.setRigPtt(false);
+            manager.setCwModeActive(true);
+            manager.setRigTxFrequency(0);
+        });
+        manager.connectRig();
+        QTRY_COMPARE_WITH_TIMEOUT(manager.frequency(), 7030000.0, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!manager.pttActive(), 3000);
+        QCOMPARE(m_actions, QStringList({QStringLiteral("getOwnership"),
+                                         QStringLiteral("setFrequency"),
+                                         QStringLiteral("setPtt")}));
+
+        m_actions.clear();
+        manager.setRigTxFrequency(0);
+        manager.setRigTxFrequencyAndPttAsync(7077000, true);
+        QTRY_VERIFY_WITH_TIMEOUT(manager.pttActive(), 3000);
+        manager.setRigPtt(false);
+        manager.setRigFrequency(7031000);
+        QTRY_COMPARE_WITH_TIMEOUT(manager.frequency(), 7031000.0, 3000);
+        QVERIFY(!manager.pttActive());
+        QVERIFY(manager.split());
+        QCOMPARE(m_frequencyB, 7075000);
+        QCOMPARE(m_actions, QStringList({QStringLiteral("setPtt"), QStringLiteral("setPtt"),
+                                         QStringLiteral("setFrequency")}));
+
+        manager.setCwModeActive(false);
+        QCOMPARE(manager.splitMode(), QStringLiteral("rig"));
+        QVERIFY(splitModeSpy.isEmpty());
+        manager.setRigTxFrequency(7078000);
+        QTRY_COMPARE_WITH_TIMEOUT(manager.txFrequency(), 7078000.0, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(m_activeVfo, QStringLiteral("VFOA"), 3000);
+        QVERIFY(errorSpy.isEmpty());
+        manager.disconnectRig();
+    }
 };
 
 QTEST_GUILESS_MAIN(Cat4OmManagerTest)

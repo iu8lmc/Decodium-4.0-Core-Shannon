@@ -73,14 +73,100 @@ private slots:
                      assets, QStringLiteral("linux"), QStringLiteral("amd64")), 1);
     }
 
+    void macArchitectureIsAlsoRespected_data()
+    {
+        QTest::addColumn<QStringList>("assets");
+        QTest::addColumn<QString>("architecture");
+        QTest::addColumn<int>("expectedIndex");
+
+        const QString prefix = QStringLiteral("decodium4-ft2-1.0.1067-macos-");
+        const QString arm = prefix + QStringLiteral("arm64.dmg");
+        const QString intel = prefix + QStringLiteral("x86_64.dmg");
+        const QString armHash = prefix + QStringLiteral("arm64-sha256.txt");
+        const QString intelHash = prefix + QStringLiteral("x86_64-sha256.txt");
+        const QStringList armFirst {armHash, arm, intelHash, intel};
+        const QStringList intelFirst {intelHash, intel, armHash, arm};
+        QTest::newRow("arm-first-arm") << armFirst << QStringLiteral("arm64") << 1;
+        QTest::newRow("arm-first-intel") << armFirst << QStringLiteral("x86_64") << 3;
+        QTest::newRow("intel-first-arm") << intelFirst << QStringLiteral("aarch64") << 3;
+        QTest::newRow("intel-first-intel") << intelFirst << QStringLiteral("amd64") << 1;
+
+        // A release may be partially uploaded while the other CPU is still building.
+        QTest::newRow("missing-intel-dmg")
+            << QStringList{intelHash, arm, armHash} << QStringLiteral("x86_64") << -1;
+        QTest::newRow("missing-arm-dmg")
+            << QStringList{armHash, intel, intelHash} << QStringLiteral("arm64") << -1;
+
+        const QStringList sequoia {
+            QStringLiteral("decodium4-ft2-1.0.1064-macos-sequoia-arm64.dmg"),
+            QStringLiteral("decodium4-ft2-1.0.1064-macos-sequoia-x86_64.dmg")
+        };
+        QTest::newRow("legacy-sequoia-intel") << sequoia << QStringLiteral("x86_64") << 1;
+        QTest::newRow("legacy-sequoia-arm") << sequoia << QStringLiteral("arm64") << 0;
+        const QStringList historical {
+            QStringLiteral("decodium4-ft2-1.0.1064-macos-ventura-x86_64.dmg"),
+            QStringLiteral("decodium4-ft2-1.0.1064-macos-tahoe-arm64.dmg")
+        };
+        QTest::newRow("legacy-ventura-intel") << historical << QStringLiteral("x86_64") << 0;
+        QTest::newRow("legacy-tahoe-arm") << historical << QStringLiteral("arm64") << 1;
+        QTest::newRow("legacy-sonoma-intel")
+            << QStringList{sequoia.first(), QStringLiteral("decodium4-ft2-1.0.1064-macos-sonoma-x86_64.dmg")}
+            << QStringLiteral("x86_64") << 1;
+    }
+
     void macArchitectureIsAlsoRespected()
     {
-        const QStringList assets {
-            QStringLiteral("decodium-macos-sequoia-arm64.dmg"),
-            QStringLiteral("decodium-macos-sequoia-x86_64.dmg")
-        };
+        QFETCH(QStringList, assets);
+        QFETCH(QString, architecture);
+        QFETCH(int, expectedIndex);
         QCOMPARE(decodium::update::bestAssetIndex(
-                     assets, QStringLiteral("macos"), QStringLiteral("x86_64")), 1);
+                     assets, QStringLiteral("macos"), architecture, 26), expectedIndex);
+    }
+
+    void macDeploymentTargets()
+    {
+        const QString mac = QStringLiteral("macos");
+        const QString intel = QStringLiteral("x86_64");
+        const QString arm = QStringLiteral("arm64");
+        const QStringList assets {
+            QStringLiteral("decodium4-ft2-1.0.1067-macos-arm64.dmg"),
+            QStringLiteral("decodium4-ft2-1.0.1067-macos-x86_64.dmg")
+        };
+        using decodium::update::bestAssetIndex;
+        QCOMPARE(bestAssetIndex(assets, mac, intel, 12), -1);
+        QCOMPARE(bestAssetIndex(assets, mac, intel, 13), 1);
+        QCOMPARE(bestAssetIndex(assets, mac, intel, 14), 1);
+        QCOMPARE(bestAssetIndex(assets, mac, arm, 14), -1);
+        QCOMPARE(bestAssetIndex(assets, mac, arm, 15), 0);
+        QCOMPARE(bestAssetIndex(assets, mac, arm, 27), 0);
+        QCOMPARE(bestAssetIndex(assets, mac, QStringLiteral("unknown"), 26), -1);
+
+        const QStringList previous {
+            QStringLiteral("decodium-macos-tahoe-arm64.dmg"),
+            QStringLiteral("decodium-macos-sequoia-x86_64.dmg"),
+            QStringLiteral("decodium-macos-ventura-x86_64.dmg"),
+            QStringLiteral("decodium-macos-sonoma-x86_64.dmg"),
+            QStringLiteral("decodium-macos-sequoia-arm64.dmg")
+        };
+        QCOMPARE(bestAssetIndex(previous, mac, intel, 12), -1);
+        QCOMPARE(bestAssetIndex(previous, mac, intel, 13), 2);
+        QCOMPARE(bestAssetIndex(previous, mac, intel, 14), 3);
+        QCOMPARE(bestAssetIndex(previous, mac, intel, 15), 1);
+        QCOMPARE(bestAssetIndex(previous, mac, arm, 14), -1);
+        QCOMPARE(bestAssetIndex(previous, mac, arm, 15), 4);
+        QCOMPARE(bestAssetIndex(previous, mac, arm, 26), 0);
+    }
+
+    void macZipIsOnlyAvailableToTheLegacyUpdater()
+    {
+        const QString mac = QStringLiteral("macos");
+        const QString intel = QStringLiteral("x86_64");
+        const QString zip = QStringLiteral("decodium-macos-monterey-x86_64.zip");
+        using decodium::update::assetMatchScore;
+        QCOMPARE(assetMatchScore(zip, mac, intel, 12), 0);
+        QCOMPARE(assetMatchScore(zip, mac, intel, 11, true), 0);
+        QVERIFY(assetMatchScore(zip, mac, intel, 12, true) > 0);
+        QCOMPARE(assetMatchScore(zip, mac, QStringLiteral("arm64"), 15, true), 0);
     }
 
     void windowsStillSelectsTheSetupExecutable()

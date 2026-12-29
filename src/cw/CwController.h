@@ -64,6 +64,7 @@ class CwController : public QObject {
     Q_PROPERTY(int decoderTone READ decoderTone NOTIFY decoderChanged)
     Q_PROPERTY(int decoderToneLock READ decoderToneLock WRITE setDecoderToneLock NOTIFY decoderChanged)
     Q_PROPERTY(int heldDecoderTone READ heldDecoderTone NOTIFY decoderChanged)
+    Q_PROPERTY(int autoDecoderTone READ autoDecoderTone NOTIFY decoderChanged)
     Q_PROPERTY(int decoderSpeedLock READ decoderSpeedLock WRITE setDecoderSpeedLock NOTIFY decoderChanged)
     Q_PROPERTY(QVariantMap decoderScope READ decoderScope NOTIFY decoderScopeChanged)
 
@@ -191,8 +192,10 @@ public:
     int decoderToneLock() const { return m_heldDecoderTone ? m_heldDecoderTone : m_decoderToneLock; }
     void setDecoderToneLock(int hz);
     int heldDecoderTone() const { return m_heldDecoderTone; }
+    int autoDecoderTone() const { return m_autoDecoderTone; }
     Q_INVOKABLE bool toggleDecoderToneHold();
-    void releaseDecoderToneHold();
+    void releaseDecoderToneHold(bool keepMarker = false);
+    void clearAutoDecoderTone();
     int decoderSpeedLock() const { return m_decoderSpeedLock; }
     void setDecoderSpeedLock(int wpm);
     QVariantMap decoderScope() const { return m_scope; }
@@ -350,6 +353,7 @@ private:
     bool m_decoderOn {true};
     int m_decoderToneLock {0};
     int m_heldDecoderTone {0}; // Session only. Never persist an Auto measurement.
+    int m_autoDecoderTone {0}; // Last stable Auto pitch, for the waterfall only.
     int m_decoderSpeedLock {0};
     QVariantMap m_scope;
     QElapsedTimer m_scopeClock;

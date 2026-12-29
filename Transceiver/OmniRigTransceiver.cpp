@@ -259,7 +259,7 @@ int OmniRigTransceiver::do_start ()
          .arg (rig_number_));
       update_rx_frequency (rig_->GetRxFrequency ());
       int resolution {0};
-      if (OmniRig::PM_UNKNOWN == rig_->Vfo ()
+      if (!cw_mode_active () && OmniRig::PM_UNKNOWN == rig_->Vfo ()
           && (writable_params_ & (OmniRig::PM_VFOA | OmniRig::PM_VFOB))
           == (OmniRig::PM_VFOA | OmniRig::PM_VFOB))
         {

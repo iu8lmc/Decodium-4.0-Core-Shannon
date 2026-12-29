@@ -9,6 +9,8 @@ SettingsPageScroll {
     property var dialog
     readonly property var bridge: dialog ? dialog.appBridge : null
     readonly property var parentBridge: bridge
+    readonly property bool catConnecting: !!dialog && dialog.catConnectionInProgress()
+    readonly property bool canCancelCat: catConnecting && bridge.catBackend === "hamlib"
 
     // Applica in un colpo solo lo stato dei quattro comandi della CAT
     // condivisa: il server apre o chiude la porta di conseguenza.
@@ -367,15 +369,23 @@ SettingsPageScroll {
         Text { text: qsTr("Status:"); color: textSecondary; font.pixelSize: 12; Layout.preferredWidth: 100 }
         Row {
             Layout.fillWidth: true; Layout.columnSpan: Math.max(1, pageColumns - 1); spacing: 8
-            Rectangle { width: 12; height: 12; radius: 6; color: bridge.catConnected ? accentGreen : "#f44336"; anchors.verticalCenter: parent.verticalCenter }
-            Text { text: bridge.catConnected ? qsTr("Connected") + " — " + bridge.catRigName + " — " + bridge.catMode : qsTr("Disconnected"); color: bridge.catConnected ? accentGreen : "#f44336"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+            Rectangle { width: 12; height: 12; radius: 6; color: catStatus.color; anchors.verticalCenter: parent.verticalCenter }
+            Text {
+                id: catStatus
+                text: catConnecting ? qsTr("Connecting...") : bridge.catConnected
+                      ? qsTr("Connected") + " — " + bridge.catRigName + " — " + bridge.catMode : qsTr("Disconnected")
+                color: catConnecting ? secondaryCyan : bridge.catConnected ? accentGreen : "#f44336"
+                font.pixelSize: 12
+                anchors.verticalCenter: parent.verticalCenter
+            }
             Item { width: 20; height: 1 }
             Rectangle {
                 width: 100; height: 28; radius: 6
-                color: connMA.containsMouse ? (bridge.catConnected ? Qt.rgba(0.95,0.26,0.21,0.2) : Qt.rgba(accentGreen.r,accentGreen.g,accentGreen.b,0.2)) : "transparent"
-                border.color: bridge.catConnected ? "#f44336" : accentGreen
-                Text { anchors.centerIn: parent; text: bridge.catConnected ? qsTr("Disconnect") : qsTr("Connect"); color: bridge.catConnected ? "#f44336" : accentGreen; font.pixelSize: 11 }
-                MouseArea { id: connMA; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                enabled: !catConnecting || canCancelCat
+                color: connMA.containsMouse ? Qt.rgba(border.color.r, border.color.g, border.color.b, 0.2) : "transparent"
+                border.color: !enabled ? textSecondary : (canCancelCat || bridge.catConnected ? "#f44336" : accentGreen)
+                Text { anchors.centerIn: parent; text: canCancelCat ? qsTr("Cancel") : bridge.catConnected ? qsTr("Disconnect") : qsTr("Connect"); color: parent.border.color; font.pixelSize: 11 }
+                MouseArea { id: connMA; anchors.fill: parent; hoverEnabled: true; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: dialog.toggleCatConnection()
                 }
             }
@@ -460,9 +470,6 @@ SettingsPageScroll {
                 return out
             }
             function chooseRig(name) {
-                var idx = model.indexOf(name)
-                if (idx >= 0)
-                    currentIndex = idx
                 if (bridge.catManager) {
                     bridge.catManager.rigName = name
                     dialog.enforceForceLineAvailability()
@@ -470,11 +477,7 @@ SettingsPageScroll {
                 dialog.scheduleCatPersist()
                 rigComboPopup.close()
             }
-            currentIndex: {
-                if (!bridge.catManager)
-                    return -1
-                return find(bridge.catManager.rigName)
-            }
+            currentIndex: bridge.catManager ? model.indexOf(bridge.catManager.rigName) : -1
             onActivated: {
                 if (bridge.catManager) {
                     bridge.catManager.rigName = currentText
@@ -698,29 +701,24 @@ SettingsPageScroll {
         }
 
         Text {
-            visible: dialog.usesSerialControls()
-            text: qsTr("Serial Port:")
+            visible: dialog.usesDevicePort()
+            text: dialog.usesSerialControls() ? qsTr("Serial Port:") : qsTr("USB port:")
             color: textSecondary
             font.pixelSize: 12
             Layout.preferredWidth: 100
         }
         RowLayout {
-            visible: dialog.usesSerialControls()
+            visible: dialog.usesDevicePort()
             Layout.fillWidth: true
             Layout.minimumWidth: wideFieldMinWidth
             spacing: 8
 
             DecoComboBox {
                 id: serialPortCombo
-                visible: dialog.usesSerialControls()
-                model: bridge.catManager ? bridge.catManager.portList : []
+                model: dialog.serialOptions.ports
                 Layout.fillWidth: true
                 implicitHeight: controlHeight
-                currentIndex: {
-                    if (!bridge.catManager)
-                        return -1
-                    return find(bridge.catManager.serialPort)
-                }
+                currentIndex: model.indexOf(dialog.serialOptions.savedPort)
                 onActivated: {
                     if (bridge.catManager) {
                         bridge.catManager.serialPort = currentText
@@ -730,7 +728,7 @@ SettingsPageScroll {
                 }
                 background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                 contentItem: Text {
-                    text: serialPortCombo.currentIndex >= 0 ? serialPortCombo.displayText : (bridge.catManager ? bridge.catManager.serialPort : "")
+                    text: dialog.serialOptions.savedPort
                     color: textPrimary
                     font.pixelSize: controlFontSize
                     leftPadding: 8
@@ -778,22 +776,15 @@ SettingsPageScroll {
             font.pixelSize: 12
             Layout.preferredWidth: 100
         }
-        DecoComboBox {
+        CatBaudCombo {
             id: baudCombo
             visible: dialog.usesSerialControls()
-            model: bridge.catManager && bridge.catManager.baudList ? bridge.catManager.baudList : ["4800","9600","19200","38400","57600","115200"]
+            controller: bridge.catManager
             Layout.fillWidth: true; implicitHeight: controlHeight
-            currentIndex: {
-                var baud = dialog.activeBaudRateText()
-                return baud === "" ? -1 : dialog.stringListIndexOf(model, baud)
-            }
-            onActivated: {
-                if (bridge.catManager) bridge.catManager.baudRate = parseInt(currentText)
-                dialog.scheduleCatPersist()
-            }
+            onRateSelected: dialog.scheduleCatPersist()
             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
             contentItem: Text {
-                text: baudCombo.currentIndex >= 0 ? baudCombo.displayText : dialog.activeBaudRateText()
+                text: baudCombo.displayText
                 color: textPrimary
                 font.pixelSize: controlFontSize
                 leftPadding: 8
@@ -802,6 +793,13 @@ SettingsPageScroll {
             delegate: ItemDelegate { contentItem: Text { text: modelData; color: textPrimary; font.pixelSize: 12 }
                 background: Rectangle { color: parent.highlighted ? Qt.rgba(primaryBlue.r,primaryBlue.g,primaryBlue.b,0.3) : bgMedium } }
             popup: SettingsComboPopup { combo: baudCombo }
+        }
+        CatSerialDefaults {
+            Layout.columnSpan: pageColumns
+            controller: bridge.catManager
+            textColor: textSecondary
+            accent: secondaryCyan
+            onDefaultsRestored: dialog.scheduleCatPersist()
         }
 
         // ── CI-V Address (solo rig ICOM) ──
@@ -1063,13 +1061,13 @@ SettingsPageScroll {
         DecoComboBox {
             id: pttPortCombo
             visible: dialog.usesSeparatePttPort()
-            model: dialog.pttPortOptions()
+            model: dialog.serialOptions.pttPorts
             Layout.fillWidth: true
             implicitHeight: controlHeight
             currentIndex: {
                 if (!bridge.catManager)
                     return -1
-                var idx = find(bridge.catManager.pttPort)
+                var idx = dialog.exactStringListIndexOf(model, dialog.serialOptions.savedPtt)
                 // Never silently substitute the first enumerated port for an
                 // invalid saved value.  In particular, "CAT" is not a valid
                 // PTT endpoint for network CAT; choosing COM1 here could key
@@ -1219,7 +1217,7 @@ SettingsPageScroll {
                 dialog.scheduleCatPersist()
             }
             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
-            contentItem: Text { text: dialog.handshakeChoiceLabel(handshakeCombo.displayText); color: textPrimary; font.pixelSize: controlFontSize; leftPadding: 8; verticalAlignment: Text.AlignVCenter }
+            contentItem: Text { text: dialog.handshakeChoiceLabel(handshakeCombo.model[Math.max(0, handshakeCombo.currentIndex)]); color: textPrimary; font.pixelSize: controlFontSize; leftPadding: 8; verticalAlignment: Text.AlignVCenter }
             delegate: ItemDelegate { contentItem: Text { text: dialog.handshakeChoiceLabel(modelData); color: textPrimary; font.pixelSize: 12 }
                 background: Rectangle { color: parent.highlighted ? Qt.rgba(primaryBlue.r,primaryBlue.g,primaryBlue.b,0.3) : bgMedium } }
             popup: SettingsComboPopup { combo: handshakeCombo }
@@ -1236,14 +1234,18 @@ SettingsPageScroll {
                 if (!enabled || !bridge.catManager)
                     return 0
                 var v = dialog.forceLineMode(bridge.catManager.forceDtr, bridge.catManager.dtrHigh)
-                var idx = find(v)
-                return idx >= 0 ? idx : 0
+                return model.indexOf(v)
             }
             onActivated: dialog.applyForceLineValue("dtr", currentText)
             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
             // Lookup diretto su model[currentIndex] — displayText non si propaga
             // affidabilmente al primo render con model JS array (Qt 6 quirk).
-            contentItem: Text { text: dialog.setupChoiceLabel(forceDtrCombo.model[Math.max(0, forceDtrCombo.currentIndex)]); color: textPrimary; font.pixelSize: controlFontSize; leftPadding: 8; verticalAlignment: Text.AlignVCenter }
+            contentItem: Text {
+                text: forceDtrCombo.enabled ? dialog.setupChoiceLabel(forceDtrCombo.model[Math.max(0, forceDtrCombo.currentIndex)])
+                                            : dialog.serialOptions.lineOwner("DTR")
+                color: forceDtrCombo.enabled ? textPrimary : textSecondary
+                font.pixelSize: controlFontSize; leftPadding: 8; verticalAlignment: Text.AlignVCenter
+            }
             delegate: ItemDelegate { contentItem: Text { text: dialog.setupChoiceLabel(modelData); color: textPrimary; font.pixelSize: 12 }
                 background: Rectangle { color: parent.highlighted ? Qt.rgba(primaryBlue.r,primaryBlue.g,primaryBlue.b,0.3) : bgMedium } }
             popup: SettingsComboPopup { combo: forceDtrCombo }
@@ -1258,12 +1260,16 @@ SettingsPageScroll {
                 if (!enabled || !bridge.catManager)
                     return 0
                 var v = dialog.forceLineMode(bridge.catManager.forceRts, bridge.catManager.rtsHigh)
-                var idx = find(v)
-                return idx >= 0 ? idx : 0
+                return model.indexOf(v)
             }
             onActivated: dialog.applyForceLineValue("rts", currentText)
             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
-            contentItem: Text { text: dialog.setupChoiceLabel(forceRtsCombo.model[Math.max(0, forceRtsCombo.currentIndex)]); color: textPrimary; font.pixelSize: controlFontSize; leftPadding: 8; verticalAlignment: Text.AlignVCenter }
+            contentItem: Text {
+                text: forceRtsCombo.enabled ? dialog.setupChoiceLabel(forceRtsCombo.model[Math.max(0, forceRtsCombo.currentIndex)])
+                                            : dialog.serialOptions.lineOwner("RTS")
+                color: forceRtsCombo.enabled ? textPrimary : textSecondary
+                font.pixelSize: controlFontSize; leftPadding: 8; verticalAlignment: Text.AlignVCenter
+            }
             delegate: ItemDelegate { contentItem: Text { text: dialog.setupChoiceLabel(modelData); color: textPrimary; font.pixelSize: 12 }
                 background: Rectangle { color: parent.highlighted ? Qt.rgba(primaryBlue.r,primaryBlue.g,primaryBlue.b,0.3) : bgMedium } }
             popup: SettingsComboPopup { combo: forceRtsCombo }
@@ -1943,12 +1949,12 @@ SettingsPageScroll {
                 MouseArea { id: catConnMA; anchors.fill: parent; hoverEnabled: true; enabled: !parent.catBusy; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: { var controller = dialog.activeCatController(); if (controller) controller.connectRig() } }
             }
             Rectangle {
-                property bool catBusy: dialog.catConnectionInProgress()
+                enabled: !catConnecting || canCancelCat
                 width: 100; height: controlHeight; radius: 4
-                color: catBusy ? bgMedium : (catDiscMA.containsMouse ? Qt.rgba(1,0.3,0.3,0.3) : bgMedium)
-                border.color: catBusy ? glassBorder : "#f44336"
-                Text { anchors.centerIn: parent; text: qsTr("Disconnect"); color: parent.catBusy ? textSecondary : "#f44336"; font.pixelSize: 12 }
-                MouseArea { id: catDiscMA; anchors.fill: parent; hoverEnabled: true; enabled: !parent.catBusy; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: { var controller = dialog.activeCatController(); if (controller) controller.disconnectRig() } }
+                color: catDiscMA.containsMouse ? Qt.rgba(1,0.3,0.3,0.3) : bgMedium
+                border.color: enabled ? "#f44336" : glassBorder
+                Text { anchors.centerIn: parent; text: canCancelCat ? qsTr("Cancel") : qsTr("Disconnect"); color: parent.enabled ? "#f44336" : textSecondary; font.pixelSize: 12 }
+                MouseArea { id: catDiscMA; anchors.fill: parent; hoverEnabled: true; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: { var controller = dialog.activeCatController(); if (controller) controller.disconnectRig() } }
             }
         }
         Text {

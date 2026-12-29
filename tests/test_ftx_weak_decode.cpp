@@ -45,6 +45,8 @@ extern "C"
                                       float* dts, float* freqs, int* naps, float* quals,
                                       signed char* bits77, char* decodeds, int* nout);
   void ftx_ft8_stage4_reset_c ();
+  float ftx_ft8_report_snr_c (float const* audio, int samples, float f0, float start,
+                              int const* tones, float legacy);
   void ftx_ft8_stage4_set_cancel_c (int cancel);
   void ftx_ft8_stage4_set_deadline_ms_c (long long deadline_ms);
   void ftx_ft8_stage4_set_ldpc_osd_c (int maxosd, int norder);
@@ -438,8 +440,10 @@ namespace
       }
     QVector<float> interferer;
     bool const qrm = config.mode == Mode::Ft2 && ft2_interference ();
-    int const delay = qrm ? std::clamp (qEnvironmentVariableIntValue ("FT2_BENCH_INTERFERER_MS"),
-                                       -500, 500) * (kSampleRate / 1000) : 0;
+    int const delay = (qrm || config.mode == Mode::Ft8)
+        ? std::clamp (qEnvironmentVariableIntValue (qrm ? "FT2_BENCH_INTERFERER_MS"
+                                                        : "DECODIUM_FT8_TEST_INTERFERER_MS"),
+                      -500, 500) * (kSampleRate / 1000) : 0;
     if (qrm)
       {
         interferer = make_wave (config.mode, QStringLiteral ("CQ W9XYZ EN50"), config.nsps,
@@ -451,7 +455,7 @@ namespace
       }
     if (config.mode == Mode::Ft8 && qEnvironmentVariableIsSet ("DECODIUM_FT8_TEST_INTERFERER_HZ"))
       interferer = make_wave (config.mode, QStringLiteral ("CQ W9XYZ EN50"), config.nsps,
-                              kCarrierHz + qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_INTERFERER_HZ"));
+                              kCarrierHz + qgetenv ("DECODIUM_FT8_TEST_INTERFERER_HZ").toFloat ());
     if (wave.isEmpty ())
       {
         return {};
@@ -506,7 +510,8 @@ namespace
   }
 
   QList<DecodeRow> decode_ft8 (std::vector<short> const& samples, int nutcValue = 0,
-                               bool resetBefore = true, bool resetAfter = true, int nzhsym = 50)
+                               bool resetBefore = true, bool resetAfter = true, int nzhsym = 50,
+                               int depth = 4)
   {
     std::array<int, kMaxLines> snrs {};
     std::array<float, kMaxLines> syncs {};
@@ -803,7 +808,7 @@ namespace
       int nfa = 1450;
       int nfb = 1550;
       int nzhsym = nzhsymValue;
-      int ndepth = 4;
+      int ndepth = depth;
       float emedelay = 0.0f;
       int ncontest = 0;
       int nagain = 0;
@@ -848,6 +853,67 @@ namespace
       }
 
     return rows;
+  }
+
+  bool check_ft8_negative_dt (QTextStream& out)
+  {
+    // Keep the 15 s recording fixed. At DT = -2.4 s its first sample
+    // falls 1.9 s into the message, after the entire first Costas block.
+    for (int advanceMs : {2400, 2100, 1600})
+      {
+        int const start = (500 - advanceMs) * (kSampleRate / 1000);
+        ModeConfig const config {Mode::Ft8, "FT8", 180000, 1920, start, 1450, 1550, 0x8F2401u};
+        QString const message = advanceMs == 2100 ? QStringLiteral ("CQ NI7C DM43")
+                                                 : QStringLiteral ("KG9OH NI7C -13");
+        auto const pcm = synthesize_weak_frame (config, message, 1.0f, advanceMs);
+        if (pcm.empty ()) return false;
+        auto const rows = decode_ft8 (pcm, 0, true, true, 50, 1);
+        float const dt = -0.001f * advanceMs;
+        if (rows.size () != 1 || canonical (rows.front ().text) != message
+            || std::abs (rows.front ().dt - dt) > 0.06f
+            || std::abs (rows.front ().freq - kCarrierHz) > 1.0f)
+          {
+            out << "FT8 expected " << message << " at DT " << dt << ", got " << rows.size () << " rows\n";
+            for (auto const& row : rows)
+              out << row.text << " DT " << row.dt << " Hz " << row.freq << '\n';
+            return false;
+          }
+
+        if (advanceMs != 2400) continue;
+        // A single strong remaining sync block must not earn an attempt
+        // outside the old DT range. Inspect candidates before LDPC or AP.
+        std::vector<float> audio (pcm.begin (), pcm.end ());
+        auto hasPeak = [&] {
+          std::array<float, 4 * 460> candidates {};
+          std::array<float, 1920> sbase {};
+          int count = 0;
+          ftx_sync8_search_stage4_c (audio.data (), config.frameSamples, 1450.0f, 1550.0f,
+                                     1.8f, 1450.0f, 460, 1, 100,
+                                     candidates.data (), &count, sbase.data ());
+          for (int i = 0; i < count; ++i)
+            if (std::abs (candidates[4 * i] - kCarrierHz) < 2.0f
+                && std::abs (candidates[4 * i + 1] - dt) < 0.1f) return true;
+          return false;
+        };
+        if (!hasPeak ())
+          {
+            out << "FT8 missed both surviving Costas blocks at DT " << dt << '\n';
+            return false;
+          }
+        for (int block : {36, 72})
+          {
+            std::copy (pcm.begin (), pcm.end (), audio.begin ());
+            // Mute the block plus one symbol of margin on either side.
+            auto const first = audio.begin () + start + (block - 1) * config.nsps;
+            std::fill_n (first, 9 * config.nsps, 0.0f);
+            if (hasPeak ())
+              {
+                out << "FT8 accepted DT " << dt << " without Costas at symbol " << block << '\n';
+                return false;
+              }
+          }
+      }
+    return true;
   }
 
   QList<DecodeRow> decode_ft4 (std::vector<short> const& samples, ModeConfig const& config)
@@ -1031,6 +1097,8 @@ int main (int argc, char* argv[])
 {
   QCoreApplication app {argc, argv};
   QTextStream out {stdout};
+  if (app.arguments ().contains (QStringLiteral ("--check-ft8-negative-dt")))
+    return check_ft8_negative_dt (out) ? EXIT_SUCCESS : EXIT_FAILURE;
   if (app.arguments ().contains (QStringLiteral ("--check-ft2-primesync")))
     {
       constexpr int sync[4][4] = {{0,1,3,2},{1,0,2,3},{2,3,1,0},{3,2,0,1}};
@@ -1405,33 +1473,70 @@ int main (int argc, char* argv[])
 
   bool ok = true;
   QMutexLocker runtimeLock {&decodium::fortran::runtime_mutex ()};
-  if (app.arguments ().contains (QStringLiteral ("--check-ft8-reports")))
+  bool const adjacent = app.arguments ().contains (QStringLiteral ("--check-ft8-adjacent-reports"));
+  if (adjacent || app.arguments ().contains (QStringLiteral ("--check-ft8-reports")))
     {
       // Exercise the real demodulator including the zero-padded early pass.
-      // A valid /R in either standard callsign must survive non-contest RX.
-      for (int level : {-6, -3, 0, 6, 15, 25, 35})
+      auto check = [&] (QString const& text, int level) {
+        auto pcm = synthesize_weak_frame (modes.front (), text, level, level + 6);
+        if (pcm.empty ()) return false;
+        bool passed = true;
+        for (int pass : {50, 41})
+          {
+            if (pass == 41) std::fill (pcm.begin () + 130800, pcm.end (), 0);
+            auto const rows = decode_ft8 (pcm, 0, true, true, pass);
+            auto const row = std::find_if (rows.begin (), rows.end (), [&] (auto const& r) {
+              return canonical (r.text) == canonical (text) && std::abs (r.freq - kCarrierHz) < 3;
+            });
+            out << text << " pass=" << pass << " injected=" << level << " reported=";
+            if (row == rows.end ())
+              {
+                out << "missing\n";
+                passed = false;
+                continue;
+              }
+            out << row->snr << "\n";
+            if (std::abs (row->snr - level) > 2) passed = false;
+          }
+        return passed;
+      };
+      if (adjacent)
         {
-          QString const text = level == 6 ? QStringLiteral ("ET3RFG/R IN3ADG -23")
-                              : level == 15 ? QStringLiteral ("CQ K1ABC/R FN42")
-                              : QStringLiteral ("CQ K1ABC FN42");
-          auto pcm = synthesize_weak_frame (modes.front (), text, level, level + 6);
-          if (pcm.empty ()) return EXIT_FAILURE;
-          for (int pass : {50, 41})
+          // Even if the audio estimate is high, a demodulator report
+          // rounding to -15 dB must survive without an upward correction.
+          QString const target = QStringLiteral ("CQ K1ABC FN42");
+          auto const encoded = decodium::txmsg::encodeFt8 (target);
+          auto const wave = synthesize_weak_frame (modes.front (), target, 9, 0);
+          if (!encoded.ok || encoded.tones.size () != 79 || wave.empty ()) return EXIT_FAILURE;
+          std::vector<float> audio (wave.begin (), wave.end ());
+          for (float legacy : {-14.5f, -14.9f, -15.0f})
+            if (ftx_ft8_report_snr_c (audio.data (), modes.front ().frameSamples, kCarrierHz, 0.5f,
+                                      encoded.tones.constData (), legacy) != legacy)
+              {
+                out << "FT8 unexpectedly changed weak report " << legacy << '\n';
+                ok = false;
+              }
+          // Independent FT8 payload, timing and carrier. The injected levels
+          // refer to the same 2500 Hz of Gaussian noise in every trial.
+          qputenv ("DECODIUM_FT8_TEST_INTERFERER_MS", "170");
+          qputenv ("DECODIUM_FT8_TEST_INTERFERER_SNR", "6");
+          for (float offset : {-23.5f, 23.5f, 152.0f})
             {
-              if (pass == 41) std::fill (pcm.begin () + 130800, pcm.end (), 0);
-              auto const rows = decode_ft8 (pcm, 0, true, true, pass);
-              auto const row = std::find_if (rows.begin (), rows.end (), [&] (auto const& r) {
-                return canonical (r.text) == canonical (text) && std::abs (r.freq - kCarrierHz) < 3;
-              });
-              out << text << " pass=" << pass << " injected=" << level << " reported=";
-              if (row == rows.end ())
-                {
-                  out << "missing\n";
-                  ok = false;
-                  continue;
-                }
-              out << row->snr << "\n";
-              if (std::abs (row->snr - level) > 2) ok = false;
+              qputenv ("DECODIUM_FT8_TEST_INTERFERER_HZ", QByteArray::number (offset));
+              out << "FT8 neighbour=" << offset << " Hz at +6 dB\n";
+              for (int level : {9, 3, -6})
+                if (!check (target, level)) ok = false;
+            }
+        }
+      else
+        {
+          // A valid /R in either standard callsign must survive non-contest RX.
+          for (int level : {-6, -3, 0, 6, 15, 25, 35})
+            {
+              QString const text = level == 6 ? QStringLiteral ("ET3RFG/R IN3ADG -23")
+                                  : level == 15 ? QStringLiteral ("CQ K1ABC/R FN42")
+                                  : QStringLiteral ("CQ K1ABC FN42");
+              if (!check (text, level)) ok = false;
             }
         }
       return ok ? EXIT_SUCCESS : EXIT_FAILURE;

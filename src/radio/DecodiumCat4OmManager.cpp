@@ -1017,8 +1017,9 @@ void DecodiumCat4OmManager::requestOwnership()
 }
 
 void DecodiumCat4OmManager::queueOrSendWrite(QString const& action,
-                                             QJsonObject const& params)
+                                             QJsonObject const& params, bool splitWrite)
 {
+    if (splitWrite && m_cwModeActive) return;
     if (!m_controlReady || !m_connected) {
         emit errorOccurred(tr("CAT4OM: radio %1 is not connected.").arg(m_radioId));
         return;
@@ -1037,13 +1038,12 @@ void DecodiumCat4OmManager::queueOrSendWrite(QString const& action,
         return;
     }
 
-    // Keep only the most recent pending value for the same action/VFO. This
-    // prevents UI frequency changes from growing an unbounded pre-ownership
-    // queue while preserving the order of split/PTT operations.
+    // Both RX and split tuning can omit the VFO. Keep their requests
+    // separate so cancelling a pending split never drops an explicit QSY.
     QString const vfo = params.value(QStringLiteral("vfo")).toString();
     for (int i = m_queuedWrites.size() - 1; i >= 0; --i) {
         QueuedWrite const& queued = m_queuedWrites.at(i);
-        if (queued.action == action
+        if (queued.action == action && queued.splitWrite == splitWrite
             && queued.params.value(QStringLiteral("vfo")).toString() == vfo) {
             m_queuedWrites.removeAt(i);
         }
@@ -1051,7 +1051,7 @@ void DecodiumCat4OmManager::queueOrSendWrite(QString const& action,
     while (m_queuedWrites.size() >= 64) {
         m_queuedWrites.dequeue();
     }
-    m_queuedWrites.enqueue(QueuedWrite{action, m_radioId, params});
+    m_queuedWrites.enqueue(QueuedWrite{action, m_radioId, params, splitWrite});
     requestOwnership();
 }
 
@@ -1094,7 +1094,18 @@ void DecodiumCat4OmManager::clearFrequencySequencePending()
     m_frequencySequenceRestoreVfo.clear();
 }
 
-void DecodiumCat4OmManager::queueFrequencyOnVfo(double hz, QString const& targetVfo)
+void DecodiumCat4OmManager::setCwModeActive(bool active)
+{
+    if (m_cwModeActive == active) return;
+    m_cwModeActive = active;
+    if (active) {
+        clearFrequencySequencePending();
+        m_queuedWrites.removeIf([](QueuedWrite const& write) { return write.splitWrite; });
+    }
+}
+
+void DecodiumCat4OmManager::queueFrequencyOnVfo(double hz, QString const& targetVfo,
+                                               bool splitWrite)
 {
     if (hz <= 0.0) {
         return;
@@ -1113,7 +1124,7 @@ void DecodiumCat4OmManager::queueFrequencyOnVfo(double hz, QString const& target
         && target.compare(active, Qt::CaseInsensitive) != 0
         && commandAvailable(QStringLiteral("setVfo"))) {
         queueOrSendWrite(QStringLiteral("setVfo"),
-                         QJsonObject{{QStringLiteral("vfo"), target}});
+                         QJsonObject{{QStringLiteral("vfo"), target}}, splitWrite);
     }
 
     QJsonObject params{{QStringLiteral("frequency"), qRound64(hz)}};
@@ -1126,14 +1137,14 @@ void DecodiumCat4OmManager::queueFrequencyOnVfo(double hz, QString const& target
         && !commandAvailable(QStringLiteral("setVfo"))) {
         params.insert(QStringLiteral("vfo"), target);
     }
-    queueOrSendWrite(QStringLiteral("setFrequency"), params);
+    queueOrSendWrite(QStringLiteral("setFrequency"), params, splitWrite);
 
     if (!target.isEmpty()
         && !active.isEmpty()
         && target.compare(active, Qt::CaseInsensitive) != 0
         && commandAvailable(QStringLiteral("setVfo"))) {
         queueOrSendWrite(QStringLiteral("setVfo"),
-                         QJsonObject{{QStringLiteral("vfo"), active}});
+                         QJsonObject{{QStringLiteral("vfo"), active}}, splitWrite);
     }
 }
 
@@ -1147,6 +1158,8 @@ void DecodiumCat4OmManager::setRigFrequency(double hz)
 
 void DecodiumCat4OmManager::setRigTxFrequency(double hz)
 {
+    if (m_cwModeActive) return;
+
     // "Fake It" is an audio-side split.  It must never change the physical
     // IC-7300 split state; only the explicit "Rig" mode is allowed to send
     // setSplit(true) and program the second VFO.
@@ -1154,7 +1167,7 @@ void DecodiumCat4OmManager::setRigTxFrequency(double hz)
         clearFrequencySequencePending();
         if (m_split || m_txFrequency > 0.0) {
             queueOrSendWrite(QStringLiteral("setSplit"),
-                             QJsonObject{{QStringLiteral("enabled"), false}});
+                             QJsonObject{{QStringLiteral("enabled"), false}}, true);
         }
         return;
     }
@@ -1163,7 +1176,7 @@ void DecodiumCat4OmManager::setRigTxFrequency(double hz)
         clearFrequencySequencePending();
         if (m_split || m_txFrequency > 0.0) {
             queueOrSendWrite(QStringLiteral("setSplit"),
-                             QJsonObject{{QStringLiteral("enabled"), false}});
+                             QJsonObject{{QStringLiteral("enabled"), false}}, true);
         }
         return;
     }
@@ -1207,13 +1220,13 @@ void DecodiumCat4OmManager::setRigTxFrequency(double hz)
         m_frequencySequenceRestoreVfo = activeBeforeSequence;
     }
 
-    queueFrequencyOnVfo(hz, txVfo);
+    queueFrequencyOnVfo(hz, txVfo, true);
 
     QJsonObject splitParams{{QStringLiteral("enabled"), true}};
     if (!txVfo.isEmpty()) {
         splitParams.insert(QStringLiteral("txVfo"), txVfo);
     }
-    queueOrSendWrite(QStringLiteral("setSplit"), splitParams);
+    queueOrSendWrite(QStringLiteral("setSplit"), splitParams, true);
 }
 
 void DecodiumCat4OmManager::setRigTxFrequencyAndPtt(double hz, bool on)

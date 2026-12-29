@@ -47,6 +47,9 @@ bool splitNonStandardDirected(QString const& message,
 
 bool isDirectedCqModifierToken(QString const& token);
 
+// FT8 also allows arbitrary four-letter tags, in a complete CQ message only.
+bool isFt8FourLetterCq(QString const& mode, QString const& message);
+
 bool isStrictAmateurCallsignToken(QString const& token);
 
 bool isSpecialEventStyleCallsignToken(QString const& token);

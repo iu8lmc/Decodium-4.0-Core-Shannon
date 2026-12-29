@@ -6,6 +6,7 @@ using decodium::seq::normalizedMessageTokens;
 using decodium::seq::isDirectedCqModifierToken;
 struct Legacy { QString call; QString callsign() const {return call;} };
 class DecodiumBridge {public:
+ QString m_mode="FT8";
  QString m_callsign,m_lastTransmittedMessage,m_pendingAutoSeqMessage,current;
  Legacy* m_legacyBackend=nullptr;
  QString buildCurrentTxMessage()const{return current;}

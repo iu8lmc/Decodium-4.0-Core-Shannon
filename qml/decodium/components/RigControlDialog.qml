@@ -10,6 +10,8 @@ import QtQuick.Layouts
 
 Dialog {
     id: rigDialog
+    CatSerialOptions { id: serialOptions; controller: bridge.catManager }
+    readonly property bool canCancelCat: bridge.catBackend === "hamlib" && !!bridge.catManager.connecting
     title: qsTr("CAT — Transceiver Settings")
     modal: true
     width: 760
@@ -63,7 +65,7 @@ Dialog {
     readonly property int controlFontSize: 13
 
     background: Rectangle {
-        color: rigControlDialog.dialogSurface
+        color: rigDialog.dialogSurface
         border.color: secondaryCyan; border.width: 2; radius: 12
 
         // Keep this dialog compatible with the Linux Qt 6.4 AppImage runtime.
@@ -314,7 +316,7 @@ Dialog {
                             color: textPrimary; font.pixelSize: controlFontSize
                             placeholderText: qsTr("Rig name…")
                             background: Rectangle { color: bgMedium; border.color: activeFocus ? secondaryCyan : glassBorder; radius: 4 }
-                            onEditingFinished: bridge.catManager.setRigName(text.trim())
+                            onEditingFinished: bridge.catManager.rigName = text.trim()
                         }
 
                         Button {
@@ -374,8 +376,7 @@ Dialog {
                                     }
                                     background: Rectangle { color: highlighted ? Qt.rgba(secondaryCyan.r,secondaryCyan.g,secondaryCyan.b,0.15) : (hovered ? bgMedium : bgDeep) }
                                     onClicked: {
-                                        rigNameField.text = modelData
-                                        bridge.catManager.setRigName(modelData)
+                                        bridge.catManager.rigName = modelData
                                         rigPickerDialog.close()
                                     }
                                 }
@@ -443,16 +444,13 @@ Dialog {
                             id: portCombo
                             Layout.fillWidth: true; implicitHeight: controlHeight
                             editable: true
-                            model: bridge.catManager.portList
-                            Component.onCompleted: {
-                                var idx = find(bridge.catManager.serialPort)
-                                if (idx >= 0) currentIndex = idx
-                                else editText = bridge.catManager.serialPort
-                            }
+                            model: serialOptions.ports
+                            currentIndex: model.indexOf(serialOptions.savedPort)
+                            onActivated: bridge.catManager.serialPort = currentText
                             contentItem: DecoTextField {
-                                leftPadding: 8; text: portCombo.editText; color: textPrimary; font.pixelSize: controlFontSize
+                                leftPadding: 8; text: serialOptions.savedPort; color: textPrimary; font.pixelSize: controlFontSize
                                 background: Rectangle { color: "transparent" }
-                                onTextEdited: portCombo.editText = text
+                                onEditingFinished: bridge.catManager.serialPort = text.trim()
                             }
                             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                             delegate: ItemDelegate {
@@ -474,21 +472,16 @@ Dialog {
                     // Baud rate (solo seriale)
                     Text {
                         text: "Baud:"; color: textSecondary; font.pixelSize: 12
-                        visible: bridge.catManager.portType === "serial" || bridge.catManager.portType === "usb"
+                        visible: bridge.catManager.portType === "serial"
                     }
-                    DecoComboBox {
+                    CatBaudCombo {
                         id: baudCombo
                         Layout.fillWidth: true; implicitHeight: controlHeight
-                        visible: bridge.catManager.portType === "serial" || bridge.catManager.portType === "usb"
-                        model: bridge.catManager.baudList
-                        currentIndex: {
-                            if (!bridge.catManager)
-                                return -1
-                            return find(String(bridge.catManager.baudRate).trim())
-                        }
+                        visible: bridge.catManager.portType === "serial"
+                        controller: bridge.catManager
                         contentItem: Text {
                             leftPadding: 8
-                            text: baudCombo.currentIndex >= 0 ? baudCombo.displayText : (bridge.catManager ? String(bridge.catManager.baudRate).trim() : "")
+                            text: baudCombo.displayText
                             color: textPrimary
                             font.pixelSize: controlFontSize
                             verticalAlignment: Text.AlignVCenter
@@ -556,7 +549,8 @@ Dialog {
                         Layout.fillWidth: true; implicitHeight: controlHeight
                         enabled: !rigDialog.usesProtocolCatOnly()
                         model: rigDialog.usesProtocolCatOnly() ? ["CAT"] : bridge.catManager.pttMethodList
-                        Component.onCompleted: { var i = find(rigDialog.usesProtocolCatOnly() ? "CAT" : bridge.catManager.pttMethod); currentIndex = i>=0?i:0 }
+                        currentIndex: model.indexOf(rigDialog.usesProtocolCatOnly() ? "CAT" : bridge.catManager.pttMethod)
+                        onActivated: bridge.catManager.pttMethod = currentText
                         contentItem: Text { leftPadding: 8; text: pttCombo.displayText; color: pttCombo.enabled ? textPrimary : textSecondary; font.pixelSize: controlFontSize; verticalAlignment: Text.AlignVCenter; height: pttCombo.height }
                         background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                         delegate: ItemDelegate {
@@ -618,17 +612,14 @@ Dialog {
                         Layout.fillWidth: true; spacing: 4
                         DecoComboBox {
                             id: pttPortCombo; Layout.fillWidth: true; implicitHeight: controlHeight; editable: true
-                            model: ["CAT"].concat(bridge.catManager.portList)
-                            Component.onCompleted: {
-                                var idx = find(bridge.catManager.pttPort)
-                                currentIndex = idx >= 0 ? idx : 0
-                                editText = bridge.catManager.pttPort
-                            }
+                            model: serialOptions.pttPorts
+                            currentIndex: model.indexOf(serialOptions.savedPtt)
+                            onActivated: bridge.catManager.pttPort = currentText
                             contentItem: DecoTextField {
-                                leftPadding: 8; text: pttPortCombo.editText
+                                leftPadding: 8; text: serialOptions.savedPtt
                                 color: textPrimary; font.pixelSize: controlFontSize
                                 background: Rectangle { color: "transparent" }
-                                onTextEdited: pttPortCombo.editText = text
+                                onEditingFinished: bridge.catManager.pttPort = text.trim()
                             }
                             background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                             delegate: ItemDelegate {
@@ -657,11 +648,12 @@ Dialog {
                     }
 
                     // Data bits
-                    Text { text: "Data bits:"; color: textSecondary; font.pixelSize: 12 }
+                    Text { visible: serialOptions.serial; text: "Data bits:"; color: textSecondary; font.pixelSize: 12 }
                     DecoComboBox {
-                        id: dataCombo; Layout.fillWidth: true; implicitHeight: controlHeight
-                        model: ["8","7"]
-                        Component.onCompleted: { var i = find(bridge.catManager.dataBits); currentIndex = i>=0?i:0 }
+                        id: dataCombo; visible: serialOptions.serial; Layout.fillWidth: true; implicitHeight: controlHeight
+                        model: ["Default","8","7"]
+                        currentIndex: Math.max(0, model.indexOf(bridge.catManager.dataBits))
+                        onActivated: bridge.catManager.dataBits = currentText
                         contentItem: Text { leftPadding: 8; text: dataCombo.displayText; color: textPrimary; font.pixelSize: controlFontSize; verticalAlignment: Text.AlignVCenter; height: dataCombo.height }
                         background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                         delegate: ItemDelegate {
@@ -672,11 +664,12 @@ Dialog {
                     }
 
                     // Stop bits
-                    Text { text: "Stop bits:"; color: textSecondary; font.pixelSize: 12 }
+                    Text { visible: serialOptions.serial; text: "Stop bits:"; color: textSecondary; font.pixelSize: 12 }
                     DecoComboBox {
-                        id: stopCombo; Layout.fillWidth: true; implicitHeight: controlHeight
-                        model: ["1","2"]
-                        Component.onCompleted: { var i = find(bridge.catManager.stopBits); currentIndex = i>=0?i:0 }
+                        id: stopCombo; visible: serialOptions.serial; Layout.fillWidth: true; implicitHeight: controlHeight
+                        model: ["Default","1","2"]
+                        currentIndex: Math.max(0, model.indexOf(bridge.catManager.stopBits))
+                        onActivated: bridge.catManager.stopBits = currentText
                         contentItem: Text { leftPadding: 8; text: stopCombo.displayText; color: textPrimary; font.pixelSize: controlFontSize; verticalAlignment: Text.AlignVCenter; height: stopCombo.height }
                         background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                         delegate: ItemDelegate {
@@ -687,11 +680,12 @@ Dialog {
                     }
 
                     // Handshake
-                    Text { text: "Handshake:"; color: textSecondary; font.pixelSize: 12 }
+                    Text { visible: serialOptions.serial; text: "Handshake:"; color: textSecondary; font.pixelSize: 12 }
                     DecoComboBox {
-                        id: hsCombo; Layout.fillWidth: true; implicitHeight: controlHeight
-                        model: ["none","xonxoff","hardware"]
-                        Component.onCompleted: { var i = find(bridge.catManager.handshake); currentIndex = i>=0?i:0 }
+                        id: hsCombo; visible: serialOptions.serial; Layout.fillWidth: true; implicitHeight: controlHeight
+                        model: ["Default","none","xonxoff","hardware"]
+                        currentIndex: Math.max(0, model.indexOf(bridge.catManager.handshake))
+                        onActivated: bridge.catManager.handshake = currentText
                         contentItem: Text { leftPadding: 8; text: hsCombo.displayText; color: textPrimary; font.pixelSize: controlFontSize; verticalAlignment: Text.AlignVCenter; height: hsCombo.height }
                         background: Rectangle { color: bgMedium; border.color: glassBorder; radius: 4 }
                         delegate: ItemDelegate {
@@ -702,16 +696,20 @@ Dialog {
                     }
 
                     // DTR / RTS force
-                    Text { text: "DTR:"; color: textSecondary; font.pixelSize: 12 }
+                    Text { visible: serialOptions.serial; text: "DTR:"; color: textSecondary; font.pixelSize: 12 }
                     RowLayout {
-                        CheckBox { text: "Force"; checked: bridge.catManager.forceDtr; onCheckedChanged: bridge.catManager.forceDtr = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
-                        CheckBox { text: "High";  checked: bridge.catManager.dtrHigh;  onCheckedChanged: bridge.catManager.dtrHigh  = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
+                        visible: serialOptions.serial
+                        enabled: serialOptions.dtrEnabled
+                        CheckBox { text: "Force"; checked: bridge.catManager.forceDtr; onToggled: bridge.catManager.forceDtr = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
+                        CheckBox { text: "High"; enabled: bridge.catManager.forceDtr; checked: bridge.catManager.dtrHigh; onToggled: bridge.catManager.dtrHigh = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
                     }
 
-                    Text { text: "RTS:"; color: textSecondary; font.pixelSize: 12 }
+                    Text { visible: serialOptions.serial; text: "RTS:"; color: textSecondary; font.pixelSize: 12 }
                     RowLayout {
-                        CheckBox { text: "Force"; checked: bridge.catManager.forceRts; onCheckedChanged: bridge.catManager.forceRts = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
-                        CheckBox { text: "High";  checked: bridge.catManager.rtsHigh;  onCheckedChanged: bridge.catManager.rtsHigh  = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
+                        visible: serialOptions.serial
+                        enabled: serialOptions.rtsEnabled
+                        CheckBox { text: "Force"; checked: bridge.catManager.forceRts; onToggled: bridge.catManager.forceRts = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
+                        CheckBox { text: "High"; enabled: bridge.catManager.forceRts; checked: bridge.catManager.rtsHigh; onToggled: bridge.catManager.rtsHigh = checked; contentItem: Text { text: parent.text; leftPadding: 4; color: textPrimary; font.pixelSize: 11; verticalAlignment: Text.AlignVCenter } }
                     }
                 }
             }
@@ -759,20 +757,13 @@ Dialog {
                 implicitWidth: 150; implicitHeight: 42
                 padding: 0
                 text: qsTr("▶  Connect")
-                enabled: !bridge.catConnected
+                enabled: !bridge.catConnected && !bridge.catManager.connecting
                 onClicked: {
                     bridge.catManager.rigName     = rigNameField.text.trim()
-                    bridge.catManager.serialPort  = portCombo.editText.trim()
-                    bridge.catManager.baudRate    = parseInt(baudCombo.currentText)
-                    bridge.catManager.pttMethod   = pttCombo.currentText
                     bridge.catManager.splitMode   = splitCombo.currentText
                     bridge.catManager.networkPort = networkField.text.trim()
-                    bridge.catManager.pttPort     = pttPortCombo.editText.trim()
                     bridge.catManager.pollInterval = pollSpin.value
                     bridge.catManager.catKeepAlive = catKeepAliveCheck.checked
-                    bridge.catManager.dataBits    = dataCombo.currentText
-                    bridge.catManager.stopBits    = stopCombo.currentText
-                    bridge.catManager.handshake   = hsCombo.currentText
                     bridge.catManager.saveSettings()
                     bridge.catManager.connectRig()
                 }
@@ -791,8 +782,8 @@ Dialog {
             Button {
                 implicitWidth: 150; implicitHeight: 42
                 padding: 0
-                text: qsTr("■  Disconnect")
-                enabled: bridge.catConnected
+                text: rigDialog.canCancelCat ? qsTr("Cancel") : qsTr("■  Disconnect")
+                enabled: bridge.catConnected || rigDialog.canCancelCat
                 onClicked: bridge.catManager.disconnectRig()
                 background: Rectangle {
                     radius: 8

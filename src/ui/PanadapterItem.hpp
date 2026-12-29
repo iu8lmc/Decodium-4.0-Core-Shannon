@@ -47,6 +47,7 @@ class PanadapterItem : public QQuickItem
     // ── Frequency ───────────────────────────────────────────────────────────
     Q_PROPERTY(int   rxFreq      READ rxFreq      WRITE setRxFreq      NOTIFY rxFreqChanged)
     Q_PROPERTY(int   cwHeldToneHz READ cwHeldToneHz WRITE setCwHeldToneHz NOTIFY cwHeldToneHzChanged)
+    Q_PROPERTY(int   cwAutoToneHz READ cwAutoToneHz WRITE setCwAutoToneHz NOTIFY cwAutoToneHzChanged)
     Q_PROPERTY(int   txFreq      READ txFreq      WRITE setTxFreq      NOTIFY txFreqChanged)
     Q_PROPERTY(int   startFreq   READ startFreq   WRITE setStartFreq   NOTIFY startFreqChanged)
     Q_PROPERTY(int   bandwidth   READ bandwidth   WRITE setBandwidth   NOTIFY bandwidthChanged)
@@ -113,6 +114,7 @@ public:
     int   spectrumHeight() const { return m_spectrumH; }
     int   rxFreq()         const { return m_rxFreq; }
     int   cwHeldToneHz()   const { return m_cwHeldToneHz; }
+    int   cwAutoToneHz()      const { return m_cwAutoToneHz; }
     int   txFreq()         const { return m_txFreq; }
     int   startFreq()      const { return m_startFreq; }
     int   bandwidth()      const { return m_bandwidth; }
@@ -164,6 +166,7 @@ public:
     void setSpectrumHeight(int v)  { if (m_spectrumH!=v){m_spectrumH=v;emit spectrumHeightChanged();markGeomDirty();} }
     void setRxFreq(int v)          { if (m_rxFreq!=v){m_rxFreq=v;emit rxFreqChanged();markAllDirty();} }
     void setCwHeldToneHz(int v)    { if (m_cwHeldToneHz!=v){m_cwHeldToneHz=v;emit cwHeldToneHzChanged();markAllDirty();} }
+    void setCwAutoToneHz(int v)        { if (m_cwAutoToneHz!=v){m_cwAutoToneHz=v;emit cwAutoToneHzChanged();markAllDirty();} }
     void setTxFreq(int v)          { if (m_txFreq!=v){m_txFreq=v;emit txFreqChanged();markAllDirty();} }
     void setStartFreq(int v)       { if (m_startFreq!=v){m_startFreq=v;emit startFreqChanged();markAllDirty();} }
     void setBandwidth(int v)       { if (m_bandwidth!=v){m_bandwidth=v;emit bandwidthChanged();markAllDirty();} }
@@ -245,6 +248,7 @@ signals:
     void spectrumHeightChanged();
     void rxFreqChanged();
     void cwHeldToneHzChanged();
+    void cwAutoToneHzChanged();
     void txFreqChanged();
     void startFreqChanged();
     void bandwidthChanged();
@@ -438,6 +442,7 @@ private:
     int   m_spectrumH    = 150;
     int   m_rxFreq       = 1500;
     int   m_cwHeldToneHz = 0; // Display override only, independent of the RX audio frequency.
+    int   m_cwAutoToneHz = 0; // Last stable CW tone in Auto.
     int   m_txFreq       = 1500;
     int   m_startFreq    = 200;
     int   m_bandwidth    = 3800;

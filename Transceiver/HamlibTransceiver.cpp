@@ -1,6 +1,7 @@
 #include "HamlibTransceiver.hpp"
 #include "src/cw/CwCatText.h"
 #include "NetRigPttMonitor.hpp"
+#include "IcomStartupRead.hpp"
 
 #include <memory>
 #include <cstring>
@@ -264,6 +265,7 @@ public:
   HamlibTransceiver::logger_type mutable * logger_;
   unsigned model_;
   std::unique_ptr<NetRigPttMonitor> ptt_monitor_;
+  decodium::cat::IcomStartupRead icom_startup_;
   struct RIGDeleter {static void cleanup (RIG *);};
   QScopedPointer<RIG, RIGDeleter> rig_;
 
@@ -795,6 +797,14 @@ int HamlibTransceiver::do_start ()
       rig_set_conf (m_->rig_.data (), token, "WSJTX");
     }
 
+  if (is_icom_serial_cat (m_->model_))
+    {
+      // Snapshot the effective configuration, including user overrides.
+      m_->icom_startup_.prepare (m_->get_conf ("timeout").constData (),
+                                 m_->get_conf ("retry").constData (),
+                                 m_->get_conf ("timeout_retry").constData ());
+    }
+
   // Hamlib puo' lasciare la COM aperta quando rig_open() fallisce dopo il primo
   // contatto con la radio. Senza rig_close() il tentativo successivo trova la
   // porta occupata ("already open", Access denied).
@@ -816,6 +826,9 @@ int HamlibTransceiver::do_start ()
   power_on_settle_clock_.invalidate ();
   power_off_probe_clock_.invalidate ();
 
+  // Never let a configuration error postpone the immediate PTT release.
+  int const timeout_rc = m_->icom_startup_.restoreTimeout (m_->rig_.data ());
+
   // Safety first: some radios/interfaces can briefly key the transmitter
   // while CAT is opened, especially when the rig was left in CW.  Release
   // PTT before any startup probe (power status, mode, frequency, ...), so a
@@ -831,9 +844,12 @@ int HamlibTransceiver::do_start ()
         }
       else if (-RIG_ENAVAIL != ptt_off_rc && -RIG_ENIMPL != ptt_off_rc)
         {
+          m_->icom_startup_.stop ();
           CAT_TRACE ("startup immediate rig_set_ptt PTT=false failed with rc:" << ptt_off_rc);
         }
     }
+
+  m_->error_check (timeout_rc, tr ("restoring CAT timeout"));
 
   // Some rigs keep CAT alive in standby/off. NewCAT is one example: it
   // accepts the PS command but deliberately rejects VS/FA while power is off.
@@ -972,7 +988,9 @@ int HamlibTransceiver::do_start ()
   // the Net rigctl back end promises all functions work but we must
   // test get_vfo as it determines our strategy for Icom rigs
   vfo_t vfo;
-  int rc = rig_get_vfo (m_->rig_.data (), &vfo);
+  int rc = m_->icom_startup_.read (m_->rig_.data (), [&] {
+    return rig_get_vfo (m_->rig_.data (), &vfo);
+  });
   if (-RIG_ENAVAIL == rc || -RIG_ENIMPL == rc)
     {
       m_->get_vfo_works_ = false;
@@ -995,9 +1013,10 @@ int HamlibTransceiver::do_start ()
   // control disabled we neither need nor have permission to alter the
   // operator's VFO selection: obtain the selected VFO's state using only
   // read commands instead.
-  bool const preserve_selected_icom_vfo = adaptive_frequency_poll_
-      && !rig_split_control_enabled_;
-  if (preserve_selected_icom_vfo)
+  // In CW even the startup probes must leave the operator's VFOs alone.
+  bool const preserve_selected_vfo = cw_mode_active ()
+      || (adaptive_frequency_poll_ && !rig_split_control_enabled_);
+  if (preserve_selected_vfo)
     {
       freq_t current_frequency {0};
       rmode_t current_mode {RIG_MODE_USB};
@@ -1005,21 +1024,22 @@ int HamlibTransceiver::do_start ()
 
       if (m_->freq_query_works_)
         {
-          m_->error_check (rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &current_frequency),
-                           tr ("getting current VFO frequency"));
+          m_->error_check (m_->icom_startup_.read (m_->rig_.data (), [&] {
+            return rig_get_freq (m_->rig_.data (), RIG_VFO_CURR, &current_frequency);
+          }), tr ("getting current VFO frequency"));
           current_frequency = std::round (current_frequency);
           update_rx_frequency (current_frequency);
         }
       if (m_->mode_query_works_)
         {
-          m_->error_check (rig_get_mode (m_->rig_.data (), RIG_VFO_CURR,
-                                         &current_mode, &current_width),
-                           tr ("getting current VFO mode"));
+          m_->error_check (m_->icom_startup_.read (m_->rig_.data (), [&] {
+            return rig_get_mode (m_->rig_.data (), RIG_VFO_CURR, &current_mode, &current_width);
+          }), tr ("getting current VFO mode"));
           update_mode (m_->map_mode (current_mode));
         }
 
       qInfo ().noquote ()
-        << "[CATDBG] Hamlib Icom startup preserved selected VFO"
+        << "[CATDBG] Hamlib startup preserved selected VFO"
         << "splitControl=" << rig_split_control_enabled_
         << "frequencyHz=" << current_frequency
         << "mode=" << rig_strrmode (current_mode);
@@ -1176,7 +1196,12 @@ int HamlibTransceiver::do_start ()
 #endif
 
   int resolution {0};
-  if (adaptive_frequency_poll_)
+  if (cw_mode_active ())
+    {
+      // Measuring resolution temporarily writes a test frequency to the dial.
+      resolution = -1;
+    }
+  else if (adaptive_frequency_poll_)
     {
       resolution = -1;          // best guess; avoid startup get/set/get probes on fragile CI-V links
       qInfo ().noquote ()
@@ -1269,6 +1294,7 @@ bool HamlibTransceiver::do_state_commands_available () const
 
 void HamlibTransceiver::do_stop ()
 {
+  m_->icom_startup_.stop ();
   stop_cat_keep_alive_timer ();
   stop_polling ();
   m_->ptt_monitor_.reset ();
@@ -1343,6 +1369,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
 {
   CAT_TRACE ("f: " << f << " mode: " << m << " reversed: " << m_->reversed_);
 
+  if (cw_mode_active () && state ().ptt ()) return;
   // only change when receiving or simplex or direct VFO addressing
   // unavailable or forced
   if (!state ().ptt () || !state ().split () || !m_->one_VFO_ || no_ignore)
@@ -1401,7 +1428,7 @@ void HamlibTransceiver::do_frequency (Frequency f, MODE m, bool no_ignore)
               m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
             }
           // set mode on TX VFO too if we are in split
-          if (state ().split())
+          if (!cw_mode_active () && state ().split ())
             {
               auto tx_vfo = m_->rig_->state.vfo_list & RIG_VFO_B ? RIG_VFO_B : RIG_VFO_SUB;
               m_->error_check (rig_set_mode (m_->rig_.data (), tx_vfo, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting TX VFO mode"));
@@ -1415,6 +1442,7 @@ void HamlibTransceiver::do_tx_frequency (Frequency tx, MODE mode, bool no_ignore
 {
   CAT_TRACE ("txf: " << tx << " reversed: " << m_->reversed_);
 
+  if (cw_mode_active ()) return;
   if (!rig_split_control_enabled_)
     {
       update_other_frequency (0);
@@ -1545,9 +1573,10 @@ void HamlibTransceiver::do_mode (MODE mode)
       return;
     }
 
-  auto vfos = m_->get_vfos (state ().split ());
-  // auto rx_vfo = std::get<0> (vfos);
-  auto tx_vfo = std::get<1> (vfos);
+  if (cw_mode_active () && state ().ptt ()) return;
+  // get_vfos(false) can select VFO A on rigs without a VFO query.
+  auto const tx_vfo = cw_mode_active () ? RIG_VFO_NONE
+                                         : std::get<1> (m_->get_vfos (state ().split ()));
 
   rmode_t current_mode;
   pbwidth_t current_width;
@@ -1570,6 +1599,12 @@ void HamlibTransceiver::do_mode (MODE mode)
           CAT_TRACE ("rig_set_mode mode=" << rig_strrmode (new_mode));
           m_->error_check (rig_set_mode (m_->rig_.data (), target_vfo, new_mode, RIG_PASSBAND_NOCHANGE), tr ("setting current VFO mode"));
         }
+    }
+
+  if (cw_mode_active ())
+    {
+      update_mode (mode);
+      return;
     }
 
   // just change current when transmitting split with one VFO mode
@@ -1601,7 +1636,13 @@ void HamlibTransceiver::do_mode (MODE mode)
 
 bool HamlibTransceiver::poll_vfo_frequency (vfo_t vfo, freq_t * frequency, QString const& doing)
 {
-  int const rc = rig_get_freq (m_->rig_.data (), vfo, frequency);
+  // A non-targetable VFO may require implicit writes. Keep the ordinary
+  // transaction budget for those, and for all reads after startup.
+  auto const read = [&] { return rig_get_freq (m_->rig_.data (), vfo, frequency); };
+  bool const initial_read = m_->icom_startup_.active ()
+      && (vfo == RIG_VFO_CURR
+          || (rig_get_caps_int (m_->model_, RIG_CAPS_TARGETABLE_VFO) & RIG_TARGETABLE_FREQ));
+  int const rc = initial_read ? m_->icom_startup_.read (m_->rig_.data (), read) : read ();
   if (RIG_OK == rc)
     {
       // A desynchronised rigctl relay can return a meter value or CW
@@ -2573,6 +2614,7 @@ void HamlibTransceiver::schedule_transmit_telemetry_burst ()
 
 void HamlibTransceiver::do_ptt (bool on)
 {
+  m_->icom_startup_.stop ();
   if (m_->ptt_monitor_) m_->ptt_monitor_->invalidate ();
   CAT_TRACE ("PTT: " << on << " " << state () << " reversed=" << m_->reversed_);
   if (on)
@@ -2713,6 +2755,7 @@ int HamlibTransceiver::morse_speed (bool write, int& wpm)
 
 QString HamlibTransceiver::send_morse_checked (QString const& text, int wpm)
 {
+  m_->icom_startup_.stop ();
   if (!supports_morse ())
     return tr ("The radio CAT CW keyer is unavailable");
   // The physical rig may have changed since the CW window queued the signal.
@@ -2929,6 +2972,7 @@ int HamlibTransceiver::stop_morse_checked () noexcept
 
 void HamlibTransceiver::do_tune (bool on)
 {
+  m_->icom_startup_.stop ();
   CAT_TRACE ("Tune: " << on << " " << state ());
   if (on)
     {

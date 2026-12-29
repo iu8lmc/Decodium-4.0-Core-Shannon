@@ -374,11 +374,11 @@ struct RxMarker {
     }
 };
 
-RxMarker rxMarkerFor(int rxFreq, int heldToneHz)
+RxMarker rxMarkerFor(int rxFreq, int heldToneHz, int autoToneHz)
 {
     if (heldToneHz > 0)
         return {heldToneHz, QColor(255, 255, 0), QColor(255, 255, 180)};
-    return {rxFreq, QColor(0, 229, 255), QColor(180, 255, 255)};
+    return {autoToneHz > 0 ? autoToneHz : rxFreq, QColor(0, 229, 255), QColor(180, 255, 255)};
 }
 
 void drawCrispOverlayText(QPainter& painter, int x, int y, const QString& text, const QColor& color)
@@ -3521,7 +3521,7 @@ void PanadapterItem::renderSpectrum()
                    Qt::AlignCenter, text);
     };
 
-    const auto rx = rxMarkerFor(m_rxFreq, m_cwHeldToneHz);
+    const auto rx = rxMarkerFor(m_rxFreq, m_cwHeldToneHz, m_cwAutoToneHz);
     int const rxX = fToX(rx.hz);
     if (rxX >= 0 && rxX < w)
         rx.drawLine(p, rxX, h);
@@ -4239,7 +4239,7 @@ void PanadapterItem::rebuildSpectrumOverlayImage(int w, int h, bool gpuDirectRea
         drawCrispOverlayText(p, tx, h - 3, label, QColor(235, 235, 235));
     }
 
-    const auto rx = rxMarkerFor(m_rxFreq, m_cwHeldToneHz);
+    const auto rx = rxMarkerFor(m_rxFreq, m_cwHeldToneHz, m_cwAutoToneHz);
     int const rxX = fToX(rx.hz);
     if (rxX >= 0 && rxX < w)
         rx.drawLine(p, rxX, h);

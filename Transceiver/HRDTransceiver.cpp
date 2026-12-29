@@ -773,7 +773,7 @@ int HRDTransceiver::do_start ()
   ptt_button_ = find_button (QRegularExpression ("^(TX)$"));
   alt_ptt_button_ = find_button (QRegularExpression ("^(TX~Alt|TX~Data)$"));
 
-  if (vfo_count_ == 1 && ((vfo_B_button_ >= 0 && vfo_A_button_ >= 0) || vfo_toggle_button_ >= 0))
+  if (!cw_mode_active () && vfo_count_ == 1 && ((vfo_B_button_ >= 0 && vfo_A_button_ >= 0) || vfo_toggle_button_ >= 0))
     {
       // put the rig into a known state for tricky cases like Icoms
 
@@ -799,7 +799,7 @@ int HRDTransceiver::do_start ()
 
   int resolution {0};
   auto f = send_command ("get frequency").toUInt ();
-  if (f && !(f % 10))
+  if (!cw_mode_active () && f && !(f % 10))
     {
       auto test_frequency = f - f % 100 + 55;
       send_simple_command ("set frequency-hz " + QString::number (test_frequency));
@@ -1487,7 +1487,7 @@ void HRDTransceiver::do_mode (MODE mode)
     {
       set_mode_dropdown (mode_A_dropdown_, mode_A_map_, mode);
     }
-  if (mode != UNK && state ().split ()) // rationalise mode if split
+  if (!cw_mode_active () && mode != UNK && state ().split ()) // rationalise mode if split
     {
       if (reversed_)
         {

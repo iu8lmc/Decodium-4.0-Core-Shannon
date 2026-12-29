@@ -23,6 +23,10 @@ void DecodiumBridge::decoPortEnsureRigDriver()
     int const baud      = best.value(QStringLiteral("baudRate")).toInt();
     int const civ       = best.value(QStringLiteral("civAddress")).toInt();
 
+    if (!best.value(QStringLiteral("exactModel")).toBool()) {
+        bridgeLog(QStringLiteral("DecoPort rig driver: ambiguous USB device [%1], using the configured CAT").arg(label));
+        return;
+    }
     if (port.isEmpty()) {
         bridgeLog(QStringLiteral("DecoPort rig driver: no CAT port for [%1]").arg(label));
         return;
@@ -53,17 +57,6 @@ void DecodiumBridge::decoPortEnsureRigDriver()
 
     if (model == 0)
         return;
-
-    // Si apre da soli solo cio' che il rilevatore riconosce come radio, per
-    // modello o firma USB. Un adattatore generico, o la porta di un altro
-    // apparato, risolto per caso a un modello dal confronto largo sul
-    // catalogo, riceverebbe comandi CAT che non capisce: li' si resta sui
-    // ganci. Le porte virtuali (com0com) il rilevatore non le propone affatto.
-    if (!best.value(QStringLiteral("isRadio")).toBool()) {
-        bridgeLog(QStringLiteral("DecoPort rig driver: [%1] on %2 is not recognised as a radio; "
-                                 "staying on the application hooks").arg(label, port));
-        return;
-    }
 
     if (!m_decoPortRig) {
         m_decoPortRig = new DecoPortRigDriver;

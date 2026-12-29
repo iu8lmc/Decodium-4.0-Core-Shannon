@@ -730,6 +730,10 @@ Dialog {
         return !!(controller && controller.connecting)
     }
 
+    readonly property CatSerialOptions serialOptions: CatSerialOptions {
+        controller: settingsDialog.activeCatController()
+    }
+
     function activeCatPortType() {
         var controller = activeCatController()
         if (!controller || controller.portType === undefined || controller.portType === null)
@@ -742,14 +746,6 @@ Dialog {
         if (!controller || controller.rigName === undefined || controller.rigName === null)
             return ""
         return String(controller.rigName)
-    }
-
-    function activeBaudRateText() {
-        var controller = activeCatController()
-        if (!controller || controller.baudRate === undefined || controller.baudRate === null)
-            return ""
-        var text = String(controller.baudRate).trim()
-        return text === "0" ? "" : text
     }
 
     function activeStopBitsText() {
@@ -901,6 +897,10 @@ Dialog {
     }
 
     function usesSerialControls() {
+        return activeCatPortType() === "serial"
+    }
+
+    function usesDevicePort() {
         var portType = activeCatPortType()
         return portType === "serial" || portType === "usb"
     }
@@ -934,65 +934,12 @@ Dialog {
         return method === "DTR" || method === "RTS"
     }
 
-    function pttPortOptions() {
-        var controller = activeCatController()
-        var options = []
-        if (!controller || !usesSeparatePttPort())
-            return options
-
-        if (activeCatPortType() === "serial")
-            options.push("CAT")
-
-        var ports = controller.portList || []
-        for (var i = 0; i < ports.length; ++i) {
-            var port = String(ports[i]).trim()
-            if (port !== "" && settingsDialog.exactStringListIndexOf(options, port) < 0)
-                options.push(port)
-        }
-
-        var saved = controller.pttPort !== undefined && controller.pttPort !== null
-                ? String(controller.pttPort).trim() : ""
-        if (saved !== "" && saved.toUpperCase() !== "CAT"
-                && settingsDialog.exactStringListIndexOf(options, saved) < 0)
-            options.push(saved)
-        return options
-    }
-
-    function normalizedPortName(value) {
-        var text = String(value || "").trim()
-        if (text === "" || text.toUpperCase() === "CAT")
-            return "CAT"
-        if (text.indexOf("/dev/") === 0)
-            text = text.substring(5)
-        return text.toLowerCase()
-    }
-
-    function pttSharesCatPort() {
-        var controller = activeCatController()
-        if (!controller)
-            return false
-        var pttPort = normalizedPortName(controller.pttPort)
-        if (pttPort === "CAT")
-            return true
-        return pttPort === normalizedPortName(controller.serialPort)
-    }
-
     function forceDtrControlEnabled() {
-        var controller = activeCatController()
-        var defaultHandshake = !controller || controller.handshake === undefined
-                || String(controller.handshake).trim().toLowerCase() === "default"
-        return activeCatPortType() === "serial" && !defaultHandshake
-                && !(activePttMethod() === "DTR" && pttSharesCatPort())
+        return serialOptions.dtrEnabled
     }
 
     function forceRtsControlEnabled() {
-        var controller = activeCatController()
-        var hardwareHandshake = controller && controller.handshake !== undefined
-                && String(controller.handshake).trim().toLowerCase() === "hardware"
-        var defaultHandshake = !controller || controller.handshake === undefined
-                || String(controller.handshake).trim().toLowerCase() === "default"
-        return activeCatPortType() === "serial" && !defaultHandshake && !hardwareHandshake
-                && !(activePttMethod() === "RTS" && pttSharesCatPort())
+        return serialOptions.rtsEnabled
     }
 
     function enforceForceLineAvailability() {
@@ -1109,18 +1056,6 @@ Dialog {
         scheduleCatPersist()
     }
 
-    function resetForcedSerialLines() {
-        var controller = activeCatController()
-        if (!controller)
-            return
-        controller.forceDtr = false
-        controller.dtrHigh = false
-        controller.forceRts = false
-        controller.rtsHigh = false
-        forceDtrCombo.currentIndex = 0
-        forceRtsCombo.currentIndex = 0
-    }
-
     function openTab(index) {
         var tab = Number(index)
         currentTab = isFinite(tab) ? Math.max(0, Math.min(13, Math.floor(tab))) : 0
@@ -1141,8 +1076,8 @@ Dialog {
     function toggleCatConnection() {
         var controller = activeCatController()
         if (!controller) return
-        if (controller.connecting) return
-        if (bridge.catConnected) controller.disconnectRig()
+        if (controller.connecting && bridge.catBackend !== "hamlib") return
+        if (controller.connecting || bridge.catConnected) controller.disconnectRig()
         else controller.connectRig()
     }
 

@@ -7,6 +7,7 @@ QString decodiumBridgeCanonicalApplicationDecodeMode(QString);
 
 bool DecodiumBridge::catSplitOperationActiveForMode() const
 {
+    if (m_mode == QStringLiteral("CW")) return false;
     if (!decodiumBridgeIsHamlibFamilyBackend(m_catBackend)
         && m_catBackend != QStringLiteral("cat4om")) {
         return false;
@@ -61,6 +62,7 @@ int DecodiumBridge::effectiveTxAudioFrequencyHz() const
 
 double DecodiumBridge::catSplitTxDialFrequencyHz() const
 {
+    if (m_mode == QStringLiteral("CW")) return 0.0;
     if (m_q65Doppler && m_q65Doppler->applied())
         return m_q65Doppler->txDialHz();
     if (!catSplitOperationActiveForMode() || m_txFrequency <= 0) {

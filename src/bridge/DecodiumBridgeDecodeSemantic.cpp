@@ -105,6 +105,9 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
             QString const t1 = tokens.at(1);
             if (tokens.size() >= 3 && isCqRoutingModifierToken(t1)) {
                 callIdx = 2;
+            } else if (tokens.size() >= 3 && t1.size() == 4 && isFt8FourLetterCq(m_mode, message)
+                       && !hasHighConfidenceGhostPrefix(tokens.at(2))) {
+                callIdx = 2;
             }
             if (callIdx < tokens.size()
                 && !isPlausibleDecodedCallsign(tokens.at(callIdx))

@@ -1,6 +1,7 @@
 #include "DecodiumRigDetector.h"
 
 #include "DecoPortRadioLibrary.h"
+#include "CatModelIdentity.h"
 
 #include <QAudioDevice>
 #include <QMediaDevices>
@@ -248,12 +249,6 @@ QString deviceKey(const PortEntry& entry)
     }
     if (!entry.physicalId.isEmpty())
         return QStringLiteral("pnp:") + entry.physicalId;
-    if (entry.hasIds) {
-        return QStringLiteral("%1:%2:%3")
-            .arg(entry.vid, 4, 16, QLatin1Char('0'))
-            .arg(entry.pid, 4, 16, QLatin1Char('0'))
-            .arg(entry.serialNumber);
-    }
     return QStringLiteral("porta:") + entry.name;
 }
 
@@ -355,37 +350,45 @@ QVariantList detect()
         // porta nativa prima ancora di aver risolto il modello.
         QString protocol;
 
-        // 1) Il modello scritto per esteso e' la prova piu' forte.
-        for (const auto& model : library.nameTokens()) {
-            if (text.contains(model.token, Qt::CaseInsensitive)) {
-                rigLabel   = model.label;
-                rigToken   = model.token;
-                baudRate   = model.baud;
-                civAddress = model.civ;
-                confidence = 90;
-                evidence   = QStringLiteral("il sistema nomina esplicitamente %1").arg(model.token);
+        // A shared bridge identifies a family and the role of each port,
+        // never the model. Keep the port hint even on a named device.
+        if (group.first().hasIds) {
+            for (const auto& signature : library.usbSignatures()) {
+                if (signature.vid != group.first().vid
+                    || (signature.pid && signature.pid != group.first().pid))
+                    continue;
+                rigLabel   = signature.label;
+                catHint    = signature.catHint;
+                baudRate   = signature.baud;
+                confidence = signature.confidence;
+                evidence   = signature.evidence;
+                protocol   = signature.protocol;
                 isRadio    = true;
                 break;
             }
         }
 
-        // 2) Altrimenti la firma USB, che identifica la famiglia.
-        if (rigLabel.isEmpty() && group.first().hasIds) {
-            for (const auto& signature : library.usbSignatures()) {
-                const bool vidHit = signature.vid == group.first().vid;
-                const bool pidHit = signature.pid == 0 || signature.pid == group.first().pid;
-                if (vidHit && pidHit) {
-                    rigLabel   = signature.label;
-                    rigToken   = signature.token;
-                    catHint    = signature.catHint;
-                    baudRate   = signature.baud;
-                    confidence = signature.confidence;
-                    evidence   = signature.evidence;
-                    protocol   = signature.protocol;
-                    isRadio    = true;
-                    break;
-                }
+        // Some configured tokens are only stems (TS-590, FTDX101).
+        // Require the full model from the label and reject conflicting names.
+        DecoPortRadioLibrary::NameToken const* named = nullptr;
+        for (const auto& model : library.nameTokens()) {
+            const QString fullModel = model.label.section(QLatin1Char(' '), 1).trimmed();
+            if (!decodium::cat::mentionsModel(text, fullModel.isEmpty() ? model.token : fullModel))
+                continue;
+            if (named && named->label != model.label) {
+                named = nullptr;
+                break;
             }
+            named = &model;
+        }
+        if (named) {
+            rigLabel = named->label;
+            rigToken = named->token;
+            baudRate = named->baud;
+            civAddress = named->civ;
+            confidence = 90;
+            evidence = QStringLiteral("il sistema nomina esplicitamente %1").arg(named->label);
+            isRadio = true;
         }
 
         // 3) Altrimenti almeno il tipo di interfaccia, dichiarandolo per quello
@@ -430,6 +433,7 @@ QVariantList detect()
             // questo, non il numero COM: Windows lo cambia a ogni presa.
             candidate.insert(QStringLiteral("deviceKey"),   id);
             candidate.insert(QStringLiteral("isRadio"),     isRadio);
+            candidate.insert(QStringLiteral("exactModel"),  named != nullptr);
             candidate.insert(QStringLiteral("protocol"),    protocol);
             candidate.insert(QStringLiteral("rigLabel"),    rigLabel);
             candidate.insert(QStringLiteral("rigToken"),    rigToken);

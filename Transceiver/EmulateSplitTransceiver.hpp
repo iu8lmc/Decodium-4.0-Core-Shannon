@@ -38,6 +38,8 @@ public:
   void set (TransceiverState const&,
             unsigned sequence_number) noexcept override;
 
+  void set_cw_mode_active (bool active) noexcept override;
+
   // forward everything else to wrapped Transceiver
   void start (unsigned sequence_number) noexcept override {wrapped_->start (sequence_number);}
   void stop () noexcept override {wrapped_->stop ();}

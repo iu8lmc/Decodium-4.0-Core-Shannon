@@ -33,6 +33,9 @@ class DecodiumTransceiverManager : public QObject
     // ── Porta seriale ─────────────────────────────────────────────────────
     Q_PROPERTY(QString serialPort READ serialPort WRITE setSerialPort NOTIFY serialPortChanged)
     Q_PROPERTY(int     baudRate   READ baudRate   WRITE setBaudRate   NOTIFY baudRateChanged)
+    Q_PROPERTY(int effectiveBaudRate READ effectiveBaudRate NOTIFY serialDefaultsChanged)
+    Q_PROPERTY(QString serialDefaultsSummary READ serialDefaultsSummary NOTIFY serialDefaultsChanged)
+    Q_PROPERTY(QString baudRateWarning READ baudRateWarning NOTIFY serialDefaultsChanged)
     Q_PROPERTY(QString dataBits   READ dataBits   WRITE setDataBits   NOTIFY dataBitsChanged)
     Q_PROPERTY(QString stopBits   READ stopBits   WRITE setStopBits   NOTIFY stopBitsChanged)
     Q_PROPERTY(QString handshake  READ handshake  WRITE setHandshake  NOTIFY handshakeChanged)
@@ -128,6 +131,10 @@ public:
     QString rigName()      const { return m_rigName; }
     QString serialPort()   const { return m_serialPort; }
     int     baudRate()     const { return m_baudRate; }
+    int effectiveBaudRate() const;
+    QString serialDefaultsSummary() const;
+    QString baudRateWarning() const;
+    Q_INVOKABLE void resetSerialDefaults();
     QString dataBits()     const { return m_dataBits; }
     QString stopBits()     const { return m_stopBits; }
     QString handshake()    const { return m_handshake; }
@@ -203,6 +210,7 @@ public:
     void setPttMethod(const QString& v);
     void setPttPort(const QString& v);
     void setSplitMode(const QString& v);
+    void setCwModeActive(bool active);
     void setCivAddress(int v);
     void setCatKeepAlive(bool v);
     void setPollInterval(int v);
@@ -265,6 +273,7 @@ signals:
     void rigNameChanged();
     void rigListChanged();
     void serialPortChanged();
+    void serialDefaultsChanged();
     void baudRateChanged();
     void dataBitsChanged();
     void stopBitsChanged();
@@ -317,6 +326,9 @@ private:
     void setAtuState(bool valid, bool enabled);
     void setCatCapabilities(bool atuControlSupported, bool powerControlSupported);
     decodium::cat::ConfigurationSnapshot catConfigurationSnapshot() const;
+    void loadSerialHistory(bool restoreChoices);
+    void rememberSerialSettings(int verifiedBaud);
+    void startRigSession();
     void noteCatConfigurationChanged(const QString& reason, bool resetRadioIdentity = false);
     void disconnectRigInternal(bool reconnectAfterDisconnect);
     void scheduleTransientReconnect(const QString& reason);
@@ -332,8 +344,8 @@ private:
     bool    m_connected    {false};
     bool    m_connecting   {false};
     QString m_rigName      {"None"};   // "None" = Hamlib Dummy (basic_transceiver_name_)
-    QString m_serialPort   {"COM3"};
-    int     m_baudRate     {57600};
+    QString m_serialPort;
+    int     m_baudRate     {0}; // 0 selects the model default and enables verified Auto
     QString m_dataBits     {"Default"};
     QString m_stopBits     {"Default"};
     QString m_handshake    {"Default"};

@@ -447,6 +447,92 @@ private slots:
     QVERIFY (voice.value (QStringLiteral ("write")).toBool ());
   }
 
+  void cwPublishesManualSplitAndRestoresFakeIt ()
+  {
+    auto * radio = new CapabilityRig {&logger_};
+    EmulateSplitTransceiver fake {&logger_, std::unique_ptr<Transceiver> {radio}};
+    QSignalSpy failures {&fake, &Transceiver::failure};
+    QList<State> updates;
+    connect (&fake, &Transceiver::update, [&updates] (State const& s, unsigned) {updates << s;});
+
+    auto digital = request (kRx, kTx1, false);
+    digital.split (true);
+    fake.set (digital, 1);
+    fake.set_cw_mode_active (true);
+    QVERIFY (radio->cw_mode_active ());
+    // The operator can select the previous emulated TX dial as a real RX
+    // frequency. Neither that change nor the hardware split may be hidden.
+    auto manual = request (kTx1, kTx2, false);
+    manual.mode (Transceiver::CW_R);
+    manual.split (true);
+    radio->report (manual);
+    QCOMPARE (failures.size (), 0);
+    QCOMPARE (updates.size (), 1);
+    QCOMPARE (updates.last ().frequency (), kTx1);
+    QCOMPARE (updates.last ().tx_frequency (), kTx2);
+    QVERIFY (updates.last ().split ());
+    manual.ptt (true);
+    fake.set (manual, 2);
+    QCOMPARE (radio->last_set.frequency (), kTx1);
+    QVERIFY (radio->last_set.ptt ());
+    manual.ptt (false);
+    manual.split (false);
+    manual.tx_frequency (0);
+    radio->report (manual);
+    QVERIFY (!updates.last ().split ());
+    fake.set_cw_mode_active (false);
+    QVERIFY (!radio->cw_mode_active ());
+    radio->report (manual);
+    QCOMPARE (updates.last ().frequency (), kTx1);
+    QVERIFY (!updates.last ().split ());
+    digital.ptt (true);
+    fake.set (digital, 3);
+    QCOMPARE (radio->last_set.frequency (), kTx1);
+    QVERIFY (!radio->last_set.split ());
+    radio->report (radio->last_set);
+    QCOMPARE (updates.last ().frequency (), kRx);
+    QVERIFY (updates.last ().split ());
+    QCOMPARE (failures.size (), 0);
+    // Preserve the existing simplex requirement for digital Fake It.
+    radio->report (digital);
+    QCOMPARE (failures.size (), 1);
+  }
+
+  void cwKeepsRigSplitUnderOperatorControl ()
+  {
+    send (request (kRx, kTx1, false));
+    QVERIFY (rig_->state ().split ());
+    rig_->commands.clear ();
+    rig_->set_cw_mode_active (true);
+    auto cw = request (kRx, 0, false);
+    cw.mode (Transceiver::CW);
+    send (cw);
+    send (cw); // A zero TX frequency would normally disable split.
+    cw.tx_frequency (kTx2);
+    cw.ptt (true);
+    send (cw);
+    cw.ptt (false);
+    send (cw);
+    QCOMPARE (rig_->commands, QStringList ({QStringLiteral ("mode:%1").arg (int (Transceiver::CW)),
+                                             QStringLiteral ("ptt:on"), QStringLiteral ("ptt:off")}));
+    QCOMPARE (rig_->state ().tx_frequency (), kTx1);
+    QVERIFY (rig_->state ().split ());
+    rig_->commands.clear ();
+    rig_->set_cw_mode_active (false);
+    send (request (kRx, kTx2, false));
+    send (request (kRx, kTx2, false));
+    QVERIFY (rig_->commands.contains (QStringLiteral ("tx:%1").arg (kTx2)));
+  }
+
+  void stoppingCwReleasesPttWithoutCancellingSplit ()
+  {
+    send (request (kRx, kTx1, false));
+    rig_->set_cw_mode_active (true);
+    rig_->commands.clear ();
+    rig_->stop ();
+    QCOMPARE (rig_->commands, QStringList {QStringLiteral ("ptt:off")});
+  }
+
   void fakeItKeepsRxFrequencyForUnkeyedTxEcho ()
   {
     auto * wrapped = new CapabilityRig {&logger_};

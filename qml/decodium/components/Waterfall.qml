@@ -1355,11 +1355,13 @@ Item {
             bandwidth:      bridge.rtlSdrRfView
                             ? bridge.rtlSdrRfSampleRate
                             : waterfallPanel.maxFreq - waterfallPanel.minFreq
-            // Hold overrides the visual RX cursor on the audio axis only.
+            // Auto and Hold affect only the CW audio cursor.
             // Leave both frequencies bound to the receiver and transmitter.
-            cwHeldToneHz: waterfallPanel.cwModeActive && !bridge.rtlSdrRfView
-                          && typeof cwModule !== "undefined" && cwModule ? (cwModule.heldDecoderTone || 0) : 0
-            readonly property int rxMarkerHz: cwHeldToneHz > 0 ? cwHeldToneHz : rxFreq
+            readonly property bool cwAudioView: waterfallPanel.cwModeActive && !bridge.rtlSdrRfView
+                                                && typeof cwModule !== "undefined" && !!cwModule
+            cwHeldToneHz: cwAudioView ? cwModule.heldDecoderTone : 0
+            cwAutoToneHz: cwAudioView ? cwModule.autoDecoderTone : 0
+            readonly property int rxMarkerHz: cwHeldToneHz || cwAutoToneHz || rxFreq
             readonly property color rxMarkerColor: cwHeldToneHz > 0 ? "#ffff00" : "#00e5ff"
             rxFreq:         bridge.rxFrequency
             txFreq:         bridge.txFrequency

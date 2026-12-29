@@ -720,7 +720,7 @@ void TCITransceiver::onConnected()
   sendTextMessage (CmdIqStop + SmDP + QStringLiteral ("0") + SmTZ);
   sendTextMessage (CmdIqStop + SmDP + QStringLiteral ("1") + SmTZ);
 
-  if (!busy_split_)
+  if (!cw_mode_active () && !busy_split_)
     {
       busy_split_ = true;
       const QString cmd = CmdSplitEnable + SmDP + rx_ + SmCM + "false" + SmTZ;
@@ -984,13 +984,15 @@ void TCITransceiver::do_stop ()
     //TCI_VERBOSE_PRINTF("TCI audio closed\n");
   }
   if (tci_Ready && inConnected && _power_) {
-    requested_other_frequency_ = "";
-    busy_split_ = true;
-    const QString cmd = CmdSplitEnable + SmDP + rx_ + SmCM + "false" + SmTZ;
-    sendTextMessage(cmd);
-    arm_wait_timer (tci_timer5_, 500, "stop/split-off");
-    requested_split_ = false;
-    rig_split();
+    if (!cw_mode_active ()) {
+      requested_other_frequency_ = "";
+      busy_split_ = true;
+      const QString cmd = CmdSplitEnable + SmDP + rx_ + SmCM + "false" + SmTZ;
+      sendTextMessage(cmd);
+      arm_wait_timer (tci_timer5_, 500, "stop/split-off");
+      requested_split_ = false;
+      rig_split();
+    }
     if (started_mode_ != mode_) sendTextMessage(mode_to_command(started_mode_));
     if (!started_rx2_ && rx2_) {
       rx2_enable (false);
@@ -1190,7 +1192,7 @@ void TCITransceiver::onMessageReceived(const QString &str)
           else if (arg (1).compare (QStringLiteral ("true"), Qt::CaseInsensitive) == 0) split_ = true;
           if (!tci_Ready) {started_split_ = split_;}
           else if (busy_split_) tci_done5();  //was tci_done2
-          else if (tci_timer5_ && requested_split_ != split_ && !tci_timer5_->isActive()) { //was tci_timer2
+          else if (!cw_mode_active () && tci_timer5_ && requested_split_ != split_ && !tci_timer5_->isActive()) {
               CAT_TRACE("tci_timer5 started in onMessageReceived-Cmd_SplitEnable");
             tci_timer5_->start(210);  //was tci_timer2
             rig_split();
@@ -2096,7 +2098,10 @@ void TCITransceiver::do_poll ()
   update_rx_frequency (string_to_frequency (rx_frequency_));
   update_split(split_);
   if (state ().split ()) {
-    if (other_frequency_ == requested_other_frequency_) update_other_frequency (string_to_frequency (other_frequency_));
+    // In CW a different VFO B is a manual change. Publish it without
+    // trying to put the last digital TX frequency back on the radio.
+    if (cw_mode_active () || other_frequency_ == requested_other_frequency_)
+      update_other_frequency (string_to_frequency (other_frequency_));
     else if (!busy_rx_frequency_) do_tx_frequency(string_to_frequency (requested_other_frequency_),get_mode(true),false);
   }
   update_mode (get_mode());

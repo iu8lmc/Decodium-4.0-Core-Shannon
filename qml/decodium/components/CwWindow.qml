@@ -189,7 +189,7 @@ GlassWindow {
     }
     onClosing: function(close) {
         releaseStraightKey()
-        if (toneHeld) cw.decoderToneLock = 0
+        if (toneHeld || (cw && cw.autoDecoderTone > 0)) cw.decoderToneLock = 0
         if (eng) eng.cwInAscolto = false
         if (multiCw) multiCw.active = false
         // Closing a window during a macro is also an explicit emergency stop.
@@ -1064,7 +1064,7 @@ GlassWindow {
                         objectName: "cwDecoderTone"
                         readonly property int selectedHz: win.cw ? win.cw.decoderToneLock : 0
                         readonly property var presets: [0, 400, 500, 550, 570, 575, 600, 610, 615, 620, 625, 630, 650, 700, 800, 1000]
-                        // Hold and waterfall clicks can land between the presets.
+                        // Hold tone and waterfall clicks can land between the presets.
                         readonly property var choices: presets.includes(selectedHz) ? presets
                             : presets.concat([selectedHz]).sort((a, b) => a - b)
                         model: choices.map(hz => hz === 0 ? qsTr("Auto") : hz + " Hz")
@@ -1074,21 +1074,23 @@ GlassWindow {
                     DecoTemplates.Button {
                         id: holdToneButton
                         objectName: "cwHoldDecoderTone"
-                        text: qsTr("Hold")
+                        text: qsTr("Hold tone")
                         implicitWidth: holdLabel.implicitWidth + 18
+                        Layout.minimumWidth: implicitWidth
                         implicitHeight: 36
                         enabled: !!win.cw && win.cw.decoderOn && (win.toneHeld || win.cw.decoderToneLock === 0)
                         opacity: enabled ? 1 : 0.45
                         hoverEnabled: true
-                        Accessible.name: qsTr("Hold decoder tone")
+                        Accessible.name: text
                         Accessible.checkable: true
                         Accessible.checked: win.toneHeld
-                        Accessible.description: win.toneHeld
-                            ? qsTr("Holding %1 Hz. Click to return to Auto.").arg(win.cw.heldDecoderTone)
-                            : qsTr("With Decoder tone on Auto, hold the current CW signal without retuning the radio.")
+                        readonly property string toneHint: win.toneHeld
+                            ? qsTr("Holding %1 Hz. Click again to return to Auto.").arg(win.cw.heldDecoderTone)
+                            : qsTr("In Auto, lock the decoder to the current CW tone without retuning the radio.")
+                        Accessible.description: toneHint
                         DecoTemplates.ToolTip.visible: hovered
                         DecoTemplates.ToolTip.delay: 450
-                        DecoTemplates.ToolTip.text: Accessible.description
+                        DecoTemplates.ToolTip.text: toneHint
                         HoverHandler { cursorShape: Qt.PointingHandCursor }
                         background: Rectangle {
                             radius: 5
@@ -1247,7 +1249,10 @@ GlassWindow {
                 objectName: "cwClearDecoders"
                 label: qsTr("Clear")
                 onClicked: {
-                    if (win.cw) win.cw.clearDecoder()
+                    if (win.cw) {
+                        win.cw.clearDecoder()
+                        win.cw.clearTxTranscript()
+                    }
                     if (win.multiCw) win.multiCw.clear()
                 }
             }

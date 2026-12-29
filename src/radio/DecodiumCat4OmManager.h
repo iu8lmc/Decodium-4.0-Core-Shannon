@@ -166,6 +166,7 @@ public:
 
     bool canPtt() const;
     bool isMaster() const;
+    void setCwModeActive(bool active);
 
     Q_INVOKABLE void setRigFrequency(double hz);
     Q_INVOKABLE void setRigTxFrequency(double hz);
@@ -240,6 +241,7 @@ private:
         QString action;
         QString radioId;
         QJsonObject params;
+        bool splitWrite {false};
     };
 
     void setupSockets();
@@ -259,7 +261,7 @@ private:
     QString sendControlRequestNow(QString const& action, QString const& radioId,
                                   QJsonObject const& params = {});
     void sendJson(QWebSocket* socket, QJsonObject const& object);
-    void queueOrSendWrite(QString const& action, QJsonObject const& params);
+    void queueOrSendWrite(QString const& action, QJsonObject const& params, bool splitWrite = false);
     void requestOwnership();
     void flushQueuedWrites();
     void clearQueuedWrites(QString const& reason);
@@ -274,7 +276,7 @@ private:
     QString selectSupportedMode(QString const& requested) const;
     bool commandAvailable(QString const& action) const;
     QString controlTargetVfo(bool transmit) const;
-    void queueFrequencyOnVfo(double hz, QString const& targetVfo);
+    void queueFrequencyOnVfo(double hz, QString const& targetVfo, bool splitWrite = false);
     void clearFrequencySequencePending();
 
     static QUrl endpointUrl(QString const& endpoint, int defaultPort);
@@ -313,6 +315,7 @@ private:
     QString m_activeVfo;
     QString m_txVfo;
     QString m_radioConnectionStatus;
+    bool m_cwModeActive {false};
     bool m_frequencySequencePending {false};
     double m_frequencySequenceTargetHz {0.0};
     QString m_frequencySequenceTargetVfo;

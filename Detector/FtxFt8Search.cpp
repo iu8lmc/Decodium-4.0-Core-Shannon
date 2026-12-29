@@ -239,8 +239,12 @@ void fill_ft8_stage4_sbase (float const* dd, int npts, float nfa, float nfb, flo
 extern "C" float ftx_ft8_report_snr_c (float const* audio, int samples, float f0,
                                         float start, int const* tones, float legacy)
 {
-  if (!audio || !tones || legacy <= -10.0f || !std::isfinite (f0) || !std::isfinite (start)
-      || f0 < 0 || f0 >= kSampleRate / 2 || start < -1 || start > 15)
+  // Reports round to whole dB. Preserve everything displayed as -15 or
+  // below, including fractional estimates just above -15.
+  constexpr float weakLimit = -14.5f;
+  if (!audio || !tones || legacy <= weakLimit || !std::isfinite (legacy)
+      || !std::isfinite (f0) || !std::isfinite (start)
+      || f0 < 0 || f0 >= kSampleRate / 2 || start < -3 || start > 15)
     return legacy;
 
   auto& fft = fft_buffers ();
@@ -261,11 +265,12 @@ extern "C" float ftx_ft8_report_snr_c (float const* audio, int samples, float f0
   } ();
 
   constexpr int symbols = 79;
-  constexpr int first = 5, last = 17; // 31–106 Hz either side of the current tone
+  // Keep the side bands outside the eight tones of the decoded word.
+  constexpr int first = 8, last = 32; // 50–200 Hz either side of the current tone
   std::array<float, symbols> signal;
   std::array<float, symbols * (last - first + 1)> lower, upper;
   std::array<float, symbols * 4> inBand;
-  int count = 0, bins = 0, checks = 0;
+  int count = 0, bins = 0, checks = 0, strongest = 0;
   int const base = static_cast<int> (std::lround (f0 * kNFFT1 / kSampleRate));
   int offset = static_cast<int> (std::lround (start * kSampleRate));
   auto power = [&fft] (int bin) {
@@ -277,7 +282,8 @@ extern "C" float ftx_ft8_report_snr_c (float const* audio, int samples, float f0
       if (offset < 0 || offset + kNSPS > samples) continue;
       if (tones[i] < 0 || tones[i] > 7) return legacy;
       int const bin = base + 2 * tones[i];
-      if (bin <= 2 * last || bin + 2 * last >= kNH1) continue;
+      int const reach = std::min ({last, (bin - 1) / 2, (kNH1 - 1 - bin) / 2});
+      if (reach < first) continue;
       for (int j = 0; j < kNSPS; ++j)
         fft.in[j] = audio[offset + j] * window[2*j];
       std::fill (fft.in + kNSPS, fft.in + kNFFT1, 0.0f);
@@ -285,59 +291,69 @@ extern "C" float ftx_ft8_report_snr_c (float const* audio, int samples, float f0
       float const peak = power (bin);
       if (!(peak > 0)) continue; // zero-padded tail of the early pass
       signal[count++] = peak;
+      float other = 0;
       for (int tone = 0; tone < 8; ++tone)
-        if (std::abs (tone - tones[i]) >= 4)
-          inBand[checks++] = power (base + 2 * tone);
-      for (int j = first; j <= last; ++j)
+        {
+          if (tone == tones[i]) continue;
+          float const p = power (base + 2 * tone);
+          other = std::max (other, p);
+          if (std::abs (tone - tones[i]) >= 4)
+            inBand[checks++] = p;
+        }
+      if (peak > other) ++strongest;
+      for (int j = first; j <= reach; ++j)
         {
           lower[bins] = power (bin - 2*j);
           upper[bins++] = power (bin + 2*j);
         }
     }
   if (count < symbols / 2) return legacy;
+  // Require the decoded tone to win two thirds of the symbols. Against a
+  // stronger neighbour, one third suffices for a steady signal (middle
+  // half of powers within 4 dB). Uncorrelated tones win one in eight.
+  std::sort (signal.begin (), signal.begin () + count);
+  float const spread = signal[3 * count / 4] / signal[count / 4];
+  bool const steady = spread <= 2.5f;
+  if (3 * strongest < (steady ? count : 2 * count)) return legacy;
 
   // The lower quartile rejects intermittent neighbouring signals. For
-  // exponential noise power Q25 = -log(0.75) * mean. If one side falls
-  // outside the receiver passband, do not use its suppressed noise.
+  // exponential noise power Q25 = -log(0.75) * mean.
   auto quartile = [] (float* side, int bins) {
     std::nth_element (side, side + bins / 4, side + bins);
     return side[bins / 4];
   };
   float const left = quartile (lower.data (), bins), right = quartile (upper.data (), bins);
   float const low = std::min (left, right), high = std::max (left, right);
-  float const reference = high > 4 * low ? high : (left + right) / 2;
-  // A narrow filter or strong adjacent station can make both sidebands
-  // unrepresentative. Cross-check against the most distant unused tones.
+  // A nearby FT8 signal can occupy the unused tones for much of the
+  // frame. The median of three regions tolerates one polluted
+  // region or one side outside the receiver passband. If BOTH sides are
+  // far below the in-band floor, the receiver may be narrowly filtered.
   float const local = quartile (inBand.data (), checks);
-  constexpr float tolerance = 1.5848932f; // 2 dB in power
-  if (local > tolerance * reference || reference > tolerance * local) return legacy;
+  if (local > 10 * high) return legacy;
+  float const reference = std::clamp (local, low, high);
   float const noise = reference / -std::log (0.75f);
   if (!(noise > 0)) return legacy;
 
   // A short collision must not determine a whole report.
-  std::nth_element (signal.begin (), signal.begin () + count / 2, signal.begin () + count);
   float const limit = 3 * signal[count / 2];
-  double sum = 0, squares = 0;
+  double sum = 0;
   for (int i = 0; i < count; ++i)
-    {
-      double const p = std::min (signal[i], limit);
-      sum += p;
-      squares += p * p;
-    }
+    sum += std::min (signal[i], limit);
   double const ratio = (sum / (count * noise) - 1) * bandwidthRatio;
   if (!(ratio > 0)) return legacy;
   float const measured = 10.0f * std::log10 (ratio);
   // A much worse estimate suggests nearby signals raised the reference.
-  // Fade in above -10 dB to preserve the original weak-signal reports.
   if (!std::isfinite (measured) || measured < legacy - 2.0f) return legacy;
 
-  // For a steady tone in Gaussian noise the relative power variance is
-  // 2r - r^2, where r is the noise fraction. Reduce the correction if
-  // fading or overlapping signals add more than 20% RMS variation.
-  double const r = count * noise / sum;
-  double const excess = count * squares / (sum * sum) - 1 - r * (2 - r);
-  float const stability = excess > 0.04 ? static_cast<float> (0.2 / std::sqrt (excess)) : 1.0f;
-  float const weight = stability * std::min (1.0f, (legacy + 10.0f) / 3.0f);
+  // Fade in over 4 dB. For fluctuating, weak signals, collisions can
+  // inflate the mean. Raise the threshold from -10 to 0 dB as the
+  // demodulator estimate drops from -6 to -11 dB.
+  float const threshold = steady ? -10.0f : std::clamp (-2.0f * (legacy + 11.0f), -10.0f, 0.0f);
+  // Rayleigh fading gives a power Q75/Q25 of about 4.8. Beyond that,
+  // reduce trust in the average, down to zero at a full decade of spread.
+  float const stability = std::clamp ((10.0f - spread) / 5.0f, 0.0f, 1.0f);
+  float const confidence = std::clamp ((legacy - weakLimit) / 2.0f, 0.0f, 1.0f);
+  float const weight = confidence * stability * std::clamp ((measured - threshold) / 4.0f, 0.0f, 1.0f);
   return legacy + weight * (std::min (49.0f, measured) - legacy);
 }
 
@@ -878,11 +894,33 @@ extern "C" void ftx_sync8var_c (float const* dd8, float const* windowx, float fa
         {
           continue;
         }
-      if (jpeak[static_cast<size_t> (n)] < -49 || jpeak[static_cast<size_t> (n)] > 76) continue;
+      int const peak = jpeak[static_cast<size_t> (n)];
+      if (peak < -62 || peak > 76) continue;
+      if (peak < -49)
+        {
+          // The scan already covers DT below -2 s, where the first Costas
+          // block is lost. Only spend a decode attempt if the expected tone
+          // wins a majority of symbols in each remaining block.
+          if (n + 14 > kNH1) continue;
+          auto matches = [&] (int start) {
+            int row = peak + 12 + 4 * start; // Same 40 ms grid as sync8var_scan_metric.
+            int hits = 0;
+            for (int expected : decodium::ft8_coherent::costas)
+              {
+                float other = 0.0f;
+                for (int tone = 0; tone < 8; ++tone)
+                  if (tone != expected) other = std::max (other, s_at (n + 2 * tone, row));
+                if (s_at (n + 2 * expected, row) > other) ++hits;
+                row += 4;
+              }
+            return hits >= 4;
+          };
+          if (!matches (36) || !matches (72)) continue;
+        }
       if (k >= kFt8VarMaxCandidates) break;
       Ft8VarCandidate& item = candidate0[static_cast<size_t> (k)];
       item.frequency = freq;
-      item.dt = static_cast<float> (jpeak[static_cast<size_t> (n)] - 1) * tstep;
+      item.dt = static_cast<float> (peak - 1) * tstep;
       item.sync = red[static_cast<size_t> (n)];
       item.cq = redcq[static_cast<size_t> (n)] ? 2.0f : 0.0f;
       item.score = item.sync;

@@ -16,6 +16,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QOperatingSystemVersion>
 #include <QProcess>
 #include <QSaveFile>
 #include <QSettings>
@@ -342,12 +343,13 @@ void DecodiumUpdater::onCheckFinished(QNetworkReply* reply, bool silent, bool se
     const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
     const QString platform = currentPlatformKey();
     const QString architecture = QSysInfo::currentCpuArchitecture();
+    const int osMajor = QOperatingSystemVersion::current().majorVersion();
     int bestAssetScore = 0;
     for (const QJsonValue& v : assets) {
         const QJsonObject a = v.toObject();
         const QString name = a.value(QStringLiteral("name")).toString();
         const int score = decodium::update::assetMatchScore(
-            name, platform, architecture);
+            name, platform, architecture, osMajor);
         if (score > bestAssetScore) {
             bestAssetScore = score;
             m_assetName   = name;

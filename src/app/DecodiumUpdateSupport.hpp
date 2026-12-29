@@ -83,12 +83,28 @@ inline QString normalizedArchitecture(QString architecture)
     return architecture;
 }
 
+// Match old OS-labelled packages before applying the deployment targets of
+// the single DMG per architecture produced by the macOS release workflows.
+inline int macOSMinimumMajor(const QString& name)
+{
+    if (name.contains(QLatin1String("-tahoe-"))) return 26;
+    if (name.contains(QLatin1String("-sequoia-"))) return 15;
+    if (name.contains(QLatin1String("-sonoma-"))) return 14;
+    if (name.contains(QLatin1String("-ventura-"))) return 13;
+    if (name.contains(QLatin1String("-monterey-"))) return 12;
+    if (name.endsWith(QLatin1String("macos-arm64.dmg"))) return 15;
+    if (name.endsWith(QLatin1String("macos-x86_64.dmg"))) return 13;
+    return 0;
+}
+
 // Higher is better. Zero means that the package must not be used on the
 // requested platform/architecture. Architecture-specific packages always win
 // over generic packages, independently of the order returned by GitHub.
 inline int assetMatchScore(const QString& assetName,
                            const QString& platform,
-                           const QString& architecture)
+                           const QString& architecture,
+                           int osMajor,
+                           bool allowMacZip = false)
 {
     const QString name = assetName.trimmed().toLower();
     const QString os = platform.trimmed().toLower();
@@ -104,9 +120,16 @@ inline int assetMatchScore(const QString& assetName,
     const bool arm64Asset = name.contains(QLatin1String("aarch64"))
                             || name.contains(QLatin1String("arm64"));
 
+    int bonus = 0;
     if (os == QLatin1String("macos")) {
-        if (!name.endsWith(QLatin1String(".dmg")))
+        const bool dmg = name.endsWith(QLatin1String(".dmg"));
+        if (!dmg && !(allowMacZip && name.endsWith(QLatin1String(".zip"))))
             return 0;
+        const int minimum = macOSMinimumMajor(name);
+        if (minimum > osMajor)
+            return 0;
+        // Prefer a DMG, then the newest compatible target in older releases.
+        bonus = (dmg ? 30 : 0) + minimum;
     } else if (os == QLatin1String("linux")) {
         if (!name.endsWith(QLatin1String(".appimage")))
             return 0;
@@ -117,26 +140,27 @@ inline int assetMatchScore(const QString& assetName,
     if (arch == QLatin1String("x86_64")) {
         if (arm64Asset)
             return 0;
-        return x86Asset ? 120 : 20;
+        return (x86Asset ? 120 : 20) + bonus;
     }
     if (arch == QLatin1String("aarch64")) {
         if (x86Asset)
             return 0;
-        return arm64Asset ? 120 : 20;
+        return (arm64Asset ? 120 : 20) + bonus;
     }
 
     // On an unknown architecture only an explicitly generic package is safe.
-    return (x86Asset || arm64Asset) ? 0 : 20;
+    return (x86Asset || arm64Asset) ? 0 : 20 + bonus;
 }
 
 inline int bestAssetIndex(const QStringList& assetNames,
                           const QString& platform,
-                          const QString& architecture)
+                          const QString& architecture,
+                          int osMajor = 0)
 {
     int bestIndex = -1;
     int bestScore = 0;
     for (int i = 0; i < assetNames.size(); ++i) {
-        const int score = assetMatchScore(assetNames.at(i), platform, architecture);
+        const int score = assetMatchScore(assetNames.at(i), platform, architecture, osMajor);
         if (score > bestScore) {
             bestIndex = i;
             bestScore = score;

@@ -1,5 +1,10 @@
 # Changelog / Registro Modifiche
 
+## [1.0.1067] - 2026-12-29
+
+- Improve CAT setup and recovery, FT8 decoding and SNR reporting, CW controls and cross-platform packaging.
+- Full bilingual details: [release notes](doc/GITHUB_RELEASE_BODY_1.0.1067.md).
+
 ## [1.0.1066] - 2026-12-29
 
 - CW Hold, straight key and operating improvements, cumulative Full Spectrum counts and valid US state suffix callsigns.

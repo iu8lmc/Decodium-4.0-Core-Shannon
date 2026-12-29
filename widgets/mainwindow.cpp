@@ -24,6 +24,7 @@
 #include "Decoder/BaudotDecoder.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
 #include "Sequencer/HoundExchange.hpp"
+#include "src/app/DecodiumUpdateSupport.hpp"
 #include "src/radio/DecodiumProfileSettings.h"
 
 #include <QScopedValueRollback>
@@ -9876,114 +9877,21 @@ QUrl MainWindow::bestReleaseDownloadUrl (QJsonObject const& release, QString * a
   Candidate best;
 
 #if defined (Q_OS_MACOS) || defined (Q_OS_MAC)
-  auto const current_arch = QSysInfo::currentCpuArchitecture ().toLower ();
-  auto const assets = assets_value.toArray ();
-  auto const is_text_or_checksum_asset = [] (QString const& name) {
-    auto const lower = name.toLower ();
-    return lower.endsWith (QStringLiteral (".txt"))
-           || lower.contains (QStringLiteral ("sha256"))
-           || lower.contains (QStringLiteral ("checksum"));
-  };
-  auto const mentions_any = [] (QString const& text, QStringList const& needles) {
-    for (auto const& needle : needles)
-      {
-        if (text.contains (needle))
-          {
-            return true;
-          }
-      }
-    return false;
-  };
+  auto const current_arch = QSysInfo::currentCpuArchitecture ();
   auto const current_major = QOperatingSystemVersion::current ().majorVersion ();
-  QStringList arch_tokens;
-  if (current_arch.contains (QStringLiteral ("arm")))
-    {
-      arch_tokens << QStringLiteral ("arm64") << QStringLiteral ("aarch64");
-    }
-  else
-    {
-      arch_tokens << QStringLiteral ("x86_64") << QStringLiteral ("amd64");
-    }
-  QStringList all_arch_tokens {
-    QStringLiteral ("arm64"), QStringLiteral ("aarch64"),
-    QStringLiteral ("x86_64"), QStringLiteral ("amd64")
-  };
-  QStringList preferred_os_tokens;
-  if (current_major >= 26)
-    {
-      preferred_os_tokens << QStringLiteral ("tahoe") << QStringLiteral ("sequoia") << QStringLiteral ("monterey");
-    }
-  else if (current_major >= 15)
-    {
-      preferred_os_tokens << QStringLiteral ("sequoia") << QStringLiteral ("monterey");
-    }
-  else
-    {
-      preferred_os_tokens << QStringLiteral ("monterey");
-    }
-
+  auto const assets = assets_value.toArray ();
   for (auto const& asset_value : assets)
     {
-      if (!asset_value.isObject ())
-        {
-          continue;
-        }
-
       auto const asset = asset_value.toObject ();
       auto const name = asset.value (QStringLiteral ("name")).toString ().trimmed ();
-      auto const lower = name.toLower ();
       auto const url = QUrl {asset.value (QStringLiteral ("browser_download_url")).toString ()};
-      if (name.isEmpty () || !url.isValid () || is_text_or_checksum_asset (name))
+      if (!url.isValid () || !name.contains (QStringLiteral ("macos"), Qt::CaseInsensitive))
         {
           continue;
         }
-      if (!lower.contains (QStringLiteral ("macos")))
-        {
-          continue;
-        }
-      if (!lower.endsWith (QStringLiteral (".dmg")) && !lower.endsWith (QStringLiteral (".zip")))
-        {
-          continue;
-        }
-      if (mentions_any (lower, all_arch_tokens) && !mentions_any (lower, arch_tokens))
-        {
-          continue;
-        }
-      if (lower.contains (QStringLiteral ("tahoe")) && current_major < 26)
-        {
-          continue;
-        }
-      if (lower.contains (QStringLiteral ("sequoia")) && current_major < 15)
-        {
-          continue;
-        }
-      if (lower.contains (QStringLiteral ("monterey")) && current_major < 12)
-        {
-          continue;
-        }
-
-      int score = lower.endsWith (QStringLiteral (".dmg")) ? 100 : 80;
-      if (mentions_any (lower, arch_tokens))
-        {
-          score += 30;
-        }
-
-      bool matched_os = false;
-      for (int i = 0; i < preferred_os_tokens.size (); ++i)
-        {
-          if (lower.contains (preferred_os_tokens.at (i)))
-            {
-              score += 25 - (i * 5);
-              matched_os = true;
-              break;
-            }
-        }
-      if (!matched_os)
-        {
-          score += 5;
-        }
-
-      if (score > best.score)
+      int const score = decodium::update::assetMatchScore (
+          name, QStringLiteral ("macos"), current_arch, current_major, /*allowMacZip=*/true);
+      if (score > 0 && score > best.score)
         {
           best.score = score;
           best.name = name;

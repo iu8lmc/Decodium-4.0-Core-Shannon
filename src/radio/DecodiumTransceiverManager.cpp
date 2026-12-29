@@ -7,6 +7,7 @@
 #include "DecodiumProfileSettings.h"
 #include "DecodiumRigDetector.h"
 #include "CatSerialOpenSafety.h"
+#include "CatBaudProbe.h"
 #include "CatPttWatchdog.hpp"
 #include "Transceiver/TransceiverFactory.hpp"
 #include "Transceiver/Transceiver.hpp"
@@ -16,7 +17,12 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QDateTime>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QStandardPaths>
+#include <QScopeGuard>
 #include <QThread>
 #include <QSerialPortInfo>
 #include <QSettings>
@@ -125,6 +131,13 @@ QString sanitizeHamlibFailure(QString const& reason)
             }
             return QObject::tr("Port %1 unavailable. Wait for Windows to enumerate the radio and try again.").arg(port);
         }
+    }
+
+    if (lower.contains("cannot change rts") || lower.contains("cannot change dtr")
+        || lower.contains("cannot set rts") || lower.contains("cannot set dtr")
+        || lower.contains("inappropriate ioctl for device") || lower.contains("enotty")) {
+        return QObject::tr("The serial adapter refused DTR/RTS control. Check the handshake and PTT wiring. "
+                           "Use the driver defaults if the interface has no modem lines.");
     }
 
     bool const hamlibTimeout =
@@ -930,12 +943,18 @@ QString normalizeHandshakeChoice(QString const& value)
 struct DecodiumTransceiverManagerPrivate
 {
     TransceiverFactory  factory;
+    decodium::cat::SerialDefaults serial;
+    QPointer<decodium::cat::BaudProbe> probe;
+    int lastGoodRate = 0;
+    int probeRate = 0;
+    QVariantMap serialOverrides;
     QPointer<Transceiver> transceiver;            // owned via deleteLater
     QPointer<QThread>     xcvThread;               // owned via deleteLater / manager shutdown
     std::atomic<unsigned> seqNum    {0};
     unsigned pendingPttOnSequence {0};
     bool netRigPtt {false};
     bool awaitingNetRx {false};
+    bool cwModeActive {false};
     // A worker blocked in an earlier CAT read can outlive a whole PTT
     // attempt. Invalidate queued ON states on release, never the OFF itself.
     std::shared_ptr<std::atomic<quint64>> pttGeneration
@@ -957,6 +976,8 @@ DecodiumTransceiverManager::DecodiumTransceiverManager(QObject* parent)
     connect(this, &DecodiumTransceiverManager::connectedChanged, this, [this]() {
         if (!m_connected) ++*d->morseGeneration;
     });
+    // Resolve the port type even on a brand new profile selecting "None".
+    m_rigName.clear();
     loadSettings();
 
     // Auto-save debounced: ogni cambio di parametro CAT salva entro 500ms.
@@ -1001,6 +1022,8 @@ DecodiumTransceiverManager::DecodiumTransceiverManager(QObject* parent)
 
 DecodiumTransceiverManager::~DecodiumTransceiverManager()
 {
+    if (d->probe)
+        d->probe->cancel();
     // QPointer is essential here.  A finished transceiver may already have
     // been destroyed by deleteLater while the queued GUI cleanup callback has
     // not run yet.  Raw pointers made the virtual xcv->stop() below call into
@@ -1088,6 +1111,223 @@ bool DecodiumTransceiverManager::pttSharesCatPort() const
     return pttPortSharesCatPort(m_serialPort, m_pttPort);
 }
 
+namespace {
+using decodium::cat::SerialDefaults;
+using decodium::cat::FrequencyQuery;
+
+// HamlibTransceiver applies this file last. Keep serial overrides out of
+// the normal preferences and never probe a potentially redirected endpoint.
+QVariantMap serialOverrides()
+{
+    const QString path = QStandardPaths::locate(QStandardPaths::AppConfigLocation, "hamlib_settings.json");
+    if (path.isEmpty())
+        return {};
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {{"invalid", true}};
+    const auto doc = QJsonDocument::fromJson(file.readAll());
+    const auto config = doc.object().value("config");
+    if (!doc.isObject() || (!config.isUndefined() && !config.isObject()))
+        return {{"invalid", true}};
+    const auto values = config.toObject();
+    QVariantMap result;
+    for (auto key : {"rig_pathname", "serial_speed", "serial_handshake", "serial_parity",
+                     "data_bits", "stop_bits", "ptt_type", "ptt_pathname", "dtr_state",
+                     "rts_state", "civaddr", "auto_power_on"}) {
+        if (values.contains(key))
+            result.insert(key, values.value(key).toVariant());
+    }
+    return result;
+}
+
+SerialDefaults modelDefaults(TransceiverFactory const& factory, QString const& name)
+{
+    SerialDefaults s;
+    const auto it = factory.supported_transceivers().constFind(name);
+    if (it == factory.supported_transceivers().cend()
+        || !it->model_number_ || it->model_number_ >= 90000)
+        return s;
+    auto const* caps = rig_get_caps(static_cast<rig_model_t>(it->model_number_));
+    if (!caps || caps->port_type != RIG_PORT_SERIAL)
+        return s;
+
+    s.minimum = caps->serial_rate_min;
+    s.maximum = caps->serial_rate_max;
+    s.dataBits = caps->serial_data_bits;
+    s.stopBits = caps->serial_stop_bits;
+    switch (caps->serial_parity) {
+    case RIG_PARITY_EVEN: s.parity = QLatin1Char('E'); break;
+    case RIG_PARITY_ODD: s.parity = QLatin1Char('O'); break;
+    case RIG_PARITY_MARK: s.parity = QLatin1Char('M'); break;
+    case RIG_PARITY_SPACE: s.parity = QLatin1Char('S'); break;
+    default: break;
+    }
+    s.handshake = caps->serial_handshake == RIG_HANDSHAKE_HARDWARE ? QStringLiteral("hardware")
+                : caps->serial_handshake == RIG_HANDSHAKE_XONXOFF ? QStringLiteral("xonxoff")
+                                                                 : QStringLiteral("none");
+    // Restrict active reads to radios with a known frequency query. Older
+    // binary Yaesu CAT and other drivers still get their own Hamlib defaults.
+    const QString make = QString::fromLatin1(caps->mfg_name);
+    const QString model = QString::fromLatin1(caps->model_name);
+    if (RIG_BACKEND_NUM(it->model_number_) == RIG_ICOM && make == "Icom" && model.startsWith("IC-"))
+        s.query = FrequencyQuery::Icom;
+    else if (make == "Kenwood" && model.startsWith("TS-"))
+        s.query = FrequencyQuery::Kenwood;
+    else if (make == "Yaesu") {
+        static QStringList const newCat = {"FT-450", "FT-450D", "FT-950", "FT-2000",
+            "FTDX-9000", "FTDX-5000", "FTDX-1200", "FT-991", "FT-891", "FTDX-3000",
+            "FTDX-101D", "FTDX-10", "FTDX-101MP", "FT-710"};
+        if (newCat.contains(model))
+            s.query = FrequencyQuery::Yaesu;
+    }
+    return s;
+}
+
+SerialDefaults resolveSerial(SerialDefaults s, DecodiumTransceiverManager const* m)
+{
+    if (m->dataBits() != "Default")
+        s.dataBits = m->dataBits().toInt();
+    if (m->stopBits() != "Default")
+        s.stopBits = m->stopBits().toInt();
+    if (m->handshake() != "Default")
+        s.handshake = m->handshake();
+    return s;
+}
+
+QString historyKey(QString const& rig, QString const& port)
+{
+    const auto key = rig.toUtf8() + '\0' + comparablePortName(port).toUtf8();
+    return QStringLiteral("CATSerialHistory/") + QString::fromLatin1(key.toHex());
+}
+
+bool rtsConflict(DecodiumTransceiverManager const* m, SerialDefaults const& s,
+                 QVariantMap const& overrides)
+{
+    return m->portType() == "serial"
+        && overrides.value("serial_handshake", s.handshake).toString().compare("hardware", Qt::CaseInsensitive) == 0
+        && overrides.value("ptt_type", m->pttMethod()).toString().compare("RTS", Qt::CaseInsensitive) == 0
+        && pttPortSharesCatPort(overrides.value("rig_pathname", m->serialPort()).toString(),
+                                overrides.value("ptt_pathname", m->pttPort()).toString());
+}
+
+bool probeAllowed(DecodiumTransceiverManager const* m, SerialDefaults const& s)
+{
+    return m->portType() == "serial" && !m->baudRate()
+        && !m->forceDtr() && !m->forceRts()
+        && (m->pttMethod() == "CAT" || m->pttMethod() == "VOX")
+        && s.parity == QLatin1Char('N') && s.dataBits == 8
+        && (s.stopBits == 1 || s.stopBits == 2)
+        && s.minimum > 0 && s.maximum > s.minimum
+        && !decodium::cat::frequencyRequest(s.query, m->civAddress()).isEmpty();
+}
+} // namespace
+
+int DecodiumTransceiverManager::effectiveBaudRate() const
+{
+    const int overrideRate = d->serialOverrides.value("serial_speed").toInt();
+    if (overrideRate > 0)
+        return overrideRate;
+    if (m_baudRate > 0)
+        return m_baudRate;
+    return d->probeRate > 0 ? d->probeRate : d->serial.preferredBaud(d->lastGoodRate);
+}
+
+QString DecodiumTransceiverManager::baudRateWarning() const
+{
+    const auto s = resolveSerial(d->serial, this);
+    if (rtsConflict(this, s, d->serialOverrides))
+        return tr("RTS/CTS and PTT cannot share RTS. Select CAT PTT, a separate PTT port or a compatible handshake.");
+    if (!d->serialOverrides.isEmpty())
+        return tr("hamlib_settings.json overrides the serial settings. Automatic speed checks are disabled.");
+    if (m_portType == "serial" && m_baudRate && !s.accepts(m_baudRate))
+        return tr("%1 baud is outside the Hamlib range for %2 (%3–%4). Check the radio or select Auto.")
+                .arg(m_baudRate).arg(m_rigName).arg(s.minimum).arg(s.maximum);
+    return {};
+}
+
+QString DecodiumTransceiverManager::serialDefaultsSummary() const
+{
+    const auto s = resolveSerial(d->serial, this);
+    if (m_portType != "serial" || s.handshake.isEmpty())
+        return {};
+    if (!d->serialOverrides.isEmpty())
+        return tr("%1 baud · Custom Hamlib configuration").arg(effectiveBaudRate());
+    const auto line = [this](QString const& name, bool canForce, bool force, bool high) {
+        if (m_pttMethod == name && pttPortSharesCatPort(m_serialPort, m_pttPort))
+            return QStringLiteral("PTT");
+        if (!canForce)
+            return tr("driver");
+        if (!force)
+            return tr("low (safety)");
+        return high ? tr("high") : tr("low");
+    };
+    const QString flow = s.handshake == "hardware" ? QStringLiteral("RTS/CTS")
+                       : s.handshake == "xonxoff" ? QStringLiteral("XON/XOFF") : tr("no flow control");
+    QString text = tr("%1 baud · %2%3%4 · %5 · DTR %6 · RTS %7")
+        .arg(effectiveBaudRate()).arg(s.dataBits).arg(s.parity).arg(s.stopBits)
+        .arg(flow, line("DTR", forceDtrAvailable(), m_forceDtr, m_dtrHigh),
+             s.handshake == "hardware" ? tr("flow control")
+                                       : line("RTS", forceRtsAvailable(), m_forceRts, m_rtsHigh));
+    if (!m_baudRate && s.maximum > s.minimum && !probeAllowed(this, s))
+        text += tr(" · Single rate, no scan");
+    return text;
+}
+
+// Only an online session reporting a frequency can update history. The
+// active profile keeps the user's requested rate, including Auto (zero).
+void DecodiumTransceiverManager::rememberSerialSettings(int verifiedBaud)
+{
+    if (m_portType != "serial" || m_serialPort.isEmpty() || verifiedBaud <= 0 || !d->serialOverrides.isEmpty())
+        return;
+    QSettings s(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
+    decodium::beginActiveSettingsProfile(s);
+    s.beginGroup(historyKey(m_rigName, m_serialPort));
+    s.setValue("verifiedBaud", verifiedBaud);
+    s.setValue("baudRate", m_baudRate);
+    s.setValue("dataBits", m_dataBits);
+    s.setValue("stopBits", m_stopBits);
+    s.setValue("handshake", m_handshake);
+    d->lastGoodRate = verifiedBaud;
+}
+
+void DecodiumTransceiverManager::loadSerialHistory(bool restoreChoices)
+{
+    QSettings s(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
+    decodium::beginActiveSettingsProfile(s);
+    s.beginGroup(historyKey(m_rigName, m_serialPort));
+    d->probeRate = 0;
+    d->lastGoodRate = s.value("verifiedBaud", 0).toInt();
+    if (!restoreChoices)
+        return;
+    // Never replay forced modem lines or a PTT assignment from history.
+    // Apply the serial choices as one transaction, exactly like a profile.
+    const bool saved = d->lastGoodRate > 0;
+    m_baudRate = saved ? qMax(0, s.value("baudRate", 0).toInt()) : 0;
+    m_dataBits = normalizeDataBitsChoice(saved ? s.value("dataBits").toString() : QString());
+    m_stopBits = normalizeStopBitsChoice(saved ? s.value("stopBits").toString() : QString());
+    m_handshake = normalizeHandshakeChoice(saved ? s.value("handshake").toString() : QString());
+    m_forceDtr = m_forceRts = m_dtrHigh = m_rtsHigh = false;
+    emit baudRateChanged();
+    emit dataBitsChanged();
+    emit stopBitsChanged();
+    emit handshakeChanged();
+    emit forceDtrChanged();
+    emit forceRtsChanged();
+    emit dtrHighChanged();
+    emit rtsHighChanged();
+}
+
+void DecodiumTransceiverManager::resetSerialDefaults()
+{
+    if (m_portType != "serial")
+        return;
+    QSettings s(QSettings::IniFormat, QSettings::UserScope, "Decodium", "Decodium3");
+    decodium::beginActiveSettingsProfile(s);
+    s.remove(historyKey(m_rigName, m_serialPort));
+    loadSerialHistory(true);
+    noteCatConfigurationChanged(tr("Serial defaults"));
+}
+
 bool DecodiumTransceiverManager::forceDtrAvailable() const
 {
     return d3ForceDtrAvailable(m_portType, m_handshake, m_pttMethod, m_serialPort, m_pttPort);
@@ -1131,6 +1371,8 @@ void DecodiumTransceiverManager::noteCatConfigurationChanged(const QString& reas
         m_serialDeviceKey.clear();
 
     ++m_catConfigurationRevision;
+    d->probeRate = 0;
+    emit serialDefaultsChanged();
     m_catConfigurationReconnectPending = true;
     qInfo().noquote()
         << "[CATDBG] Configuration revision changed"
@@ -1181,6 +1423,7 @@ void DecodiumTransceiverManager::setSerialPort(const QString& v)
     bool const changed = m_serialPort != v;
     if (changed) {
         m_serialPort = v;
+        loadSerialHistory(false);
         m_serialDeviceKey.clear();
         emit serialPortChanged();
     }
@@ -1191,7 +1434,7 @@ void DecodiumTransceiverManager::setSerialPort(const QString& v)
 
 void DecodiumTransceiverManager::setBaudRate(int v)
 {
-    if (m_baudRate == v)
+    if (v < 0 || m_baudRate == v)
         return;
     m_baudRate = v;
     emit baudRateChanged();
@@ -1397,6 +1640,21 @@ void DecodiumTransceiverManager::setSplitMode(const QString& v)
     noteCatConfigurationChanged(QStringLiteral("CAT split mode"));
 }
 
+void DecodiumTransceiverManager::setCwModeActive(bool active)
+{
+    if (d->cwModeActive == active) return;
+    d->cwModeActive = active;
+    // Keep the digital preference and the live CAT session. Never replay a
+    // previous digital offset or a manually selected VFO B as a TX request.
+    d->desired.tx_frequency(0);
+    d->desired.split(false);
+    if (auto* rig = d->transceiver.data()) {
+        QMetaObject::invokeMethod(rig, [rig, active] {
+            rig->set_cw_mode_active(active);
+        }, Qt::QueuedConnection);
+    }
+}
+
 QStringList DecodiumTransceiverManager::rigList() const
 {
     QStringList list;
@@ -1413,7 +1671,6 @@ void DecodiumTransceiverManager::setRigName(const QString& v)
     if (m_rigName == v) return;
     m_rigName = v;
     m_serialDeviceKey.clear();
-    emit rigNameChanged();
 
     using PT = TransceiverFactory::Capabilities::PortType;
     switch (d->factory.CAT_port_type(v)) {
@@ -1423,6 +1680,11 @@ void DecodiumTransceiverManager::setRigName(const QString& v)
     case PT::tci:     m_portType = "tci";     break;
     default:          m_portType = "none";    break;
     }
+    d->serial = m_portType == "serial" ? modelDefaults(d->factory, v) : SerialDefaults{};
+    d->serialOverrides = m_portType == "serial" ? serialOverrides() : QVariantMap{};
+    if (!m_loadingCatSettings && m_portType == "serial")
+        loadSerialHistory(true);
+    emit rigNameChanged();
     emit portTypeChanged();
     if (0 == m_portType.compare(QStringLiteral("network"), Qt::CaseInsensitive)) {
         QString const endpoint = defaultNetworkEndpointForRig(v);
@@ -1724,7 +1986,7 @@ static TransceiverFactory::ParameterPack buildParams(const DecodiumTransceiverMa
     }
     p.usb_port      = normalizeDevicePath(m->serialPort());
     p.tci_port      = m->tciPort();
-    p.baud          = m->baudRate();
+    p.baud          = m->effectiveBaudRate();
     p.data_bits     = parseData(m->dataBits());
     p.stop_bits     = parseStop(m->stopBits());
     p.handshake     = requestedHandshake;
@@ -1745,14 +2007,6 @@ static TransceiverFactory::ParameterPack buildParams(const DecodiumTransceiverMa
             << "transport=" << m->portType()
             << "method=" << pttMethodName(pttType);
         pttType = TransceiverFactory::PTT_method_VOX;
-    } else if (serialCat && hardwareHandshake
-               && pttType == TransceiverFactory::PTT_method_RTS
-               && pttPortSharesCatPort(p.serial_port, p.ptt_port)) {
-        qWarning().noquote()
-            << "[CATDBG] Disabling RTS PTT on the CAT port because hardware handshake owns RTS"
-            << "rig=" << p.rig_name << "port=" << p.serial_port;
-        pttType = TransceiverFactory::PTT_method_VOX;
-        p.ptt_port = QStringLiteral("None");
     }
     p.ptt_type      = pttType;
     p.civ_address   = m->civAddress();
@@ -1799,6 +2053,8 @@ static TransceiverFactory::ParameterPack buildParams(const DecodiumTransceiverMa
 // ── connectRig ────────────────────────────────────────────────────────────
 void DecodiumTransceiverManager::connectRig()
 {
+    if (d->probe)
+        return;
     if (catSuppressedByEnvironment()) {
         if (m_coldStartPowerOnPending) {
             m_coldStartPowerOnPending = false;
@@ -1888,6 +2144,11 @@ void DecodiumTransceiverManager::connectRig()
     // pathname), not necessarily a QSerialPort.  Only RIG_PORT_SERIAL may be
     // deferred, followed or leased as a serial device here.
     bool const serialTransport = lowerPortType == QStringLiteral("serial");
+    if (serialTransport && (isDefaultSerialChoice(m_serialPort)
+                            || normalizedSerialPortName(m_serialPort).isEmpty())) {
+        emit errorOccurred(tr("Select the radio's CAT serial port first."));
+        return;
+    }
     if (serialTransport && !isHamRadioDeluxeRig(m_rigName)) {
         if (!serialPortCurrentlyAvailable(m_serialPort))
             followRadioToNewPort();
@@ -1924,6 +2185,79 @@ void DecodiumTransceiverManager::connectRig()
         return;
     }
 
+    const auto settings = resolveSerial(d->serial, this);
+    if (serialTransport) {
+        const auto current = serialOverrides();
+        if (d->serialOverrides != current) {
+            d->serialOverrides = current;
+            emit serialDefaultsChanged();
+        }
+    }
+    if (rtsConflict(this, settings, d->serialOverrides)) {
+        const QString why = baudRateWarning();
+        if (m_coldStartPowerOnPending) {
+            m_coldStartPowerOnPending = m_coldStartPowerOnWakeSent = false;
+            emit radioActionCompleted(QStringLiteral("Power on"), false, why);
+        }
+        emit errorOccurred(why);
+        return;
+    }
+    // Custom Hamlib configuration can redirect the serial endpoint or
+    // control modem lines. Leave that endpoint exclusively to Hamlib.
+    if (serialTransport && !m_baudRate && !m_coldStartPowerOnPending && d->serialOverrides.isEmpty()
+        && probeAllowed(this, settings)) {
+        const QString port = normalizeDevicePath(m_serialPort);
+        auto const rates = settings.rates(effectiveBaudRate());
+        // An existing DecoPort multiplexer can retain its lease across CAT
+        // restarts. Let the normal sharing/reservation path handle that case.
+        if (rates.size() > 1 && decodium::ports::SerialPortRegistry::ownerForPort(port).isEmpty()) {
+            m_catPortLease = decodium::ports::SerialPortRegistry::acquire(
+                {port}, tr("CAT speed check (%1)").arg(m_rigName));
+            if (!m_catPortLease.isValid()) {
+                scheduleTransientReconnect(tr("CAT port is busy"));
+                return;
+            }
+            const auto revision = m_catConfigurationRevision;
+            const auto serial = m_transientCatReconnectSerial;
+            d->probe = new decodium::cat::BaudProbe(this, settings, m_civAddress, rates,
+                [this, revision, serial](int rate, QString const& error) {
+                    d->probe = nullptr;
+                    m_catPortLease.release();
+                    if (revision != m_catConfigurationRevision || serial != m_transientCatReconnectSerial)
+                        return;
+                    if (rate <= 0) {
+                        setConnecting(false);
+                        if (revision != m_catConfigurationRevision || serial != m_transientCatReconnectSerial)
+                            return;
+                        if (m_transientCatRetryCount > 0)
+                            scheduleTransientReconnect(error);
+                        else
+                            emit errorOccurred(error);
+                        return;
+                    }
+                    d->probeRate = rate;
+                    emit serialDefaultsChanged();
+                    if (revision == m_catConfigurationRevision && serial == m_transientCatReconnectSerial)
+                        startRigSession();
+                });
+            setConnecting(true);
+            emit statusUpdate(tr("Checking CAT speed on %1 for %2…").arg(port, m_rigName));
+            if (d->probe && revision == m_catConfigurationRevision)
+                d->probe->start(port, forceDtrAvailable(), forceRtsAvailable());
+            return;
+        }
+    }
+    startRigSession();
+}
+
+void DecodiumTransceiverManager::startRigSession()
+{
+    const QString lowerPortType = m_portType.trimmed().toLower();
+    // Keep 'connecting' continuous across the probe-to-worker handoff.
+    auto const resetOnFailure = qScopeGuard([this] {
+        if (!d->transceiver && !d->probe)
+            setConnecting(false);
+    });
     emit statusUpdate("Connessione a " + m_rigName + "…");
 
     // Thread senza parent: sarà gestito via QThread::finished + deleteLater
@@ -2120,8 +2454,10 @@ void DecodiumTransceiverManager::connectRig()
         && params.rig_name.contains(QStringLiteral("rigctl"), Qt::CaseInsensitive)
         && lowerPortType == QStringLiteral("network");
     m_startupPttBlocked = true;
-    QTimer::singleShot(5000, this, [this, xcv]() {
-        if (d->transceiver == xcv && m_connected) {
+    // A slow rig may still be starting at five seconds. Never miss the
+    // release permanently, and never let an old timer unlock a new rig.
+    QTimer::singleShot(5000, this, [this, worker = QPointer<Transceiver>(xcv)]() {
+        if (worker && d->transceiver == worker) {
             m_startupPttBlocked = false;
             qInfo().noquote() << "[CATDBG] CAT startup PTT guard released";
         }
@@ -2180,8 +2516,8 @@ void DecodiumTransceiverManager::connectRig()
                 // finished signal has guaranteed that rig_close() completed.
                 m_catPortLease.release();
                 if (reconnect) {
-                    QTimer::singleShot(0, this, [this]() {
-                        if (!d->transceiver && !d->xcvThread) {
+                    QTimer::singleShot(0, this, [this, serial = m_transientCatReconnectSerial]() {
+                        if (serial == m_transientCatReconnectSerial && !d->transceiver && !d->xcvThread) {
                             connectRig();
                         }
                     });
@@ -2196,8 +2532,9 @@ void DecodiumTransceiverManager::connectRig()
     // Aggiornamenti di stato dal rig → main thread
     connect(xcv, &Transceiver::update,
             this,
-            [this, xcv, attemptConfigurationRevision](Transceiver::TransceiverState const& state, unsigned sequence) {
-                if (d->transceiver != xcv) {
+            [this, xcv, attemptConfigurationRevision, baud = params.baud, recorded = false]
+            (Transceiver::TransceiverState const& state, unsigned sequence) mutable {
+                if (d->transceiver != xcv || m_disconnectInProgress) {
                     return;
                 }
                 if (attemptConfigurationRevision != m_catConfigurationRevision) {
@@ -2235,6 +2572,10 @@ void DecodiumTransceiverManager::connectRig()
                     auto const requestedDbSnr = d->desired.dbsnr();
                     auto const requestedTrPeriod = d->desired.trperiod();
                     d->desired = state;
+                    if (d->cwModeActive) {
+                        d->desired.tx_frequency(0);
+                        d->desired.split(false);
+                    }
                     // Telemetry from a radio which has not released yet
                     // must not turn a later unrelated write into an ON.
                     if (d->awaitingNetRx) d->desired.ptt(false);
@@ -2268,6 +2609,10 @@ void DecodiumTransceiverManager::connectRig()
                 bool    spl  = state.split();
                 bool    onl  = state.online();
 
+                if (onl && !recorded && freq > 0 && std::isfinite(freq)) {
+                    rememberSerialSettings(baud);
+                    recorded = true;
+                }
                 bool const connectionStateChanged = m_connected != onl;
                 bool const becameOnline = connectionStateChanged && onl;
                 if (connectionStateChanged) {
@@ -2315,7 +2660,7 @@ void DecodiumTransceiverManager::connectRig()
                 }
                 // A crossed Fake It dial echo can trigger a split write, which
                 // would release the PTT requested by the newer transaction.
-                bool const staleSplit = crossedInTransit && onl && !becameOnline
+                bool const staleSplit = !d->cwModeActive && crossedInTransit && onl && !becameOnline
                     && m_splitMode.compare(QStringLiteral("emulate"), Qt::CaseInsensitive) == 0;
                 if (!staleSplit && freq > 0 && m_frequency != freq) {
                     double const previousFrequency = m_frequency;
@@ -2329,7 +2674,11 @@ void DecodiumTransceiverManager::connectRig()
                         << "ptt=" << ptt;
                     emit frequencyChanged();
                 }
-                if (!staleSplit && txf > 0 && m_txFrequency != txf) { m_txFrequency = txf; emit txFrequencyChanged(); }
+                if (d->cwModeActive && !spl) txf = 0;
+                if (!staleSplit && (txf > 0 || d->cwModeActive) && m_txFrequency != txf) {
+                    m_txFrequency = txf;
+                    emit txFrequencyChanged();
+                }
                 if (!staleSplit && m_mode != mode) { m_mode = mode; emit modeChanged(); }
                 // The worker forces an update after set(). Only the latest
                 // transaction can acknowledge an ON, even if an old ON was
@@ -2424,8 +2773,11 @@ void DecodiumTransceiverManager::connectRig()
     connect(xcv, &Transceiver::failure,
             this,
             [this, attemptRig, attemptPortType, attemptSerial, attemptNetwork, attemptTci,
+             session = m_transientCatReconnectSerial,
              attemptBaud, attemptHandshake, attemptPtt, attemptPttPort,
              attemptAutoPowerOn, attemptConfigurationRevision](QString const& reason) {
+                if (m_disconnectInProgress || session != m_transientCatReconnectSerial)
+                    return;
                 if (attemptConfigurationRevision != m_catConfigurationRevision) {
                     qInfo().noquote()
                         << "[CATDBG] Ignoring stale CAT session failure"
@@ -2481,7 +2833,8 @@ void DecodiumTransceiverManager::connectRig()
                     emit radioActionCompleted(QStringLiteral("Power on"), false, powerOnReason);
                     emit errorOccurred(QStringLiteral("CAT failure: ") + powerOnReason);
                 } else if (startupAttempt && isSerialPortMissingFailure(reason)) {
-                    emit statusUpdate(shownReason + QStringLiteral(" Ritento CAT a breve..."));
+                    emit statusUpdate(shownReason);
+                    scheduleTransientReconnect(reason);
                 } else if (startupAttempt && isTransientCatIoFailure(reason)) {
                     emit statusUpdate(QStringLiteral("CAT non connesso: ") + shownReason);
                 } else if ((wasConnected || recovering) && isTransientCatIoFailure(reason)
@@ -2513,7 +2866,8 @@ void DecodiumTransceiverManager::connectRig()
 
     // Avvia il transceiver sul suo thread tramite lambda (no Q_ARG / metatype)
     unsigned seq = ++(d->seqNum);
-    QMetaObject::invokeMethod(xcv, [xcv, seq]() {
+    QMetaObject::invokeMethod(xcv, [xcv, seq, cw = d->cwModeActive]() {
+        xcv->set_cw_mode_active(cw);
         xcv->start(seq);
     }, Qt::QueuedConnection);
 }
@@ -2541,6 +2895,9 @@ void DecodiumTransceiverManager::disconnectRigInternal(bool reconnectAfterDiscon
     m_transientCatReconnectPending = false;
     m_reconnectAfterDisconnect = reconnectAfterDisconnect;
 
+    if (!reconnectAfterDisconnect)
+        m_transientCatRetryCount = 0;
+
     // A public disconnect cancels a queued reconnect.  An internal reconnect
     // request leaves it armed so the thread-finished callback can start the
     // next session only after the old serial handle has really been closed.
@@ -2548,12 +2905,20 @@ void DecodiumTransceiverManager::disconnectRigInternal(bool reconnectAfterDiscon
         return;
     }
 
+    if (d->probe) {
+        d->probe->cancel();
+        d->probe = nullptr;
+        m_catPortLease.release();
+    }
     setConnecting(false);
     if (!d->transceiver && !d->xcvThread) {
         m_disconnectInProgress = false;
         if (m_reconnectAfterDisconnect) {
             m_reconnectAfterDisconnect = false;
-            QTimer::singleShot(0, this, [this]() { connectRig(); });
+            QTimer::singleShot(0, this, [this, serial = m_transientCatReconnectSerial]() {
+                if (serial == m_transientCatReconnectSerial && !m_connected && !m_connecting)
+                    connectRig();
+            });
         }
         return;
     }
@@ -2584,8 +2949,14 @@ void DecodiumTransceiverManager::disconnectRigInternal(bool reconnectAfterDiscon
         m_disconnectInProgress = false;
         bool const reconnect = m_reconnectAfterDisconnect;
         m_reconnectAfterDisconnect = false;
+        m_catPortLease.release();
         if (reconnect) {
-            QTimer::singleShot(0, this, [this]() { connectRig(); });
+            QTimer::singleShot(0, this, [this, serial = m_transientCatReconnectSerial]() {
+                if (serial == m_transientCatReconnectSerial && !m_connected && !m_connecting)
+                    connectRig();
+            });
+        } else if (m_catLineRelease) {
+            m_catLineRelease();
         }
     } else {
         if (xcv) {
@@ -2671,8 +3042,9 @@ void DecodiumTransceiverManager::scheduleTransientReconnect(const QString& reaso
                           .arg(m_transientCatRetryCount)
                           .arg(maxRetries));
 
-    QTimer::singleShot(delayMs, this, [this]() {
-        restartTransientCatConnectionNonBlocking();
+    QTimer::singleShot(delayMs, this, [this, serial = m_transientCatReconnectSerial]() {
+        if (serial == m_transientCatReconnectSerial)
+            restartTransientCatConnectionNonBlocking();
     });
 }
 
@@ -2810,6 +3182,7 @@ void DecodiumTransceiverManager::setRigFrequency(double hz)
 
 void DecodiumTransceiverManager::setRigTxFrequency(double hz)
 {
+    if (d->cwModeActive) return;
     double const rxHz = d->desired.frequency() > 0
         ? static_cast<double>(d->desired.frequency())
         : m_frequency;
@@ -2865,7 +3238,7 @@ void DecodiumTransceiverManager::setRigTxFrequency(double hz)
 
 bool DecodiumTransceiverManager::prepareSatelliteHalfDuplex(double rxHz, double txHz)
 {
-    if (!m_connected || rxHz <= 0.0 || txHz <= 0.0 || qFuzzyCompare(rxHz + 1.0, txHz + 1.0)) {
+    if (d->cwModeActive || !m_connected || rxHz <= 0.0 || txHz <= 0.0 || qFuzzyCompare(rxHz + 1.0, txHz + 1.0)) {
         return false;
     }
     if (m_splitMode.trimmed().compare(QStringLiteral("rig"), Qt::CaseInsensitive) != 0) {
@@ -2922,6 +3295,10 @@ bool DecodiumTransceiverManager::restoreSatelliteHalfDuplexRx(double rxHz)
 
 void DecodiumTransceiverManager::setRigTxFrequencyAndPtt(double hz, bool on)
 {
+    if (d->cwModeActive) {
+        setRigPtt(on);
+        return;
+    }
     if (on && d->awaitingNetRx) {
         qWarning().noquote() << "[TX-TL] cat_ptt_blocked_waiting_for_rx";
         emit pttOnRejected();
@@ -2975,6 +3352,10 @@ void DecodiumTransceiverManager::setRigTxFrequencyAndPtt(double hz, bool on)
 
 void DecodiumTransceiverManager::setRigTxFrequencyAndPttAsync(double hz, bool on, int onValidMs, int offAfterMs)
 {
+    if (d->cwModeActive) {
+        setRigPttWithDeadline(on, onValidMs, offAfterMs);
+        return;
+    }
     if (on && d->awaitingNetRx) {
         qWarning().noquote() << "[TX-TL] cat_ptt_blocked_waiting_for_rx";
         emit pttOnRejected();
@@ -3354,6 +3735,8 @@ bool DecodiumTransceiverManager::followRadioToNewPort()
     qInfo().noquote() << "[CATDBG] CAT port followed the radio:" << m_serialPort
                       << "->" << matches.first();
     m_serialPort = matches.first();
+    loadSerialHistory(false);
+    emit serialDefaultsChanged();
     emit serialPortChanged();
     return true;
 }
@@ -3623,6 +4006,11 @@ void DecodiumTransceiverManager::loadSettings()
     decodium::cat::ConfigurationSnapshot const previousConfiguration =
         catConfigurationSnapshot();
 
+    const bool autoConnect = m_catAutoConnect;
+    const bool audioStart = m_audioAutoStart;
+    const bool strictMatch = m_hrdStrictRadioMatch;
+    const double tciGain = m_tciRxGainDb;
+
     // A profile is a single CAT configuration transaction.  Do not let
     // setRigName() reopen the old session halfway through loading the new
     // endpoint, line settings and PTT configuration.
@@ -3633,35 +4021,34 @@ void DecodiumTransceiverManager::loadSettings()
     auto get = [&](const QString& k, const QVariant& def) { return s.value(k, def); };
     bool const hasSavedCivAddress = s.contains(QStringLiteral("civAddress"));
     int const savedCivAddress = qBound(0, get(QStringLiteral("civAddress"), 0).toInt(), 0xff);
-    m_serialPort   = normalizeDevicePath(get("serialPort",   m_serialPort).toString());
-    m_baudRate     = get("baudRate",     m_baudRate).toInt();
-    m_dataBits     = normalizeDataBitsChoice(get("dataBits",     m_dataBits).toString());
-    m_stopBits     = normalizeStopBitsChoice(get("stopBits",     m_stopBits).toString());
-    m_handshake    = normalizeHandshakeChoice(get("handshake",    m_handshake).toString());
-    m_forceDtr     = get("forceDtr",     m_forceDtr).toBool();
-    m_dtrHigh      = get("dtrHigh",      m_dtrHigh).toBool();
-    m_forceRts     = get("forceRts",     m_forceRts).toBool();
-    m_rtsHigh      = get("rtsHigh",      m_rtsHigh).toBool();
-    m_networkPort  = get("networkPort",  m_networkPort).toString();
-    m_tciPort      = get("tciPort",      m_tciPort).toString();
-    m_pttMethod    = get("pttMethod",    m_pttMethod).toString().trimmed().toUpper();
+    m_serialPort   = normalizeDevicePath(get("serialPort", QString()).toString());
+    m_baudRate     = qMax(0, get("baudRate", 0).toInt());
+    m_dataBits     = normalizeDataBitsChoice(get("dataBits", "Default").toString());
+    m_stopBits     = normalizeStopBitsChoice(get("stopBits", "Default").toString());
+    m_handshake    = normalizeHandshakeChoice(get("handshake", "Default").toString());
+    m_forceDtr     = get("forceDtr", false).toBool();
+    m_dtrHigh      = get("dtrHigh", false).toBool();
+    m_forceRts     = get("forceRts", false).toBool();
+    m_rtsHigh      = get("rtsHigh", false).toBool();
+    m_networkPort  = get("networkPort", "localhost:4532").toString();
+    m_tciPort      = get("tciPort", "localhost:50001").toString();
+    m_pttMethod    = get("pttMethod", "CAT").toString().trimmed().toUpper();
     if (m_pttMethod.isEmpty())
         m_pttMethod = QStringLiteral("CAT");
-    m_pttPort      = normalizeDevicePath(get("pttPort",      m_pttPort).toString());
+    m_pttPort      = normalizeDevicePath(get("pttPort", "CAT").toString());
     bool const hasModernSplitMode = s.contains(QStringLiteral("splitMode"));
-    m_splitMode    = get("splitMode",    m_splitMode).toString();
-    m_catKeepAlive = get("catKeepAlive", m_catKeepAlive).toBool();
-    int const rawPollInterval = get("pollInterval", m_pollInterval).toInt();
+    m_splitMode    = get("splitMode", "none").toString();
+    m_catKeepAlive = get("catKeepAlive", false).toBool();
+    int const rawPollInterval = get("pollInterval", 1).toInt();
     int const secondsPart = rawPollInterval & 0xffff;
     m_pollInterval = qBound(1, secondsPart > 0 ? secondsPart : rawPollInterval, 99);
-    m_catAutoConnect = get("catAutoConnect", m_catAutoConnect).toBool();
-    m_audioAutoStart = get("audioAutoStart", m_audioAutoStart).toBool();
-    m_hrdStrictRadioMatch = get("hrdStrictRadioMatch", m_hrdStrictRadioMatch).toBool();
-    bool const legacyTciAudioFlag = (rawPollInterval & tci__audio) == tci__audio;
-    m_tciAudioEnabled = get("tciAudioEnabled", m_tciAudioEnabled || legacyTciAudioFlag).toBool();
-    m_tciRxGainDb = qBound(-60.0, get("tciRxGainDb", m_tciRxGainDb).toDouble(), 20.0);
+    m_catAutoConnect = get("catAutoConnect", false).toBool();
+    m_audioAutoStart = get("audioAutoStart", false).toBool();
+    m_hrdStrictRadioMatch = get("hrdStrictRadioMatch", true).toBool();
+    m_tciAudioEnabled = get("tciAudioEnabled", true).toBool();
+    m_tciRxGainDb = qBound(-60.0, get("tciRxGainDb", -20.0).toDouble(), 20.0);
     // setRigName DOPO gli altri per aggiornare portType correttamente
-    QString rig = get("rigName", m_rigName).toString();
+    QString rig = get("rigName", "None").toString();
     s.endGroup();
     if (!hasModernSplitMode || m_splitMode.trimmed().isEmpty()) {
         m_splitMode = splitModeNameFromLegacyValue(s.value(QStringLiteral("SplitMode")), m_splitMode);
@@ -3671,8 +4058,11 @@ void DecodiumTransceiverManager::loadSettings()
     // setRigName supplies a Hamlib/model default for a newly selected radio.
     // Do not let that default overwrite a CI-V address the operator saved for
     // this CAT configuration/profile.
-    if (hasSavedCivAddress && m_civAddress != savedCivAddress) {
-        m_civAddress = savedCivAddress;
+    const int address = hasSavedCivAddress ? savedCivAddress
+        : previousConfiguration.rigName == rig ? defaultCivAddressForRig(rig, d->factory)
+                                                : m_civAddress;
+    if (m_civAddress != address) {
+        m_civAddress = address;
         emit civAddressChanged();
     }
     bool networkEndpointNormalized = false;
@@ -3688,14 +4078,40 @@ void DecodiumTransceiverManager::loadSettings()
         emit networkPortChanged();
     }
     enforceForceLineAvailability();
+    loadSerialHistory(false);
     m_loadingCatSettings = false;
 
     decodium::cat::ConfigurationSnapshot const currentConfiguration =
         catConfigurationSnapshot();
+    // Reloading the same model can still change every serial control.
+    // Notify bindings after all choices have been resolved together.
+    if (previousConfiguration.serialPort != m_serialPort) emit serialPortChanged();
+    if (previousConfiguration.baudRate != m_baudRate) emit baudRateChanged();
+    if (previousConfiguration.dataBits != m_dataBits) emit dataBitsChanged();
+    if (previousConfiguration.stopBits != m_stopBits) emit stopBitsChanged();
+    if (previousConfiguration.handshake != m_handshake) emit handshakeChanged();
+    if (previousConfiguration.forceDtr != m_forceDtr) emit forceDtrChanged();
+    if (previousConfiguration.forceRts != m_forceRts) emit forceRtsChanged();
+    if (previousConfiguration.dtrHigh != m_dtrHigh) emit dtrHighChanged();
+    if (previousConfiguration.rtsHigh != m_rtsHigh) emit rtsHighChanged();
+    if (previousConfiguration.pttPort != m_pttPort) emit pttPortChanged();
+    if (previousConfiguration.pttMethod != m_pttMethod) emit pttMethodChanged();
+    if (previousConfiguration.splitMode != m_splitMode) emit splitModeChanged();
+    if (previousConfiguration.networkPort != m_networkPort) emit networkPortChanged();
+    if (previousConfiguration.tciPort != m_tciPort) emit tciPortChanged();
+    if (previousConfiguration.pollInterval != m_pollInterval) emit pollIntervalChanged();
+    if (previousConfiguration.catKeepAlive != m_catKeepAlive) emit catKeepAliveChanged();
+    if (previousConfiguration.tciAudioEnabled != m_tciAudioEnabled) emit tciAudioEnabledChanged();
+    if (autoConnect != m_catAutoConnect) emit catAutoConnectChanged();
+    if (audioStart != m_audioAutoStart) emit audioAutoStartChanged();
+    if (strictMatch != m_hrdStrictRadioMatch) emit hrdStrictRadioMatchChanged();
+    if (tciGain != m_tciRxGainDb) emit tciRxGainDbChanged();
     if (currentConfiguration.endpointDiffers(previousConfiguration))
         m_serialDeviceKey.clear();
     if (currentConfiguration != previousConfiguration)
         noteCatConfigurationChanged(QStringLiteral("CAT profile"));
+    else
+        emit serialDefaultsChanged();
 }
 
 void DecodiumTransceiverManager::requestVoiceControl(const QString& key, double value, bool write)

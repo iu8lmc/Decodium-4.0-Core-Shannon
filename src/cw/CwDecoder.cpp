@@ -44,6 +44,10 @@ constexpr float kMaxCostJump = 0.15f;
 constexpr float kMaxToneDriftHz = 45.0f;
 constexpr float kMaxSpeedDriftWpm = 6.0f;
 constexpr int kRequiredQualityFrames = 3;
+// Keep the cursor still while the pitch alternates between spectrum bins.
+// Five consecutive 32 ms readings are independent of the audio packet size.
+constexpr int kMarkerFrames = 5;
+constexpr double kFrameSeconds = GGMorse::kDefaultSamplesPerFrame / double(GGMorse::kBaseSampleRate);
 
 } // namespace
 
@@ -77,6 +81,8 @@ void CwDecoder::setSampleRate(int sampleRate)
 
 void CwDecoder::setTone(int hz)
 {
+    m_markerFrames = 0;
+    m_newMarkerTone = 0;
     // A fixed pitch is not an Auto measurement. Wait for updateScope() to
     // process a full frame, keeping the Morse history and pending samples.
     if (m_tone > 0 && hz <= 0)
@@ -85,17 +91,15 @@ void CwDecoder::setTone(int hz)
     applyDecodeParameters();
 }
 
-int CwDecoder::toneForHold() const
+int CwDecoder::validatedAutoTone(double recentSeconds) const
 {
     // toneHz() deliberately survives silence. Require a current reading that
     // passed the same stability and quality checks as decoded characters.
     if (m_tone || m_qualityStreak < kRequiredQualityFrames || !m_scope.reading
         || m_toneHz < 200 || m_toneHz > 1200)
         return 0;
-    // The analysis window spans three seconds. Look for an actual mark
-    // in the last second, allowing the operator to click between letters.
     const auto& signal = m_scope.signal;
-    const auto recent = signal.cend() - signal.size() / 3;
+    const auto recent = signal.cend() - qRound(signal.size() * recentSeconds / GGMorse::kMaxWindowToAnalyze_s);
     const bool active = std::any_of(recent, signal.cend(),
         [this](float value) { return value > m_scope.level; });
     return active ? qRound(m_toneHz) : 0;
@@ -167,19 +171,16 @@ QString CwDecoder::drain()
         return maxBytes;
     };
 
-    // Il segnale lo rifa' a ogni fotogramma sull'intera finestra: basta
-    // l'ultimo. La soglia invece la accoda, e se non la si prende cresce.
+    // La soglia viene accodata: se non la si prende cresce.
     GGMorse::SignalF signal;
     GGMorse::ThresholdF thresholds;
-    bool fresh = false;
 
     for (;;) {
         served = false;
         m_morse->decode(feeder);
         if (!served)
             break;   // l'audio in mano e' finito: il resto arriva dopo
-        if (m_morse->takeSignalF(signal) > 0)
-            fresh = true;
+        const bool newFrame = m_morse->takeSignalF(signal) > 0;
         m_morse->takeThresholdF(thresholds);
 
         // Il costo dice quanto i tempi misurati somigliano a del Morse vero.
@@ -220,6 +221,8 @@ QString CwDecoder::drain()
             m_toneHz = tone;
             m_wpm = static_cast<int>(std::lround(speed));
         }
+        if (newFrame)
+            updateScope(signal);
 
         // Si svuota comunque: quello che non vale si butta, non si accumula.
         GGMorse::TxRx decoded;
@@ -235,9 +238,6 @@ QString CwDecoder::drain()
             m_last = ch;
         }
     }
-
-    if (fresh)
-        updateScope(signal);
 
     // Quello che e' stato consumato non serve piu'; il resto aspetta il pezzo
     // successivo di audio.
@@ -265,14 +265,29 @@ void CwDecoder::updateScope(const std::vector<float>& signal)
     for (std::size_t i = 0; i < signal.size(); ++i)
         m_scope.signal[static_cast<qsizetype>(i)] = peak > 0 ? signal[i] / peak : 0.0f;
     m_scope.level = peak > 0 ? std::min(1.0f, static_cast<float>(mean * stats.signalThreshold) / peak) : 0.0f;
+    // Auto pitch is the centre of a discrete spectrum bin.
+    const bool sameBin = m_scope.pitch == stats.estimatedPitch_Hz;
     m_scope.pitch = stats.estimatedPitch_Hz;
     m_scope.speed = stats.estimatedSpeed_wpm;
     m_scope.cost = stats.costFunction;
     m_scope.reading = stats.costFunction < kMaxCost && stats.estimatedPitch_Hz > 0;
+
+    if (m_tone || m_qualityStreak < kRequiredQualityFrames) {
+        m_markerFrames = 0;
+        return;
+    }
+    m_markerFrames = sameBin ? std::min(m_markerFrames + 1, kMarkerFrames) : 1;
+    // Only a mark in this frame may move the cursor. Keep the last
+    // valid position even if a large packet ends in silence.
+    if (m_markerFrames >= kMarkerFrames) {
+        if (const int hz = validatedAutoTone(kFrameSeconds); hz > 0)
+            m_newMarkerTone = hz;
+    }
 }
 
 QString CwDecoder::feed(const qint16* samples, int count)
 {
+    m_newMarkerTone = 0;
     if (!m_morse || !samples || count <= 0)
         return {};
     m_pending.append(reinterpret_cast<const char*>(samples),

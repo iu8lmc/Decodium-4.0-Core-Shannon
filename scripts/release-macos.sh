@@ -7,7 +7,11 @@ Usage:
   scripts/release-macos.sh [<version>] [--publish] [--repo owner/repo]
                            [--compat-macos 15.0] [--skip-compat-check]
                            [--codesign-identity "-"]
-                           [--asset-suffix macos-sequoia-arm64]
+                           [--asset-suffix macos-arm64]
+
+Release defaults:
+  Intel          macos-x86_64   macOS 13.0 or later
+  Apple Silicon  macos-arm64    macOS 15.0 or later
 
 Examples:
   scripts/release-macos.sh
@@ -39,7 +43,7 @@ VERSION="$("${REPO_ROOT}/scripts/ci/resolve-release-version.sh" "${VERSION_RAW}"
 
 PUBLISH=0
 REPO="elisir80/Decodium-4.0-Core-Shannon"
-COMPAT_MACOS="15.0"
+COMPAT_MACOS=""
 SKIP_COMPAT_CHECK=0
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 ASSET_SUFFIX=""
@@ -55,11 +59,17 @@ check_bundle_compatibility() {
   local compat_macos="$2"
   local has_absolute_deps=0
   local has_bad_minos=0
+  local has_bad_arch=0
   local has_bad_bundle_paths=0
   local has_bad_rpaths=0
 
   while IFS= read -r file_path; do
     if ! file "$file_path" | grep -q "Mach-O"; then
+      continue
+    fi
+    if ! lipo "$file_path" -verify_arch "$ARCH_LABEL"; then
+      echo "error: missing ${ARCH_LABEL} architecture in ${file_path}"
+      has_bad_arch=1
       continue
     fi
 
@@ -103,8 +113,13 @@ check_bundle_compatibility() {
     done < <(otool -l "$file_path" | awk '/LC_RPATH/{flag=1; next} flag && $1=="path"{print $2; flag=0}')
 
     local minos
-    minos="$(otool -l "$file_path" | awk '/LC_BUILD_VERSION/{s=1} s && $1=="minos"{print $2; exit}')"
-    if [[ -n "$minos" ]] && version_gt "$minos" "$compat_macos"; then
+    # Universal frameworks can have different deployment targets per slice.
+    minos="$(otool -arch "$ARCH_LABEL" -l "$file_path" | awk '
+      $1 == "cmd" { cmd = $2 }
+      cmd == "LC_BUILD_VERSION" && $1 == "minos" { print $2 }
+      cmd == "LC_VERSION_MIN_MACOSX" && $1 == "version" { print $2 }
+    ')"
+    if [[ -z "$minos" ]] || version_gt "$minos" "$compat_macos"; then
       echo "error: incompatible min deployment target:"
       echo "  ${file_path} -> minos ${minos} (required <= ${compat_macos})"
       has_bad_minos=1
@@ -133,7 +148,7 @@ check_bundle_compatibility() {
     fi
   done
 
-  if [[ "$has_absolute_deps" -ne 0 || "$has_bad_minos" -ne 0 || "$has_bad_bundle_paths" -ne 0 || "$has_bad_rpaths" -ne 0 ]]; then
+  if [[ "$has_bad_arch" -ne 0 || "$has_absolute_deps" -ne 0 || "$has_bad_minos" -ne 0 || "$has_bad_bundle_paths" -ne 0 || "$has_bad_rpaths" -ne 0 ]]; then
     return 1
   fi
   return 0
@@ -428,10 +443,13 @@ ARCH="$(uname -m)"
 
 if [[ "$ARCH" == "x86_64" ]]; then
   ARCH_LABEL="x86_64"
+  COMPAT_MACOS="${COMPAT_MACOS:-13.0}"
 elif [[ "$ARCH" == "arm64" || "$ARCH" == "aarch64" ]]; then
   ARCH_LABEL="arm64"
+  COMPAT_MACOS="${COMPAT_MACOS:-15.0}"
 else
-  ARCH_LABEL="$ARCH"
+  echo "error: unsupported macOS architecture: $ARCH" >&2
+  exit 1
 fi
 
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 8)"

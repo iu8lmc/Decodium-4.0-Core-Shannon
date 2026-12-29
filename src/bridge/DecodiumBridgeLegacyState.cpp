@@ -504,6 +504,7 @@ void DecodiumBridge::syncLegacyBackendState()
         bool legacyModeChanged = false;
         if (m_mode != legacyMode) {
             m_mode = legacyMode;
+            syncCwCatSplitPolicy();
             m_ft2RingEnabled.store(m_mode == QStringLiteral("FT2"), std::memory_order_release);
             if (m_audioSink) {
                 bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);

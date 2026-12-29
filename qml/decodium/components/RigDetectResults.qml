@@ -20,6 +20,8 @@ Popup {
     property color bgDeep:        bridge.themeManager.bgDeep
 
     property var candidates: []
+    readonly property bool canConfigureRadio: !!bridge.catManager
+                                              && (!bridge.catBackend || bridge.catBackend === "hamlib")
     // Testo che precede l'elenco: al primo avvio spiega perche' compare da solo.
     property string introText: ""
     // La scansione passiva non deve contraddire una CAT gia' attiva. Questo
@@ -52,37 +54,45 @@ Popup {
         root.open()
     }
 
-    // Applica un candidato. La radio si imposta per PRIMA: il backend, ricevuto
-    // il nome, applica da solo i suoi valori predefiniti (velocita', indirizzo
-    // CI-V), che poi affiniamo con quelli rilevati.
-    function applyCandidate(candidate, withAudio) {
+    // A USB chip may be common to several radios. Only an explicit model
+    // identity can replace a rig, and it must resolve in this Hamlib build.
+    function matchedRig(candidate) {
+        const cat = bridge.catManager
+        if (!canConfigureRadio || !candidate || candidate.exactModel !== true || !candidate.rigToken)
+            return ""
+        const list = cat.rigList || []
+        const normalize = function(name) { return String(name || "").toLowerCase().replace(/[-_\s]/g, "") }
+        const label = normalize(candidate.rigLabel)
+        const token = normalize(candidate.rigToken)
+        const matches = []
+        for (let i = 0; i < list.length; ++i) {
+            const name = String(list[i]).trim()
+            const normalized = normalize(name)
+            if (normalized === label)
+                return name
+            if (normalized === token || normalize(name.replace(/^\S+\s+/, "")) === token)
+                matches.push(name)
+        }
+        return matches.length === 1 ? matches[0] : ""
+    }
+
+    function usePortOnly(candidate) {
         var cat = bridge.catManager
-        if (!candidate || !cat)
+        if (!canConfigureRadio || !candidate || !candidate.catPort)
             return
-        var token = String(candidate.rigToken || "")
-        if (token.length > 0 && cat.rigList) {
-            var list = cat.rigList || []
-            var wanted = token.toLowerCase().replace(/[-_ ]/g, "")
-            var best = ""
-            for (var i = 0; i < list.length; ++i) {
-                var normalized = String(list[i]).toLowerCase().replace(/[-_ ]/g, "")
-                if (normalized.indexOf(wanted) < 0)
-                    continue
-                // A parita' di corrispondenza vince la voce piu' breve: fra
-                // "FT-991" e "FT-991A" si sceglie quella che combacia davvero.
-                if (best === "" || String(list[i]).length < best.length)
-                    best = String(list[i])
-            }
-            if (best !== "")
-                cat.rigName = best
-        }
-        if (candidate.catPort) {
-            if (cat.refreshPorts)
-                cat.refreshPorts()
-            cat.serialPort = candidate.catPort
-        }
-        if (candidate.baudRate > 0)
-            cat.baudRate = candidate.baudRate
+        cat.serialPort = candidate.catPort
+        if (cat.refreshPorts)
+            cat.refreshPorts()
+    }
+
+    function applyCandidate(candidate, withAudio) {
+        var rig = matchedRig(candidate)
+        if (!rig || !candidate.catPort)
+            return
+        // Model selection restores the serial history for the selected port.
+        // A passive scan cannot measure the current baud rate.
+        usePortOnly(candidate)
+        bridge.catManager.rigName = rig
         if (withAudio) {
             if (candidate.audioInput)
                 bridge.audioInputDevice = candidate.audioInput
@@ -149,6 +159,10 @@ Popup {
             delegate: Rectangle {
                 id: card
                 required property var modelData
+                readonly property string rig: root.matchedRig(modelData)
+                readonly property bool canApply: root.canConfigureRadio && !!modelData.catPort
+                                                 && (!!rig || bridge.catManager.portType === "serial"
+                                                     || bridge.catManager.rigName === "None")
                 width: candidateList.width - 12
                 height: cardColumn.implicitHeight + 20
                 color: Qt.rgba(1, 1, 1, 0.05)
@@ -187,8 +201,6 @@ Popup {
                         font.pixelSize: 11
                         text: {
                             var line = qsTr("CAT port: %1").arg(card.modelData.catPort)
-                            if (card.modelData.baudRate > 0)
-                                line += qsTr(" — %1 baud").arg(card.modelData.baudRate)
                             var others = card.modelData.otherPorts || []
                             if (others.length > 0)
                                 line += qsTr(" (other ports of the same device: %1)").arg(others.join(", "))
@@ -198,7 +210,17 @@ Popup {
 
                     Text {
                         Layout.fillWidth: true
-                        visible: !!card.modelData.audioInput || !!card.modelData.audioOutput
+                        wrapMode: Text.WordWrap
+                        color: card.rig ? root.textSecondary : "#ffb45b"
+                        font.pixelSize: 11
+                        text: !card.canApply ? qsTr("Choose a Hamlib serial radio in CAT settings to use this port.")
+                              : card.rig ? qsTr("Apply %1 and its port. Check the baud rate in CAT settings.").arg(card.rig)
+                                         : qsTr("Model unconfirmed. Only the port will change. Select the radio in CAT settings.")
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !!card.rig && (!!card.modelData.audioInput || !!card.modelData.audioOutput)
                         wrapMode: Text.WordWrap
                         color: root.textPrimary
                         font.pixelSize: 11
@@ -219,9 +241,13 @@ Popup {
                         id: applyButton
                         Layout.alignment: Qt.AlignRight
                         implicitHeight: 30
-                        text: qsTr("Apply")
+                        text: card.rig ? qsTr("Apply") : qsTr("Use port only")
+                        visible: card.canApply
                         onClicked: {
-                            root.applyCandidate(card.modelData, audioCheck.checked)
+                            if (card.rig)
+                                root.applyCandidate(card.modelData, audioCheck.checked)
+                            else
+                                root.usePortOnly(card.modelData)
                             root.close()
                         }
                         background: Rectangle {
@@ -249,7 +275,7 @@ Popup {
             CheckBox {
                 id: audioCheck
                 checked: true
-                text: qsTr("Also set the radio's audio devices")
+                text: qsTr("Set audio for identified models")
                 contentItem: Text {
                     leftPadding: audioCheck.indicator.width + 6
                     text: audioCheck.text
@@ -276,11 +302,11 @@ Popup {
             Button {
                 id: setupButton
                 implicitHeight: 30
-                text: qsTr("Open setup")
+                text: root.candidates.length > 0 ? qsTr("CAT settings") : qsTr("Open setup")
                 onClicked: {
                     root.close()
                     if (bridge && bridge.openSetupSettings)
-                        bridge.openSetupSettings(0)
+                        bridge.openSetupSettings(root.candidates.length > 0 ? 1 : 0)
                 }
                 background: Rectangle {
                     color: setupButton.hovered ? Qt.rgba(root.accentGreen.r, root.accentGreen.g, root.accentGreen.b, 0.18) : Qt.rgba(1, 1, 1, 0.05)

@@ -106,6 +106,7 @@ void DecodiumBridge::loadSettings()
                               .arg(savedMode));
             }
         }
+        syncCwCatSplitPolicy();
         m_ft2RingEnabled.store(m_mode == QStringLiteral("FT2"), std::memory_order_release);
         if (m_audioSink) {
             bool streaming = decodiumBridgeIsStreamingKeyboardMode(m_mode);

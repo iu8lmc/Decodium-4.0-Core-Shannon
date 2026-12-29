@@ -91,7 +91,7 @@ QStringList DecodiumBridge::localDecodeCallCandidates() const
         calls.append(normalized);
     };
 
-    auto addOwnCallFromTxPayload = [&addCall](QString const& payload) {
+    auto addOwnCallFromTxPayload = [this, &addCall](QString const& payload) {
         QStringList const tokens = normalizedMessageTokens(payload);
         if (tokens.isEmpty()) {
             return;
@@ -101,7 +101,8 @@ QStringList DecodiumBridge::localDecodeCallCandidates() const
         QString const first = tokens.constFirst();
         if (first == QStringLiteral("CQ") || first == QStringLiteral("QRZ")) {
             ownIndex = 1;
-            if (tokens.size() > 2 && isDirectedCqModifierToken(tokens.value(1))) {
+            if (tokens.size() > 2 && (isDirectedCqModifierToken(tokens.at(1))
+                                      || decodium::seq::isFt8FourLetterCq(m_mode, payload))) {
                 ownIndex = 2;
             }
         } else if (tokens.size() >= 2) {

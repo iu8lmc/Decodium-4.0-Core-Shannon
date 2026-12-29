@@ -6,6 +6,8 @@ import "components"
 
 Dialog {
     id: catDialog
+    CatSerialOptions { id: serialOptions; controller: bridge.catManager }
+    readonly property bool canCancelCat: bridge.catBackend === "hamlib" && !!bridge.catManager.connecting
     title: qsTr("CAT - Radio Settings")
     modal: true
     standardButtons: Dialog.Ok | Dialog.Cancel
@@ -89,13 +91,11 @@ Dialog {
                     return out
                 }
                 function chooseRig(name) {
-                    var idx = model.indexOf(name)
-                    if (idx >= 0)
-                        currentIndex = idx
                     bridge.catManager.rigName = name
                     rigComboPopup.close()
                 }
                 currentIndex: model.indexOf(bridge.catManager.rigName)
+                onActivated: bridge.catManager.rigName = currentText
                 contentItem: Text {
                     leftPadding: 8
                     text: rigCombo.displayText
@@ -183,24 +183,17 @@ Dialog {
             DecoComboBox {
                 id: portCombo
                 Layout.fillWidth: true
-                model: bridge.catManager.portList
+                model: serialOptions.ports
                 editable: true
-                currentIndex: model.indexOf(bridge.catManager.serialPort)
-                editText: bridge.catManager.serialPort
-                onActivated: if (bridge.catManager.serialPort !== editText)
-                                 bridge.catManager.serialPort = editText
-                onEditTextChanged: if (bridge.catManager.serialPort !== editText)
-                                       bridge.catManager.serialPort = editText
+                currentIndex: model.indexOf(serialOptions.savedPort)
+                onActivated: bridge.catManager.serialPort = currentText
                 contentItem: DecoTextField {
                     leftPadding: 8
-                    text: portCombo.editText
+                    text: serialOptions.savedPort
                     color: textColor
                     font.pixelSize: 12
                     background: Rectangle { color: "transparent" }
-                    // 1.0.352 fix: onTextEdited (solo input utente) invece di onTextChanged,
-                    // che scattava anche sull'update del binding text: portCombo.editText
-                    // rompendolo. Allineato a RigControlDialog.
-                    onTextEdited: portCombo.editText = text
+                    onEditingFinished: bridge.catManager.serialPort = text.trim()
                 }
                 background: Rectangle {
                     color: bgLight; border.color: accent; border.width: 1; radius: 4
@@ -237,21 +230,16 @@ Dialog {
 
         // Baud rate
         RowLayout {
+            visible: bridge.catManager.portType === "serial"
             Layout.fillWidth: true
             Label { text: qsTr("Speed (baud):"); color: textSec; Layout.preferredWidth: 100 }
-            DecoComboBox {
+            CatBaudCombo {
                 id: baudCombo
                 Layout.fillWidth: true
-                model: bridge.catManager.baudList
-                currentIndex: model.indexOf(String(bridge.catManager.baudRate).trim())
-                onActivated: {
-                    var v = parseInt(currentText)
-                    if (!isNaN(v) && bridge.catManager.baudRate !== v)
-                        bridge.catManager.baudRate = v
-                }
+                controller: bridge.catManager
                 contentItem: Text {
                     leftPadding: 8
-                    text: baudCombo.currentIndex >= 0 ? baudCombo.displayText : String(bridge.catManager.baudRate).trim()
+                    text: baudCombo.displayText
                     color: textColor
                     font.pixelSize: 12
                     verticalAlignment: Text.AlignVCenter
@@ -376,12 +364,9 @@ Dialog {
             Layout.alignment: Qt.AlignHCenter
             spacing: 12
             Button {
-                text: bridge.catConnected ? qsTr("Disconnect") : qsTr("Connect")
-                enabled: !bridge.catConnected
+                text: qsTr("Connect")
+                enabled: !bridge.catConnected && !bridge.catManager.connecting
                 onClicked: {
-                    bridge.catManager.rigName        = rigCombo.currentText
-                    bridge.catManager.serialPort     = portCombo.editText
-                    bridge.catManager.baudRate       = parseInt(baudCombo.currentText)
                     bridge.catManager.pttMethod      = pttCombo.currentText
                     bridge.catManager.catAutoConnect = autoConnectCheck.checked
                     bridge.catManager.audioAutoStart = autoStartCheck.checked
@@ -396,8 +381,8 @@ Dialog {
                 contentItem: Text { text: parent.text; color: parent.enabled ? accentGreen : "#666"; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12 }
             }
             Button {
-                text: qsTr("Disconnect")
-                enabled: bridge.catConnected
+                text: catDialog.canCancelCat ? qsTr("Cancel") : qsTr("Disconnect")
+                enabled: bridge.catConnected || catDialog.canCancelCat
                 onClicked: bridge.catManager.disconnectRig()
                 background: Rectangle {
                     color: parent.enabled ? "#4A1A1A" : "#222"
@@ -410,9 +395,6 @@ Dialog {
     }
 
     onAccepted: {
-        bridge.catManager.rigName        = rigCombo.currentText
-        bridge.catManager.serialPort     = portCombo.editText
-        bridge.catManager.baudRate       = parseInt(baudCombo.currentText)
         bridge.catManager.pttMethod      = pttCombo.currentText
         bridge.catManager.catAutoConnect = autoConnectCheck.checked
         bridge.catManager.audioAutoStart = autoStartCheck.checked

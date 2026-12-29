@@ -2,6 +2,7 @@
 #include "CwCatText.h"
 
 #include <QFile>
+#include <QRandomGenerator>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -243,13 +244,27 @@ private slots:
         for (bool hold : {false, true}) {
             CwController c;
             c.feedRxAudio(mix.first(10 * rate), rate);
+            QCOMPARE(c.autoDecoderTone(), 641);
             if (hold) {
                 QVERIFY(c.toggleDecoderToneHold());
                 QCOMPARE(c.heldDecoderTone(), 641);
             }
-            c.feedRxAudio(mix.sliced(10 * rate), rate);
+            bool followedOther = false;
+            for (int i = 10 * rate; i < mix.size(); i += 240) {
+                c.feedRxAudio(mix.mid(i, 240), rate);
+                if (hold) {
+                    QCOMPARE(c.heldDecoderTone(), 641);
+                    QCOMPARE(c.autoDecoderTone(), 0);
+                } else {
+                    QCOMPARE(c.decoderToneLock(), 0);
+                    QVERIFY(c.autoDecoderTone() == 641 || c.autoDecoderTone() == 875);
+                    followedOther |= c.autoDecoderTone() == 875;
+                }
+            }
+            QCOMPARE(followedOther, !hold);
             c.setDecoderOn(false); // Flush the final character before dropping Hold.
             QCOMPARE(c.heldDecoderTone(), 0);
+            QCOMPARE(c.autoDecoderTone(), 0);
             if (hold)
                 QCOMPARE(c.decoderText().simplified(), original);
             else
@@ -282,10 +297,117 @@ private slots:
         QCOMPARE(c.heldDecoderTone(), 641);
         c.releaseDecoderToneHold();
         QCOMPARE(c.decoderToneLock(), 0);
+        QCOMPARE(c.autoDecoderTone(), 0);
         QVERIFY(!c.toggleDecoderToneHold());
         QCOMPARE(tunes, 0);
         QCOMPARE(ptt, 0);
         QCOMPARE(sends, 0);
+    }
+
+    void autoMarkerResumesTrackingAfterHold()
+    {
+        QSettings settings(iniPath(), QSettings::IniFormat);
+        CwController c;
+        c.start(&settings);
+        auto receive = [&](int hz) {
+            auto audio = morseAudio("CQ CQ CQ DE W1AW TEST", 20, hz, 12000);
+            audio.resize(audio.size() - 12000);
+            c.feedRxAudio(audio, 12000);
+        };
+        receive(617);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.heldDecoderTone(), 617);
+        QCOMPARE(c.autoDecoderTone(), 0);
+        QSignalSpy changes(&c, &CwController::decoderChanged);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(c.heldDecoderTone(), 0);
+        QCOMPARE(c.decoderToneLock(), 0);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        c.setWpm(24);
+        QCOMPARE(settings.value("CW/toneLock", -1).toInt(), 0);
+        QVERIFY(!c.toggleDecoderToneHold()); // Must wait for fresh Auto audio.
+        c.feedRxAudio({0}, 12000);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        receive(875);
+        QCOMPARE(c.autoDecoderTone(), 875);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.heldDecoderTone(), 875);
+        QCOMPARE(c.autoDecoderTone(), 0);
+        c.clearAutoDecoderTone(); // RX changes must not cancel an active Hold.
+        QCOMPARE(c.heldDecoderTone(), 875);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.autoDecoderTone(), 875);
+        c.releaseDecoderToneHold(); // Band change, already in Auto.
+        QCOMPARE(c.autoDecoderTone(), 0);
+        QCOMPARE(c.decoderToneLock(), 0);
+    }
+
+    void autoMarkerIgnoresNoiseSilenceAndIsolatedPulses()
+    {
+        CwController c;
+        constexpr int rate = 12000;
+        QRandomGenerator random(150);
+        QVector<short> noise(4 * rate);
+        for (auto& sample : noise)
+            sample = short(random.bounded(-1200, 1201));
+        auto checkPosition = [&](const QVector<short>& samples, int expected) {
+            for (int i = 0; i < samples.size(); i += 240) {
+                c.feedRxAudio(samples.mid(i, 240), rate);
+                QCOMPARE(c.autoDecoderTone(), expected);
+            }
+        };
+        checkPosition(noise, 0);
+        auto signal = morseAudio("CQ DE 9H1SR TEST", 20, 617, rate);
+        signal.resize(signal.size() - rate);
+        c.feedRxAudio(signal, rate);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        checkPosition(QVector<short>(4 * rate, 0), 617);
+        QVERIFY(!c.toggleDecoderToneHold()); // A remembered position cannot be locked.
+        checkPosition(morseAudio("E", 20, 875, rate, 24000), 617);
+        checkPosition(noise, 617);
+        c.invalidateTuningSignal();
+        QCOMPARE(c.autoDecoderTone(), 0);
+    }
+
+    void autoMarkerNeedsFreshAudioAndRespectsManualMode()
+    {
+        CwController c;
+        auto signal = morseAudio("CQ CQ DE 9H1SR TEST", 20, 617, 12000);
+        signal.resize(signal.size() - 12000);
+        c.feedRxAudio(signal, 12000);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        c.clearAutoDecoderTone();
+        c.feedRxAudio({0}, 12000);
+        QCOMPARE(c.autoDecoderTone(), 0);
+        c.feedRxAudio(QVector<short>(1200, 0), 12000);
+        QCOMPARE(c.autoDecoderTone(), 0);
+        c.setDecoderToneLock(700);
+        c.feedRxAudio(signal, 12000);
+        QCOMPARE(c.decoderToneLock(), 700);
+        QCOMPARE(c.autoDecoderTone(), 0);
+        c.setDecoderToneLock(0);
+        QCOMPARE(c.autoDecoderTone(), 0);
+        c.feedRxAudio(signal, 12000);
+        QCOMPARE(c.autoDecoderTone(), 617);
+        c.setDecoderOn(false);
+        c.feedRxAudio(signal, 12000);
+        QCOMPARE(c.autoDecoderTone(), 0);
+    }
+
+    void autoMarkerTracksTheSameToneRegardlessOfPacketSize()
+    {
+        const auto signal = morseAudio("CQ CQ DE 9H1SR TEST", 20, 617, 12000);
+        // The last 1.5 s are silent. A single block must retain the same
+        // visual reference as a live stream, without enabling a stale Hold.
+        for (auto size : {qsizetype(240), qsizetype(1321), signal.size()}) {
+            CwController c;
+            for (qsizetype i = 0; i < signal.size(); i += size)
+                c.feedRxAudio(signal.mid(i, size), 12000);
+            QCOMPARE(c.autoDecoderTone(), 617);
+            QVERIFY(!c.toggleDecoderToneHold());
+        }
     }
 
     void holdRejectsSilenceAndRespectsManualSelection()

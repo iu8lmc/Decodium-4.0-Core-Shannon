@@ -69,13 +69,10 @@ sudo xattr -r -d com.apple.quarantine /Applications/ft2.app
 
 ## 7) CI release packaging
 
-The maintained `release-macos-apple-silicon.yml` and
-`release-macos-intel.yml` workflows produce versioned DMG and checksum
-artifacts for:
+From 1.0.1067, each workflow publishes one DMG and its SHA-256 checksum.
 
-- Apple Silicon Tahoe
-- Apple Silicon Sequoia
-- Apple Intel Sequoia
+- `release-macos-intel.yml` builds `macos-x86_64.dmg` for macOS 13 Ventura and later.
+- `release-macos-apple-silicon.yml` builds `macos-arm64.dmg` for macOS 15 Sequoia and later.
 
 ---
 
@@ -143,9 +140,7 @@ sudo xattr -r -d com.apple.quarantine /Applications/ft2.app
 
 ## 7) Packaging CI release
 
-I workflow mantenuti `release-macos-apple-silicon.yml` e
-`release-macos-intel.yml` producono DMG versionati e checksum per:
+Dalla 1.0.1067 ogni workflow pubblica un solo DMG e il relativo checksum SHA-256.
 
-- Apple Silicon Tahoe
-- Apple Silicon Sequoia
-- Apple Intel Sequoia
+- `release-macos-intel.yml` genera `macos-x86_64.dmg` per macOS 13 Ventura e successivi.
+- `release-macos-apple-silicon.yml` genera `macos-arm64.dmg` per macOS 15 Sequoia e successivi.

@@ -98,23 +98,35 @@ void TestWaterfallSignalSelection::cwHoldOverridesOnlyTheAudioReceiveMarker()
     };
     const QString hzKey = QStringLiteral("readonly property int rxMarkerHz:");
     const QString colorKey = QStringLiteral("readonly property color rxMarkerColor:");
-    const QString held = binding(QStringLiteral("cwHeldToneHz:"), hzKey);
+    const QString heldKey = QStringLiteral("cwHeldToneHz:");
+    const QString autoKey = QStringLiteral("cwAutoToneHz:");
+    const QString audio = binding(QStringLiteral("readonly property bool cwAudioView:"), heldKey);
+    const QString held = binding(heldKey, autoKey);
+    const QString automatic = binding(autoKey, hzKey);
     const QString hz = binding(hzKey, colorKey);
     const QString color = binding(colorKey, QStringLiteral("rxFreq:"));
-    QVERIFY(!held.isEmpty() && !hz.isEmpty() && !color.isEmpty());
+    QVERIFY(!audio.isEmpty() && !held.isEmpty() && !automatic.isEmpty() && !hz.isEmpty() && !color.isEmpty());
     QJSEngine engine;
     const auto setup = engine.evaluate(QStringLiteral(
         "var waterfallPanel = { cwModeActive: true };"
         "var bridge = { rtlSdrRfView: false, rxFrequency: 1500, txFrequency: 1800 };"
-        "var cwModule = { decoderToneLock: 637, heldDecoderTone: 0 };"
+        "var cwModule = { heldDecoderTone: 0, autoDecoderTone: 0 };"
         "function marker(rxFreq) {"
-        "  var cwHeldToneHz = (%1);"
-        "  return [(%2), (%3)].join(',');"
-        "}").arg(held, hz, color));
+        "  var cwAudioView = (%1);"
+        "  var cwHeldToneHz = (%2);"
+        "  var cwAutoToneHz = (%3);"
+        "  return [(%4), (%5)].join(',');"
+        "}").arg(audio, held, automatic, hz, color));
     QVERIFY2(!setup.isError(), qPrintable(setup.toString()));
     QCOMPARE(engine.evaluate("marker(bridge.rxFrequency)").toString(), QStringLiteral("1500,#00e5ff"));
-    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 637; marker(bridge.rxFrequency)").toString(),
-             QStringLiteral("637,#ffff00"));
+    QCOMPARE(engine.evaluate("cwModule.autoDecoderTone = 617; marker(bridge.rxFrequency)").toString(),
+             QStringLiteral("617,#00e5ff"));
+    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 617; marker(bridge.rxFrequency)").toString(),
+             QStringLiteral("617,#ffff00"));
+    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 0; cwModule.autoDecoderTone = 617;"
+                             "marker(bridge.rxFrequency)").toString(), QStringLiteral("617,#00e5ff"));
+    QCOMPARE(engine.evaluate("cwModule.autoDecoderTone = 875; marker(bridge.rxFrequency)").toString(),
+             QStringLiteral("875,#00e5ff"));
     QCOMPARE(engine.evaluate("bridge.rxFrequency + ',' + bridge.txFrequency").toString(),
              QStringLiteral("1500,1800"));
     QCOMPARE(engine.evaluate("bridge.rtlSdrRfView = true; marker(14025000)").toString(),
@@ -122,9 +134,13 @@ void TestWaterfallSignalSelection::cwHoldOverridesOnlyTheAudioReceiveMarker()
     QCOMPARE(engine.evaluate("bridge.rtlSdrRfView = false; waterfallPanel.cwModeActive = false; marker(1500)").toString(),
              QStringLiteral("1500,#00e5ff"));
     QCOMPARE(engine.evaluate("waterfallPanel.cwModeActive = true; marker(1700)").toString(),
-             QStringLiteral("637,#ffff00"));
-    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 0; marker(1700)").toString(),
+             QStringLiteral("875,#00e5ff"));
+    QCOMPARE(engine.evaluate("cwModule.autoDecoderTone = 0; marker(1700)").toString(),
              QStringLiteral("1700,#00e5ff"));
+    QCOMPARE(engine.evaluate("cwModule.heldDecoderTone = 875; marker(1700)").toString(),
+             QStringLiteral("875,#ffff00"));
+    QCOMPARE(engine.evaluate("bridge.rtlSdrRfView = true; marker(14025000)").toString(),
+             QStringLiteral("14025000,#00e5ff"));
 
     const auto manual = functionBody(qml, QStringLiteral("id: cwDecoderLockMarker"), QStringLiteral("id: txMarkerLine"));
     QVERIFY(manual.contains(QStringLiteral("waterfallDisplay.cwHeldToneHz <= 0 && toneHz > 0")));
@@ -136,8 +152,8 @@ void TestWaterfallSignalSelection::cwHoldReusesTheReceiveLineAndLabelInBothRende
 {
     const auto source = readSource(QStringLiteral("src/ui/PanadapterItem.cpp"));
     QVERIFY(source.contains(QStringLiteral("return {heldToneHz, QColor(255, 255, 0)")));
-    QVERIFY(source.contains(QStringLiteral("return {rxFreq, QColor(0, 229, 255)")));
-    QCOMPARE(source.count(QStringLiteral("rxMarkerFor(m_rxFreq, m_cwHeldToneHz)")), 2);
+    QVERIFY(source.contains(QStringLiteral("autoToneHz > 0 ? autoToneHz : rxFreq, QColor(0, 229, 255)")));
+    QCOMPARE(source.count(QStringLiteral("rxMarkerFor(m_rxFreq, m_cwHeldToneHz, m_cwAutoToneHz)")), 2);
     QCOMPARE(source.count(QStringLiteral("rxX = fToX(rx.hz)")), 2);
     QCOMPARE(source.count(QStringLiteral("rx.drawLine(p, rxX, h)")), 2);
     QCOMPARE(source.count(QStringLiteral("QStringLiteral(\"RX %1\").arg(rx.hz), rx.color")), 2);

@@ -230,6 +230,23 @@ bool isDirectedCqModifierToken(QString const& token)
 }
 
 
+bool isFt8FourLetterCq(QString const& mode, QString const& message)
+{
+    if (mode != QStringLiteral("FT8"))
+        return false;
+
+    // FT8 type 1/2 permits any four A-Z letters after CQ. Check the raw
+    // message so that "<YOTA>" or a malformed tail cannot become a tag
+    // through call normalisation. The optional ? and AP suffix are local.
+    static const QRegularExpression form {
+        QStringLiteral(R"(\ACQ [A-Z]{4} ([A-Z0-9/]+|<[A-Z0-9/]+>)(?: ([A-R]{2}[0-9]{2}))?(?: \?)?(?: A[0-9])?\z)")
+    };
+    auto const match = form.match(message.simplified().toUpper());
+    return match.hasMatch()
+        && isPlausibleDecodedCallsignToken(match.captured(1))
+        && (match.capturedLength(2) == 0 || isGridTokenStrict(match.captured(2)));
+}
+
 // Forma ITU del nominativo standard: prefisso (1-2 lettere, lettera+cifra o
 
 // cifra 2-9 + lettera), UNA cifra, suffisso di 1-4 lettere. Condivisa dai due

@@ -209,7 +209,7 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
         int callIdx = 1;
         if (parts.size() > 2) {
             QString const mod = parts[1].trimmed().toUpper();
-            if (isDirectedCqModifierToken(mod))
+            if (isDirectedCqModifierToken(mod) || isFt8FourLetterCq(m_mode, message))
                 callIdx = 2;
         }
         if (callIdx < parts.size()) hisCall = callAt(callIdx);

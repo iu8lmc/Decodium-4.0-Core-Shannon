@@ -16,6 +16,14 @@ QString DecodiumBridge::startupModeForFrequency(double dialFrequency) const
 void DecodiumBridge::maybeApplyStartupModeFromRigFrequency(double dialFrequency,
                                                            bool authoritativeRigFrequency)
 {
+    // CW preserves the previous dial. A familiar digital frequency on that
+    // dial must not undo the operator's CW selection on the first CAT poll.
+    if (m_mode == QStringLiteral("CW")) {
+        m_startupModeAutoPending = false;
+        m_startupModeAutoAuthoritativeApplied = true;
+        return;
+    }
+
     if (dialFrequency <= 0.0) {
         return;
     }

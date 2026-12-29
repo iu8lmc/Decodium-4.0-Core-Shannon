@@ -157,6 +157,7 @@ int main(int argc, char **argv)
     if (messages.size() != before + 1 || messages.last() != "trx:0,false;") return 5;
 
     const int beforeDisconnect = messages.size();
+    rig.set_cw_mode_active(true);
     peer->close();
     QTest::qWait(250);
     if (rig.inConnected) return 6;
@@ -165,6 +166,7 @@ int main(int argc, char **argv)
     const QStringList recoveryMessages = messages.mid(beforeDisconnect);
     if (!recoveryMessages.contains("trx:0,false;")
         || recoveryMessages.contains("trx:0,true;")) return 8;
+    if (recoveryMessages.contains("split_enable:0,false;")) return 13;
 
     // No new ON until RX is confirmed. A fresh operator request may then key.
     const int reconnected = messages.size();
@@ -175,6 +177,19 @@ int main(int argc, char **argv)
     QTest::qWait(250);
     rig.do_poll();
     QTest::qWait(100);
+    // A front-panel split and a manual VFO B change in CW must remain
+    // visible without a command restoring the previous digital TX dial.
+    const int beforeSplit = messages.size();
+    rig.requested_other_frequency_ = "14075000";
+    peer->sendTextMessage("split_enable:0,true;");
+    peer->sendTextMessage("vfo:0,1,14027000;");
+    QTest::qWait(300);
+    rig.do_poll();
+    QTest::qWait(100);
+    if (!rig.state().split() || rig.state().tx_frequency() != 14027000) return 14;
+    for (const auto& command : messages.mid(beforeSplit)) {
+        if (command.startsWith("split_enable:") || command.startsWith("vfo:")) return 15;
+    }
     rig.do_ptt(true);
     QTest::qWait(250);
     if (messages.size() <= reconnected || messages.last() != "trx:0,true;") return 10;

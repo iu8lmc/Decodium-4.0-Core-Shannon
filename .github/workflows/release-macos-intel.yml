@@ -17,6 +17,7 @@ permissions:
   contents: write
 
 env:
+  ASSET_SUFFIX: "macos-x86_64"
   QT_VERSION: "6.11.3"
   QT_ARCH: "clang_64"
   QT_CACHE_ROOT: ".ci/cache/qt-macos-6.11.3-clang_64"
@@ -37,26 +38,12 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.asset_suffix }} on ${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
+    name: Build macOS Intel (13.0+)
+    # Build the runtime libraries from source for Ventura and later.
+    runs-on: macos-15-intel
     timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # macOS 26 package bottles cannot satisfy the macOS 13-15 targets.
-          - runner: macos-15-intel
-            compat_macos: "13.0"
-            asset_suffix: "macos-ventura-x86_64"
-            source_deps: true
-          - runner: macos-15-intel
-            compat_macos: "14.0"
-            asset_suffix: "macos-sonoma-x86_64"
-            source_deps: true
-          - runner: macos-15-intel
-            compat_macos: "15.0"
-            asset_suffix: "macos-sequoia-x86_64"
-            source_deps: false
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
 
     steps:
       - name: Checkout repository
@@ -79,13 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/ci/macos_homebrew.py update
-          packages=(cmake pkg-config create-dmg dylibbundler)
-          if [[ "${{ matrix.source_deps }}" == "true" ]]; then
-            packages+=(autoconf automake libtool)
-          else
-            packages+=(fftw libusb boost openjpeg)
-          fi
-          python3 scripts/ci/macos_homebrew.py install "${packages[@]}"
+          python3 scripts/ci/macos_homebrew.py install cmake pkg-config create-dmg dylibbundler autoconf automake libtool
 
           # The Intel image already provides GCC. Do not upgrade it to an
           # unbottled release: that can spend hours rebuilding the toolchain.
@@ -101,36 +82,30 @@ jobs:
           fi
           echo "FC=${GFORTRAN}" >> "$GITHUB_ENV"
           "${GFORTRAN}" --version
-          if [[ "${{ matrix.source_deps }}" != "true" ]]; then
-            echo "OPENJPEG_PREFIX=$(brew --prefix openjpeg)" >> "$GITHUB_ENV"
-          fi
 
       - name: Restore Ventura source dependency cache
         id: source-deps-cache
-        if: matrix.source_deps == true
         uses: actions/cache/restore@v4
         with:
-          path: ${{ env.SOURCE_DEPS_ROOT }}-${{ matrix.compat_macos }}
-          key: macos-intel-source-deps-${{ matrix.compat_macos }}-boost-${{ env.BOOST_VERSION }}-fftw-${{ env.FFTW_VERSION }}-libusb-${{ env.LIBUSB_VERSION }}-openjpeg-${{ env.OPENJPEG_VERSION }}-v2
+          path: ${{ env.SOURCE_DEPS_ROOT }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}
+          key: macos-intel-source-deps-${{ env.MACOSX_DEPLOYMENT_TARGET }}-boost-${{ env.BOOST_VERSION }}-fftw-${{ env.FFTW_VERSION }}-libusb-${{ env.LIBUSB_VERSION }}-openjpeg-${{ env.OPENJPEG_VERSION }}-v2
 
       - name: Build Ventura source dependencies
-        if: matrix.source_deps == true && steps.source-deps-cache.outputs.cache-hit != 'true'
+        if: steps.source-deps-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          DEPS_PREFIX="${GITHUB_WORKSPACE}/${SOURCE_DEPS_ROOT}-${{ matrix.compat_macos }}"
-          MACOS_DEPLOYMENT_TARGET="${{ matrix.compat_macos }}"
+          DEPS_PREFIX="${GITHUB_WORKSPACE}/${SOURCE_DEPS_ROOT}-${MACOSX_DEPLOYMENT_TARGET}"
           JOBS="$(sysctl -n hw.ncpu)"
 
           rm -rf "${DEPS_PREFIX}"
           mkdir -p "${DEPS_PREFIX}" "${RUNNER_TEMP}/source-deps"
 
-          export MACOSX_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET}"
           export CC=clang
           export CXX=clang++
-          export CFLAGS="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${CFLAGS:-}"
-          export CXXFLAGS="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${CXXFLAGS:-}"
-          export OBJCFLAGS="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${OBJCFLAGS:-}"
-          export LDFLAGS="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} -L${DEPS_PREFIX}/lib ${LDFLAGS:-}"
+          export CFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${CFLAGS:-}"
+          export CXXFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${CXXFLAGS:-}"
+          export OBJCFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${OBJCFLAGS:-}"
+          export LDFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} -L${DEPS_PREFIX}/lib ${LDFLAGS:-}"
           export CPPFLAGS="-I${DEPS_PREFIX}/include ${CPPFLAGS:-}"
           export PKG_CONFIG_PATH="${DEPS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
@@ -153,7 +128,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="${DEPS_PREFIX}" \
             -DCMAKE_OSX_ARCHITECTURES=x86_64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET}" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET}" \
             -DBUILD_SHARED_LIBS=ON \
             -DBUILD_CODEC=OFF \
             -DBUILD_TESTING=OFF
@@ -188,18 +163,18 @@ jobs:
             address-model=64 \
             architecture=x86 \
             cxxstd=17 \
-            cflags="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}" \
-            cxxflags="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}" \
-            linkflags="-arch x86_64 -mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET}"
+            cflags="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
+            cxxflags="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}" \
+            linkflags="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET}"
 
           find "${DEPS_PREFIX}/lib" -maxdepth 1 -name '*.dylib' -print | sort
 
       - name: Save Ventura source dependency cache
-        if: matrix.source_deps == true && steps.source-deps-cache.outputs.cache-hit != 'true'
+        if: steps.source-deps-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ env.SOURCE_DEPS_ROOT }}-${{ matrix.compat_macos }}
-          key: macos-intel-source-deps-${{ matrix.compat_macos }}-boost-${{ env.BOOST_VERSION }}-fftw-${{ env.FFTW_VERSION }}-libusb-${{ env.LIBUSB_VERSION }}-openjpeg-${{ env.OPENJPEG_VERSION }}-v2
+          path: ${{ env.SOURCE_DEPS_ROOT }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}
+          key: macos-intel-source-deps-${{ env.MACOSX_DEPLOYMENT_TARGET }}-boost-${{ env.BOOST_VERSION }}-fftw-${{ env.FFTW_VERSION }}-libusb-${{ env.LIBUSB_VERSION }}-openjpeg-${{ env.OPENJPEG_VERSION }}-v2
 
       - name: Restore Qt 6.11 cache
         id: qt-cache
@@ -242,18 +217,13 @@ jobs:
           echo "${QT_PREFIX}/bin" >> "$GITHUB_PATH"
           echo "QT_PREFIX=${QT_PREFIX}" >> "$GITHUB_ENV"
           echo "QMAKE=${QMAKE_PATH}" >> "$GITHUB_ENV"
-          if [[ -n "${OPENJPEG_PREFIX:-}" ]]; then
-            echo "CMAKE_PREFIX_PATH=${QT_PREFIX};${OPENJPEG_PREFIX}" >> "$GITHUB_ENV"
-          else
-            echo "CMAKE_PREFIX_PATH=${QT_PREFIX}" >> "$GITHUB_ENV"
-          fi
+          echo "CMAKE_PREFIX_PATH=${QT_PREFIX}" >> "$GITHUB_ENV"
           "${QMAKE_PATH}" -v
 
       - name: Use Ventura source dependency prefix
-        if: matrix.source_deps == true
         run: |
           set -euo pipefail
-          DEPS_PREFIX="${GITHUB_WORKSPACE}/${SOURCE_DEPS_ROOT}-${{ matrix.compat_macos }}"
+          DEPS_PREFIX="${GITHUB_WORKSPACE}/${SOURCE_DEPS_ROOT}-${MACOSX_DEPLOYMENT_TARGET}"
           test -d "${DEPS_PREFIX}/include"
           test -d "${DEPS_PREFIX}/lib"
 
@@ -272,18 +242,14 @@ jobs:
         run: |
           set -euo pipefail
           HAMLIB_PREFIX="${RUNNER_TEMP}/hamlib-prefix"
-          MACOS_DEPLOYMENT_TARGET="${{ matrix.compat_macos }}"
 
-          export MACOSX_DEPLOYMENT_TARGET="${MACOS_DEPLOYMENT_TARGET}"
-          export CFLAGS="-mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${CFLAGS:-}"
-          export CXXFLAGS="-mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${CXXFLAGS:-}"
-          export OBJCFLAGS="-mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${OBJCFLAGS:-}"
-          export LDFLAGS="-mmacosx-version-min=${MACOS_DEPLOYMENT_TARGET} ${LDFLAGS:-}"
-          if [[ -n "${SOURCE_DEPS_PREFIX:-}" ]]; then
-            export CPPFLAGS="-I${SOURCE_DEPS_PREFIX}/include ${CPPFLAGS:-}"
-            export LDFLAGS="-L${SOURCE_DEPS_PREFIX}/lib ${LDFLAGS}"
-            export PKG_CONFIG_PATH="${SOURCE_DEPS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          fi
+          export CFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${CFLAGS:-}"
+          export CXXFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${CXXFLAGS:-}"
+          export OBJCFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${OBJCFLAGS:-}"
+          export LDFLAGS="-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${LDFLAGS:-}"
+          export CPPFLAGS="-I${SOURCE_DEPS_PREFIX}/include ${CPPFLAGS:-}"
+          export LDFLAGS="-L${SOURCE_DEPS_PREFIX}/lib ${LDFLAGS}"
+          export PKG_CONFIG_PATH="${SOURCE_DEPS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
           echo "Using Hamlib ${HAMLIB_TAG}"
           cd "${RUNNER_TEMP}"
@@ -302,12 +268,8 @@ jobs:
 
           echo "${HAMLIB_PREFIX}/bin" >> "$GITHUB_PATH"
           echo "PKG_CONFIG_PATH=${HAMLIB_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}" >> "$GITHUB_ENV"
-          if [[ -n "${SOURCE_DEPS_PREFIX:-}" ]]; then
-            echo "CMAKE_PREFIX_PATH=${QT_PREFIX};${SOURCE_DEPS_PREFIX};${HAMLIB_PREFIX}" >> "$GITHUB_ENV"
-            echo "DYLD_FALLBACK_LIBRARY_PATH=${HAMLIB_PREFIX}/lib:${SOURCE_DEPS_PREFIX}/lib:${DYLD_FALLBACK_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
-          else
-            echo "CMAKE_PREFIX_PATH=${QT_PREFIX};${OPENJPEG_PREFIX};${HAMLIB_PREFIX}" >> "$GITHUB_ENV"
-          fi
+          echo "CMAKE_PREFIX_PATH=${QT_PREFIX};${SOURCE_DEPS_PREFIX};${HAMLIB_PREFIX}" >> "$GITHUB_ENV"
+          echo "DYLD_FALLBACK_LIBRARY_PATH=${HAMLIB_PREFIX}/lib:${SOURCE_DEPS_PREFIX}/lib:${DYLD_FALLBACK_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
           echo "Hamlib_INCLUDE_DIR=${HAMLIB_PREFIX}/include" >> "$GITHUB_ENV"
           echo "Hamlib_LIBRARY=${HAMLIB_LIBRARY}" >> "$GITHUB_ENV"
           echo "RIGCTL_EXE=${HAMLIB_PREFIX}/bin/rigctl" >> "$GITHUB_ENV"
@@ -319,17 +281,14 @@ jobs:
       - name: Build pinned RTL-SDR Blog driver
         run: |
           set -euo pipefail
-          RTLSDR_PREFIX="${RUNNER_TEMP}/librtlsdr-${RTLSDR_VERSION}-macos-${{ matrix.compat_macos }}"
-          export MACOSX_DEPLOYMENT_TARGET="${{ matrix.compat_macos }}"
+          RTLSDR_PREFIX="${RUNNER_TEMP}/librtlsdr-${RTLSDR_VERSION}-macos-${MACOSX_DEPLOYMENT_TARGET}"
           export CMAKE_OSX_ARCHITECTURES=x86_64
           export CFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${CFLAGS:-}"
           export CXXFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${CXXFLAGS:-}"
           export LDFLAGS="-arch x86_64 -mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET} ${LDFLAGS:-}"
-          if [[ -n "${SOURCE_DEPS_PREFIX:-}" ]]; then
-            export CPPFLAGS="-I${SOURCE_DEPS_PREFIX}/include ${CPPFLAGS:-}"
-            export LDFLAGS="-L${SOURCE_DEPS_PREFIX}/lib ${LDFLAGS}"
-            export PKG_CONFIG_PATH="${SOURCE_DEPS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-          fi
+          export CPPFLAGS="-I${SOURCE_DEPS_PREFIX}/include ${CPPFLAGS:-}"
+          export LDFLAGS="-L${SOURCE_DEPS_PREFIX}/lib ${LDFLAGS}"
+          export PKG_CONFIG_PATH="${SOURCE_DEPS_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
           RTLSDR_VERSION="${RTLSDR_VERSION}" RTLSDR_PREFIX="${RTLSDR_PREFIX}" \
             scripts/ci/build-librtlsdr.sh
 
@@ -346,8 +305,8 @@ jobs:
       - name: Build macOS-compatible SSTV encryption dependency
         run: |
           set -euo pipefail
-          OPENSSL_PREFIX="${RUNNER_TEMP}/decodium-openssl-${{ matrix.compat_macos }}-x86_64"
-          bash scripts/ci/build-macos-openssl.sh "${OPENSSL_PREFIX}" "${{ matrix.compat_macos }}" x86_64
+          OPENSSL_PREFIX="${RUNNER_TEMP}/decodium-openssl-${MACOSX_DEPLOYMENT_TARGET}-x86_64"
+          bash scripts/ci/build-macos-openssl.sh "${OPENSSL_PREFIX}" "${MACOSX_DEPLOYMENT_TARGET}" x86_64
           echo "OPENSSL_ROOT_DIR=${OPENSSL_PREFIX}" >> "$GITHUB_ENV"
           echo "DECODIUM_REQUIRE_SSTV_E2EE=ON" >> "$GITHUB_ENV"
 
@@ -357,7 +316,7 @@ jobs:
 
       - name: Test SSTV crypto runtime
         if: env.VERSION != '1.0.1029'
-        run: bash tests/sstv/tools/test_macos_openssl_runtime.sh "$OPENSSL_ROOT_DIR" "${{ matrix.compat_macos }}" x86_64
+        run: bash tests/sstv/tools/test_macos_openssl_runtime.sh "$OPENSSL_ROOT_DIR" "${MACOSX_DEPLOYMENT_TARGET}" x86_64
 
       - name: Build release assets
         env:
@@ -367,18 +326,21 @@ jobs:
           CXXFLAGS: -Wno-error=deprecated-copy -Wno-error=deprecated-pragma -Wno-error=deprecated-declarations
         run: |
           scripts/release-macos.sh "${VERSION}" \
-            --compat-macos "${{ matrix.compat_macos }}" \
-            --asset-suffix "${{ matrix.asset_suffix }}" \
+            --compat-macos "${MACOSX_DEPLOYMENT_TARGET}" \
+            --asset-suffix "${ASSET_SUFFIX}" \
             --repo "${GITHUB_REPOSITORY}"
+
+      - name: Launch the signed app from the DMG
+        run: python3 scripts/ci/smoke-macos-dmg.py "build/decodium4-ft2-${VERSION}-${ASSET_SUFFIX}.dmg"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: decodium4-ft2-${{ env.VERSION }}-${{ matrix.asset_suffix }}
+          name: decodium4-ft2-${{ env.VERSION }}-${{ env.ASSET_SUFFIX }}
           if-no-files-found: error
           path: |
-            build/decodium4-ft2-${{ env.VERSION }}-${{ matrix.asset_suffix }}.dmg
-            build/decodium4-ft2-${{ env.VERSION }}-${{ matrix.asset_suffix }}-sha256.txt
+            build/decodium4-ft2-${{ env.VERSION }}-${{ env.ASSET_SUFFIX }}.dmg
+            build/decodium4-ft2-${{ env.VERSION }}-${{ env.ASSET_SUFFIX }}-sha256.txt
 
   publish:
     name: Publish GitHub release
@@ -405,20 +367,16 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v5
         with:
-          pattern: decodium4-ft2-${{ steps.version.outputs.version }}-macos-*x86_64
-          merge-multiple: true
+          name: decodium4-ft2-${{ steps.version.outputs.version }}-${{ env.ASSET_SUFFIX }}
           path: release-assets
 
-      - name: Validate assets
+      - name: Validate DMG and SHA-256
+        working-directory: release-assets
         run: |
-          ls -lh release-assets
-          VERSION="${{ steps.version.outputs.version }}"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-ventura-x86_64.dmg"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-ventura-x86_64-sha256.txt"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-sonoma-x86_64.dmg"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-sonoma-x86_64-sha256.txt"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-x86_64.dmg"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-x86_64-sha256.txt"
+          set -euo pipefail
+          BASE="decodium4-ft2-${{ steps.version.outputs.version }}-${ASSET_SUFFIX}"
+          test -s "${BASE}.dmg"
+          sha256sum "${BASE}.dmg" | diff -u "${BASE}-sha256.txt" -
 
       - name: Publish release
         env:
@@ -438,14 +396,8 @@ jobs:
             printf "# Decodium 4 FT2 %s\n\nSee CHANGELOG.md for details.\n" "${VERSION}" > "${NOTES_FILE}"
           fi
 
-          ASSETS=(
-            "release-assets/decodium4-ft2-${VERSION}-macos-ventura-x86_64.dmg"
-            "release-assets/decodium4-ft2-${VERSION}-macos-ventura-x86_64-sha256.txt"
-            "release-assets/decodium4-ft2-${VERSION}-macos-sonoma-x86_64.dmg"
-            "release-assets/decodium4-ft2-${VERSION}-macos-sonoma-x86_64-sha256.txt"
-            "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-x86_64.dmg"
-            "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-x86_64-sha256.txt"
-          )
+          BASE="release-assets/decodium4-ft2-${VERSION}-${ASSET_SUFFIX}"
+          ASSETS=("${BASE}.dmg" "${BASE}-sha256.txt")
 
           if gh release view "${RELEASE_REF}" --repo "${REPO}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_REF}" "${ASSETS[@]}" --repo "${REPO}" --clobber

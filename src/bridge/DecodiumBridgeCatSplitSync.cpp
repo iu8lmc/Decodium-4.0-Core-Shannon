@@ -16,8 +16,19 @@ void decodiumBridgeSetCatTxFrequency(const QObject*, DecodiumTransceiverManager*
 #define normalizedCatSplitMode decodiumBridgeNormalizedCatSplitMode
 #define activeCatSetTxFreq decodiumBridgeSetCatTxFrequency
 
+void DecodiumBridge::syncCwCatSplitPolicy()
+{
+    const bool cw = m_mode == QStringLiteral("CW");
+    if (m_hamlibCat) m_hamlibCat->setCwModeActive(cw);
+    if (m_cat4OmCat) m_cat4OmCat->setCwModeActive(cw);
+}
+
 void DecodiumBridge::syncActiveCatTxSplitFrequency(const QString& reason)
 {
+    // Even a zero TX dial is a write (split OFF). In CW the operator
+    // controls both VFOs, including during delayed connect and QSY retries.
+    if (m_mode == QStringLiteral("CW")) return;
+
     if (m_q65Doppler && (m_q65Doppler->enabled() || m_q65Doppler->applied())) {
         refreshQ65Doppler();
         if (m_q65Doppler->applied()) return;

@@ -290,6 +290,11 @@ public:
   Q_SLOT virtual void set (Transceiver::TransceiverState const&,
                            unsigned sequence_number) noexcept = 0;
 
+  // Application CW leaves both VFOs and hardware split under operator control.
+  // This is a runtime policy on the CAT thread, independent of the rig's mode.
+  virtual void set_cw_mode_active (bool active) noexcept {cw_mode_active_ = active;}
+  bool cw_mode_active () const noexcept {return cw_mode_active_;}
+
   // Connect and disconnect.
   Q_SLOT virtual void start (unsigned sequence_number) noexcept = 0;
   Q_SLOT virtual void stop () noexcept = 0;
@@ -372,6 +377,7 @@ public:
   Q_SIGNAL void finished () const;
 
 private:
+  bool cw_mode_active_ {false};
   logger_type mutable * logger_;
 };
 

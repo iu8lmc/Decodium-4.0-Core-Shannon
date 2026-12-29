@@ -58,6 +58,18 @@ void TransceiverBase::start (unsigned sequence_number) noexcept
     }
 }
 
+void TransceiverBase::set_cw_mode_active (bool active) noexcept
+{
+  Transceiver::set_cw_mode_active (active);
+  if (active)
+    {
+      // Relinquish a previous digital split without issuing a split-off
+      // command, including during shutdown. Keep the rig's measured state.
+      requested_.tx_frequency (0);
+      requested_.split (false);
+    }
+}
+
 void TransceiverBase::set (TransceiverState const& s,
                            unsigned sequence_number) noexcept
 {
@@ -236,9 +248,10 @@ void TransceiverBase::set (TransceiverState const& s,
               do_post_mode (s.mode ());
               requested_.mode (actual_.mode ());
             }
-            else if (!s.tx_frequency ()
-              || (s.tx_frequency () > 10000 // ignore bogus startup values
-                  && s.tx_frequency () < std::numeric_limits<Frequency>::max () - 10000))
+            else if (!cw_mode_active ()
+                     && (!s.tx_frequency ()
+                         || (s.tx_frequency () > 10000 // ignore bogus startup values
+                             && s.tx_frequency () < std::numeric_limits<Frequency>::max () - 10000)))
             {
               if ((s.tx_frequency () != requested_.tx_frequency () // and QSY
                    || (s.mode () != UNK && s.mode () != requested_.mode ())) // or mode change

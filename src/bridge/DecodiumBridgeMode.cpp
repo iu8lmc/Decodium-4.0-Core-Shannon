@@ -223,6 +223,7 @@ void DecodiumBridge::setMode(const QString& v) {
                                     .arg(previousMode, normalizedMode));
         consumeOperatorFt8LateRequest();
         m_mode = normalizedMode;
+        if (enteringCw) syncCwCatSplitPolicy();
         m_ft2RingEnabled.store(m_mode == QStringLiteral("FT2"), std::memory_order_release);
         if (m_audioSink) {
             bool streaming = isStreamingKeyboardMode(m_mode);
@@ -309,6 +310,8 @@ void DecodiumBridge::setMode(const QString& v) {
         if (previousMode == QStringLiteral("CW")) {
             // Il CW in corso si ferma: manipolatore, audio e PTT remoto.
             emit cwModeLeaving();
+            // Release the key and PTT before restoring digital split.
+            syncCwCatSplitPolicy();
             bridgeLog(QStringLiteral("Leaving CW: transmission stopped"));
         }
         if (normalizedMode == QStringLiteral("JTTY") || normalizedMode == QStringLiteral("CW") || normalizedMode == QStringLiteral("SSB")) {

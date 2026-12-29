@@ -17,6 +17,7 @@ permissions:
   contents: write
 
 env:
+  ASSET_SUFFIX: "macos-arm64"
   HAMLIB_TAG: "4.7.0"
   HAMLIB_VERSION: "4.7.0"
   RTLSDR_VERSION: "2.0.2"
@@ -28,21 +29,12 @@ concurrency:
 
 jobs:
   build:
-    name: Build ${{ matrix.asset_suffix }} on ${{ matrix.runner }}
-    runs-on: ${{ matrix.runner }}
+    name: Build macOS Apple Silicon (15.0+)
+    # Keep Homebrew on Sequoia so bottles do not require a newer macOS.
+    runs-on: macos-15
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26
-            compat_macos: "26.0"
-            asset_suffix: "macos-tahoe-arm64"
-          # Build against Sequoia itself so Homebrew dependencies do not raise
-          # the advertised macOS 15 deployment target to macOS 26.
-          - runner: macos-15
-            compat_macos: "15.0"
-            asset_suffix: "macos-sequoia-arm64"
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
 
     steps:
       - name: Checkout repository
@@ -141,8 +133,8 @@ jobs:
       - name: Build macOS-compatible SSTV encryption dependency
         run: |
           set -euo pipefail
-          OPENSSL_PREFIX="${RUNNER_TEMP}/decodium-openssl-${{ matrix.compat_macos }}-arm64"
-          bash scripts/ci/build-macos-openssl.sh "${OPENSSL_PREFIX}" "${{ matrix.compat_macos }}" arm64
+          OPENSSL_PREFIX="${RUNNER_TEMP}/decodium-openssl-${MACOSX_DEPLOYMENT_TARGET}-arm64"
+          bash scripts/ci/build-macos-openssl.sh "${OPENSSL_PREFIX}" "${MACOSX_DEPLOYMENT_TARGET}" arm64
           echo "OPENSSL_ROOT_DIR=${OPENSSL_PREFIX}" >> "$GITHUB_ENV"
           echo "DECODIUM_REQUIRE_SSTV_E2EE=ON" >> "$GITHUB_ENV"
 
@@ -152,7 +144,7 @@ jobs:
 
       - name: Test SSTV crypto runtime
         if: env.VERSION != '1.0.1029'
-        run: bash tests/sstv/tools/test_macos_openssl_runtime.sh "$OPENSSL_ROOT_DIR" "${{ matrix.compat_macos }}" arm64
+        run: bash tests/sstv/tools/test_macos_openssl_runtime.sh "$OPENSSL_ROOT_DIR" "${MACOSX_DEPLOYMENT_TARGET}" arm64
 
       - name: Build release assets
         env:
@@ -162,18 +154,21 @@ jobs:
           CXXFLAGS: -Wno-error=deprecated-pragma -Wno-error=deprecated-declarations
         run: |
           scripts/release-macos.sh "${VERSION}" \
-            --compat-macos "${{ matrix.compat_macos }}" \
-            --asset-suffix "${{ matrix.asset_suffix }}" \
+            --compat-macos "${MACOSX_DEPLOYMENT_TARGET}" \
+            --asset-suffix "${ASSET_SUFFIX}" \
             --repo "${GITHUB_REPOSITORY}"
+
+      - name: Launch the signed app from the DMG
+        run: python3 scripts/ci/smoke-macos-dmg.py "build/decodium4-ft2-${VERSION}-${ASSET_SUFFIX}.dmg"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
-          name: decodium4-ft2-${{ env.VERSION }}-${{ matrix.asset_suffix }}
+          name: decodium4-ft2-${{ env.VERSION }}-${{ env.ASSET_SUFFIX }}
           if-no-files-found: error
           path: |
-            build/decodium4-ft2-${{ env.VERSION }}-${{ matrix.asset_suffix }}.dmg
-            build/decodium4-ft2-${{ env.VERSION }}-${{ matrix.asset_suffix }}-sha256.txt
+            build/decodium4-ft2-${{ env.VERSION }}-${{ env.ASSET_SUFFIX }}.dmg
+            build/decodium4-ft2-${{ env.VERSION }}-${{ env.ASSET_SUFFIX }}-sha256.txt
 
   publish:
     name: Publish GitHub release
@@ -200,18 +195,16 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v5
         with:
-          pattern: decodium4-ft2-${{ steps.version.outputs.version }}-macos-*-arm64
-          merge-multiple: true
+          name: decodium4-ft2-${{ steps.version.outputs.version }}-${{ env.ASSET_SUFFIX }}
           path: release-assets
 
-      - name: Validate assets
+      - name: Validate DMG and SHA-256
+        working-directory: release-assets
         run: |
-          ls -lh release-assets
-          VERSION="${{ steps.version.outputs.version }}"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-tahoe-arm64.dmg"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-tahoe-arm64-sha256.txt"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-arm64.dmg"
-          test -f "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-arm64-sha256.txt"
+          set -euo pipefail
+          BASE="decodium4-ft2-${{ steps.version.outputs.version }}-${ASSET_SUFFIX}"
+          test -s "${BASE}.dmg"
+          sha256sum "${BASE}.dmg" | diff -u "${BASE}-sha256.txt" -
 
       - name: Publish release
         env:
@@ -231,12 +224,8 @@ jobs:
             printf "# Decodium 4 FT2 %s\n\nSee CHANGELOG.md for details.\n" "${VERSION}" > "${NOTES_FILE}"
           fi
 
-          ASSETS=(
-            "release-assets/decodium4-ft2-${VERSION}-macos-tahoe-arm64.dmg"
-            "release-assets/decodium4-ft2-${VERSION}-macos-tahoe-arm64-sha256.txt"
-            "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-arm64.dmg"
-            "release-assets/decodium4-ft2-${VERSION}-macos-sequoia-arm64-sha256.txt"
-          )
+          BASE="release-assets/decodium4-ft2-${VERSION}-${ASSET_SUFFIX}"
+          ASSETS=("${BASE}.dmg" "${BASE}-sha256.txt")
 
           if gh release view "${RELEASE_REF}" --repo "${REPO}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_REF}" "${ASSETS[@]}" --repo "${REPO}" --clobber

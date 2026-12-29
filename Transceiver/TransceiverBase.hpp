@@ -75,6 +75,7 @@ public:
   void set (TransceiverState const&,
             unsigned sequence_number) noexcept override final;
   void stop () noexcept override final;
+  void set_cw_mode_active (bool active) noexcept override final;
 
   //
   // Query operations

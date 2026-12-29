@@ -28,6 +28,7 @@ static QVariant legacySplitModeSettingValue(QString const& value)
 
 double DecodiumBridge::catSplitTxPttDialFrequencyHz()
 {
+    if (m_mode == QStringLiteral("CW")) return 0.0;
     if (m_q65Doppler && (m_q65Doppler->enabled() || m_q65Doppler->applied())) {
         refreshQ65Doppler();
         // Unlike UI/log dials the PTT transaction takes the physical CAT/IF

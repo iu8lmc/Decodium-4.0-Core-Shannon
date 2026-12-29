@@ -19292,7 +19292,7 @@ NumberAnimation {
                         + found[0].rigLabel + " su " + found[0].catPort)
             firstRunRigDetect.candidates = found
             firstRunRigDetect.introText =
-                qsTr("Decodium found a radio connected to this computer. Applying the proposal sets the CAT port, the model and the audio devices, so you can start without hunting for the right COM port.")
+                qsTr("Decodium found a possible radio connection. Check the model and port below. If the model is uncertain, you can select the port and choose the radio in CAT settings.")
             firstRunRigDetect.open()
         }
     }

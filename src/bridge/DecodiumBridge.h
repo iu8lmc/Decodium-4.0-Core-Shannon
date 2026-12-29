@@ -2687,6 +2687,7 @@ private:
     void setFt2LinkSatelliteHalfDuplexState(int state, const QString& detail = {});
     bool shouldIgnoreCatFrequencyDuringLocalQsy(double hz, const QString& backend);
     bool shouldIgnoreLegacyAudioFrequencyDuringLocalQsy(int hz, bool tx);
+    void syncCwCatSplitPolicy();
     bool catSplitOperationActiveForMode() const;
     int catSplitXitHzForTxFrequency(int txFrequencyHz) const;
     int effectiveTxAudioFrequencyHz() const;

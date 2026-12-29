@@ -202,7 +202,7 @@ Il repository contiene codice e workflow per:
 
 - Windows 64 bit;
 - macOS Apple Silicon;
-- macOS Intel dove supportato dalla build;
+- macOS Intel;
 - Linux x86_64 AppImage;
 - build Linux Qt 6.11;
 - ambienti di sviluppo locali con CMake.
@@ -214,12 +214,15 @@ Gli artifact pubblici vengono distribuiti nella sezione [Releases](https://githu
 1. Aprire la pagina [Releases](https://github.com/elisir80/Decodium-4.0-Core-Shannon/releases).
 2. Scaricare il pacchetto adatto al proprio sistema:
    - Windows: installer o eseguibile `x64`;
-   - macOS Apple Silicon: `dmg`;
+   - Mac Intel con macOS 13 Ventura o successivo — `macos-x86_64.dmg`;
+   - Mac Apple Silicon con macOS 15 Sequoia o successivo — `macos-arm64.dmg`;
    - Linux: `AppImage`.
 3. Avviare Decodium.
 4. Configurare callsign, locator, radio, audio e modo operativo.
 
 #### macOS
+
+Dalla versione 1.0.1067 c'è un solo DMG per architettura. Scegli il file con il suffisso indicato sopra per il tuo Mac. Nelle versioni precedenti il nome del file può includere anche il nome di macOS.
 
 Se macOS blocca l'app per quarantena, e' possibile rimuovere l'attributo dalla app installata:
 
@@ -672,7 +675,7 @@ This repository contains code and workflows for:
 
 - Windows 64-bit;
 - macOS Apple Silicon;
-- macOS Intel where supported by the build;
+- macOS Intel;
 - Linux x86_64 AppImage;
 - Linux Qt 6.11 builds;
 - local CMake development builds.
@@ -684,12 +687,15 @@ Public artefacts are published on the [Releases](https://github.com/elisir80/Dec
 1. Open [Releases](https://github.com/elisir80/Decodium-4.0-Core-Shannon/releases).
 2. Download the package for your platform:
    - Windows: `x64` installer or executable;
-   - macOS Apple Silicon: `dmg`;
+   - Intel Mac running macOS 13 Ventura or later — `macos-x86_64.dmg`;
+   - Apple Silicon Mac running macOS 15 Sequoia or later — `macos-arm64.dmg`;
    - Linux: `AppImage`.
 3. Start Decodium.
 4. Configure callsign, locator, radio, audio and operating mode.
 
 #### macOS
+
+From version 1.0.1067, each Mac architecture has a single DMG. Choose the file with the suffix listed above for your Mac. Earlier releases may also include the macOS name in the filename.
 
 If macOS quarantines the app, remove the quarantine attribute from the installed application:
 

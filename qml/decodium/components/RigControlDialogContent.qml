@@ -1,5 +1,5 @@
 /* Rig Control Dialog Content - CAT Configuration
- * COM port, baud rate, PTT method for Kenwood TS-590S
+ * Radio, port, baud rate and PTT method
  * By IU8LMC
  */
 import QtQuick.Templates as DecoTemplates
@@ -19,8 +19,12 @@ Rectangle {
     property color errorRed:       "#f44336"
 
     property var cat: bridge.catManager
-    readonly property bool networkRig: cat && String(cat.portType).toLowerCase() === "network"
-    readonly property bool serialRig: cat && !networkRig && String(cat.portType).toLowerCase() !== "tci" && String(cat.portType).toLowerCase() !== "none"
+    CatSerialOptions { id: serialOptions; controller: cat }
+    readonly property bool catConnecting: !!cat && !!cat.connecting
+    readonly property bool canCancelCat: catConnecting && bridge.catBackend === "hamlib"
+    readonly property bool networkRig: !!cat && cat.portType === "network"
+    readonly property bool serialRig: !!cat && cat.portType === "serial"
+    readonly property bool usesDevicePort: serialRig || (!!cat && cat.portType === "usb")
 
     ColumnLayout {
         anchors.fill: parent
@@ -47,11 +51,10 @@ Rectangle {
                     color: cat && cat.connected ? accentGreen : errorRed
                 }
                 Text {
-                    text: cat && cat.connected
-                          ? "Connected — " + (cat.rigName || "Kenwood")
-                          : "Not connected"
+                    text: catConnecting ? qsTr("Connecting...") : cat && cat.connected
+                          ? qsTr("Connected — %1").arg(cat.rigName) : qsTr("Not connected")
                     font.pixelSize: 13; font.bold: true
-                    color: cat && cat.connected ? accentGreen : errorRed
+                    color: catConnecting ? secondaryCyan : cat && cat.connected ? accentGreen : errorRed
                 }
                 Item { Layout.fillWidth: true }
                 // Frequency + mode when connected
@@ -130,18 +133,11 @@ Rectangle {
                     return out
                 }
                 function chooseRig(name) {
-                    var idx = model.indexOf(name)
-                    if (idx >= 0)
-                        currentIndex = idx
                     if (cat)
                         cat.rigName = name
                     rigComboPopup.close()
                 }
-                Component.onCompleted: {
-                    if (!cat) return
-                    var idx = find(cat.rigName)
-                    if (idx >= 0) currentIndex = idx
-                }
+                currentIndex: cat ? model.indexOf(cat.rigName) : -1
                 onActivated: if (cat) cat.rigName = currentText
                 background: Rectangle { color: Qt.rgba(1,1,1,0.05); border.color: glassBorder; radius: 4 }
                 contentItem: Text {
@@ -245,24 +241,20 @@ Rectangle {
             }
 
             // Row 3 — COM port
-            Text { visible: serialRig; text: qsTr("Serial port"); color: textSecondary; font.pixelSize: 12 }
+            Text { visible: usesDevicePort; text: serialRig ? qsTr("Serial port") : qsTr("USB port"); color: textSecondary; font.pixelSize: 12 }
             RowLayout {
-                visible: serialRig
+                visible: usesDevicePort
                 Layout.fillWidth: true
                 spacing: 6
                 DecoComboBox {
                     id: portCombo
                     Layout.fillWidth: true
                     implicitHeight: 34
-                    model: cat ? cat.portList : []
-                    Component.onCompleted: {
-                        if (!cat) return
-                        var idx = find(cat.serialPort)
-                        if (idx >= 0) currentIndex = idx
-                    }
+                    model: serialOptions.ports
+                    currentIndex: model.indexOf(serialOptions.savedPort)
                     onActivated: if (cat) cat.serialPort = currentText
                     background: Rectangle { color: Qt.rgba(1,1,1,0.05); border.color: glassBorder; radius: 4 }
-                    contentItem: Text { leftPadding: 8; text: portCombo.displayText; color: textPrimary; font.pixelSize: 12; verticalAlignment: Text.AlignVCenter }
+                    contentItem: Text { leftPadding: 8; text: serialOptions.savedPort; color: textPrimary; font.pixelSize: 12; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
                 }
                 Button {
                     implicitWidth: 32; implicitHeight: 34
@@ -270,29 +262,23 @@ Rectangle {
                     font.pixelSize: 16
                     background: Rectangle { color: Qt.rgba(1,1,1,0.07); border.color: glassBorder; radius: 4 }
                     contentItem: Text { text: parent.text; color: secondaryCyan; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-                    onClicked: if (cat) { cat.refreshPorts(); var idx = portCombo.find(cat.serialPort); if (idx >= 0) portCombo.currentIndex = idx }
+                    onClicked: if (cat) cat.refreshPorts()
                     DecoTemplates.ToolTip.visible: hovered; DecoTemplates.ToolTip.text: qsTr("Refresh ports"); DecoTemplates.ToolTip.delay: 500
                 }
             }
 
             // Row 4 — Baud rate
             Text { visible: serialRig; text: qsTr("Baud rate"); color: textSecondary; font.pixelSize: 12 }
-            DecoComboBox {
+            CatBaudCombo {
                 id: baudCombo
                 visible: serialRig
                 Layout.fillWidth: true
                 implicitHeight: 34
-                model: cat ? cat.baudList : []
-                currentIndex: {
-                    if (!cat)
-                        return -1
-                    return find(String(cat.baudRate).trim())
-                }
-                onActivated: if (cat) cat.baudRate = parseInt(currentText)
+                controller: cat
                 background: Rectangle { color: Qt.rgba(1,1,1,0.05); border.color: glassBorder; radius: 4 }
                 contentItem: Text {
                     leftPadding: 8
-                    text: baudCombo.currentIndex >= 0 ? baudCombo.displayText : (cat ? String(cat.baudRate).trim() : "")
+                    text: baudCombo.displayText
                     color: textPrimary
                     font.pixelSize: 12
                     verticalAlignment: Text.AlignVCenter
@@ -305,15 +291,11 @@ Rectangle {
                 id: pttCombo
                 Layout.fillWidth: true
                 implicitHeight: 34
-                model: ["CAT", "DTR", "RTS"]
-                Component.onCompleted: {
-                    if (!cat) return
-                    var idx = find(cat.pttMethod)
-                    if (idx >= 0) currentIndex = idx
-                }
+                model: cat && cat.pttMethodList ? cat.pttMethodList : ["CAT", "DTR", "RTS", "VOX"]
+                currentIndex: cat ? model.indexOf(cat.pttMethod) : -1
                 onActivated: if (cat) cat.pttMethod = currentText
                 background: Rectangle { color: Qt.rgba(1,1,1,0.05); border.color: glassBorder; radius: 4 }
-                contentItem: Text { leftPadding: 8; text: pttCombo.displayText; color: textPrimary; font.pixelSize: 12; verticalAlignment: Text.AlignVCenter }
+                contentItem: Text { leftPadding: 8; text: pttCombo.currentIndex >= 0 ? pttCombo.displayText : (cat ? cat.pttMethod : ""); color: textPrimary; font.pixelSize: 12; verticalAlignment: Text.AlignVCenter }
             }
         }
 
@@ -353,19 +335,10 @@ Rectangle {
             }
         }
 
-        // ── Note TS-590S ─────────────────────────────────────────
-        Rectangle {
-            Layout.fillWidth: true
-            height: 36
-            radius: 6
-            color: Qt.rgba(1,0.8,0,0.07)
-            border.color: Qt.rgba(1,0.8,0,0.3)
-            Text {
-                anchors.centerIn: parent
-                text: qsTr("TS-590S USB: Menu 60 COM = USB, Menu 62 BAUD = 115200 (default)")
-                font.pixelSize: 10; font.italic: true
-                color: Qt.rgba(1,0.85,0.2,0.8)
-            }
+        CatSerialDefaults {
+            controller: cat
+            textColor: textSecondary
+            accent: secondaryCyan
         }
 
         Item { Layout.fillHeight: true }
@@ -385,15 +358,16 @@ Rectangle {
             }
 
             Button {
+                id: connectButton
                 Layout.fillWidth: true
                 implicitHeight: 42
-                enabled: cat && !cat.connected
+                enabled: !!cat && !cat.connected && !catConnecting
                 text: qsTr("Connect")
                 background: Rectangle {
                     radius: 6
                     gradient: Gradient {
-                        GradientStop { position: 0.0; color: parent.parent.enabled ? primaryBlue : Qt.rgba(0.3,0.3,0.3,0.5) }
-                        GradientStop { position: 1.0; color: parent.parent.enabled ? secondaryCyan : Qt.rgba(0.3,0.3,0.3,0.5) }
+                        GradientStop { position: 0.0; color: connectButton.enabled ? primaryBlue : Qt.rgba(0.3,0.3,0.3,0.5) }
+                        GradientStop { position: 1.0; color: connectButton.enabled ? secondaryCyan : Qt.rgba(0.3,0.3,0.3,0.5) }
                     }
                 }
                 contentItem: Text { text: parent.text; font.pixelSize: 13; font.bold: true; color: textPrimary; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
@@ -403,8 +377,8 @@ Rectangle {
             Button {
                 Layout.fillWidth: true
                 implicitHeight: 42
-                enabled: cat && cat.connected
-                text: qsTr("Disconnect")
+                enabled: canCancelCat || (!!cat && cat.connected)
+                text: canCancelCat ? qsTr("Cancel") : qsTr("Disconnect")
                 background: Rectangle {
                     radius: 6
                     color: parent.enabled ? Qt.rgba(errorRed.r, errorRed.g, errorRed.b, 0.25) : Qt.rgba(0.3,0.3,0.3,0.3)

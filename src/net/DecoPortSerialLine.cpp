@@ -77,33 +77,36 @@ bool DecoPortSerialLine::open(const QString& spec, const DecoPortLineSettings& s
 #else
     m_serial->setPortName(spec);
 #endif
-    if (!m_serial->open(QIODevice::ReadWrite)) {
-        m_error = m_serial->errorString();
-        delete m_serial;
-        m_serial = nullptr;
-        m_serialLease.release();
+    // Configure the line before opening it. Do not silently run on a
+    // different baud/framing or ignore an adapter rejecting modem lines.
+    const QChar p = s.parity.toUpper();
+    const auto parity = p == QLatin1Char('E') ? QSerialPort::EvenParity
+                      : p == QLatin1Char('O') ? QSerialPort::OddParity
+                      : p == QLatin1Char('M') ? QSerialPort::MarkParity
+                      : p == QLatin1Char('S') ? QSerialPort::SpaceParity
+                                              : QSerialPort::NoParity;
+    const auto bits = s.dataBits == 7 ? QSerialPort::Data7
+                    : s.dataBits == 6 ? QSerialPort::Data6
+                    : s.dataBits == 5 ? QSerialPort::Data5 : QSerialPort::Data8;
+    const auto flow = s.handshake == QLatin1String("hardware") ? QSerialPort::HardwareControl
+                    : s.handshake == QLatin1String("xonxoff") ? QSerialPort::SoftwareControl
+                                                              : QSerialPort::NoFlowControl;
+    if (!m_serial->setBaudRate(s.baud > 0 ? s.baud : 9600)
+        || !m_serial->setDataBits(bits)
+        || !m_serial->setStopBits(s.stopBits == 2 ? QSerialPort::TwoStop : QSerialPort::OneStop)
+        || !m_serial->setParity(parity)
+        || !m_serial->setFlowControl(flow)
+        || !m_serial->open(QIODevice::ReadWrite)) {
+        m_error = tr("Cannot configure or open %1. %2").arg(spec, m_serial->errorString());
+        close();
         return false;
     }
-    m_serial->setBaudRate(s.baud > 0 ? s.baud : 9600);
-    m_serial->setDataBits(s.dataBits == 7 ? QSerialPort::Data7
-                          : s.dataBits == 6 ? QSerialPort::Data6
-                          : s.dataBits == 5 ? QSerialPort::Data5 : QSerialPort::Data8);
-    m_serial->setStopBits(s.stopBits == 2 ? QSerialPort::TwoStop : QSerialPort::OneStop);
-    const QChar p = s.parity.toUpper();
-    m_serial->setParity(p == QLatin1Char('E') ? QSerialPort::EvenParity
-                        : p == QLatin1Char('O') ? QSerialPort::OddParity
-                        : p == QLatin1Char('M') ? QSerialPort::MarkParity
-                        : p == QLatin1Char('S') ? QSerialPort::SpaceParity
-                        : QSerialPort::NoParity);
-    m_serial->setFlowControl(s.handshake == QLatin1String("hardware") ? QSerialPort::HardwareControl
-                             : s.handshake == QLatin1String("xonxoff") ? QSerialPort::SoftwareControl
-                             : QSerialPort::NoFlowControl);
-    // Con l'handshake hardware RTS lo guida il driver; altrimenti si tocca
-    // solo se qualcuno l'ha chiesto esplicitamente.
-    if (s.rts >= 0 && s.handshake != QLatin1String("hardware"))
-        m_serial->setRequestToSend(s.rts == 1);
-    if (s.dtr >= 0)
-        m_serial->setDataTerminalReady(s.dtr == 1);
+    if ((s.rts >= 0 && flow != QSerialPort::HardwareControl && !m_serial->setRequestToSend(s.rts == 1))
+        || (s.dtr >= 0 && !m_serial->setDataTerminalReady(s.dtr == 1))) {
+        m_error = tr("Cannot apply DTR/RTS settings on %1. %2").arg(spec, m_serial->errorString());
+        close();
+        return false;
+    }
 
     connect(m_serial, &QSerialPort::readyRead, this, &DecoPortSerialLine::readyRead);
     connect(m_serial, &QSerialPort::errorOccurred, this, [this](QSerialPort::SerialPortError e) {

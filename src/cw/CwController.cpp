@@ -322,7 +322,7 @@ void CwController::setDecoderOn(bool on)
 void CwController::setDecoderToneLock(int hz)
 {
     const int clean = (hz <= 0) ? 0 : std::clamp(hz, 100, 3000);
-    if (m_heldDecoderTone && !clean) {
+    if ((m_heldDecoderTone || m_autoDecoderTone) && !clean) {
         releaseDecoderToneHold();
         return;
     }
@@ -330,6 +330,7 @@ void CwController::setDecoderToneLock(int hz)
         return;
     const bool changeTone = clean != decoderToneLock();
     m_heldDecoderTone = 0;
+    m_autoDecoderTone = 0;
     m_decoderToneLock = clean;
     if (changeTone) {
         m_waterfallToken.clear();
@@ -343,7 +344,7 @@ void CwController::setDecoderToneLock(int hz)
 bool CwController::toggleDecoderToneHold()
 {
     if (m_heldDecoderTone) {
-        releaseDecoderToneHold();
+        releaseDecoderToneHold(true);
         return true;
     }
     if (!m_decoderOn || m_decoderToneLock) {
@@ -352,24 +353,38 @@ bool CwController::toggleDecoderToneHold()
     }
     const int hz = m_decoder.toneForHold();
     if (!hz || !m_lastRxClock.isValid() || m_lastRxClock.elapsed() > 750) {
-        emit message(tr("Wait for a stable CW signal before pressing Hold."), QStringLiteral("warning"));
+        emit message(tr("Wait for a stable CW signal before pressing Hold tone."), QStringLiteral("warning"));
         return false;
     }
     // Keep the analysis window, pending audio and partially decoded callsign.
     // Rebuilding the decoder here can lose the character being received.
+    m_autoDecoderTone = 0;
     m_heldDecoderTone = hz;
     m_decoder.setTone(hz);
     emit decoderChanged();
     return true;
 }
 
-void CwController::releaseDecoderToneHold()
+void CwController::releaseDecoderToneHold(bool keepMarker)
 {
-    if (!m_heldDecoderTone)
+    if (!m_heldDecoderTone) {
+        clearAutoDecoderTone();
         return;
+    }
+    // Only the second button press keeps the former tone as a reference.
+    // Publish the new position and the return to Auto in a single update.
+    m_autoDecoderTone = keepMarker ? m_heldDecoderTone : 0;
     m_heldDecoderTone = 0;
     m_decoder.setTone(0);
     m_lastRxClock.invalidate(); // Wait for a new Auto reading before centring.
+    emit decoderChanged();
+}
+
+void CwController::clearAutoDecoderTone()
+{
+    if (!m_autoDecoderTone)
+        return;
+    m_autoDecoderTone = 0;
     emit decoderChanged();
 }
 
@@ -395,6 +410,7 @@ void CwController::setTuningLowerSideband(bool lower)
 
 void CwController::invalidateTuningSignal()
 {
+    clearAutoDecoderTone();
     m_waterfallToken.clear();
     emit decodedStationsCleared();
     m_decoder.reset();
@@ -477,6 +493,10 @@ void CwController::feedRxAudio(const QVector<short>& samples, int sampleRate)
     m_lastRxClock.restart();
     const QString text = m_decoder.feed(reinterpret_cast<const qint16*>(samples.constData()),
                                         static_cast<int>(samples.size()));
+    // Retain the last position between characters and across silent packets.
+    // This is a display value only. Hold still requires a live reading.
+    if (const int hz = m_decoder.newMarkerTone(); hz > 0)
+        m_autoDecoderTone = hz;
     if (!m_decoderLogClock.isValid() || m_decoderLogClock.elapsed() >= 2000) {
         m_decoderLogClock.restart();
         const auto& scope = m_decoder.scope();

@@ -4059,6 +4059,7 @@ struct Ft8Stage4State
 struct Ft8Request
 {
   short const* iwave {};
+  int report_samples {kFt8NMax};
   decodium::prime8::Queue* retryQueue {};
   int nqsoprogress {};
   int nfqso {};
@@ -8785,7 +8786,7 @@ bool decode_main_candidate_cpp (float* dd0, int* newdat, Ft8Request const& reque
         continue;
 
       // Only refine the report after all acceptance checks, before SIC.
-      pass_xsnr = ftx_ft8_report_snr_c (dd0, kFt8NMax, f1, xdt, candidate_itone.data (), pass_xsnr);
+      pass_xsnr = ftx_ft8_report_snr_c (dd0, request.report_samples, f1, xdt, candidate_itone.data (), pass_xsnr);
 
 	      if (lsubtract != 0)
 	        {
@@ -11442,6 +11443,10 @@ extern "C" void ftx_ft8_async_decode_stage4_c (short const* iwave,
 
   Ft8Request request;
   request.iwave = iwave;
+  // An early preview ends in zero padding. Measure its extent on the
+  // original PCM once, before subtraction leaves round-off in that tail.
+  while (request.report_samples > 0 && iwave[request.report_samples - 1] == 0)
+    --request.report_samples;
   request.nqsoprogress = *nqsoprogress;
   request.nfqso = *nfqso;
   request.nftx = *nftx;

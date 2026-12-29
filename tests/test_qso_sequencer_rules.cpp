@@ -442,6 +442,32 @@ private slots:
               QString ("IK8OLM"));
   }
 
+  void ft8FourLetterDirectedCq ()
+  {
+    using namespace decodium::seq;
+    for (QString const& text : QStringList {"CQ YOTA K8Y FN20", "CQ TRAP KB2KBC FN20",
+                                           "CQ CQDX IK1DQG JN44", "CQ VOTA 9H1SR",
+                                           "CQ ABCD K1ABC FN42 ? a1", "cq abcd k1abc fn42"}) {
+      QVERIFY2 (isFt8FourLetterCq ("FT8", text), qPrintable (text));
+      auto const tokens = normalizedMessageTokens (text);
+      QCOMPARE (decodedDxCallToken (text), tokens.at (2));
+      QVERIFY (normalizedUsableCallToken (tokens.at (1)).isEmpty ());
+      for (QString const& mode : QStringList {"FT2", "FT4", "FST4", "Q65"})
+        QVERIFY (!isFt8FourLetterCq (mode, text));
+    }
+    for (QString const& text : QStringList {"QRZ YOTA K8Y FN20", "CQ <YOTA> K8Y FN20",
+                                           "CQ Y0TA K8Y FN20", "CQ YO-A K8Y FN20",
+                                           "CQ YOTAX K8Y FN20", "CQ YOTA", "CQ YOTA FN20",
+                                           "CQ YOTA <...> FN20", "CQ YOTA NOPE FN20",
+                                           "CQ YOTA K8Y ZZ99", "CQ YOTA K8Y RR73",
+                                           "CQ YOTA K8Y -08", "CQ YOTA K8Y FN20 extra"}) {
+      QVERIFY2 (!isFt8FourLetterCq ("FT8", text), qPrintable (text));
+    }
+    QVERIFY (isDirectedCqModifierToken ("POTA"));
+    QVERIFY (isDirectedCqModifierToken ("DX"));
+    QVERIFY (!isDirectedCqModifierToken ("K8Y"));
+  }
+
   void districtAndStateCallsignSuffixes ()
   {
     using namespace decodium::seq;
