@@ -325,7 +325,8 @@ private slots:
               DecodeAdmission::Accepted);
   }
     void ft4FinalSignoffTakesAtLeastTwoRr73 ();
-    void rescuedDecodeNeverClosesTheQso ();
+    void lateReplyOnlyFromTheStationBeingWorked ();
+  void rescuedDecodeNeverClosesTheQso ();
     void ourRr73CountsAsSomethingSentToThePartner ();
     void courtesySignoffIsOneShotAndNeverFromAGuess ();
     void aWeakSignoffAfterOurRr73FreesTheSlot ();
@@ -791,6 +792,20 @@ private slots:
     QVERIFY (!messageIsSentByCall (QString {}, "IQ8DO", "IQ8DO"));
   }
 };
+
+void TestQsoSequencerRules::lateReplyOnlyFromTheStationBeingWorked ()
+{
+  using decodium::seq::lateReplyMayAdvance;
+  QString const dx {"K1ABC"};
+  for (int tx = 1; tx <= 5; ++tx)
+    QVERIFY (lateReplyMayAdvance (true, false, tx, dx, QStringLiteral ("k1abc"), false));
+  QVERIFY (!lateReplyMayAdvance (true, false, 6, dx, dx, false));   // calling CQ
+  QVERIFY (!lateReplyMayAdvance (false, false, 3, dx, dx, false));  // halted
+  QVERIFY (!lateReplyMayAdvance (true, true, 3, dx, dx, false));    // held by hand
+  QVERIFY (!lateReplyMayAdvance (true, false, 3, dx, QStringLiteral ("W9XYZ"), false));
+  QVERIFY (!lateReplyMayAdvance (true, false, 3, dx, dx, true));    // recognised, not read
+  QVERIFY (!lateReplyMayAdvance (true, false, 3, QString {}, QString {}, false));
+}
 
 void TestQsoSequencerRules::rescuedDecodeNeverClosesTheQso ()
 {

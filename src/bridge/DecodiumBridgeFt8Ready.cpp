@@ -446,8 +446,13 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     if (!ft8Hound && !ft8DeepInTxListOnly && !resumedQso && m_autoCallEnabled) {
         autoCallStarted = tryAutoCallFromRows(rows);
     }
+    // The late search of FT8 is list only, apart from the answer of the station being
+    // worked: autoSequenceStep keeps it for the end of our transmission.
+    bool const lateReplyScan = ft8DeepInTxListOnly && !ft8Hound
+        && m_mode == QStringLiteral("FT8") && !mamMultiStreamSequencerActive()
+        && m_txEnabled && !m_dxCall.trimmed().isEmpty();
     bool const autoSeqActive =
-        !ft8DeepInTxListOnly
+        (!ft8DeepInTxListOnly || lateReplyScan)
         && !resumedQso
         && !m_callsign.isEmpty()
         && ((m_autoSeq && (m_txEnabled || !m_dxCall.isEmpty()))
@@ -501,6 +506,12 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             if (isRecentNativeDuplicate(autoSeqDedupKey, recognised)) {
                 continue;
             }
+            if (lateReplyScan
+                && !decodium::seq::lateReplyMayAdvance(
+                    m_txEnabled, m_manualTxHold, m_currentTx, normalizedBaseCall(m_dxCall.trimmed().toUpper()),
+                    normalizedBaseCall(extractDecodedCallsign(msgText, false).trimmed().toUpper()), recognised)) {
+                continue;
+            }
             bool const signoffRescue =
                 !autoSeqActive
                 && ft2SignoffRescueScan
@@ -528,7 +539,13 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                 bridgeLog(QStringLiteral("autoSeq: priority local-hash decode from %1: %2")
                               .arg(localHashPartner, msgText));
             }
+            if (lateReplyScan) {
+                bridgeLog(QStringLiteral("autoSeq: late FT8 answer prepares the next transmission (active=%1 TX%2): %3")
+                              .arg(m_transmitting ? 1 : 0).arg(m_currentTx).arg(msgText));
+            }
             autoSequenceStep(fields);
+            // The decision for this period has been made: a late answer never starts it.
+            if (lateReplyScan) continue;
             if (!recognised || recognisedMessageCounts(msgText)) autoSeqGotResponse = true;
         }
     }

@@ -19,6 +19,20 @@ inline bool ft2ReplyStillCurrent (const QString& requestedPartner, const QString
   return !manualHold && requestedPartner == currentPartner;
 }
 
+// FT8 searches the received period a second time while our own transmission is on the
+// air, and those rows are only shown. The answer of the station being worked is the
+// exception: it must choose the message of the next transmission, or the old one is
+// repeated. Only a message that was read, from that station, in a contact that is
+// running and was not stopped by the operator.
+inline bool lateReplyMayAdvance (bool txEnabled, bool manualHold, int currentTx,
+                                 const QString& activePartnerBase, const QString& senderBase,
+                                 bool recognised)
+{
+  return txEnabled && !manualHold && currentTx >= 1 && currentTx <= 5 && !recognised
+      && !activePartnerBase.isEmpty ()
+      && activePartnerBase.compare (senderBase, Qt::CaseInsensitive) == 0;
+}
+
 enum class DecodeAdmission { Accepted, Duplicate, ManualHold };
 
 // A decode seen during a manual hold was not processed and must not consume
