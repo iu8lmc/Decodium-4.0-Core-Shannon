@@ -52,6 +52,11 @@ private slots:
             return rc == RIG_OK ? QByteArray(text) : QByteArray();
         };
 
+        // Ubuntu 24.04 still has Hamlib 4.5.5, which knows nothing of it. The packages
+        // are built with 4.7.
+        if (rig_token_lookup(rig.get(), "timeout_retry") == RIG_CONF_END)
+            QSKIP("this Hamlib has no timeout_retry");
+
         decodium::cat::IcomStartupRead startup;
         QVERIFY(!startup.active());
         QCOMPARE(set("retry", "1"), RIG_OK);
