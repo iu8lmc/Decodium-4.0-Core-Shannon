@@ -517,6 +517,7 @@ void CwController::feedRxAudio(const QVector<short>& samples, int sampleRate)
     m_lastRxClock.restart();
     const QString text = m_decoder.feed(reinterpret_cast<const qint16*>(samples.constData()),
                                         static_cast<int>(samples.size()));
+    m_lastRxClock.restart(); // The time spent decoding on a slow computer is not silence.
     if (const int hz = m_decoder.newMarkerTone(); hz > 0) {
         m_autoDecoderTone = hz;
         m_autoToneDialHz = m_hooks.frequency ? m_hooks.frequency() : 0;

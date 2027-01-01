@@ -12,6 +12,7 @@
 #include <QUdpSocket>
 
 #include <cmath>
+#include <utility>
 
 class FakeTunerGenius : public QObject {
     Q_OBJECT
@@ -39,6 +40,14 @@ public:
         m_tuneTimer.setSingleShot(true);
         m_tuneTimer.setInterval(1000);
         connect(&m_tuneTimer, &QTimer::timeout, this, [this] { tuning = false; relayC1 += 7; relayL += 3; relayC2 += 5; });
+    }
+
+    // m_server closes its sockets while the members are being destroyed: their
+    // "disconnected" must not reach m_clients, which is already gone by then.
+    ~FakeTunerGenius() override
+    {
+        for (QTcpSocket* s : std::as_const(m_clients))
+            s->disconnect(this);
     }
 
     bool start(quint16 tcpPort = 0)

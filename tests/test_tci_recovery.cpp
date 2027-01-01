@@ -112,6 +112,35 @@ static bool continuousFt8Audio(TCITransceiver& rig)
     return true;
 }
 
+// FT2 stations answer as soon as the other one stops: the receiver searches a
+// ring that must hold every sample, also across the 3.75 s periods.
+static bool continuousFt2Audio(TCITransceiver& rig)
+{
+    constexpr int totalFrames = 1024 * 3456 * 4 / 16; // 64 blocks, 18.4 s
+    auto signal = [](int frame) { return float((frame / 4) % 2048 - 1024) / 2048.0f; };
+    int samples = 0;
+    bool ordered = true;
+    const auto connection = QObject::connect(&rig, &Transceiver::tciPcmSamplesReady,
+        [&](const QVector<short>& pcm) {
+            for (short sample : pcm) {
+                if (sample != short(32767.0f * signal(4 * samples))) ordered = false;
+                ++samples;
+            }
+        });
+    rig.do_audio(true);
+    rig.do_period(3.75);
+    QVector<float> packet(2048 * 2);
+    for (int first = 0; first < totalFrames; first += 2048) {
+        for (int i = 0; i < 2048; ++i) packet[2 * i] = signal(first + i);
+        rig.writeAudioData(packet.data(), 4096, 86400000 + first / 48);
+    }
+    QObject::disconnect(connection);
+    std::cout << "TCI FT2: " << samples << " samples, ordered=" << ordered << '\n';
+    rig.do_audio(false);
+    rig.do_period(15.0);
+    return samples == totalFrames / 4 && ordered;
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -123,6 +152,7 @@ int main(int argc, char **argv)
                        QString("127.0.0.1:%1").arg(server.serverPort()), true, 0);
     if (!strongRxAudio(rig)) return 12;
     if (!continuousFt8Audio(rig)) return 11;
+    if (!continuousFt2Audio(rig)) return 16;
     QStringList messages;
     QWebSocket *peer = nullptr;
     int connections = 0;

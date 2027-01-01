@@ -3349,7 +3349,12 @@ private:
     // 5 base passes + 2 for each a priori type of the default table. With the
     // a priori on heard stations (type 7) enabled by default, nQSOProgress 3
     // has eight types {3, 4, 5, 6, 1, 7, 7, 7}: see ap_pass_counts () and
-    // ap_types () in Detector/FtxDecodeBookkeeping.cpp.
+    // ap_types () in Detector/FtxDecodeBookkeeping.cpp. They are given only to
+    // computers that are fast enough; without them six types {3, 4, 5, 6, 1, 8}.
+    qputenv ("DECODIUM_FT8_AP_STORICO", "0");
+    QCOMPARE (ftx_ft8_select_npasses_c (1, 0, 0, 50, 3), 17);
+    qputenv ("DECODIUM_FT8_AP_STORICO", "1");
+    auto const restore = qScopeGuard ([] { qunsetenv ("DECODIUM_FT8_AP_STORICO"); });
     QCOMPARE (ftx_ft8_select_npasses_c (1, 0, 0, 50, 3), 21);
     QCOMPARE (ftx_ft8_select_npasses_c (1, 1, 0, 50, 3), 7);
 

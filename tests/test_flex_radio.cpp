@@ -17,6 +17,8 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QMutex>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
 #include <QNetworkDatagram>
@@ -284,7 +286,24 @@ private:
 class TestFlexRadio : public QObject {
     Q_OBJECT
 
+    QTemporaryDir m_settingsDir;
+
 private slots:
+    void initTestCase()
+    {
+        // What a previous run has saved (the DAX level, the last radio) must not count.
+        QVERIFY(m_settingsDir.isValid());
+        QCoreApplication::setOrganizationName(QStringLiteral("DecodiumTest"));
+        QCoreApplication::setApplicationName(QStringLiteral("FlexRadioTest"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+    }
+
+    void init()
+    {
+        QSettings().clear();
+    }
+
     void transmitPacketHasTheShapeNdaxSends()
     {
         // nDAX (kc2g-flex-tools): 0x18, 0xD0|contatore, dimensione in parole =

@@ -1668,14 +1668,16 @@ quint32 TCITransceiver::writeAudioData (float * data, qint32 maxSize, qint64 now
       // The legacy destination wraps at UTC boundaries. Its 48 kHz input
       // block belongs to the stream: a 15 s FT8 period is 52 * 3456 + 288
       // output samples. Discarding the remainder shifts each following slot.
+      // FT2 stations do not wait for the slot either: the receiver searches a
+      // continuous ring, and a cut of up to 256 ms breaks the message being sent.
       qint64 const periodMs = qMax<qint64> (1, qRound64 (1000.0 * m_period));
       bool const newSlot = m_lastRxAudioMs < 0 || nowMs / periodMs != m_lastRxAudioMs / periodMs;
-      bool const ft8Stream = periodMs == 15000 && m_downSampleFactor == 4 && m_samplesPerFFT == 3456;
+      bool const continuous = (periodMs == 15000 || periodMs == 3750) && m_downSampleFactor == 4 && m_samplesPerFFT == 3456;
       // A stalled event loop can delay the usual 43 ms packets. Discard
       // only the incomplete block on a large gap, not the current slot.
       bool const interrupted = nowMs < m_lastRxAudioMs || nowMs - m_lastRxAudioMs > 1000;
       if (newSlot) dec_data.params.kin = 0;
-      if (interrupted || (newSlot && !ft8Stream)) m_bufferPos = 0;
+      if (interrupted || (newSlot && !continuous)) m_bufferPos = 0;
       m_lastRxAudioMs = nowMs;
 
       if (dec_data.params.kin < 0 || dec_data.params.kin > kMaxKin)
