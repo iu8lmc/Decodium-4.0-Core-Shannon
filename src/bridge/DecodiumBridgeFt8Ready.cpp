@@ -40,6 +40,12 @@ int decodiumBridgeAdaptiveInteractiveFtThreadCount(int);
 #define decodeMirrorSemanticKey decodiumBridgeMirrorSemanticKey
 #define adaptiveInteractiveFtThreadCount decodiumBridgeAdaptiveInteractiveFtThreadCount
 
+// The same message as the decoder writes it when it is not sure: a question mark in column 37.
+static QString doubtfulForm(const QString& message)
+{
+    return message.trimmed().leftJustified(36) + QLatin1Char('?');
+}
+
 static bool ft8SecondSearchEnabled()
 {
     static bool const enabled = qEnvironmentVariable("DECODIUM_FT8_SECOND_SEARCH").trimmed() != QStringLiteral("0");
@@ -99,7 +105,8 @@ bool DecodiumBridge::showListOnlyFt8Row(const QString& utc, const QString& messa
          delta <= kNativeDecodeDedupFreqToleranceHz; ++delta) {
         QString const key = decodeDedupKey(utc, QString::number(hz + delta), message);
         if (m_nativeDecodeDedupKeys.contains(key)
-            || m_nativeDecodeDedupKeys.contains(NativeDecodeSecondaryWork::dedupKey(key, true)))
+            || m_nativeDecodeDedupKeys.contains(NativeDecodeSecondaryWork::dedupKey(key, true))
+            || m_nativeDecodeDedupKeys.contains(decodeDedupKey(utc, QString::number(hz + delta), doubtfulForm(message))))
             return false;
     }
     // Legacy widget deltas go straight into the visible history and do not
@@ -894,6 +901,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         // motivo; qui si confronta con una tolleranza di pochi hertz.
         bool nearDuplicate = false;
         bool shown = false;   // already in the list, but only as a list-only row
+        bool doubted = false; // already in the list, with a question mark that this row takes away
         if (!legacyUiMirrorActive && !dedupKey.isEmpty()) {
             // The worker flags a low-quality AP hypothesis in column 37.
             // A later uncertain copy must not duplicate a clean fast result.
@@ -911,6 +919,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                     QString const key = decodeDedupKey(entryTime, freq, msg);
                     QString const cleanKey = markedAp ? decodeDedupKey(entryTime, freq, cleanMsg) : QString();
                     shown = shown || ((!rowListOnly || m_ft8EarlyKeys.contains(key)) && isShownListOnly(key));
+                    doubted = doubted || (decodeMode == QStringLiteral("FT8") && !NativeDecodeSecondaryWork::isDoubtful(msg) && !isRecognisedDecode(f.value(5))
+                        && m_nativeDecodeDedupKeys.contains(decodeDedupKey(entryTime, freq, doubtfulForm(msg))));
                     nearDuplicate = (delta != 0 && isRecentNativeDuplicate(key, rowListOnly))
                         || isRecentNativeDuplicate(cleanKey, true);
                 }
@@ -1002,6 +1012,9 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             }
         }
 
+        // The doubtful row was an ordinary decode, and stays one.
+        QVariantMap lineEntry = entry;
+        if (doubted) lineEntry.remove(QStringLiteral("ft8ListOnly"));
         bool const filteredByCqOnly = !m_filtersBypassed && m_filterCqOnly && !passesCqFilter(isCQ, msg);
         bool const filteredByMyCallOnly = !m_filtersBypassed && m_filterMyCallOnly && !isMyCall;
         if (isMyCall) {
@@ -1028,7 +1041,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             // acceso, 100% con il filtro spento). Si archivia prima di nascondere.
             if (!shown) persistDecodeHistoryEntry(entry);
             if (!legacyUiMirrorActive && filteredByCqOnly && !filteredByMyCallOnly) {
-                if (shown) promoteListOnlyDecode(entry, kNativeDecodeDedupFreqToleranceHz, 0, false);
+                if (shown || doubted) promoteListOnlyDecode(lineEntry, kNativeDecodeDedupFreqToleranceHz, 0, false);
                 else appendRxDecodeEntry(entry);
             }
             if (filteredByCqOnly) {
@@ -1054,7 +1067,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             // queue invece di append-and-emit. Altrimenti path legacy.
             if (useSmoothFlow) {
                 m_pendingDecodeReleaseQueue.append(entry);
-            } else if (!shown) {
+            } else if (!shown && !doubted) {
                 // 1.0.239 (Phase 5.2 fix): usa appendDecodeMapToList per il
                 // path legacy inline. Garantisce hook noteDecodeCommitted +
                 // enqueuePersistDecode senza duplicare.
@@ -1066,7 +1079,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             {
                 QElapsedTimer sectionTimer;
                 sectionTimer.start();
-                if (shown) promoteListOnlyDecode(entry, kNativeDecodeDedupFreqToleranceHz, 0);
+                if (shown || doubted) promoteListOnlyDecode(lineEntry, kNativeDecodeDedupFreqToleranceHz, 0);
                 else appendRxDecodeEntry(entry);
                 rowRxMirrorMs += sectionTimer.elapsed();
             }
