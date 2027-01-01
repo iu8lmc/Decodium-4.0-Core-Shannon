@@ -67,6 +67,7 @@ extern "C"
                                             int cycles, int rx_freq_sensitivity,
                                             int candidate_thin);
   void ftx_ft8_stage4_set_supplemental_c (int supplemental);
+  void ftx_ft8_stage4_set_early_row_c (void (*callback) (void*, int, float, float, int, float, char const*), void* context);
   void ftx_ft8_stage4_set_superfox_options_c (int enabled, int ntol_hz);
   void ftx_ft8_stage4_set_force_fresh_slot_c (int force);
   void ftx_ft8_stage4_set_freqpart_c (int bins);
@@ -2982,6 +2983,15 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
      primePlan.collect && !request.ldiskdat && prime_profile::flag("DECODIUM_DIVERSITY10") ? capture10.get() : nullptr);
   {
     QScopedValueRollback<prime8::Queue*> capture (prime8::collecting, primePlan.collect ? &retry : nullptr);
+    // The long searches take seconds, and find most of their rows in the first one.
+    struct Early { FT8DecodeWorker* worker; quint64 serial; QString utc; }
+        early {this, request.serial, format_decode_utc (request.nutc)};
+    auto const clearEarly = qScopeGuard ([] { ftx_ft8_stage4_set_early_row_c (nullptr, nullptr); });
+    if (request.ndepth >= 4 && nzhsym >= 50 && !request.ldiskdat && !request.nagain)
+      ftx_ft8_stage4_set_early_row_c ([] (void* context, int snr, float dt, float hz, int nap, float quality, char const* text) {
+        auto const& to = *static_cast<Early const*> (context);
+        Q_EMIT to.worker->earlyRow (to.serial, build_row (to.utc, snr, dt, hz, nap, quality, text, 0));
+      }, &early);
     ftx_ft8_async_decode_stage4_c (iwave, &nqsoprogress, &nfqso, &nftx, &nutc, &nfa, &nfb,
                                    &nzhsym, &ndepth, &emedelay, &ncontest, &nagain,
                                    &lft8apon, &ltry_a8, &lapcqonly, &napwid, mycall.constData (),

@@ -1,6 +1,7 @@
 // Second search of a slot already decoded (Detector/FtxResidualSearch.hpp): its
 // parts, then the three real workers on slots whose stations are known, weak and
 // covered by static crashes. Last, the time in the rows of the slot of midnight.
+#include <QMutex>
 #include <QtTest>
 #include <QFile>
 #include <QProcess>
@@ -744,6 +745,42 @@ private Q_SLOTS:
     request.secondSearch = true;
     worker.decode (request);
     check (ordinary, rows);
+  }
+
+  // A long search gives its rows one by one, and takes none of them back at the end. The short
+  // ones give them only at the end.
+  void ft8WorkerGivesRowsBeforeTheEnd ()
+  {
+    ftx_ft8_forget_band_c ();
+    ft8::FT8DecodeWorker worker;
+    QStringList rows, early;
+    QMutex mutex;
+    bool ended = false, late = false;
+    connect (&worker, &ft8::FT8DecodeWorker::decodeReady, this, [&] (quint64, QStringList const& found) { rows = found; ended = true; });
+    connect (&worker, &ft8::FT8DecodeWorker::earlyRow, this, [&] (quint64 serial, QString const& row) {
+      QMutexLocker const lock {&mutex};
+      late = late || ended || serial != 1;
+      early << row;
+    }, Qt::DirectConnection);
+    ft8::DecodeRequest request;
+    request.audio = rounded (slot (Mode::Ft8, 180000, kStations, 30, 5));
+    request.serial = 1;
+    request.nutc = 123000;
+    request.nfqso = request.nftx = 1500;
+    request.nfa = 200;
+    request.nfb = 3000;
+    request.ndepth = 2;
+    request.mycall = "IU8LMC";
+    worker.markLatestDecodeSerial (1);
+    worker.decode (request);
+    QVERIFY (!rows.isEmpty ());
+    QVERIFY (early.isEmpty ());
+    ended = false;
+    request.ndepth = 4;
+    worker.decode (request);
+    QVERIFY (!late);
+    QVERIFY (early.size () >= rows.size () / 2);
+    for (QString const& row : early) QVERIFY2 (rows.contains (row), qPrintable (row));
   }
 
   // The search alone is a pass like the others: what it found is expected at the next turn of that

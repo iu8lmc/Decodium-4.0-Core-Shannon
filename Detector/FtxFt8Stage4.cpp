@@ -3789,6 +3789,11 @@ struct SecondSearchGate
 // itself in the next slots.
 using decodium::ftx::kStationBookType;
 
+// Called for every row that nothing can take away any more, from the thread that found it.
+using EarlyRow = void (*) (void* context, int snr, float dt, float hz, int nap, float quality, char const* text);
+EarlyRow early_row {};
+void* early_row_context {};
+
 struct AsyncCollector
 {
   SecondSearchGate* gate {};
@@ -3937,6 +3942,11 @@ struct AsyncCollector
       {
         decodium::apstorico::registra_messaggio (freq, message77);
     }
+
+    // Read from the audio alone, a row stays (see contradicted ()); a short code without its
+    // callsign may still get one at the end.
+    if (early_row && message77 && !expected (index) && text.find ('<') == std::string::npos)
+      early_row (early_row_context, snr, dt, freq, nap, qual, decodeds + index * kFt8DecodedChars);
   }
 
   // The row was accepted because the message was expected, not because the bits gave it.
@@ -11722,6 +11732,13 @@ extern "C" void ftx_ft8_stage4_set_ldpc_osd_c (int maxosd, int norder)
 {
   stage4_ldpc_maxosd_override ().store (maxosd, std::memory_order_relaxed);
   stage4_ldpc_norder_override ().store (norder, std::memory_order_relaxed);
+}
+
+// Set and cleared by the thread that decodes, around one decode.
+extern "C" void ftx_ft8_stage4_set_early_row_c (void (*callback) (void*, int, float, float, int, float, char const*), void* context)
+{
+  early_row_context = context;
+  early_row = callback;
 }
 
 extern "C" void ftx_ft8_stage4_set_supplemental_c (int supplemental)

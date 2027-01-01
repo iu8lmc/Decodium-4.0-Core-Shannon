@@ -67,6 +67,8 @@ void DecodiumBridge::ensureDecodeWorkerForMode(const QString& mode)
         m_ft8Worker->moveToThread(m_workerThread);
         connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::decodeReady,
                 this, &DecodiumBridge::onFt8DecodeReady);
+        connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::earlyRow,
+                this, &DecodiumBridge::onFt8EarlyRow, Qt::QueuedConnection);
         connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::primeRecovery,
                 this, &DecodiumBridge::primeRecovery, Qt::QueuedConnection);
         connect(m_ft8Worker, &decodium::ft8::FT8DecodeWorker::primeLateRecovery,

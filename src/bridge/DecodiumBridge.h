@@ -2615,6 +2615,9 @@ signals:
 private slots:
     void drainDecodeReleaseQueue();  // 1.0.179 — Smooth Decode Flow drain
     void onPrimeLateRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, qint64 dialHz);
+    void onFt8EarlyRow(quint64 serial, QString row);
+    bool showListOnlyFt8Row(const QString& utc, const QString& message, const QString& aptype,
+                            int snr, double dt, int hz, double quality);
     void onFt8DecodeReady(quint64 serial, QStringList rows);
     void onFt2DecodeReady(quint64 serial, QStringList rows);
     void onFt2AsyncDecodeReady(QStringList rows);   // path async 100ms
@@ -3770,6 +3773,7 @@ private:
     // Serial dei deep follow-up list-only: aggiornano SOLO la decode-list (UI),
     // MAI l'auto-seq (niente doppio advanceQsoState/checkAndStartPeriodicTx).
     QSet<quint64> m_ft8DeepInTxSerials;
+    QSet<QString> m_ft8EarlyKeys;   // rows shown by onFt8EarlyRow, until their search ends
     struct Ft8PendingDeepFollowup {
         QVector<short> audio;
         int nutc {0};

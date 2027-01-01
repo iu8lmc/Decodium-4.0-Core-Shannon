@@ -16,7 +16,8 @@
 // Detector/FtxStationBook.hpp.
 //
 // Prints one line per message: UTC, pass (F, D, H, P = PrimeSync helper), SNR,
-// DT, frequency, a priori type, quality, message; then the time of every pass. The
+// DT, frequency, a priori type, quality, message; then the time of every pass.
+// On the standard error, the rows given before the end of a pass, with the time. The
 // FT4 lines are those of ftx_residual_bench: 0 is the final decode of the slot, 1
 // the second search.
 #include "Detector/FT4DecodeWorker.hpp"
@@ -26,6 +27,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QMutex>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -185,6 +187,13 @@ int main (int argc, char** argv)
     print (when, 'P', snr, dt, hz, 0, quality, text);
   });
 
+  QElapsedTimer passTimer;
+  QMutex earlyMutex;
+  QObject::connect (&worker, &decodium::ft8::FT8DecodeWorker::earlyRow, &app, [&] (quint64, QString const& row) {
+    QMutexLocker const lock {&earlyMutex};
+    std::fprintf (stderr, "%s %c EARLY %lld %s\n", qPrintable (utc), stage, passTimer.elapsed (), qPrintable (row));
+  }, Qt::DirectConnection);
+
   quint64 serial = 0;
   for (QString const& path : files)
     {
@@ -212,6 +221,7 @@ int main (int argc, char** argv)
         worker.markLatestDecodeSerial (serial);
         QElapsedTimer timer;
         timer.start ();
+        passTimer.start ();
         worker.decode (request);
         int const ms = int (double (timer.elapsed ()) * slow);
         app.processEvents ();

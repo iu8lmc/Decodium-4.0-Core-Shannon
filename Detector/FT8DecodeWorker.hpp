@@ -131,6 +131,8 @@ Q_SIGNALS:
   void primePass(QString utc, int attempts, int elapsedMs, QString outcome);
   void primeRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, bool combined);
   void primeLateRecovery(QString utc, QString message, int snr, double dt, int hz, double quality, qint64 dialHz);
+  // A row of a long search as soon as it is found, from any thread: decodeReady gives it again.
+  void earlyRow (quint64 serial, QString row);
   void decodeReady (quint64 serial, QStringList rows);
   void decodedEntriesReady (quint64 serial, QVector<decodium::ft8::DecodedEntry> entries);
   void neuralSyncHit (double score);

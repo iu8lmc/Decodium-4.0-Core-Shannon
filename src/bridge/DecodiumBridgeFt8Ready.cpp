@@ -54,18 +54,45 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
     if (shouldIgnoreDecodeCallbacks() || m_modeTransitionResetBatch || !m_primeSyncEnabled
         || m_mode != QStringLiteral("FT8") || dialHz <= 0 || qRound64(m_frequency) != dialHz)
         return;
+    QString aptype;
+    message = stripDecodeApAnnotation(message, &aptype);
+    if (showListOnlyFt8Row(utc, message, aptype, snr, dt, hz, quality))
+        prime_monitor::session.displayed(utc.toStdString(),message.toStdString(),snr);
+}
+
+// The search goes on for seconds after this row: show it now. What the end of the search
+// brings, onFt8DecodeReady, does everything else with it.
+void DecodiumBridge::onFt8EarlyRow(quint64 serial, QString row)
+{
+    if (shouldIgnoreDecodeCallbacks() || m_modeTransitionResetBatch || m_mode != QStringLiteral("FT8")
+        || !m_decodeModeBySerial.contains(serial)
+        || m_decodeSessionBySerial.value(serial) != m_decodeSessionId)
+        return;
+    QStringList const f = parseFt8Row(row);
+    QString const utc = m_decodeUtcTokenBySerial.value(serial);
+    if (f.size() < 8 || utc.isEmpty() || NativeDecodeSecondaryWork::isDoubtful(f.at(4))
+        || shouldSuppressRecentLocalTxEchoDecode(f.at(4), QStringLiteral("ft8-early"), nullptr))
+        return;
+    int const hz = f.at(7).trimmed().toInt();
+    if (showListOnlyFt8Row(utc, f.at(4), f.at(5), f.at(1).trimmed().toInt(), f.at(2).trimmed().toDouble(), hz,
+                           f.at(6).trimmed().toDouble()))
+        m_ft8EarlyKeys.insert(decodeDedupKey(utc, QString::number(hz), f.at(4)));
+}
+
+// True when the row is new and was accepted.
+bool DecodiumBridge::showListOnlyFt8Row(const QString& utc, const QString& message, const QString& aptype,
+                                        int snr, double dt, int hz, double quality)
+{
 #if DECODIUM_HAS_SSTV
-    if (m_sstvWorkspaceActive) return;
+    if (m_sstvWorkspaceActive) return false;
 #endif
     QTime const slot = QTime::fromString(utc, QStringLiteral("HHmmss"));
     if (!slot.isValid() || hz < 0 || hz > 6000 || !qIsFinite(dt) || !qIsFinite(quality))
-        return;
+        return false;
 
-    QString aptype;
-    message = stripDecodeApAnnotation(message, &aptype);
     if (!isValidDecode(message, snr, aptype, float(quality))
         || !shouldAcceptDecodedMessage(message, nullptr, true))
-        return;
+        return false;
 
     ensureNativeDecodeDedupIndex();
     for (int delta = -kNativeDecodeDedupFreqToleranceHz;
@@ -73,7 +100,7 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
         QString const key = decodeDedupKey(utc, QString::number(hz + delta), message);
         if (m_nativeDecodeDedupKeys.contains(key)
             || m_nativeDecodeDedupKeys.contains(NativeDecodeSecondaryWork::dedupKey(key, true)))
-            return;
+            return false;
     }
     // Legacy widget deltas go straight into the visible history and do not
     // necessarily populate the native decoder's deduplication index.
@@ -85,7 +112,7 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
             if (other.value("time").toString() == utc && !other.value("isTx").toBool()
                 && qAbs(other.value("freq").toInt() - hz) <= kNativeDecodeDedupFreqToleranceHz
                 && canonicalDecodeMessage(other.value("message").toString()) == canonical)
-                return;
+                return false;
         }
     }
 
@@ -95,7 +122,7 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
     QString const score = QString::number(quality);
     if (shouldSuppressConflictingDirectedReportDecode(
             {utc, db, offset, freq, message, aptype, score, freq}, QStringLiteral("prime-late"), nullptr, false))
-        return;
+        return false;
 
     QVariantMap entry;
     entry["time"] = utc;
@@ -116,24 +143,24 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
     enrichDecodeEntry(entry);
     if ((m_hideGhostDecodes && looksLikeGhostDecode(entry))
         || !shouldAcceptDecodeEntryByUserFilters(entry, readDecodeUserFilterConfig(), false, nullptr))
-        return;
+        return false;
 
     if (!m_filtersBypassed
         && ((m_filterCqOnly && !passesCqFilter(entry.value("isCQ").toBool(), message))
             || (m_filterMyCallOnly && !entry.value("isMyCall").toBool()))) {
         rememberDecodeDedupEntry(entry);
         persistDecodeHistoryEntry(entry);
-        return;
+        return true;
     }
 
     appendDecodeMapToList(entry);
-    prime_monitor::session.displayed(utc.toStdString(),message.toStdString(),snr);
     if (legacy) {
         // A pending append-only delta cannot place a late row in its slot.
         rebuildBandActivityModel();
         m_skipNextLegacyBandModelSnapshot = true;
     }
     emitDecodeListChangedThrottled();
+    return true;
 }
 
 void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
@@ -375,7 +402,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         return !legacyUiMirrorActive
             && !key.isEmpty()
             && (m_nativeDecodeDedupKeys.contains(key)
-                || (listOnly && isShownListOnly(key)));
+                || (listOnly && isShownListOnly(key) && !m_ft8EarlyKeys.contains(key)));
     };
     bool const signoffWatch = signoffDecodeWatchActive();
     phaseSetupMs = ft8PhaseTimer.elapsed();
@@ -883,7 +910,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                     QString const freq = QString::number(freqHz + delta);
                     QString const key = decodeDedupKey(entryTime, freq, msg);
                     QString const cleanKey = markedAp ? decodeDedupKey(entryTime, freq, cleanMsg) : QString();
-                    shown = shown || (!rowListOnly && isShownListOnly(key));
+                    shown = shown || ((!rowListOnly || m_ft8EarlyKeys.contains(key)) && isShownListOnly(key));
                     nearDuplicate = (delta != 0 && isRecentNativeDuplicate(key, rowListOnly))
                         || isRecentNativeDuplicate(cleanKey, true);
                 }
@@ -963,6 +990,9 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         QString const rememberedKey = NativeDecodeSecondaryWork::dedupKey(dedupKey, rowListOnly);
         if (!legacyUiMirrorActive) {
             rememberNativeDecodeDedupKey(rememberedKey);
+            for (int delta = -kNativeDecodeDedupFreqToleranceHz;
+                 delta <= kNativeDecodeDedupFreqToleranceHz && !m_ft8EarlyKeys.isEmpty(); ++delta)
+                m_ft8EarlyKeys.remove(decodeDedupKey(entryTime, QString::number(f[7].trimmed().toInt() + delta), msg));
 
             // Of the rows that were only shown, the late Prime ones have no line yet and
             // the recognised ones have one that does not count as a reading.
@@ -1066,6 +1096,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             }
         }
     }
+    if (decodeMode == QStringLiteral("FT8")) m_ft8EarlyKeys.clear();
     phaseRowsMs = ft8PhaseTimer.elapsed();
     ft8PhaseTimer.restart();
     appendDecodeTextBatchesAsync(std::move(allTxt.primaryPath), std::move(allTxt.primaryText),
