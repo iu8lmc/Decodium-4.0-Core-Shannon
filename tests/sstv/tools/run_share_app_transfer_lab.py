@@ -57,6 +57,17 @@ def image_bytes(path):
         '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])
 
 
+def check_untouched_b(accepted, out, source_b):
+    # A is the altered one. B is genuine: a slow receiver may have it before A is refused.
+    if not accepted <= {'image-b.png'}:
+        raise RuntimeError('altered A was accepted: {}'.format(sorted(accepted)))
+    if accepted:
+        reference, received = image_bytes(source_b), image_bytes(out / 'image-b.png')
+        errors = [abs(a - b) for a, b in zip(reference, received)]
+        if len(reference) != len(received) or not errors or max(errors) > 5 or sum(errors) / len(errors) > 1:
+            raise RuntimeError('valid B was altered')
+
+
 def image_size(path):
     result = subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
         '-show_entries', 'stream=width,height', '-of', 'csv=s=x:p=0', str(path)])
@@ -581,8 +592,8 @@ def main():
                     errors = [abs(a - b) for a, b in zip(reference, received)]
                     if len(reference) != len(received) or not errors or max(errors) > 5 or sum(errors) / len(errors) > 1:
                         raise RuntimeError('valid A was altered')
-                elif accepted:
-                    raise RuntimeError('tampered transfer produced accepted output')
+                else:
+                    check_untouched_b(accepted, root / 'out', source_b)
                 log = (root / 'receiver.log').read_text(errors='replace')
                 if args.forge_sender:
                     with server.lock:
@@ -879,8 +890,10 @@ def main():
                 raise RuntimeError('expiry did not follow one completed content chunk')
             accepted = {p.name for p in (root / 'out').iterdir()}
             expected = {'image-a.png'} if args.expire_download == 'b' else set()
-            if accepted != expected:
-                raise RuntimeError('unexpected accepted output after expiry')
+            if not expected:
+                check_untouched_b(accepted, root / 'out', source_b)
+            elif accepted != expected:
+                raise RuntimeError('unexpected accepted output after expiry: {}'.format(sorted(accepted)))
             if expected:
                 reference, received = image_bytes(source_a), image_bytes(root / 'out' / 'image-a.png')
                 errors = [abs(a - b) for a, b in zip(reference, received)]

@@ -8,6 +8,8 @@ import sys
 import tempfile
 import zlib
 
+LIMIT = 30 * int(os.environ.get('DECODIUM_TEST_TIME_SCALE', '1'))   # seconds
+
 analyzer = Path(sys.argv[1]).resolve(strict=True)
 fixtures = Path(sys.argv[2]).resolve(strict=True)
 hashes = {
@@ -27,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix='decodium-qsstv-a25-regression-') as dir
             result = subprocess.run(
                 [str(analyzer), str(path), 'A', '2500', '64', '0.12', '0.30',
                  str(fixtures / f'{reference}.jp2'), 'short', 'flat-multistage', 'normal'],
-                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+                env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=LIMIT)
             if result.returncode != expected or f'exact={1 - expected}'.encode() not in result.stdout:
                 raise RuntimeError(f'{variant}/{reference}: unexpected result\n{result.stdout.decode(errors="replace")}')
         print(f'PASS {variant}: exact payload and crossed-reference rejection', flush=True)

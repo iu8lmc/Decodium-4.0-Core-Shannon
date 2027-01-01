@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+LIMIT = 30 * int(os.environ.get('DECODIUM_TEST_TIME_SCALE', '1'))   # seconds
+
 binary = Path(sys.argv[1]).resolve(strict=True)
 fixtures = Path(sys.argv[2]).resolve(strict=True)
 exporter = Path(sys.argv[3]).resolve(strict=True)
@@ -22,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='decodium-hamdrm-analyze-') as directory
         pcm.write_bytes(b''.join(native[i:i + 2] for i in range(0, len(native), 8)))
         common = [str(binary), str(pcm), 'E', '2500', '16', '0.12', '0.30']
         result = subprocess.run(common + [str(fixtures / f'qsstv-image-{variant}.jpg'), 'short'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
         assert result.returncode == 0 and b'exact=1' in result.stdout, result.stdout + result.stderr
         other = 'b' if variant == 'a' else 'a'
         temporal_env = os.environ.copy()
@@ -30,19 +32,19 @@ with tempfile.TemporaryDirectory(prefix='decodium-hamdrm-analyze-') as directory
         temporal_env['DECODIUM_HAMDRM_TEMPORAL_MERGE'] = '1'
         for ref, expected_code in ((variant, 0), (other, 1)):
             result = subprocess.run(common + [str(fixtures / f'qsstv-image-{ref}.jpg'), 'short', 'adaptive-multistage'],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, env=temporal_env)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT, env=temporal_env)
             assert result.returncode == expected_code and f'exact={1 - expected_code}'.encode() in result.stdout, result.stdout + result.stderr
         result = subprocess.run(common + [str(fixtures / f'qsstv-image-{other}.jpg'), 'short'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
         assert result.returncode == 1 and b'exact=0' in result.stdout, result.stdout + result.stderr
         padded = root / f'{variant}-padded.jpg'
         padded.write_bytes((fixtures / f'qsstv-image-{variant}.jpg').read_bytes() + bytes(7))
         result = subprocess.run(common + [str(padded), 'short'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
         assert result.returncode == 1 and b'exact=0' in result.stdout and b'reference_zero_padding=7' in result.stdout, result.stdout + result.stderr
         padded.write_bytes((fixtures / f'qsstv-image-{variant}.jpg').read_bytes() + b'\x00\x01')
         result = subprocess.run(common + [str(padded), 'short'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
         assert result.returncode == 1 and b'exact=0' in result.stdout and b'reference_zero_padding=0' in result.stdout, result.stdout + result.stderr
         # Two deterministic paths with a 1 ms delayed echo; the hybrid
         # diagnostic may combine only groups accepted by each receiver.
@@ -57,20 +59,20 @@ with tempfile.TemporaryDirectory(prefix='decodium-hamdrm-analyze-') as directory
         echo_args = [str(binary), str(impaired), 'E', '2500', '16', '0.12', '0.30']
         for estimator in ('hybrid', 'adaptive', 'adaptive-fallback', 'adaptive-multistage', 'timing-hybrid', 'flat-multistage', 'flat-timing-hybrid', 'half-hybrid', 'sinc-hybrid'):
             result = subprocess.run(echo_args + [str(fixtures / f'qsstv-image-{variant}.jpg'), 'short', estimator],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
             assert result.returncode == 0 and b'exact=1' in result.stdout and b'ingest_errors=0' in result.stdout, result.stdout + result.stderr
             result = subprocess.run(echo_args + [str(fixtures / f'qsstv-image-{other}.jpg'), 'short', estimator],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
             assert result.returncode == 1 and b'exact=0' in result.stdout, result.stdout + result.stderr
         print('PASS independent QSSTV diagnostic', variant)
 
     for variant, interleaver in (('a', 'short'), ('b', 'long')):
         pcm = root / f'fallback-{variant}.s16'
-        subprocess.run([str(exporter), interleaver, str(pcm)], check=True, timeout=30)
+        subprocess.run([str(exporter), interleaver, str(pcm)], check=True, timeout=LIMIT)
         common = [str(binary), str(pcm), 'A', '2500', '16', '0.12', '0.30',
                   str(fixtures / f'qsstv-image-{variant}.jpg'), interleaver]
-        original = subprocess.run(common + ['adaptive', 'normal'], capture_output=True, timeout=30)
-        recovered = subprocess.run(common + ['adaptive-fallback', 'normal'], capture_output=True, timeout=30)
+        original = subprocess.run(common + ['adaptive', 'normal'], capture_output=True, timeout=LIMIT)
+        recovered = subprocess.run(common + ['adaptive-fallback', 'normal'], capture_output=True, timeout=LIMIT)
         # These are valid body groups without headers, not complete images.
         assert original.returncode == 1 and (b'groups=1' in original.stdout or b'groups=2' in original.stdout), original.stdout + original.stderr
         assert (recovered.returncode == 1 and b'groups=2' in recovered.stdout
@@ -88,15 +90,15 @@ with tempfile.TemporaryDirectory(prefix='decodium-hamdrm-analyze-') as directory
         for estimator in ('hybrid', 'adaptive', 'adaptive-fallback', 'adaptive-multistage', 'timing-hybrid', 'flat-multistage', 'flat-timing-hybrid', 'half-hybrid', 'sinc-hybrid'):
             result = subprocess.run([str(binary), str(pcm), 'E', '2500', '16', '0.40', '0.60',
                                      str(fixtures / 'qsstv-image-a.jpg'), 'long', estimator],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
             assert result.returncode == 1 and b'objects=0' in result.stdout and b'exact=0' in result.stdout, result.stdout + result.stderr
         for estimator in ('timing-hybrid', 'sinc-hybrid'):
             result = subprocess.run([str(binary), str(pcm), 'E', '2500', '16', '0.12', '0.30',
                                      str(fixtures / 'qsstv-image-b.jpg'), 'long', estimator],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT)
             assert result.returncode == 1 and b'objects=0' in result.stdout and b'exact=0' in result.stdout, result.stdout + result.stderr
         result = subprocess.run([str(binary), str(pcm), 'E', '2500', '16', '0.12', '0.30',
                                  str(fixtures / 'qsstv-image-a.jpg'), 'long', 'adaptive-multistage'],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, env=temporal_env)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=LIMIT, env=temporal_env)
         assert result.returncode == 1 and b'objects=0' in result.stdout and b'exact=0' in result.stdout, result.stdout + result.stderr
         print('PASS hybrid noise rejection', seed)
