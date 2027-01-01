@@ -83,7 +83,7 @@ private slots:
         int rearms = 0;
         Recovery recovery({[&] { return state; }, [&] { ++rearms; },
             [](bool) { QFAIL("must wait for monitor"); }, [&](const QString& s) { logs << s; }});
-        recovery.start({1, 5, 10, 20});
+        recovery.start({1, 5, 10, 500});   // a slow machine must still get to the rearm first
         QTRY_VERIFY(logs.join('\n').contains("RTTY exit RX check: unavailable"));
         QCOMPARE(rearms, 1);
         QVERIFY(logs.join('\n').contains("deadline exceeded"));

@@ -420,6 +420,34 @@ namespace
         && !qEnvironmentVariableIntValue ("FT2_BENCH_NOISE_ONLY");
   }
 
+// Gaussian noise. The standard library may draw its own in any way, and then a seed names
+// different noise on every system: this is the one of libstdc++, where the seeds were chosen.
+class SameNoise
+{
+public:
+  float operator() (std::mt19937& rng)
+  {
+    if (m_ready) { m_ready = false; return m_saved; }
+    auto const uniform = [&rng] { return std::min (static_cast<float> (rng ()) / 4294967296.f, 0x1.fffffep-1f); };
+    float x, y, r2;
+    do
+      {
+        x = 2.f * uniform () - 1.f;
+        y = 2.f * uniform () - 1.f;
+        r2 = x * x + y * y;
+      }
+    while (r2 > 1.f || r2 == 0.f);
+    float const scale = std::sqrt (-2.f * std::log (r2) / r2);
+    m_saved = x * scale;
+    m_ready = true;
+    return y * scale;
+  }
+
+private:
+  float m_saved {};
+  bool m_ready {};
+};
+
   std::vector<short> synthesize_weak_frame (ModeConfig const& config, QString const& message,
                                             float snrDb, int trial, bool silent = false, int driftSteps = 0)
   {
@@ -474,7 +502,7 @@ namespace
         && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
         ? qEnvironmentVariableIntValue ("FT2_BENCH_SEED_OFFSET") : (config.mode == Mode::Ft8 ? qEnvironmentVariableIntValue ("DECODIUM_FT8_TEST_SEED_OFFSET") : qEnvironmentVariableIntValue ("FT4_BENCH_SEED_OFFSET"));
     std::mt19937 rng {config.seed + (static_cast<unsigned> (trial) + seedOffset) * 2654435761u};
-    std::normal_distribution<float> noise {0.0f, 1.0f};
+    SameNoise noise;
     // Shift the waveform independently of the carrier and the noise seed.
     int const timingMs = config.mode == Mode::Ft2 && qEnvironmentVariableIntValue ("DECODIUM_WEAK_TEST_BENCH") == 1
         ? std::clamp (qEnvironmentVariableIntValue ("FT2_BENCH_OFFSET_MS"), -500, 500) : 0;
