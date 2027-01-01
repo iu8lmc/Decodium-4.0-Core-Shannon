@@ -501,6 +501,19 @@ forza, `=0` lo spegne) la stessa retroazione entra nel traliccio come a priori s
 retroazione sul traliccio, una falsa decodifica in entrambi, nessuna su 100
 slot di rumore, tempo +5% sugli slot di segnali deboli.
 
+Dal 31 dicembre 2026 quel giro usa di serie un traliccio che segue anche
+l'ampiezza, per i segnali con evanescenza (`ftx_ft8_fading_*_c` in
+`FtxBitmetrics.cpp`; `DECODIUM_FT8_FADING=0` torna a quello di prima). Qui
+cambiano due cose. Le LLR arrivano 2,5 volte piu' grandi: alla scala solita il
+gate appreso, allenato su segnali fermi, scarta piu' della meta' delle parole
+giuste di un segnale evanescente. E il giro chiede il modo 2 di
+`superldpc_set_ft8_mode_c`: la ricerca su (174,77) con il gate a margine, in un
+decodificatore suo che non tocca quello delle altre passate. Dei 60 messaggi di
+`tests/test_ft8_fading.cpp` se ne leggono 14 senza le due cose, 30 con la prima
+e 40 con tutte e due; il traliccio di prima ne legge 5. Le parole sbagliate le
+ferma chi chiama, che confronta ognuna con il segnale (`kFt8FadingInformation`
+in `FtxFt8Stage4.cpp`).
+
 Il bit 0 di `flags` sottrae l'ingresso come lo ha visto il min-sum, cioe' dopo
 il taglio a 2,5 volte la media (l'estrinseca "da manuale"). Resta spento: sugli
 slot sintetici non cambia nulla (1317 decodifiche contro 1319), e su una

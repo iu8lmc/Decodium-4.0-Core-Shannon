@@ -1,4 +1,5 @@
 // -*- Mode: C++ -*-
+#include "ThreadObject.hpp"
 #include "wsjtx_config.h"
 #include "commons.h"
 #include "Detector/FftCompat.hpp"
@@ -132,7 +133,7 @@ namespace
 
   Ana64Workspace& ana64_workspace ()
   {
-    static thread_local Ana64Workspace workspace;
+    DECODIUM_THREAD_OBJECT (Ana64Workspace, workspace, {});
     return workspace;
   }
 
@@ -209,7 +210,7 @@ namespace
 
   Q65SymspecWorkspace& q65_symspec_workspace ()
   {
-    static thread_local Q65SymspecWorkspace workspace;
+    DECODIUM_THREAD_OBJECT (Q65SymspecWorkspace, workspace, {});
     return workspace;
   }
 
@@ -357,17 +358,18 @@ namespace
     return decoded.toStdString ();
   }
 
-  QString format_decode_utc (int nutc)
+  // Periods shorter than a minute begin at HHMMSS, the others at HHMM. 0 is midnight.
+  QString format_decode_utc (int nutc, int ntrperiod)
   {
-    if (nutc <= 0)
+    if (nutc < 0)
       {
         return {};
       }
-    int const width = nutc > 9999 ? 6 : 4;
+    int const width = ntrperiod < 60 || nutc > 9999 ? 6 : 4;
     return QString::number (nutc).rightJustified (width, QLatin1Char {'0'});
   }
 
-  std::string format_stdout_line (int nutc, int snr, float dt, float freq,
+  std::string format_stdout_line (int nutc, int ntrperiod, int snr, float dt, float freq,
                                   char const* decodeds, int index,
                                   int idec, int nused)
   {
@@ -389,7 +391,7 @@ namespace
         .arg (QString::fromStdString (trimmed_decode (decodeds, index)).leftJustified (
                  kQ65DecodedChars, QLatin1Char {' '}))
         .arg (cflags);
-    QString const utc = format_decode_utc (nutc);
+    QString const utc = format_decode_utc (nutc, ntrperiod);
     if (!utc.isEmpty ())
       {
         line.prepend (utc);
@@ -2244,7 +2246,7 @@ extern "C" void ftx_q65_decode_and_emit_params_c (short const* iwave,
 
   for (int index = 0; index < count; ++index)
     {
-      std::cout << format_stdout_line (nutc, snrs[index], dts[index], freqs[index],
+      std::cout << format_stdout_line (nutc, ntrperiod, snrs[index], dts[index], freqs[index],
                                        decodeds.data (), index, idecs[index], nuseds[index])
                 << '\n';
       if (decoded_file.is_open ())

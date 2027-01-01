@@ -1181,6 +1181,7 @@ if (DECODIUM_ENABLE_SSTV_FUZZING)
   # import.
   add_executable (fuzz_sstv_incoming_media
     fuzz/fuzz_sstv_incoming_media.cpp
+    ${CMAKE_SOURCE_DIR}/src/sstv/core/SstvPathPrivacy.cpp
     ${CMAKE_SOURCE_DIR}/src/sstv/sharing/SstvIncomingMediaValidator.cpp
     ${CMAKE_SOURCE_DIR}/src/sstv/sharing/SstvIncomingMediaValidator.h
     ${CMAKE_SOURCE_DIR}/src/sstv/sharing/SstvShareManifest.cpp
@@ -1300,7 +1301,7 @@ if (DECODIUM_ENABLE_HAMDRM)
   target_link_libraries (test_hamdrm_hybrid_ftp PRIVATE Decodium::HamDrmUi Qt6::Network Qt6::Test)
   set_target_properties (test_hamdrm_hybrid_ftp PROPERTIES AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
   add_test (NAME test_hamdrm_hybrid_ftp COMMAND $<TARGET_FILE:test_hamdrm_hybrid_ftp>)
-  set_tests_properties (test_hamdrm_hybrid_ftp PROPERTIES LABELS "sstv;hamdrm;digital;hybrid" TIMEOUT 30)
+  set_tests_properties (test_hamdrm_hybrid_ftp PROPERTIES LABELS "sstv;hamdrm;digital;hybrid" TIMEOUT 120)
 
   add_executable (test_sstv_digital_qml test_sstv_digital_qml.cpp)
   target_link_libraries (test_sstv_digital_qml

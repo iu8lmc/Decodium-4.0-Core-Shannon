@@ -435,6 +435,7 @@ set (wsjt_qt_CXXSRCS
   src/ui/EqualizationToolsDialog.cpp
   Detector/FtxFt8Stage4.cpp
   Detector/FtxFt8Coherent.cpp
+  Detector/FtxStationLog.cpp
   Detector/FST4DecodeWorker.cpp
   widgets/DoubleClickablePushButton.cpp
   widgets/DoubleClickableRadioButton.cpp
@@ -1263,6 +1264,10 @@ set (wsjt_CXXSRCS
   Detector/FtxLdpc.cpp
   Detector/FtxDownsample.cpp
   Detector/FtxFt8Search.cpp
+  Detector/FtxResidualSearch.cpp
+  Detector/FtxKnownMessages.cpp
+  Detector/FtxDialogue.cpp
+  Detector/FtxStationBook.cpp
   Detector/FtxSubtract.cpp
   Detector/SfoxFt8Remove.cpp
   Detector/FtxSync.cpp

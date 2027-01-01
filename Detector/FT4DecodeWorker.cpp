@@ -1,6 +1,7 @@
 #include "Detector/Ft4DecodeCancellation.hpp"
 // -*- Mode: C++ -*-
 #include "Detector/FT4DecodeWorker.hpp"
+#include "QtWorkerThread.hpp"
 #include "PrimeShortSync.hpp"
 
 #include <algorithm>
@@ -37,15 +38,23 @@
 #include "commons.h"
 #include "Detector/DecodeMetricLogging.hpp"
 #include "Detector/FtxFrequencyRecovery.hpp"
+#include "Detector/FtxSlotClock.hpp"
+#include "Detector/FtxResidualSearch.hpp"
+#include "Detector/FtxStationBook.hpp"
 #include "Detector/FortranRuntimeGuard.hpp"
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 extern "C"
 {
+  void ftx_ft4_forget_band_c ();
   void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int* n22);
   void ftx_ft8_stage4_seed_hash_call_c (char const* call);
   void ftx_ft4_set_recovery_budget_c (int milliseconds);
+  void ftx_ft4_set_slot_ms_c (long long milliseconds);
+  void ftx_ft4_set_window_start_c (float seconds);
+  int ftx_ft2_message77_to_itone_c (signed char const* message77, int* itone);  // the FT4 frame is the same
+  void ftx_subtract_ft4_c (float* dd, int const* itone, float f0, float dt);
   void ftx_ft4_decode_c (short const* iwave, int* nqsoprogress, int* nfqso, int* nfa, int* nfb,
                          int* ndepth, int* lapcqonly, int* ncontest,
                          char const* mycall, char const* hiscall,
@@ -64,10 +73,12 @@ namespace
   thread_local bool g_isHashSeedWorker = false;
   thread_local quint64 g_hashSeedWorkerGeneration = 0;
 
-  constexpr int kFt4SampleCount {72576};
+  constexpr int kFt4SampleCount {72576};      // what the decoder reads: 6 s
+  constexpr int kFt4SlotSamples {90000};
   constexpr int kFt4MaxLines {100};
   constexpr int kBitsPerMessage {77};
   constexpr int kDecodedChars {37};
+  constexpr int kFt4Tones {103};
   constexpr int kFt4StableDspStage {4};
   constexpr qint64 kFt4HashSeedTailBytes {8 * 1024 * 1024};
   constexpr qint64 kFt4HashSeedRefreshTailBytes {512 * 1024};
@@ -83,6 +94,13 @@ namespace
   constexpr qint64 kFt4HashSeedApplyBudgetMs {25};
   char constexpr kFt4DspStageEnv[] {"DECODIUM_FT4_CPP_DSP_STAGE"};
   [[maybe_unused]] constexpr int kMaxDecodeThreads {24};
+
+  // Removes a signal from the whole slot: the 6 s that the routine works on go where the signal is.
+  void subtract_from_slot (float* audio, int const* tones, float hz, float start)
+  {
+    int const from = std::clamp (static_cast<int> ((start - .5f) * 12000.f), 0, kFt4SlotSamples - kFt4SampleCount);
+    ftx_subtract_ft4_c (audio + from, tones, hz, start - from / 12000.f);
+  }
 
   void apply_decode_thread_limit (int threads)
   {
@@ -110,7 +128,8 @@ namespace
 
   QString format_decode_utc (int nutc)
   {
-    if (nutc <= 0)
+    // 0 is the slot that begins at midnight.
+    if (nutc < 0)
       {
         return QString {};
       }
@@ -864,7 +883,7 @@ namespace
     std::condition_variable workAvailable;
     bool workerStarted {false};
     bool shutdownRequested {false};
-    std::thread worker;
+    decodium::QtWorkerThread worker;
     bool initialStarted {false};
     bool initialRequested {false};
     bool initialReady {false};
@@ -893,7 +912,7 @@ namespace
         return;
       }
     state.workerStarted = true;
-    state.worker = std::thread ([&state] {
+    state.worker = decodium::QtWorkerThread ([&state] {
       g_isHashSeedWorker = true;
       QThread::currentThread ()->setObjectName (QStringLiteral ("FT4HashSeedWorker"));
       QThread::currentThread ()->setPriority (QThread::LowPriority);
@@ -959,7 +978,7 @@ namespace
     }
     g_hashSeedShutdownRequested.store (true, std::memory_order_release);
     HashSeedAsyncState& state = hash_seed_async_state ();
-    std::thread worker;
+    decodium::QtWorkerThread worker;
     {
       std::lock_guard<std::mutex> lock {state.mutex};
       state.shutdownRequested = true;
@@ -1099,6 +1118,15 @@ namespace
         return;
       }
 
+  }
+
+  // Start of the slot in ms from midnight, -1 when unknown. HHMMSS drops the half
+  // second of every other FT4 slot.
+  long long slot_ms (int nutc)
+  {
+    if (nutc < 0) return -1;
+    long long const seconds = nutc / 10000 * 3600LL + nutc / 100 % 100 * 60 + nutc % 100;
+    return (seconds * 1000 + 3750) / 7500 * 7500;
   }
 
   void apply_pending_ft4_hash_seed_calls ()
@@ -1269,10 +1297,49 @@ void setHashSeedWorkEnabled (bool enabled)
     }
 }
 
+// The slot decoded last, with everything the ordinary passes found in it.
+struct FT4DecodeWorker::HeardSlot
+{
+  int nutc {-1};
+  QVector<short> audio;
+  int decodeMs {0};
+  std::vector<ftx::SlotResidual::Signal> found;
+  QSet<QString> texts;
+
+  // The early and the final pass of a slot add up.
+  void add (DecodeRequest const& request, int elapsedMs, int count, int const* snrs, float const* dts,
+            float const* freqs, signed char const* bits77, char const* decodeds)
+  {
+    if (nutc != request.nutc)
+      {
+        nutc = request.nutc;
+        found.clear ();
+        texts.clear ();
+      }
+    audio = request.audio;
+    decodeMs = elapsedMs;
+    for (int i = 0; i < count; ++i)
+      {
+        QString const text = decode_fallback (decodeds, i).simplified ();
+        ftx::heard_calls ().add_message (text.toStdString (), bits77 + i * kBitsPerMessage);
+        if (texts.contains (text)) continue;
+        texts.insert (text);
+        ftx::ft4_book ().decoded (text.toStdString (), ftx::sender_of (text.toStdString (), bits77 + i * kBitsPerMessage),
+                                  freqs[i], dts[i] + 0.5f, slot_ms (nutc));
+        std::vector<int> tones (kFt4Tones);
+        if (ftx_ft2_message77_to_itone_c (bits77 + i * kBitsPerMessage, tones.data ()))
+          found.push_back ({std::move (tones), freqs[i], dts[i] + 0.5f, snrs[i]});
+      }
+  }
+};
+
 FT4DecodeWorker::FT4DecodeWorker (QObject * parent)
   : QObject {parent}
+  , m_heard {std::make_unique<HeardSlot> ()}
 {
 }
+
+FT4DecodeWorker::~FT4DecodeWorker () = default;
 
 void FT4DecodeWorker::markLatestDecodeSerial (quint64 serial)
 {
@@ -1289,6 +1356,11 @@ void FT4DecodeWorker::beginShutdown ()
 
 void FT4DecodeWorker::decode (DecodeRequest const& request)
 {
+  if (request.secondSearchMs > 0)
+    {
+      searchAgain (request);
+      return;
+    }
   QElapsedTimer totalTimer;
   totalTimer.start ();
   auto const cancelGeneration = m_cancelGeneration.load (std::memory_order_relaxed);
@@ -1316,6 +1388,7 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
     {
       return;
     }
+  if (decodium::ftx::band_left (m_dialHz, request.dialHz)) ftx_ft4_forget_band_c ();
   apply_ready_ft4_pack77_hash_seed_collection ();
   apply_ready_ft4_hash_context_refresh ();
   apply_pending_ft4_hash_seed_calls ();
@@ -1382,6 +1455,7 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
         }, Qt::QueuedConnection);
     }
   ScopedDecodeCancellation cancellation (m_cancelGeneration, cancelGeneration);
+  ftx_ft4_set_slot_ms_c (slot_ms (request.nutc));
   ftx_ft4_decode_c (iwave, &nqsoprogress, &nfqso, &nfa, &nfb,
                     &ndepth, &lapcqonly, &ncontest, mycall.data (), hiscall.data (),
                     &syncs[0], &snrs[0], &dts[0], &freqs[0], &naps[0], &quals[0],
@@ -1441,9 +1515,11 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
               ftx_ft4_set_recovery_budget_c (0);
               for (int j = 0; j < rn && nout < kFt4MaxLines; ++j)
                 {
+                  // The same text in this window is the same station, even if the correction has
+                  // moved it by several Hz.
                   bool duplicate = false;
                   for (int i = 0; i < nout; ++i)
-                    if (std::abs (freqs[i] - rf[j]) <= 8.0f
+                    if (std::abs (freqs[i] - rf[j]) <= 35.0f
                         && std::memcmp (decodeds + i * kDecodedChars, rm + j * kDecodedChars, kDecodedChars) == 0)
                       { duplicate = true; break; }
                   if (duplicate) continue;
@@ -1501,6 +1577,162 @@ void FT4DecodeWorker::decode (DecodeRequest const& request)
   QStringList rows = build_rows (utcPrefix, nout, snrs, dts, freqs, naps, quals,
                                  decodeds);
   seed_ft4_pack77_hashes_from_rows (rows);
+  m_heard->add (request, static_cast<int> (decodeMs), nout, snrs, dts, freqs, bits77, decodeds);
+  Q_EMIT decodeReady (request.serial, rows);
+}
+
+// Searches the slot decoded last again, a few times, with all its signals taken
+// out and the noise weighted over different times and bands: static, splatter and
+// fading leftovers each have their own scale, and what one weighting misses
+// another finds. See Detector/FtxResidualSearch.hpp. Then looks for the stations
+// of the past that are too weak to be decoded: see Detector/FtxStationBook.hpp.
+//
+// The decoder reads 6 s of audio, and in the ordinary decode they are the first
+// ones. A station more than a second late, by its clock or by the sound card, ends
+// after them. Some of the searches read the last 6 s of the slot instead.
+void FT4DecodeWorker::searchAgain (DecodeRequest const& request)
+{
+  static bool const useBook = qEnvironmentVariable ("DECODIUM_FT4_STATION_BOOK") != QStringLiteral ("0");
+  QElapsedTimer timer;
+  timer.start ();
+  auto const generation = m_cancelGeneration.load (std::memory_order_relaxed);
+  auto const cancelled = [&] {
+    return m_shuttingDown.load (std::memory_order_relaxed)
+        || m_latestDecodeSerial.load (std::memory_order_relaxed) == ~quint64(0)
+        || m_cancelGeneration.load (std::memory_order_relaxed) != generation;
+  };
+  auto const left = [&] { return request.secondSearchMs - static_cast<int> (timer.elapsed ()); };
+  if (cancelled ()) return;
+
+  int snrs[kFt4MaxLines] {}, naps[kFt4MaxLines] {}, nout = 0;
+  float dts[kFt4MaxLines] {}, freqs[kFt4MaxLines] {}, quals[kFt4MaxLines] {};
+  signed char bits77[kFt4MaxLines * kBitsPerMessage] {};
+  char decodeds[kFt4MaxLines * kDecodedChars] {};
+  int votes[kFt4MaxLines] {};
+  int searches = 0, kept = 0, stations = 0;
+  HeardSlot& slot = *m_heard;
+  if (slot.nutc == request.nutc && slot.audio.size () >= kFt4SampleCount)
+    {
+      apply_decode_thread_limit (request.threadCount);
+      bool const whole = slot.audio.size () >= kFt4SlotSamples;
+      int const lateStart = kFt4SlotSamples - kFt4SampleCount;
+      ftx::SlotResidual residual {
+          std::vector<float> (slot.audio.constBegin (), slot.audio.constBegin () + (whole ? kFt4SlotSamples : kFt4SampleCount)),
+          whole ? subtract_from_slot : ftx_subtract_ft4_c};
+      for (auto const& signal : slot.found) residual.add (signal);
+      residual.refit (3, [&] { return cancelled () || left () < 200; });
+
+      struct Search { ftx::NoiseWeight weight; bool late; };
+      static constexpr Search kSearches[] {
+        {{20, 800}, false}, {{20, 800}, true}, {{80, 200}, false}, {{5, 0}, false}, {{80, 200}, true},
+        {{320, 100}, false}, {{0, 0}, false}, {{40, 400}, false}};
+      int const nfa = qBound (0, request.nfa, 5000), nfb = qMax (nfa + 50, qBound (0, request.nfb, 5000));
+      int const forBook = useBook ? std::min (1000, request.secondSearchMs / 3) : 0;
+      // A search takes about a third of the ordinary decode.
+      int cost = slot.decodeMs / 2;
+      for (auto const [weight, late] : kSearches)
+        {
+          if (late && !whole) continue;
+          if (cancelled () || left () - forBook < std::max (100, cost)) break;
+          int const from = late ? lateStart : 0;
+          QElapsedTimer search;
+          search.start ();
+          std::vector<short> const audio = residual.weighted (weight);
+          int rs[kFt4MaxLines] {}, ra[kFt4MaxLines] {}, rn = 0;
+          float ry[kFt4MaxLines] {}, rt[kFt4MaxLines] {}, rf[kFt4MaxLines] {}, rq[kFt4MaxLines] {};
+          signed char rb[kFt4MaxLines * kBitsPerMessage] {};
+          char rm[kFt4MaxLines * kDecodedChars] {};
+          // No guesses on the QSO under way: these rows cannot answer it.
+          int nqsoprogress = 0, nfqso = qBound (0, request.nfqso, 5000);
+          auto hiscall = to_fortran_field ({}, 12);
+          int low = nfa, high = nfb;
+          int ndepth = qBound (1, request.ndepth, 3), lapcqonly = request.lapcqonly ? 1 : 0;
+          int ncontest = qBound (0, request.ncontest, 16);
+          auto mycall = to_fortran_field (request.mycall, 12);
+          {
+            // One search at a time, so that whoever needs the decoder library waits little.
+            QMutexLocker runtime_lock {&decodium::fortran::runtime_mutex ()};
+            ScopedDecodeCancellation cancellation (m_cancelGeneration, generation);
+            ftx_ft4_set_slot_ms_c (slot_ms (request.nutc));
+            ftx_ft4_set_window_start_c (from / 12000.f);
+            ftx_ft4_set_recovery_budget_c (std::max (1, left () - forBook));
+            ftx_ft4_decode_c (audio.data () + from, &nqsoprogress, &nfqso, &low, &high, &ndepth, &lapcqonly, &ncontest,
+                              mycall.data (), hiscall.data (), ry, rs, rt, rf, ra, rq, rb, rm, &rn,
+                              static_cast<fortran_charlen_t> (12), static_cast<fortran_charlen_t> (12),
+                              static_cast<fortran_charlen_t> (kFt4MaxLines * kDecodedChars));
+            ftx_ft4_set_recovery_budget_c (0);
+            ftx_ft4_set_window_start_c (0.f);
+          }
+          ++searches;
+          for (int i = 0; i < rn; ++i)
+            {
+              if (slot.texts.contains (decode_fallback (rm, i).simplified ())) continue;
+              // Recognised by memory, but that station has just said something else.
+              if (ra[i] == 8 && std::any_of (slot.found.begin (), slot.found.end (), [&] (auto const& signal) {
+                    return std::abs (signal.hz - rf[i]) < 6.0f; })) continue;
+              int k = 0;
+              while (k < nout && std::memcmp (decodeds + k * kDecodedChars, rm + i * kDecodedChars, kDecodedChars) != 0) ++k;
+              if (k == nout)
+                {
+                  if (nout == kFt4MaxLines) continue;
+                  ++nout;
+                  snrs[k] = rs[i]; dts[k] = rt[i] + from / 12000.f; freqs[k] = rf[i]; naps[k] = ra[i]; quals[k] = rq[i];
+                  std::copy_n (rb + i * kBitsPerMessage, kBitsPerMessage, bits77 + k * kBitsPerMessage);
+                  std::copy_n (rm + i * kDecodedChars, kDecodedChars, decodeds + k * kDecodedChars);
+                }
+              ++votes[k];
+            }
+          cost = static_cast<int> (search.elapsed ()) * 5 / 4;
+        }
+
+      for (int k = 0; k < nout; ++k)
+        {
+          std::string const text = decode_fallback (decodeds, k).simplified ().toStdString ();
+          signed char const* const bits = bits77 + k * kBitsPerMessage;
+          if (!ftx::heard_calls ().believe (text, bits, votes[k], naps[k], slot_ms (request.nutc) / 1000. + dts[k]))
+            {
+              qInfo ().noquote () << "[FT4AGAIN] waiting for a second sighting:" << QString::fromStdString (text)
+                                  << "snr=" << snrs[k] << "hz=" << qRound (freqs[k]);
+              continue;
+            }
+          ftx::ft4_book ().decoded (text, ftx::sender_of (text, bits), freqs[k], dts[k] + 0.5f, slot_ms (request.nutc));
+          std::vector<int> tones (kFt4Tones);
+          if (ftx_ft2_message77_to_itone_c (bits, tones.data ())) residual.add ({std::move (tones), freqs[k], dts[k] + 0.5f, snrs[k]});
+          snrs[kept] = snrs[k]; dts[kept] = dts[k]; freqs[kept] = freqs[k]; naps[kept] = naps[k]; quals[kept] = quals[k];
+          std::copy_n (decodeds + k * kDecodedChars, kDecodedChars, decodeds + kept * kDecodedChars);
+          ++kept;
+        }
+
+      // The station book looks at what is left without these signals too: a strong one that was
+      // late for the ordinary decode would be found again by chance, tone after tone, as somebody else.
+      if (useBook && !cancelled () && left () > 200 && residual.fit_new ([&] { return cancelled () || left () < 200; }))
+        {
+          ftx::BookSearch search {};
+          search.low = static_cast<float> (nfa);
+          search.high = static_cast<float> (nfb);
+          search.last_start = whole ? 2.4f : 1.1f;
+          search.places = 1500;
+          search.threads = std::max (1, active_decode_thread_limit ());
+          search.now = slot_ms (request.nutc);
+          search.mine = request.mycall.trimmed ().toStdString ();
+          search.stop = [&] { return cancelled () || left () < 100; };
+          for (ftx::Sighting const& seen : ftx::ft4_book ().find (residual.audio ().data (), static_cast<int> (residual.audio ().size ()), search))
+            {
+              if (kept == kFt4MaxLines) break;
+              snrs[kept] = static_cast<int> (std::lround (seen.snr)); dts[kept] = seen.start - 0.5f; freqs[kept] = seen.hz;
+              naps[kept] = ftx::kStationBookType; quals[kept] = 1.f;
+              std::fill_n (decodeds + kept * kDecodedChars, kDecodedChars, ' ');
+              std::copy_n (seen.message.data (), std::min (seen.message.size (), static_cast<size_t> (kDecodedChars)), decodeds + kept * kDecodedChars);
+              ++kept;
+              ++stations;
+            }
+        }
+    }
+  if (cancelled ()) return;
+
+  QStringList const rows = build_rows (format_decode_utc (request.nutc), kept, snrs, dts, freqs, naps, quals, decodeds);
+  qInfo ().noquote () << QStringLiteral ("[FT4AGAIN] serial=%1 utc=%2 searches=%3 rows=%4 stations=%5 ms=%6 of %7")
+      .arg (request.serial).arg (request.nutc).arg (searches).arg (kept).arg (stations).arg (timer.elapsed ()).arg (request.secondSearchMs);
   Q_EMIT decodeReady (request.serial, rows);
 }
 

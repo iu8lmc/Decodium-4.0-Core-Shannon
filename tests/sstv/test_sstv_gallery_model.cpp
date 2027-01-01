@@ -633,8 +633,12 @@ void TestSstvGalleryModel::incrementalUpdateSelectionAndExplicitIndexDelete()
         QFileInfo(exportPath).permissions();
     QVERIFY(exportedPermissions.testFlag(QFileDevice::ReadOwner));
     QVERIFY(exportedPermissions.testFlag(QFileDevice::WriteOwner));
+#ifndef Q_OS_WIN
+    // Windows has no mode bits: the exported file takes the ACL of the folder
+    // the operator chose.
     QVERIFY(!exportedPermissions.testFlag(QFileDevice::ReadGroup));
     QVERIFY(!exportedPermissions.testFlag(QFileDevice::ReadOther));
+#endif
 
     const quint64 existingDestination = model.requestExportRecord(
         updated.id, QUrl::fromLocalFile(exportPath));

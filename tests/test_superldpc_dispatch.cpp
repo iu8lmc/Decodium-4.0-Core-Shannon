@@ -196,6 +196,15 @@ int main (int argc, char** argv)
         std::cerr << "FT2 flipped-bit cap dispatch regression: " << scenario << '\n';
         return 1;
     }
+    // Mode 2 (FT8 with the search on (174,77)) reaches the SIMD unit as it is.
+    superldpc_set_ft8_mode_c (2);
+    superldpc_decode174_91_batch_c (
+        2, llr.data (), mask.data (), 91, 3, 3, message.data (),
+        codeword.data (), ntype.data (), nhard.data (), dmin.data ());
+    if (simd && active.lastMode != 2) {
+        std::cerr << "FT8 (174,77) mode dispatch regression: " << scenario << '\n';
+        return 1;
+    }
     superldpc_set_ft8_mode_c (1);
     // A UI change between checking availability and probing is also safe.
     superldpc_set_enabled_c (0);

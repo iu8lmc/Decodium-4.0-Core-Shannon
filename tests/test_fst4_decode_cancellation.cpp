@@ -4,6 +4,7 @@
 #include <QtTest/QtTest>
 #include <QTemporaryDir>
 #include <future>
+#include "QtWorkerThread.hpp"
 #include <thread>
 #include <chrono>
 #include <complex>
@@ -70,7 +71,7 @@ private Q_SLOTS:
         mutex.lock();
         std::promise<void> finished;
         auto future = finished.get_future();
-        std::thread thread([&] { worker.decode(request); finished.set_value(); });
+        decodium::QtWorkerThread thread([&] { worker.decode(request); finished.set_value(); });
         bool completedWhileNativeBusy = future.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
         // Always release/join before assertions, including the negative-control path.
         mutex.unlock();
@@ -115,7 +116,7 @@ private Q_SLOTS:
         std::promise<void> started, finished;
         auto startedFuture = started.get_future();
         auto finishedFuture = finished.get_future();
-        std::thread thread([&] { started.set_value(); worker.decode(request); finished.set_value(); });
+        decodium::QtWorkerThread thread([&] { started.set_value(); worker.decode(request); finished.set_value(); });
         startedFuture.wait();
         bool keptRunning = finishedFuture.wait_for(std::chrono::milliseconds(150)) == std::future_status::timeout;
         worker.beginShutdown();
@@ -149,7 +150,7 @@ private Q_SLOTS:
         auto& mutex = decodium::fortran::runtime_mutex();
         std::promise<void> finished;
         auto future = finished.get_future();
-        std::thread thread([&] { worker.decode(request); finished.set_value(); });
+        decodium::QtWorkerThread thread([&] { worker.decode(request); finished.set_value(); });
         bool observedRunning = false;
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
         while (std::chrono::steady_clock::now() < deadline &&
@@ -178,10 +179,10 @@ private Q_SLOTS:
         std::promise<void> startedFirst, startedSecond, finishedFirst, finishedSecond;
         auto s1 = startedFirst.get_future(); auto s2 = startedSecond.get_future();
         auto f1 = finishedFirst.get_future(); auto f2 = finishedSecond.get_future();
-        std::thread t1([&] { startedFirst.set_value(); first.decode(request); finishedFirst.set_value(); });
+        decodium::QtWorkerThread t1([&] { startedFirst.set_value(); first.decode(request); finishedFirst.set_value(); });
         s1.wait();
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
-        std::thread t2([&] { startedSecond.set_value(); second.decode(request); finishedSecond.set_value(); });
+        decodium::QtWorkerThread t2([&] { startedSecond.set_value(); second.decode(request); finishedSecond.set_value(); });
         s2.wait();
         bool const bothWaiting = f1.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout
             && f2.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;

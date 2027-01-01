@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "PrimeProfile.hpp"
 #include "Detector/PrimeMonitor.hpp"
 #include <algorithm>
@@ -409,7 +410,7 @@ bool joint_decode (Scores const& scores, Decode& result, Cancel cancel, Scores c
   if (cancel && cancel ()) return false;
   // Same (174,91) ordered-statistics decoder as the SIMD path. CRC is
   // independent of the reliability ordering. Do not fold it into the basis.
-  thread_local OsdFast osd (graph.code, 3, 91, 64);
+  DECODIUM_THREAD_OBJECT (OsdFast, osd, (graph.code, 3, 91, 64));
   std::array<int16_t, 174> quantized {};
   std::array<uint8_t, 174> bits {};
   for (int j = 0; j < 174; ++j)

@@ -55,7 +55,7 @@ void FlexTxPacer::start(qintptr socketDescriptor, const QHostAddress& radio, qui
         m_queue.clear();
         m_streaming = false;
     }
-    m_thread = std::thread([this] { run(); });
+    m_thread = decodium::QtWorkerThread([this] { run(); });
 }
 
 void FlexTxPacer::stop()

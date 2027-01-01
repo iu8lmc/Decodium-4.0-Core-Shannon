@@ -936,7 +936,7 @@ private slots:
         QVERIFY(databaseHasIndex(databasePath, QStringLiteral("idx_map_qso_grid6_status")));
         QVERIFY(databaseHasIndex(databasePath, QStringLiteral("idx_map_spot_activity_time")));
 
-        QCOMPARE(layerModel->rowCount(), 24);
+        QCOMPARE(layerModel->rowCount(), 26);
         auto hasLayer = [layerModel](QString const& id) {
             for (int row = 0; row < layerModel->rowCount(); ++row) {
                 if (layerModel->data(
@@ -1274,6 +1274,26 @@ private slots:
         decode.insert(QStringLiteral("message"), QStringLiteral("WATCHME LIVE"));
         decode.insert(QStringLiteral("fromCall"), QStringLiteral("WATCHME"));
         decode.insert(QStringLiteral("dxGrid"), QStringLiteral("IO91"));
+        // A row of the second search is drawn, but only its ordinary decode warns.
+        decode.insert(QStringLiteral("ft8ListOnly"), true);
+        service.ingestDecodeEntry(decode, 14074000, QStringLiteral("20m"));
+        auto const onTheMap = [&service] {
+            QVariantList const rows = service.roster();
+            return std::any_of(rows.cbegin(), rows.cend(), [](QVariant const& row) {
+                return row.toMap().value(QStringLiteral("call")).toString() == QStringLiteral("WATCHME");
+            });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(onTheMap(), 5000);
+        QCOMPARE(service.unreadAlertCount(), 0);
+        decode.remove(QStringLiteral("ft8ListOnly"));
+        // Nor does a message that an ordinary decode has only recognised.
+        service.clearLiveSpots();
+        QTRY_VERIFY_WITH_TIMEOUT(!onTheMap(), 5000);
+        decode.insert(QStringLiteral("recognised"), true);
+        service.ingestDecodeEntry(decode, 14074000, QStringLiteral("20m"));
+        QTRY_VERIFY_WITH_TIMEOUT(onTheMap(), 5000);
+        QCOMPARE(service.unreadAlertCount(), 0);
+        decode.remove(QStringLiteral("recognised"));
         service.ingestDecodeEntry(decode, 14074000, QStringLiteral("20m"));
         QTRY_COMPARE_WITH_TIMEOUT(service.unreadAlertCount(), 1, 5000);
         QCOMPARE(service.alerts().first().toMap()
@@ -3017,7 +3037,7 @@ private slots:
         QString const mufPath = QDir(cachePath).filePath(QStringLiteral("muf.img"));
         QVERIFY(cachedImage.save(mufPath, "PNG"));
         QFile cacheFile(mufPath);
-        QVERIFY(cacheFile.open(QIODevice::ReadOnly));
+        QVERIFY(cacheFile.open(QIODevice::ReadWrite));
         QVERIFY(cacheFile.setFileTime(
             QDateTime::currentDateTimeUtc().addSecs(-3600),
             QFileDevice::FileModificationTime));

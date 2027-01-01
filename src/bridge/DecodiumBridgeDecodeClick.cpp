@@ -206,7 +206,7 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
         int callIdx = 1;
         if (parts.size() > 2) {
             QString const mod = parts[1].trimmed().toUpper();
-            if (isDirectedCqModifierToken(mod) || isFt8FourLetterCq(m_mode, message))
+            if (isDirectedCqModifierToken(mod) || isFourLetterCq(m_mode, message))
                 callIdx = 2;
         }
         if (callIdx < parts.size()) hisCall = callAt(callIdx);
@@ -230,6 +230,8 @@ void DecodiumBridge::processDecodeDoubleClick(const QString& message,
             }
         }
         if (hisCall.isEmpty()) hisCall = firstUsablePeerCall();
+        // A call without its locator gets the report too.
+        if (parts.size() == 2 && incomingDirectedToMe) newCurrentTx = 2;
         if (parts.size() >= 3) {
             QString const last = normalizeCallToken(parts.last()).trimmed().toUpper();
             clickedSignoffMessage = isQsoSignoffToken(last);

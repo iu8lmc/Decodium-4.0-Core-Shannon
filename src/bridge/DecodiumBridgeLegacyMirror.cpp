@@ -280,7 +280,7 @@ QVariantList DecodiumBridge::mirrorLegacyDecodeLines(QStringList const& lines,
             continue;
         }
         QString semanticRejectReason;
-        if (!shouldAcceptDecodedMessage(message, &semanticRejectReason)) {
+        if (!shouldAcceptDecodedMessage(message, &semanticRejectReason) && !isContestAnswerToMe(message)) {
             decodiumBridgeDecodeFlowLog(QStringLiteral("semantic decode filter legacy-mirror: %1 msg='%2'")
                           .arg(semanticRejectReason, message));
             continue;

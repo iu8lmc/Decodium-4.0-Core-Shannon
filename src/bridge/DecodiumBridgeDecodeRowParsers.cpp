@@ -13,7 +13,7 @@ QStringList DecodiumBridge::parseFt8Row(const QString& row) const
     //
     //   utcPrefix  = right-justified 4 (HHMM) or 6 (HHMMSS) digit string
     //                prepended directly with NO separator — format_decode_utc()
-    //                returns "" for async rows (nutc==0) or "HHMM"/"HHMMSS"
+    //                returns "" when the slot is not known (nutc<0) or "HHMM"/"HHMMSS"
     //   SSSS       = SNR right-justified in 4 chars  e.g. " -12" or "  -7"
     //   D.D        = dt  right-justified in 5 chars  e.g. "  1.3"
     //   FFFF       = audio freq Hz right-justified in 5 chars e.g. " 1200"

@@ -105,10 +105,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # No Intel runner: Homebrew stopped shipping Intel bottles and the
+          # job spent its two hours compiling dependencies.
           - runner: macos-15
             architecture: arm64
-          - runner: macos-15-intel
-            architecture: x86_64
 
     steps:
       - name: Checkout repository
@@ -117,8 +117,8 @@ jobs:
       - name: Install dependencies
         run: |
           set -euo pipefail
-          brew update
-          brew install qt gcc fftw libusb boost hamlib openjpeg openssl@3 pkg-config libomp ffmpeg
+          python3 scripts/ci/macos_homebrew.py update
+          python3 scripts/ci/macos_homebrew.py install qt gcc fftw libusb boost hamlib openjpeg openssl@3 pkg-config libomp ffmpeg
           echo "$(brew --prefix qt)/bin" >> "${GITHUB_PATH}"
           echo "CMAKE_PREFIX_PATH=$(brew --prefix qt);$(brew --prefix hamlib);$(brew --prefix openjpeg);$(brew --prefix openssl@3);$(brew --prefix libomp)" >> "${GITHUB_ENV}"
 
@@ -529,7 +529,7 @@ jobs:
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           cache: true
           install: >-
@@ -538,39 +538,31 @@ jobs:
             make
             patch
             perl
-            mingw-w64-x86_64-boost
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-fftw
-            mingw-w64-x86_64-ffmpeg
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-openjpeg2
-            mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-portaudio
-            mingw-w64-x86_64-python
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-qt6-5compat
-            mingw-w64-x86_64-qt6-activeqt
-            mingw-w64-x86_64-qt6-base
-            mingw-w64-x86_64-qt6-declarative
-            mingw-w64-x86_64-qt6-imageformats
-            mingw-w64-x86_64-qt6-multimedia
-            mingw-w64-x86_64-qt6-serialport
-            mingw-w64-x86_64-qt6-shadertools
-            mingw-w64-x86_64-qt6-svg
-            mingw-w64-x86_64-qt6-tools
-            mingw-w64-x86_64-qt6-translations
-            mingw-w64-x86_64-qt6-websockets
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openjpeg2
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-portaudio
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-qt6-5compat
+            mingw-w64-ucrt-x86_64-qt6-activeqt
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-imageformats
+            mingw-w64-ucrt-x86_64-qt6-multimedia
+            mingw-w64-ucrt-x86_64-qt6-serialport
+            mingw-w64-ucrt-x86_64-qt6-shadertools
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qt6-tools
+            mingw-w64-ucrt-x86_64-qt6-translations
+            mingw-w64-ucrt-x86_64-qt6-websockets
             tar
-
-      - name: Install pinned libusb from the official MSYS2 package archive
-        run: |
-          set -euo pipefail
-          package="/tmp/mingw-w64-x86_64-libusb-1.0.30-1-any.pkg.tar.zst"
-          curl -fsSL --retry 3 \
-            "https://mirror.msys2.org/mingw/mingw64/mingw-w64-x86_64-libusb-1.0.30-1-any.pkg.tar.zst" \
-            -o "${package}"
-          pacman -U --noconfirm "${package}"
 
       - name: Build and install Hamlib
         run: |
@@ -581,7 +573,7 @@ jobs:
           tar -xzf hamlib-4.7.0.tar.gz
           patch -d hamlib-4.7.0 -p1 < tests/sstv/fixtures/hamlib-4.7.0-windows-assert.patch
           cd hamlib-4.7.0
-          ./configure --prefix=/mingw64 --disable-static --enable-shared --without-readline
+          ./configure --prefix=/ucrt64 --disable-static --enable-shared --without-readline
           make -j"$(nproc)"
           make install
 
@@ -590,7 +582,7 @@ jobs:
           set -euo pipefail
           cmake -S . -B build-native-sstv -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH=/mingw64 \
+            -DCMAKE_PREFIX_PATH=/ucrt64 \
             -DBUILD_TESTING=ON \
             -DDECODIUM_ENABLE_SSTV=ON \
             -DDECODIUM_ENABLE_HAMDRM=ON \

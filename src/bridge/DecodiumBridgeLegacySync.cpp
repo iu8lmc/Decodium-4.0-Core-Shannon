@@ -409,7 +409,8 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
             QString const message = entry.value(QStringLiteral("message"))
                                         .toString().trimmed();
             if (message.isEmpty()
-                || !entry.value(QStringLiteral("isCQ")).toBool()) {
+                || !entry.value(QStringLiteral("isCQ")).toBool()
+                || NativeDecodeSecondaryWork::isListOnly(entry)) {
                 continue;
             }
 
@@ -419,19 +420,17 @@ void DecodiumBridge::syncLegacyBackendDecodeList()
                 time = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hhmmss"));
             }
             bool freqOk = false;
-            int audioOffset = entry.value(QStringLiteral("freq"))
-                                  .toString().trimmed().toInt(&freqOk);
+            int audioFrequency = entry.value(QStringLiteral("freq"))
+                                     .toString().trimmed().toInt(&freqOk);
             if (!freqOk) {
-                audioOffset = 0;
+                audioFrequency = 0;
             }
-            // parseFt8Row expects the raw decoder frequency, then subtracts
-            // m_nfa to return the audio offset used by setRxFrequency().
-            int const rawFrequency = qBound(0, m_nfa + audioOffset, 5000);
+            audioFrequency = qBound(0, audioFrequency, 5000);
             rows.append(QStringLiteral("%1 %2 %3 %4 ~  %5")
                             .arg(time,
                                  entry.value(QStringLiteral("db")).toString().trimmed(),
                                  entry.value(QStringLiteral("dt")).toString().trimmed(),
-                                 QString::number(rawFrequency),
+                                 QString::number(audioFrequency),
                                  message));
         }
         return tryAutoCallFromRows(rows);

@@ -31,6 +31,7 @@
 
 #include "Detector/FortranRuntimeGuard.hpp"
 #include "Detector/FtxApStorico.hpp"
+#include "Detector/FtxSyncShare.hpp"
 #include "Modulator/FtxMessageEncoder.hpp"
 #include "Modulator/FtxWaveformGenerator.hpp"
 
@@ -1201,6 +1202,8 @@ int main (int argc, char* argv[])
         {
           if (noise)
             for (auto& x : input) x = {sample (rng), sample (rng)};
+          std::vector<float> energy (np + 1);
+          for (int i = 0; i < np; ++i) energy[i + 1] = energy[i] + std::norm (input[i]);
           for (int enabled : {0, 1})
             for (int step : {1, 4})
               for (int lo : {-688, -97, -3, 1117, 1120, 1211})
@@ -1221,8 +1224,55 @@ int main (int argc, char* argv[])
                                     lo, step, enabled, pos, actual, first, expected);
                       return EXIT_FAILURE;
                     }
+                  // The shares do not change the search, and do not depend on the lanes.
+                  std::array<float, 27> shares {};
+                  ftx_sync2d_scan_share_c (input.data (), np, lo, hi, step, tweak.data (), enabled,
+                                           &actual, &pos, energy.data (), shares.data ());
+                  if (pos != first || actual != expected) return EXIT_FAILURE;
+                  for (int k = 0; k < 27; ++k)
+                    {
+                      float score, share = -1.f;
+                      ftx_sync2d_scan_share_c (input.data (), np, lo + k * step, lo + k * step, step, tweak.data (),
+                                               enabled, &score, &pos, energy.data (), &share);
+                      if (share != shares[k] || share < 0.f || share > 4.f || (!noise && share != 0.f)) return EXIT_FAILURE;
+                    }
                 }
         }
+      // A clean sync has all the energy of its four groups whatever their levels, and the search
+      // finds where it begins although the symbols in between are much louder.
+      {
+        static constexpr int kTones[4][4] {{0, 1, 3, 2}, {1, 0, 2, 3}, {2, 3, 1, 0}, {3, 2, 0, 1}};
+        std::vector<std::complex<float>> frame (4032);
+        for (int symbol = 0; symbol < 103; ++symbol)
+          {
+            int const group = symbol / 33, k = symbol % 33;
+            float const level = k < 4 ? .1f * (group + 1) : 1.f;
+            int const tone = k < 4 ? kTones[group][k] : symbol * 7 % 4;
+            for (int i = 0; i < 32; ++i)
+              frame[333 + 32 * symbol + i] = std::polar (level, 6.2831853f * (tone * i / 32.f + 2.f * i / 666.67f
+                                                                             + 64.f * symbol / 666.67f));
+          }
+        std::array<std::array<std::complex<float>, 64>, 33> tweaks;
+        for (int hz = -16; hz <= 16; ++hz)
+          for (int i = 0; i < 64; ++i) tweaks[hz + 16][i] = std::polar (1.f, 6.2831853f * hz * i / 333.33f);
+        decodium::ftx::SyncShares<4032, -344, 1120> search;
+        search.begin (frame.data ());
+        for (int hz = -12; hz <= 12; hz += 3)
+          {
+            float score;
+            int pos;
+            ftx_sync2d_scan_share_c (frame.data (), 4032, -344, 1120, 4, tweaks[hz + 16].data (), 1, &score, &pos,
+                                     search.energy (), search.at (hz, -344));
+          }
+        auto const place = search.best (1120, tweaks);
+        if (place.start != 333 || place.hz != 2 || !(place.share > 3.9f))
+          {
+            std::fprintf (stderr, "Share start=%d hz=%d share=%g\n", place.start, place.hz, place.share);
+            return EXIT_FAILURE;
+          }
+        search.tried (place.start, place.hz);
+        if (std::abs (search.best (1120, tweaks).start - 333) <= 2) return EXIT_FAILURE;
+      }
       std::vector<float> carrier (45000);
       for (double phase : {0.0, 1.4, -2.1})
         {

@@ -593,7 +593,7 @@ extern "C" void ftx_getcandidates4_c (float const* dd, float fa, float fb, float
 // per simbolo e quattro celle fra un tono e l'altro.
 static int sync_candidates_impl (float const* dd, int nmax, int const kNsps, int const kHop,
                                  int const kNfft, float fa, float fb, int maxn,
-                                 float* freq_out, float* score_out)
+                                 float* freq_out, float* score_out, int* start_out)
 {
   constexpr int kSyncSymbols = 4 * 4;
   constexpr int kFrameSymbols = 103;
@@ -730,6 +730,29 @@ static int sync_candidates_impl (float const* dd, int nmax, int const kNsps, int
       float const del = den != 0.0f ? 0.5f * (l - r) / den : 0.0f;
       freq_out[n] = (static_cast<float> (b) + std::max (-0.5f, std::min (0.5f, del))) * kDf;
       score_out[n] = c;
+      if (start_out)      // the sample where the frame begins
+        {
+          float highest = -1.0f;
+          for (int t0 = 0; t0 <= nstart; ++t0)
+            {
+              float sum = 0.0f;
+              for (int w = 0; w < 4; ++w)
+                {
+                  for (int s = 0; s < 4; ++s)
+                    {
+                      size_t const fr = static_cast<size_t> (t0 + 4 * (kWordStart[w] + s));
+                      size_t const at = static_cast<size_t> (b - inv_first);
+                      sum += power[fr * static_cast<size_t> (power_count) + static_cast<size_t> (4 * kWords[w][s]) + at]
+                             * inv_den[fr * static_cast<size_t> (inv_count) + at];
+                    }
+                }
+              if (sum > highest)
+                {
+                  highest = sum;
+                  start_out[n] = t0 * kHop;
+                }
+            }
+        }
       ++n;
     }
   (void) kSyncSymbols;
@@ -739,11 +762,11 @@ static int sync_candidates_impl (float const* dd, int nmax, int const kNsps, int
 extern "C" int ftx_ft2_sync_candidates_c (float const* dd, int nmax, float fa, float fb,
                                           int maxn, float* freq_out, float* score_out)
 {
-  return sync_candidates_impl (dd, nmax, 288, 72, 1152, fa, fb, maxn, freq_out, score_out);
+  return sync_candidates_impl (dd, nmax, 288, 72, 1152, fa, fb, maxn, freq_out, score_out, nullptr);
 }
 
 extern "C" int ftx_ft4_sync_candidates_c (float const* dd, int nmax, float fa, float fb,
-                                          int maxn, float* freq_out, float* score_out)
+                                          int maxn, float* freq_out, float* score_out, int* start_out)
 {
-  return sync_candidates_impl (dd, nmax, 576, 144, 2304, fa, fb, maxn, freq_out, score_out);
+  return sync_candidates_impl (dd, nmax, 576, 144, 2304, fa, fb, maxn, freq_out, score_out, start_out);
 }

@@ -126,7 +126,6 @@ void TestQ65DecoderContinuity::decodesThreeConsecutiveFullWindowsWithoutCoherent
 
     decodium::q65::DecodeRequest request;
     request.audio = audio;
-    request.nutc = 120000;
     request.ntrperiod = periodSeconds;
     request.nsubmode = submode;
     request.nfqso = 1500;
@@ -139,8 +138,11 @@ void TestQ65DecoderContinuity::decodesThreeConsecutiveFullWindowsWithoutCoherent
     request.lnewdat = 1;
     request.zapEnabled = false;
 
+    // The first is the slot of midnight.
+    std::array<int, 3> const times {{0, 1500, 120000}};
     for (quint64 serial = 1; serial <= 3; ++serial) {
         request.serial = serial;
+        request.nutc = times.at(serial - 1);
         worker.decode(request);
     }
 
@@ -152,6 +154,9 @@ void TestQ65DecoderContinuity::decodesThreeConsecutiveFullWindowsWithoutCoherent
                  qPrintable(QStringLiteral("Q65 window %1 did not recover %2: %3")
                                 .arg(index + 1)
                                 .arg(message, resultRows.at(index).join(QStringLiteral(" | ")))));
+        QVERIFY2(resultRows.at(index).constFirst().startsWith(
+                     QStringLiteral("%1").arg(times.at(static_cast<size_t>(index)), 6, 10, QLatin1Char('0'))),
+                 qPrintable(resultRows.at(index).constFirst()));
     }
 }
 

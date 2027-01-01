@@ -45,7 +45,8 @@ void DecodiumBridge::mamIngestDecode(const QStringList& f)
     // Only a LOW-CONFIDENCE signoff ('?') is refused. Since 1.0.715 this test ran on every decode,
     // so in MAM every clean 73/RR73 from a partner was thrown away too: no slot could ever be closed
     // by its partner's 73 and it stayed until the RR73 retry limit (T77RN, 28/10/2026).
-    if (message.trimmed().endsWith(QLatin1Char('?'))
+    bool const recognised = isRecognisedDecode(f.value(5));
+    if ((recognised || message.trimmed().endsWith(QLatin1Char('?')))
         && !decodium::seq::mayFeedRescuedDecodeToSequencer(message)) {
         decodiumBridgeMamQueueLog(QStringLiteral("MAM: low-confidence signoff from %1 ignored, it cannot close a QSO: %2")
                       .arg(partnerBase, message));
@@ -66,9 +67,13 @@ void DecodiumBridge::mamIngestDecode(const QStringList& f)
         }
         return;
     }
+    // A message recognised from memory keeps a slot alive, it never opens one nor moves it on.
+    if (recognised && mamSlotIndexForCall(partnerBase) < 0) {
+        return;
+    }
     if (m_ft2ElasticFox) {
         m_foxElastic.decodeHeard(partnerBase.toStdString(), QDateTime::currentMSecsSinceEpoch(),
-                                 !message.trimmed().endsWith(QLatin1Char('?')));
+                                 !recognised && !message.trimmed().endsWith(QLatin1Char('?')));
     }
 
     // Anti-riapertura: stazioni gia' lavorate di recente o in cooldown non
@@ -245,7 +250,8 @@ void DecodiumBridge::mamIngestDecode(const QStringList& f)
                           .arg(partnerBase, message));
             return;
         }
-        if (!hasGrid && !plainReportReply) {
+        // "<K1ABC> II8IHBC" is a call too: a type 4 message has no room for the grid.
+        if (!hasGrid && !plainReportReply && tokens.size() > 2) {
             return;
         }
         MamQsoSlot s;
@@ -331,6 +337,7 @@ void DecodiumBridge::mamIngestDecode(const QStringList& f)
     // Slot esistente: aggiorna avanzamento.
     MamQsoSlot& s = m_mamSlots[idx];
     s.lastHeardMs = nowMs;
+    if (recognised) return;
     // A low-confidence decode ('?') made by the a-priori memory right after our
     // own transmission is often the station's previous message rebuilt from the
     // tail of OUR signal on its frequency (the Fox answers on the caller's

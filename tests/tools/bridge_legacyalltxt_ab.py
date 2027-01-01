@@ -8,7 +8,10 @@ def sec(s,a,b=None):i=s.index(a);return s[i:s.index(b,i) if b else len(s)]
 b=run('git','show','v1.0.737:src/bridge/DecodiumBridge.cpp',cwd=ROOT,stdout=subprocess.PIPE).stdout
 old=sec(b,'QString DecodiumBridge::legacyAllTxtPath() const','QString DecodiumBridge::resolveFt8HashPlaceholdersFromRecentAllTxt(')
 new=sec((ROOT/'src/bridge/DecodiumBridgeLegacyAllTxt.cpp').read_text(),'QString DecodiumBridge::legacyAllTxtPath() const','QString DecodiumBridge::logAllTxtPath() const').replace('decodiumBridgeApproxUtcDateTimeForDisplayToken(', 'approxUtcDateTimeForDisplayToken(')
-if old!=new:raise RuntimeError('ALL.TXT source differs')
+# A message that was only recognised now has its type after it. Require that and nothing else.
+# test_recent_alltxt_hash_index covers the mark.
+if old.replace(
+    '.arg(message)', '.arg(message + decodium::NativeDecodeLogBatch::recognisedMark(entry.value(QStringLiteral("aptype")).toString()))', 1)!=new:raise RuntimeError('ALL.TXT source differs')
 flags=shlex.split(run('pkg-config','--cflags','--libs','Qt6Core',stdout=subprocess.PIPE).stdout)
 with tempfile.TemporaryDirectory(prefix='decodium-alltxt-ab-') as t:
  d=Path(t);h=(ROOT/'tests/bridge_refactor_alltxt_harness.cpp').read_text();out=[]

@@ -12,6 +12,8 @@
 // trasmesso e' un messaggio FT8 che il corrispondente non decodifica.
 #pragma once
 
+#include "QtWorkerThread.hpp"
+
 #include "FlexVita.h"
 
 #include <QHash>
@@ -25,7 +27,6 @@
 #include <deque>
 #include <functional>
 #include <mutex>
-#include <thread>
 #include <vector>
 
 namespace decodium::flex {
@@ -86,7 +87,7 @@ private:
     void run();
     bool sendDatagram(const QByteArray& packet);
 
-    std::thread m_thread;
+    decodium::QtWorkerThread m_thread;
     mutable std::mutex m_mutex;
     std::condition_variable m_wake;
     bool m_stop {false};

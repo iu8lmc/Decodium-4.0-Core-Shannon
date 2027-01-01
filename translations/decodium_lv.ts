@@ -3876,7 +3876,7 @@ or contact DXLab support at DXLab@groups.io.</translation>
     <message>
         <location filename="../qml/decodium/components/DecoSyncPanel.qml" line="160"/>
         <source>Source</source>
-        <translation>Source</translation>
+        <translation>Avots</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/DecoSyncPanel.qml" line="161"/>
@@ -8895,7 +8895,7 @@ tiešraidē.</translation>
         <location filename="../models/FrequencyList.cpp" line="937"/>
         <location filename="../models/FrequencyList.cpp" line="1236"/>
         <source>Source</source>
-        <translation>Source</translation>
+        <translation>Avots</translation>
     </message>
     <message>
         <location filename="../models/FrequencyList.cpp" line="971"/>
@@ -8985,6 +8985,21 @@ tiešraidē.</translation>
         <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="292"/>
         <source>DXCC</source>
         <translation>DXCC</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="450"/>
+        <source>List only</source>
+        <translation>Tikai saraksts</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="314"/>
+        <source>SOURCE</source>
+        <translation>AVOTS</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="451"/>
+        <source>Unknown</source>
+        <translation>Nezināms</translation>
     </message>
 </context>
 <context>
@@ -11678,7 +11693,7 @@ Noklusējuma veidnes tiek sūtītas kā kompakti vietējie kadri.</translation>
     <message>
         <location filename="../qml/decodium/components/LiveMapPanel.qml" line="2613"/>
         <source>Source</source>
-        <translation>Source</translation>
+        <translation>Avots</translation>
     </message>
     <message>
         <location filename="../qml/decodium/components/LiveMapPanel.qml" line="2646"/>
@@ -30695,6 +30710,26 @@ QSO laikā tērē papildu CPU. Noklusējums: IESL.</translation>
         <location filename="../qml/decodium/components/SignalRxPanel.qml" line="482"/>
         <source>No RX-frequency decodes</source>
         <translation>Nav dekodējumu RX frekvencē</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="479"/>
+        <source>List only</source>
+        <translation>Tikai saraksts</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="330"/>
+        <source>SOURCE</source>
+        <translation>AVOTS</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="332"/>
+        <source>MESSAGE</source>
+        <translation>ZIŅOJUMS</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="480"/>
+        <source>Unknown</source>
+        <translation>Nezināms</translation>
     </message>
 </context>
 <context>

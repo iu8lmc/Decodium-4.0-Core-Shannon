@@ -42,6 +42,33 @@ static int autoSeqTxRank(int txNum)
     }
 }
 
+// Has the same message been read, not just recognised, since the QSO began?
+static bool receivedInThisQso(const QVariantList& rows, const QString& message, const QDateTime& qsoStart)
+{
+    if (!qsoStart.isValid()) return false;
+    qint64 const from = qsoStart.toMSecsSinceEpoch() - 30000;   // the call that started it came one turn before
+    for (auto it = rows.crbegin(); it != rows.crend(); ++it) {
+        QVariantMap const row = it->toMap();
+        if (row.value(QStringLiteral("timestamp")).toLongLong() < from) return false;
+        if (row.value(QStringLiteral("message")).toString().simplified() == message.simplified()
+            && !isRecognisedDecode(row.value(QStringLiteral("aptype")).toString()))
+            return true;
+    }
+    return false;
+}
+
+// A message recognised from memory tells that the partner is still waiting for our answer. It
+// never starts nor closes a QSO, and what the same station said in the last one does not count.
+bool DecodiumBridge::recognisedMessageCounts(const QString& message) const
+{
+    QString const myCall = m_callsign.trimmed().toUpper();
+    QString const peer = normalizedBaseCall(
+        directedPeerTokenFromMessage(message, myCall, normalizedBaseCall(myCall)));
+    return decodium::seq::mayFeedRescuedDecodeToSequencer(message)
+        && !peer.isEmpty() && peer == normalizedBaseCall(m_dxCall.trimmed().toUpper())
+        && receivedInThisQso(m_rxDecodeList, message, m_qsoStartedOn);
+}
+
 void DecodiumBridge::autoSequenceStep(const QStringList& f)
 {
     // f = [time, snr, dt, df, message, aptype, quality, freq]
@@ -54,10 +81,15 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
     // tail of our own signal or from an old message would log a QSO that did
     // not happen (T77RN: PA0BTR closed on a "73" he never sent).
     // FT2 sync rows can carry AP-cache type 7 without a trailing '?'.
-    if ((msg.endsWith(QLatin1Char('?'))
+    bool const recognised = isRecognisedDecode(f.value(5));
+    if ((msg.endsWith(QLatin1Char('?')) || recognised
          || (m_mode == QStringLiteral("FT2") && f.value(5).trimmed() == QLatin1String("7")))
         && !decodium::seq::mayFeedRescuedDecodeToSequencer(msg)) {
         bridgeLog(QStringLiteral("autoSequenceStep: low-confidence signoff ignored, it cannot close the QSO: %1").arg(msg));
+        return;
+    }
+    if (recognised && !recognisedMessageCounts(msg)) {
+        bridgeLog(QStringLiteral("autoSequenceStep: recognised message is display-only, not received in this QSO: %1").arg(msg));
         return;
     }
     if (m_houndMode && m_mode == QStringLiteral("FT8")) {
@@ -274,7 +306,7 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
         && !m_dxCall.trimmed().isEmpty()) {
         QString const dxUpper = m_dxCall.trimmed().toUpper();
         bool dfOk = false;
-        int const df = f.value(3).toInt(&dfOk);
+        int const df = f.value(7, f.value(3)).toInt(&dfOk);
         if (dfOk && df > 0
             && tokenMatchesCall(parts.at(1), dxUpper, normalizedBaseCall(dxUpper))) {
             m_qsoPartnerFreqHz = df;
@@ -432,6 +464,8 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
     };
 
     QString last = parts.last();
+    // A type 4 message has no room for the locator: "<K1ABC> II8IHBC" is the call alone.
+    bool const calledWithoutLocator = directedToMe && parts.size() == 2;
     int nextTx = -1;
 
     if (m_mode == QStringLiteral("FT2") && filterIsCQ) {
@@ -848,7 +882,7 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
             incomingTx = 4;
         } else if (isPlainSignalReportToken(last)) {
             incomingTx = 3;
-        } else if (isGridTokenStrict(last)) {
+        } else if (isGridTokenStrict(last) || calledWithoutLocator) {
             incomingTx = 2;
         }
 
@@ -1170,6 +1204,12 @@ void DecodiumBridge::autoSequenceStep(const QStringList& f)
             genStdMsgs(messagePartner, last);
             nextTx = 2;
         }
+    } else if (calledWithoutLocator && (inCqMode || m_currentTx <= 2 || m_currentTx == 6)) {
+        bridgeLog("autoSeq: call without locator from " + messagePartner + " -> TX2 (report)");
+        setReportSent(QString::number(decodeSnrOrDefault(f.value(1), -10)));
+        if (!m_dxCall.isEmpty()) genStdMsgs(m_dxCall, m_dxGrid);
+        m_autoSeqRogerReportBase.clear();
+        nextTx = 2;
     } else {
         return;
     }

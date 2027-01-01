@@ -80,4 +80,7 @@ private slots:
     }
 };
 QTEST_MAIN(TestDecodeListResetQml)
+#include "DecodiumLogging.hpp"
 #include "test_decode_list_reset_qml.moc"
+
+void DecodiumLogging::diag(DiagCategory, QString const&) {}

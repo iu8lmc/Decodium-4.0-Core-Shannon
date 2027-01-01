@@ -178,7 +178,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
             emit statusMessage(emptyAudioReason);
         }
         if (modeSnapshot == QStringLiteral("FT8")) {
-            resetEarlyDecodeSchedule();
+            rearmEarlyDecodeSchedule();
         }
         if (!expectedTxGap
             && m_monitoring
@@ -198,7 +198,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
                   " window samples=" + QString::number(audioSnapshot.size()) +
                   " min=" + QString::number(minSamples));
         if (modeSnapshot == QStringLiteral("FT8")) {
-            resetEarlyDecodeSchedule();
+            rearmEarlyDecodeSchedule();
         }
         return;
     }
@@ -229,7 +229,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
             && startupPressureDetected
             && !activeExchange) {
             m_ft8StartupPressureSlotDeferred = true;
-            resetEarlyDecodeSchedule();
+            rearmEarlyDecodeSchedule();
             qInfo().noquote()
                 << QStringLiteral("[FT8STARTUP] first final slot deferred for UI/GPU warmup ageMs=%1 threads=%2 lowCpu=%3 pressure=%4 slot=%5 samples=%6")
                        .arg(monitoringAgeMs)
@@ -257,7 +257,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
 
     int nutc = utcTokenForSlotStart(slotIndexForUtc, decodePeriodMs);
     QString utcToken = utcDisplayTokenForSlotStart(slotIndexForUtc, decodePeriodMs);
-    if (nutc <= 0) {
+    if (utcToken.isEmpty()) {   // slot not known; nutc is 0 at midnight too
         QString const utcFmt = (decodePeriodMs > 0 && decodePeriodMs < 60000)
                                    ? QStringLiteral("hhmmss")
                                    : QStringLiteral("hhmm");
@@ -563,6 +563,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
         req.ncontest = m_ncontest;
         req.mycall = m_callsign.toLocal8Bit();
         req.hiscall = m_dxCall.toLocal8Bit();
+        req.dialHz = qRound64(m_frequency);
         // Sprint3-A: AP cache anche sul pass sync weak-recovery (prima solo async).
         if (m_ft2ApHashCache)
             req.apHashCache = m_hashedCallsignCache.snapshotValid(nowMs);
@@ -635,6 +636,7 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
         req.lapcqonly = cqHint;
         req.mycall = m_callsign.toLocal8Bit();
         req.hiscall = m_dxCall.toLocal8Bit();
+        req.dialHz = qRound64(m_frequency);
         if (!txAudioActive && req.ndepth >= 3) {
             m_deepDecodeVisualSerial = serial;
             m_deepDecodeVisualThrottleUntilMs = qMax(
@@ -668,6 +670,8 @@ void DecodiumBridge::feedAudioToDecoder(qint64 completedUtcSlot)
             emit decodingChanged();
             return;
         }
+        m_ft4SecondSearch = {serial, m_decodeSessionId, utcToken, nutc, slotIndexForUtc,
+                             req.ndepth, decodeQsoProgress, cqHint};
         worker->markLatestDecodeSerial(serial);
         QMetaObject::invokeMethod(worker, [worker, req]() {
             worker->decode(req);

@@ -11,7 +11,8 @@ void decodiumBridgeDecodeFlowLog(const QString&);
 
 bool DecodiumBridge::shouldSuppressConflictingDirectedReportDecode(const QStringList& fields,
                                                                    const QString& source,
-                                                                   QString* reason)
+                                                                   QString* reason,
+                                                                   bool remember)
 {
     if (fields.size() < 5) {
         return false;
@@ -77,12 +78,15 @@ bool DecodiumBridge::shouldSuppressConflictingDirectedReportDecode(const QString
                           .arg(source, reason ? *reason : QString()));
             return true;
         }
-        m_recentDirectedReportDecodeMs.insert(key, nowMs);
+        if (remember) m_recentDirectedReportDecodeMs.insert(key, nowMs);
         return false;
     }
 
-    m_recentDirectedReportDecodeMs.insert(key, nowMs);
-    m_recentDirectedReportDecodeMessage.insert(key, normalizedMessage);
+    // A list-only row must not make the guard reject a later live report.
+    if (remember) {
+        m_recentDirectedReportDecodeMs.insert(key, nowMs);
+        m_recentDirectedReportDecodeMessage.insert(key, normalizedMessage);
+    }
     return false;
 }
 

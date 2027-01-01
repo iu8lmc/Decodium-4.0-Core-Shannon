@@ -161,13 +161,14 @@ namespace
     return value.trimmed ();
   }
 
-  QString format_decode_utc (int nutc)
+  // Periods shorter than a minute begin at HHMMSS, the others at HHMM. 0 is midnight.
+  QString format_decode_utc (int nutc, int ntrperiod)
   {
-    if (nutc <= 0)
+    if (nutc < 0)
       {
         return QString {};
       }
-    int const width = nutc > 9999 ? 6 : 4;
+    int const width = ntrperiod < 60 || nutc > 9999 ? 6 : 4;
     return QString::number (nutc).rightJustified (width, QLatin1Char {'0'});
   }
 
@@ -319,9 +320,9 @@ namespace
     return QString::fromLocal8Bit (temp_dir, static_cast<int> (length));
   }
 
-  QString format_fst4_decoded_file_line (int nutc, DecodedLine const& line)
+  QString format_fst4_decoded_file_line (int nutc, int ntrperiod, DecodedLine const& line)
   {
-    int const utc_width = nutc > 9999 ? 6 : 4;
+    int const utc_width = ntrperiod < 60 || nutc > 9999 ? 6 : 4;
     return QStringLiteral ("%1%2%3%4%5%6   %7 FST4")
         .arg (nutc, utc_width, 10, QLatin1Char {'0'})
         .arg (0, 4)
@@ -335,7 +336,7 @@ namespace
   int emit_fst4_results (int nutc, int ntrperiod, int nagain,
                          char const* temp_dir, std::vector<DecodedLine> const& lines)
   {
-    QString const utcPrefix = format_decode_utc (nutc);
+    QString const utcPrefix = format_decode_utc (nutc, ntrperiod);
     QString const tempDirPath = trim_temp_dir (temp_dir);
     QString const decodedPath = tempDirPath.isEmpty ()
         ? QStringLiteral ("decoded.txt")
@@ -350,7 +351,7 @@ namespace
         for (auto const& line : lines)
           {
             stdoutStream << build_row (utcPrefix, line, ntrperiod) << '\n';
-            decodedStream << format_fst4_decoded_file_line (nutc, line) << '\n';
+            decodedStream << format_fst4_decoded_file_line (nutc, ntrperiod, line) << '\n';
           }
         stdoutStream.flush ();
         decodedStream.flush ();
@@ -1768,7 +1769,7 @@ std::vector<DecodedLine> decodeFst4Lines (DecodeRequest const& request)
 
 QStringList decodeFst4Rows (DecodeRequest const& request)
 {
-  QString const utcPrefix = format_decode_utc (request.nutc);
+  QString const utcPrefix = format_decode_utc (request.nutc, request.ntrperiod);
   return build_rows (utcPrefix, decodeFst4Lines (request), request.ntrperiod);
 }
 

@@ -16,6 +16,8 @@ void AutoTuner::reset()
     m_idleSec        = 0.0;
     m_sinceActionSec = 0.0;
     m_flips          = 0;
+    m_candidateHz    = 0.0f;
+    m_candidateSec   = 0.0;
     m_wasLocked      = false;
     m_sinceLockSec   = 1e9;
 }
@@ -38,6 +40,7 @@ AutoTuner::Decision AutoTuner::update(const RttyDemodulator& demod,
         m_idleSec      = 0.0;
         m_sinceActionSec = 0.0;
         m_flips        = 0;
+        m_candidateSec = 0.0;
         m_wasLocked    = true;
         m_sinceLockSec = 0.0;
         return decision;
@@ -65,11 +68,24 @@ AutoTuner::Decision AutoTuner::update(const RttyDemodulator& demod,
         // Time spent listening to silence is NOT a failed polarity attempt.
         // Give every newly arriving signal a full acquisition interval.
         m_sinceActionSec = 0.0;
+        m_candidateSec   = 0.0;
         return decision;   // non c'e' niente che somigli a una coppia di toni
     }
 
     const float delta = std::abs(pair.markHz - params.markHz);
     if (delta >= kMinMoveHz) {
+        // La prima apparizione non basta: si parte a contare da qui, e si
+        // ricomincia ogni volta che la coppia si sposta.
+        if (m_candidateSec <= 0.0
+            || std::abs(pair.markHz - m_candidateHz) >= kMinMoveHz) {
+            m_candidateHz  = pair.markHz;
+            m_candidateSec = std::max(1e-6, elapsedSec * 1e-3);
+            return decision;
+        }
+        m_candidateSec += std::max(0.0, elapsedSec);
+        if (m_candidateSec < kStableBeforeMove)
+            return decision;
+        m_candidateSec    = 0.0;
         // C'e' un segnale, ed e' altrove. Ci si sposta e si riparte da capo con
         // il conteggio dei versi: quello giusto per il vecchio segnale non dice
         // niente sul nuovo.
@@ -83,6 +99,7 @@ AutoTuner::Decision AutoTuner::update(const RttyDemodulator& demod,
         return decision;
     }
 
+    m_candidateSec = 0.0;
     // Siamo gia' centrati sulla coppia e non ne esce nulla. Restano due
     // spiegazioni: il verso e' sbagliato, oppure quello che si vede non e' RTTY
     // che possiamo leggere. La prima si prova; della seconda ci si accorge

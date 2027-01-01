@@ -23,6 +23,11 @@ from run_share_app_identity_lab import keychains
 from share_https_fixture import ShareFixture
 
 
+# On Windows the program first starts a supervisor, which leaves as soon as the
+# graphics work. The lab has to follow, and stop, the real process.
+DIRECT_START = ['--decodium-graphics-worker'] if platform.system() == 'Windows' else []
+
+
 def check_loopback_provider(url, certificate, connection_factory=http.client.HTTPSConnection):
     """Fail promptly if the isolated HTTPS fixture is unreachable or misconfigured."""
     endpoint = urlsplit(url)
@@ -258,13 +263,13 @@ def main():
             preflight.write_text(json.dumps(dict(sessions[test_role], corruptPinMarker=str(outside_marker))))
             denied_env = base_env.copy()
             denied_env['DECODIUM_LAB_SIGNED_ENVELOPE'] = '1'
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain', str(root / (test_role + '.keychain-db')),
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain', str(root / (test_role + '.keychain-db')),
                                      '--lab-share-session-file', str(preflight)], env=denied_env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or outside_marker.exists():
                 raise RuntimeError('corrupt-pin lab accepted a marker outside the isolated root')
             preflight.write_text(json.dumps(sessions[test_role]))
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain', str(root / (other_role + '.keychain-db')),
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain', str(root / (other_role + '.keychain-db')),
                                      '--lab-share-session-file', str(preflight)], env=denied_env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'corrupt-pin-rejected').exists():
@@ -273,7 +278,7 @@ def main():
             bad_dir.mkdir()
             bad_keychain = bad_dir / (test_role + '.keychain-db')
             bad_keychain.write_bytes(b'not a test keychain')
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain', str(bad_keychain),
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain', str(bad_keychain),
                                      '--lab-share-session-file', str(preflight)], env=denied_env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'corrupt-pin-rejected').exists():
@@ -298,7 +303,7 @@ def main():
             preflight.write_text(json.dumps(unsafe))
             denied_env = base_env.copy()
             denied_env['DECODIUM_LAB_SIGNED_ENVELOPE'] = '1'
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain', str(root / 'sender.keychain-db'),
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain', str(root / 'sender.keychain-db'),
                                      '--lab-share-session-file', str(preflight)], env=denied_env,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or Path(unsafe['resignOutput']).exists():
@@ -321,14 +326,14 @@ def main():
             valid.write_text(json.dumps(sessions['receiver']))
             denied_env = os.environ.copy()
             denied_env.pop('DECODIUM_LAB_ALLOW_SECRET_SERVICE', None)
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(valid)],
                 env=denied_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'receiver-ok').exists():
                 raise RuntimeError('Linux sharing lab was not rejected without explicit opt-in')
             bad_sentinel = root / 'bad-sentinel'
             bad_sentinel.write_text('invalid sentinel\n')
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(bad_sentinel), '--lab-share-session-file', str(valid)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'receiver-ok').exists():
@@ -343,35 +348,35 @@ def main():
                 raise RuntimeError('Windows sharing lab accepted a launch outside test mode')
             denied_env = base_env.copy()
             denied_env.pop('DECODIUM_LAB_ALLOW_DPAPI', None)
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(valid)],
                 env=denied_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'receiver-ok').exists():
                 raise RuntimeError('Windows sharing lab was not rejected without explicit opt-in')
             bad_sentinel = root / 'bad-sentinel'
             bad_sentinel.write_text('invalid sentinel\n')
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(bad_sentinel), '--lab-share-session-file', str(valid)], env=base_env,
                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'receiver-ok').exists():
                 raise RuntimeError('Windows sharing lab accepted an invalid sentinel')
             unsafe_env = base_env.copy()
             unsafe_env.pop('DECODIUM_LAB_SETTINGS_DIR', None)
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(valid)],
                 env=unsafe_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'receiver-ok').exists():
                 raise RuntimeError('Windows sharing lab accepted a missing isolated settings root')
             unsafe_env = base_env.copy()
             unsafe_env.pop('DECODIUM_LAB_DPAPI_LOCK_DIR', None)
-            denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(valid)],
                 env=unsafe_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if denied.returncode != 2 or (root / 'receiver-ok').exists():
                 raise RuntimeError('Windows sharing lab accepted a missing isolated lock root')
         invalid = root / 'invalid.json'
         invalid.write_text(json.dumps(dict(sessions['receiver'], endpoint='https://example.com:443/')))
-        blocked = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+        blocked = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
             str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(invalid)],
             env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
         if blocked.returncode != 2 or (root / 'receiver-ok').exists():
@@ -401,20 +406,20 @@ def main():
                 other_keychain = other_dir / 'receiver.keychain-db'
                 other_keychain.write_bytes(b'isolated invalid keychain')
                 for keychain in (root / 'sender.keychain-db', other_keychain):
-                    denied = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+                    denied = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                         str(keychain), '--lab-share-session-file', str(preflight)], env=hold_env,
                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
                     if denied.returncode != 2 or (root / 'expiry-marker.ready').exists():
                         raise RuntimeError('expiry hold preflight accepted a non-receiver Keychain')
             invalid.write_text(json.dumps(dict(sessions['receiver'], expiryMarker=str(root.parent / 'unsafe-marker'))))
-            blocked = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            blocked = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(invalid)],
                 env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if blocked.returncode != 2:
                 raise RuntimeError('session lab accepted an expiry marker outside the test root')
             invalid.write_text(json.dumps(dict(sessions['sender'], expiryMarker=str(root / 'expiry-marker'),
                                                expiryTarget=args.expire_download)))
-            blocked = subprocess.run([str(binary), '--test-mode', '--lab-share-keychain',
+            blocked = subprocess.run([str(binary), '--test-mode', *DIRECT_START, '--lab-share-keychain',
                 str(root / 'sender.keychain-db'), '--lab-share-session-file', str(invalid)],
                 env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=10)
             if blocked.returncode != 2:
@@ -432,7 +437,7 @@ def main():
                 env['DECODIUM_LAB_SIGNED_FORGE'] = args.forge_sender
             env['QT_QUICK_BACKEND'] = 'software'
             env['DECODIUM_LAB_SETTINGS_DIR'] = str(root / (role + '-settings'))
-            cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + role,
+            cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + role,
                    '--lab-callsign', 'LABRX' if role == 'receiver' else 'LABTX',
                    '--lab-no-cat', '--lab-no-monitor', '--lab-share-keychain',
                    str(root / (role + '.keychain-db')), '--lab-share-session-file', str(config)]
@@ -698,7 +703,7 @@ def main():
         if args.restart_rotated_identity:
             env = base_env.copy()
             env.update(QT_QUICK_BACKEND='software', DECODIUM_LAB_SETTINGS_DIR=str(root / 'receiver-settings'))
-            cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'receiver',
+            cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'receiver',
                    '--lab-callsign', 'LABRX', '--lab-no-cat', '--lab-no-monitor',
                    '--lab-share-keychain', str(root / 'receiver.keychain-db'),
                    '--lab-share-identity-file', str(root / 'rotated-after-restart.json')]
@@ -831,7 +836,7 @@ def main():
                        DECODIUM_LAB_SETTINGS_DIR=str(root / 'receiver-settings'))
             if args.signed:
                 env['DECODIUM_LAB_SIGNED_ENVELOPE'] = '1'
-            cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'receiver',
+            cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'receiver',
                    '--lab-callsign', 'LABRX', '--lab-no-cat', '--lab-no-monitor',
                    '--lab-share-keychain', str(root / 'receiver.keychain-db'),
                    '--lab-share-session-file', str(restart_file)]
@@ -905,7 +910,7 @@ def main():
                 env = base_env.copy()
                 env.update(QT_QUICK_BACKEND='software',
                            DECODIUM_LAB_SETTINGS_DIR=str(root / 'receiver-settings'))
-                cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'receiver',
+                cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'receiver',
                        '--lab-callsign', 'LABRX', '--lab-no-cat', '--lab-no-monitor',
                        '--lab-share-keychain', str(root / 'receiver.keychain-db'),
                        '--lab-share-identity-file', str(root / 'restart-public.json')]
@@ -969,7 +974,7 @@ def main():
             env = base_env.copy()
             env.update(QT_QUICK_BACKEND='software',
                        DECODIUM_LAB_SETTINGS_DIR=str(root / 'receiver-settings'))
-            cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'receiver',
+            cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'receiver',
                    '--lab-callsign', 'LABRX', '--lab-no-cat', '--lab-no-monitor',
                    '--lab-share-keychain', str(root / 'receiver.keychain-db'),
                    '--lab-share-identity-file', str(root / 'restart-public.json')]
@@ -1155,7 +1160,7 @@ def main():
             env = base_env.copy()
             env.update(QT_QUICK_BACKEND='software', DECODIUM_LAB_SIGNED_ENVELOPE='1',
                        DECODIUM_LAB_SETTINGS_DIR=str(root / 'sender-settings'))
-            cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'sender',
+            cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'sender',
                    '--lab-callsign', 'LABTX', '--lab-no-cat', '--lab-no-monitor',
                    '--lab-share-keychain', str(root / 'sender.keychain-db'), '--lab-share-session-file', str(restart_file)]
             with (root / 'sender-restart.log').open('wb') as log:
@@ -1176,7 +1181,7 @@ def main():
             receiver_file = root / 'receiver-restart-transfer.json'
             receiver_file.write_text(json.dumps(receiver_config))
             env['DECODIUM_LAB_SETTINGS_DIR'] = str(root / 'receiver-settings')
-            cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'receiver',
+            cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'receiver',
                    '--lab-callsign', 'LABRX', '--lab-no-cat', '--lab-no-monitor',
                    '--lab-share-keychain', str(root / 'receiver.keychain-db'), '--lab-share-session-file', str(receiver_file)]
             with (root / 'receiver-restart-transfer.log').open('wb') as log:
@@ -1205,7 +1210,7 @@ def main():
                 old_env = base_env.copy()
                 old_env.update(QT_QUICK_BACKEND='software', DECODIUM_LAB_SIGNED_ENVELOPE='1',
                                DECODIUM_LAB_SETTINGS_DIR=str(root / 'sender-settings'))
-                old_cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'sender',
+                old_cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'sender',
                            '--lab-callsign', 'LABTX', '--lab-no-cat', '--lab-no-monitor',
                            '--lab-share-keychain', str(root / 'sender.keychain-db'), '--lab-share-session-file', str(old_file)]
                 with (root / 'retired-sender.log').open('wb') as old_log:
@@ -1283,7 +1288,7 @@ def main():
                            DECODIUM_LAB_SETTINGS_DIR=str(root / ('receiver-settings' if role == 'receiver' else sender_settings)))
                 sender_keychain = 'sender.keychain-db' if args.rotate_sender_signing else 'sender-rekey.keychain-db'
                 keychain = root / ('receiver.keychain-db' if role == 'receiver' else sender_keychain)
-                cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + role,
+                cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + role,
                        '--lab-callsign', 'LABRX' if role == 'receiver' else 'LABTX', '--lab-no-cat', '--lab-no-monitor',
                        '--lab-share-keychain', str(keychain), '--lab-share-session-file', str(config)]
                 with (root / (role + '-rekey.log')).open('wb') as log:
@@ -1334,7 +1339,7 @@ def main():
                 env = base_env.copy()
                 env.update(QT_QUICK_BACKEND='software', DECODIUM_LAB_SIGNED_ENVELOPE='1',
                            DECODIUM_LAB_SETTINGS_DIR=str(root / 'sender-settings'))
-                cmd = [str(binary), '--test-mode', '--rig-name', 'SHARE' + suffix + 'sender', '--lab-callsign', 'LABTX',
+                cmd = [str(binary), '--test-mode', *DIRECT_START, '--rig-name', 'SHARE' + suffix + 'sender', '--lab-callsign', 'LABTX',
                        '--lab-no-cat', '--lab-no-monitor', '--lab-share-keychain', str(root / 'sender.keychain-db'),
                        '--lab-share-session-file', str(persist_file)]
                 with (root / 'signing-persist.log').open('wb') as log:

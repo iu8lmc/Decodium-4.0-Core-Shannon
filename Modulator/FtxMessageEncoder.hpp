@@ -37,6 +37,10 @@ public:
   void setMyCall (QString const& call);
   void setDxCall (QString const& call);
   void saveHashCall (QString const& call);
+  // The 10 and 12-bit hashes collide often. A call read from an old log fills
+  // a free slot, but must not replace a station heard in this session.
+  void saveHeardHashCall (QString const& call);
+  void saveLoggedHashCall (QString const& call);
   void addRecentCall (QString const& callsign);
 
   QString lookupHash10 (int hash) const;
@@ -58,6 +62,8 @@ public:
 private:
   QVector<QString> m_calls10;
   QVector<QString> m_calls12;
+  QVector<bool> m_heard10 = QVector<bool> (1024);
+  QVector<bool> m_heard12 = QVector<bool> (4096);
   QVector<int> m_hash22;
   QVector<QString> m_calls22;
   QStringList m_recentCalls;

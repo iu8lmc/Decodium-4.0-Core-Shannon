@@ -65,6 +65,24 @@ private slots:
         QVERIFY(batch.legacyText.isEmpty());
     }
 
+    // Recognised messages (type 7 and up) are marked, whatever the format; the
+    // readers of the log see the message without the mark.
+    void nativeLogsMarkWhatWasOnlyExpected()
+    {
+        for (char const* type : {"", "1", "6", "7", "8", "9"}) {
+            QString const mark = QByteArray(type).toInt() >= 7 ? QStringLiteral(" a") + type : QString {};
+            decodium::NativeDecodeLogBatch batch("FT8", "one.txt", "two.txt");
+            batch.append("261227_103300", 14.074, "-22", "0.1", "1300", "CQ W1XYZ FN31", type);
+            QVERIFY(batch.primaryText.endsWith(QStringLiteral("  CQ W1XYZ FN31") + mark + QLatin1Char('\n')));
+            QVERIFY(batch.legacyText.endsWith(QStringLiteral("  CQ W1XYZ FN31") + mark + QLatin1Char('\n')));
+            for (QString const& text : {batch.primaryText, batch.legacyText}) {
+                HashResolveAllTxtCandidate candidate;
+                QVERIFY(parseHashResolveAllTxtLine(text, &candidate));
+                QCOMPARE(candidate.message, QStringLiteral("CQ W1XYZ FN31"));
+            }
+        }
+    }
+
     void sharedFt8LogKeepsFallbackInOrder()
     {
         decodium::NativeDecodeLogBatch batch("FT8", "ALL.TXT", "ALL.TXT");

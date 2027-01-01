@@ -165,7 +165,13 @@ const Code& shared_code () {
 // ed e' il prezzo giusto: un filtro non deve rendere cieco il decoder.
 static thread_local bool g_modo_ft8 = false;
 
-extern "C" void SUPERLDPC_EXPORT(set_ft8_mode_c) (int on) { g_modo_ft8 = on != 0; }
+// Mode 2: FT8 on a decoder of its own that searches on (174,77), see
+// k77_scelto() below. It finds more words at the threshold, right and wrong;
+// it is for callers that check each word against the signal (the fading
+// round of FtxFt8Stage4.cpp).
+static thread_local bool g_ft8_k77 = false;
+
+extern "C" void SUPERLDPC_EXPORT(set_ft8_mode_c) (int on) { g_modo_ft8 = on != 0; g_ft8_k77 = on == 2; }
 
 // FT2 only: flipped-bit cap requested by the caller for the next words on
 // this thread, 0 = none (the mode default applies). FtxFt2Stage7 can raise
@@ -410,7 +416,7 @@ bool env_bool (char const* nome, bool predefinito) {
     return e[0] != '0';
 }
 
-bool k77_scelto () { return env_bool ("DECODIUM_LDPC_K77", false); }
+bool k77_scelto () { return g_ft8_k77 || env_bool ("DECODIUM_LDPC_K77", false); }
 
 bool k77_senza_gate () { return env_bool ("DECODIUM_LDPC_K77_NOGATE", false); }
 
@@ -525,8 +531,8 @@ Ft2Decoder& decoder_for_preset (int ndeep, bool offsetRetry = false) {
     // LdrShutdownThread.
     static thread_local Ft2Decoder* ord1 = nullptr, *ord2 = nullptr, *ord3 = nullptr;
     static thread_local Ft2Decoder* ord1_ft8 = nullptr, *ord2_ft8 = nullptr, *ord3_ft8 = nullptr;
-    static thread_local Ft2Decoder* retry = nullptr;
-    Ft2Decoder*& slot1 = g_modo_ft8 ? ord1_ft8 : (offsetRetry ? retry : ord1);
+    static thread_local Ft2Decoder* retry = nullptr, *ord1_k77 = nullptr;
+    Ft2Decoder*& slot1 = g_ft8_k77 ? ord1_k77 : g_modo_ft8 ? ord1_ft8 : (offsetRetry ? retry : ord1);
     Ft2Decoder*& slot2 = g_modo_ft8 ? ord2_ft8 : ord2;
     Ft2Decoder*& slot3 = g_modo_ft8 ? ord3_ft8 : ord3;
 

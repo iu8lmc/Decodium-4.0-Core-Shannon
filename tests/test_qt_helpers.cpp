@@ -32,6 +32,8 @@
 #include "helper_functions.h"
 #include "otpgenerator.h"
 #include "qt_helpers.hpp"
+#include "src/bridge/ContestMessages.h"
+#include "src/bridge/HeardCallsigns.h"
 
 using fortran_charlen_t_local = size_t;
 
@@ -615,8 +617,8 @@ QString build_fst4_row_reference (int nutc, int snr, float dt, float freq,
       text[kFst4DecodedChars - 1] = QLatin1Char {'?'};
     }
 
-  QString const utcPrefix = nutc > 0
-      ? QString::number (nutc).rightJustified (nutc > 9999 ? 6 : 4, QLatin1Char {'0'})
+  QString const utcPrefix = nutc >= 0
+      ? QString::number (nutc).rightJustified (ntrperiod < 60 || nutc > 9999 ? 6 : 4, QLatin1Char {'0'})
       : QString {};
   QString const annot = nap != 0
       ? QStringLiteral ("a%1").arg (nap).leftJustified (2, QLatin1Char {' '})
@@ -1955,16 +1957,17 @@ private:
                                       .arg (rowIndex)
                                       .arg (refRow)
                                       .arg (nativeRow)));
-            QVERIFY2 (refRow.size () >= 4 && nativeRow.size () >= 4,
+            // The slot of midnight: HHMM, then the SNR.
+            QVERIFY2 (refRow.startsWith (QStringLiteral ("0000")) && nativeRow.startsWith (QStringLiteral ("0000")),
                       qPrintable (QStringLiteral ("Malformed FST4W row at index %1: ref='%2' native='%3'")
                                       .arg (rowIndex)
                                       .arg (refRow)
                                       .arg (nativeRow)));
             bool refOk = false;
             bool nativeOk = false;
-            int const refSnr = refRow.left (4).trimmed ().toInt (&refOk);
-            int const nativeSnr = nativeRow.left (4).trimmed ().toInt (&nativeOk);
-            QVERIFY2 (refOk && nativeOk && refRow.mid (4) == nativeRow.mid (4)
+            int const refSnr = refRow.mid (4, 4).trimmed ().toInt (&refOk);
+            int const nativeSnr = nativeRow.mid (4, 4).trimmed ().toInt (&nativeOk);
+            QVERIFY2 (refOk && nativeOk && refRow.mid (8) == nativeRow.mid (8)
                           && std::abs (refSnr - nativeSnr) <= 4,
                       qPrintable (QStringLiteral ("FST4W row mismatch exceeds tolerance at index %1: ref='%2' native='%3'")
                                       .arg (rowIndex)
@@ -2724,6 +2727,43 @@ private:
     QCOMPARE (decoded.msgsent, encoded.msgsent);
   }
 
+  // Two calls that share the 12-bit hash: the one heard on air wins over the
+  // one read from a log, whichever arrives first, and the last heard wins.
+  Q_SLOT void ftx_decode77_logged_call_never_replaces_a_heard_one ()
+  {
+    using decodium::txmsg::Decode77Context;
+    QHash<int, QString> seen;
+    QString heard;
+    QString logged;
+    int hash = -1;
+    for (int i = 0; i < 26 * 26 * 26 && logged.isEmpty (); ++i)
+      {
+        QString const call = QStringLiteral ("K1%1%2%3").arg (QChar ('A' + i / 676))
+                                 .arg (QChar ('A' + i / 26 % 26)).arg (QChar ('A' + i % 26));
+        Decode77Context probe;
+        probe.setDxCall (call);
+        int const h = probe.hashDx12 ();
+        if (seen.contains (h)) { heard = seen.value (h); logged = call; hash = h; }
+        else seen.insert (h, call);
+      }
+    QVERIFY (!logged.isEmpty ());
+    QString const heardText = QStringLiteral ("<%1>").arg (heard);
+    QString const loggedText = QStringLiteral ("<%1>").arg (logged);
+
+    Decode77Context context;
+    context.saveLoggedHashCall (logged);
+    QCOMPARE (context.lookupHash12 (hash), loggedText); // Free slot: still useful.
+    context.saveHeardHashCall (heard);
+    QCOMPARE (context.lookupHash12 (hash), heardText);
+    context.saveLoggedHashCall (logged);
+    QCOMPARE (context.lookupHash12 (hash), heardText);
+    context.saveHeardHashCall (logged);
+    QCOMPARE (context.lookupHash12 (hash), loggedText);
+    context.clear ();
+    context.saveLoggedHashCall (heard);
+    QCOMPARE (context.lookupHash12 (hash), heardText);
+  }
+
   Q_SLOT void ftx_decode77_context_hash_lookup ()
   {
     decodium::txmsg::Decode77Context context;
@@ -2994,6 +3034,78 @@ private:
       }
   }
 
+  // What the stations send in the contests that the settings offer: WW Digi and the VHF ones,
+  // RTTY Roundup, Field Day, EU VHF.
+  Q_SLOT void contest_messages_are_read_and_listed ()
+  {
+    struct Row { char const* message; int i3; int n3; };
+    for (Row const& row : {
+             Row {"K1ABC W9XYZ R EN37", 1, 0}, Row {"IU8LMC K1ABC R FN42", 1, 0}, Row {"K1ABC/R W9XYZ/R R EN37", 1, 0},
+             Row {"G4ABC/P PA9XYZ/P R JO22", 2, 0}, Row {"K1ABC W9XYZ 579 WI", 3, 0}, Row {"W9XYZ K1ABC R 589 MA", 3, 0},
+             Row {"K1ABC KA0DEF 529 MO", 3, 0}, Row {"KA1ABC G3AAA 559 0013", 3, 0}, Row {"KA1ABC G3AAA R 599 7999", 3, 0},
+             Row {"TU; KA0DEF K1ABC R 569 MA", 3, 0}, Row {"TU; KA1ABC G3AAA 529 0013", 3, 0},
+             Row {"K1ABC W9XYZ 6A WI", 0, 3}, Row {"W9XYZ K1ABC R 2B EMA", 0, 3}, Row {"W9XYZ K1ABC 17B EMA", 0, 4},
+             Row {"<PA9XYZ> <G4ABC/P> R 590003 IO91NP", 5, 0}, Row {"<G4ABC/P> <PA9XYZ> 520093 JO22DB", 5, 0}})
+      {
+        auto const encoded = decodium::txmsg::encodeFt8 (QString::fromLatin1 (row.message));
+        QVERIFY2 (encoded.ok, row.message);
+        QCOMPARE (encoded.i3, row.i3);
+        QCOMPARE (encoded.n3, row.n3);
+        decodium::txmsg::Decode77Context context;
+        context.saveHashCall (QStringLiteral ("PA9XYZ"));
+        context.saveHashCall (QStringLiteral ("G4ABC/P"));
+        auto const decoded = decodium::txmsg::decode77 (encoded.msgbits, encoded.i3, encoded.n3, &context, true);
+        QVERIFY2 (decoded.ok, row.message);
+        QCOMPARE (QString::fromLatin1 (decoded.msgsent).trimmed (), QString::fromLatin1 (row.message));
+        QVERIFY2 (ftx_ft8_message_is_plausible_for_emit_c (decoded.msgsent.leftJustified (37, ' ').constData ()), row.message);
+        QCOMPARE (decodium::decode_validation::contestMessage (QString::fromLatin1 (row.message)),
+                  row.i3 == 1 || row.i3 == 2 ? decodium::ftx::ContestMessage::locator : decodium::ftx::ContestMessage::report);
+      }
+  }
+
+  // The same forms with something that nobody sends: that is what a mistake of the decoder is like.
+  // Weak or far stations are listed when something says that they are there: heard well once, or in
+  // two slots. The row that is being judged proves nothing, however many times it is judged.
+  Q_SLOT void a_callsign_heard_twice_is_a_station ()
+  {
+    using decodium::decode_validation::HeardCallsigns;
+    constexpr qint64 minute = 60 * 1000;
+    HeardCallsigns heard;
+    auto const hear = [&] (char const* call, int db, char const* slot, qint64 now) {
+      int const before = heard.level (call, slot, now);
+      heard.add (call, db, slot, now);
+      return before; };
+
+    QCOMPARE (hear ("DO9BAU", -21, "120000", 0), HeardCallsigns::Never);
+    QCOMPARE (hear ("DO9BAU", -21, "120000", 500), -21);
+    QCOMPARE (hear ("DO9BAU", -24, "120030", minute / 2), HeardCallsigns::Twice);
+    QCOMPARE (heard.level ("DO9BAU", "140000", 120 * minute), HeardCallsigns::Twice);
+
+    QCOMPARE (hear ("WH6HID", -21, "120000", 0), HeardCallsigns::Never);
+    QCOMPARE (heard.level ("WH6HID", "121015", 10 * minute + 1), -21);   // too long ago
+
+    QCOMPARE (hear ("YC4PSO", 6, "120000", 0), HeardCallsigns::Never);
+    QCOMPARE (heard.level ("YC4PSO", "130000", 60 * minute), 6);
+  }
+
+  Q_SLOT void messages_that_no_contest_has ()
+  {
+    for (char const* message : {
+             "K1ABC W9XYZ R KO85", "K1ABC W9XYZ R RR73", "CQ W9XYZ R EN37", "K1ABC <...> R EN37", "K1ABC W9XYZ R EN3",
+             "K1ABC W9XYZ 519 WI", "K1ABC W9XYZ 578 WI", "K1ABC W9XYZ 579 WISC", "K1ABC W9XYZ 579 013", "K1ABC W9XYZ R 579",
+             "K1ABC W9XYZ 6G WI", "K1ABC W9XYZ A6 WI", "K1ABC W9XYZ 6A W1", "K1ABC <...> 6A WI", "TNX W9XYZ 579 WI",
+             "TU K1ABC W9XYZ 579 WI", "K1ABC W9XYZ 490003 IO91NP", "K1ABC W9XYZ 590003 IO91", "K1ABC W9XYZ R 579 WI 73"})
+      QVERIFY2 (!ftx_ft8_message_is_plausible_for_emit_c (QByteArray {message}.leftJustified (37, ' ').constData ()), message);
+
+    using decodium::decode_validation::contestMessage;
+    using decodium::ftx::ContestMessage;
+    for (char const* message : {"", "?", "CQ K1ABC FN42", "K1ABC W9XYZ EN37", "K1ABC W9XYZ -10", "K1ABC W9XYZ R-10", "K1ABC W9XYZ RR73", "K1ABC W9XYZ R KO85",
+                                "IK7YCE RR73; W9XYZ <VP8PJ> -08", "TNX 73 GL"})
+      QVERIFY2 (contestMessage (QString::fromLatin1 (message)) == ContestMessage::no, message);
+    QCOMPARE (contestMessage (QStringLiteral ("k1abc w9xyz  R en37  ?")), ContestMessage::locator);     // as listed
+    QCOMPARE (contestMessage (QStringLiteral ("K1ABC W9XYZ 579 WI ?")), ContestMessage::report);
+  }
+
   Q_SLOT void ftx_decode77_updates_recent_calls ()
   {
     decodium::txmsg::Decode77Context context;
@@ -3235,11 +3347,10 @@ private:
   {
     QCOMPARE (ftx_ft8_select_npasses_c (0, 0, 0, 50, 3), 5);
     // 5 base passes + 2 for each a priori type of the default table. With the
-    // whole-message a priori (type 8) enabled by default, nQSOProgress 3 has
-    // six types {3, 4, 5, 6, 1, 8}: see ap_pass_counts () and ap_types () in
-    // Detector/FtxDecodeBookkeeping.cpp. The former 13 was the four-type
-    // table, selected only with DECODIUM_FT8_AP_MSG=0 and DECODIUM_FT8_AP_CQ=0.
-    QCOMPARE (ftx_ft8_select_npasses_c (1, 0, 0, 50, 3), 17);
+    // a priori on heard stations (type 7) enabled by default, nQSOProgress 3
+    // has eight types {3, 4, 5, 6, 1, 7, 7, 7}: see ap_pass_counts () and
+    // ap_types () in Detector/FtxDecodeBookkeeping.cpp.
+    QCOMPARE (ftx_ft8_select_npasses_c (1, 0, 0, 50, 3), 21);
     QCOMPARE (ftx_ft8_select_npasses_c (1, 1, 0, 50, 3), 7);
 
     int apsym[58];
@@ -3512,6 +3623,22 @@ private:
     ftx_ft8var_msgparser_c (input, output, output2);
     QCOMPARE (QByteArray (output, 37), plain);
     QCOMPARE (QByteArray (output2, 37), QByteArray (37, ' '));
+  }
+
+  Q_SLOT void ft8var_accepts_russian_calls_in_the_donetsk_and_luhansk_squares ()
+  {
+    auto const valid = [] (char const* call, char const* grid) {
+      QByteArray const c = QByteArray (call).leftJustified (12, ' ', true);
+      QByteArray const g = QByteArray (grid).leftJustified (12, ' ', true);
+      int checked = 0, right = 0, wrong = 0;
+      ftx_ft8var_chkgrid_c (c.constData (), g.constData (), &checked, &right, &wrong);
+      return right != 0;
+    };
+    for (char const* grid : {"KN77", "KN78", "KN87", "KN88"})
+      for (char const* call : {"UI6O", "R6OP", "RA6ABC"}) QVERIFY2 (valid (call, grid), qPrintable (QStringLiteral ("%1 %2").arg (call, grid)));
+    QVERIFY (valid ("R6OP", "KN97"));
+    QVERIFY (!valid ("R6OP", "KN63"));   // open sea
+    QVERIFY (!valid ("R6OP", "JN70"));
   }
 
   Q_SLOT void ft8var_false_decode_bridges ()

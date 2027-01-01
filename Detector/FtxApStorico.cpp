@@ -1,12 +1,12 @@
 // FtxApStorico.cpp — vedi FtxApStorico.hpp per il perche' e per i numeri.
 #include "Detector/FtxApStorico.hpp"
+#include "Detector/FtxSlotClock.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <vector>
 
@@ -15,9 +15,11 @@ namespace decodium::apstorico
 namespace
 {
 
+std::array<std::atomic<long long>, 2> g_ora {};
+
 struct Voce
 {
-  int ciclo;
+  long long ms;
   int modo;
   float freq;
   char call[kLunghezzaCall];
@@ -28,14 +30,26 @@ struct Voce
 // lista e' corta (poche centinaia di voci) e le operazioni sono lineari su
 // quella.
 std::mutex g_mutex;
-std::deque<Voce> g_voci;
+std::vector<Voce> g_voci;
 
-// Un tetto duro alla memoria. In una banda molto affollata si arriva a qualche
-// centinaio di decodifiche per ciclo; con dieci cicli di memoria il naturale
-// sarebbe qualche migliaio. Il tetto e' molto piu' alto di cosi' e serve solo
-// a impedire che una scansione andata storta faccia crescere la lista senza
-// fine.
-constexpr size_t kMaxVoci = 20000;
+// Quanto passa da una trasmissione di una stazione alla sua successiva. In FT8
+// chi trasmette negli slot pari non lo fa nei dispari; in FT2 ognuno parte
+// quando vuole.
+constexpr long long kTurnoFt8 = 30000, kTurnoFt2 = 7500;
+constexpr int kTurni = 5;
+constexpr long long turno (int modo) { return modo == kModoFt2 ? kTurnoFt2 : kTurnoFt8; }
+
+// Sentita in questo turno, cioe' letta adesso o in una passata precedente.
+bool di_adesso (Voce const& v, long long ms)
+{
+  return std::llabs (ftx::since (v.ms, ms)) < turno (v.modo) / 2;
+}
+
+bool puo_ritrasmettere (Voce const& v, long long ms)
+{
+  long long const eta = ftx::since (v.ms, ms), t = turno (v.modo);
+  return eta >= t / 2 && eta <= kTurni * t + t / 8 && (v.modo == kModoFt2 || ftx::same_side (eta, t));
+}
 
 // Chi chiama e' fuori dal nostro controllo: il nominativo arriva da un campo a
 // lunghezza fissa e puo' non essere terminato.
@@ -58,69 +72,49 @@ bool copia_call (char* dst, char const* src)
 
 }  // namespace
 
-void registra (int ciclo, float freq_hz, char const* nominativo, int modo)
+long long ora (int modo)
 {
-  Voce v {};
-  v.ciclo = ciclo;
-  v.modo = modo;
-  v.freq = freq_hz;
-  if (!copia_call (v.call, nominativo))
+  return g_ora[static_cast<size_t> (modo)];
+}
+
+void registra (float freq_hz, char const* nominativo, int modo)
+{
+  char call[kLunghezzaCall] {};
+  if (!copia_call (call, nominativo))
     {
       return;
     }
 
   std::lock_guard<std::mutex> guardia {g_mutex};
-  g_voci.push_back (v);
-  while (g_voci.size () > kMaxVoci)
-    {
-      g_voci.pop_front ();
-    }
+  Voce& v = g_voci.emplace_back ();
+  v.ms = ora (modo);
+  v.modo = modo;
+  v.freq = freq_hz;
+  std::memcpy (v.call, call, kLunghezzaCall);
 }
 
-int vicini (int ciclo, float freq_hz, float hz, int memoria, int max,
-            char (*out)[kLunghezzaCall], int modo)
+int vicini (float freq_hz, float hz, int max, char (*out)[kLunghezzaCall], int modo)
 {
   if (!out || max <= 0)
     {
       return 0;
     }
+  long long const adesso = ora (modo);
+  auto const qui = [&] (Voce const& v) { return v.modo == modo && std::fabs (v.freq - freq_hz) <= hz; };
 
   std::lock_guard<std::mutex> guardia {g_mutex};
-
-  // Le voci troppo vecchie si buttano qui: e' l'unico punto in cui la lista
-  // viene percorsa comunque, e cosi' non serve un altro passaggio di pulizia.
-  int const soglia = ciclo - memoria;
-  while (!g_voci.empty () && g_voci.front ().modo == modo && g_voci.front ().ciclo < soglia)
-    {
-      g_voci.pop_front ();
-    }
-
   // Dal piu' recente al piu' vecchio, saltando i doppioni. Si scorre
   // all'indietro perche' l'ordine di inserimento e' cronologico.
   int n = 0;
   for (auto it = g_voci.rbegin (); it != g_voci.rend () && n < max; ++it)
     {
-      if (it->modo != modo)
-        {
-          continue;               // FT8 e FT2 non si prestano ipotesi
-        }
-      if (it->ciclo >= ciclo || it->ciclo < ciclo - memoria)
-        {
-          continue;               // il ciclo corrente non e' storia
-        }
-      if (std::fabs (it->freq - freq_hz) > hz)
-        {
-          continue;
-        }
+      if (!qui (*it) || !puo_ritrasmettere (*it, adesso)) continue;
+      auto const stesso = [&] (char const* call) { return std::strcmp (call, it->call) == 0; };
       bool gia = false;
-      for (int k = 0; k < n && !gia; ++k)
-        {
-          gia = std::strcmp (out[k], it->call) == 0;
-        }
-      if (gia)
-        {
-          continue;
-        }
+      for (int k = 0; k < n && !gia; ++k) gia = stesso (out[k]);
+      for (auto letto = g_voci.rbegin (); letto != it && !gia; ++letto)
+        gia = qui (*letto) && di_adesso (*letto, adesso) && stesso (letto->call);
+      if (gia) continue;
       // Si copia l'array intero, terminatore compreso, invece di strncpy
       // con kLunghezzaCall - 1: il contenuto e' sempre una stringa valida
       // perche' copia_call la termina, e i due array hanno la stessa
@@ -154,7 +148,7 @@ bool sembra_call (char const* t)
 
 }  // namespace
 
-void registra_da_messaggio (int ciclo, float freq_hz, char const* messaggio, int modo)
+void registra_da_messaggio (float freq_hz, char const* messaggio, int modo)
 {
   if (!messaggio) return;
 
@@ -182,67 +176,28 @@ void registra_da_messaggio (int ciclo, float freq_hz, char const* messaggio, int
   char const* mittente = sembra_call (campi[1]) ? campi[1]
                        : (nc > 2 && sembra_call (campi[2]) ? campi[2] : nullptr);
   if (!mittente) return;
-  registra (ciclo, freq_hz, mittente, modo);
-}
-
-namespace
-{
-std::atomic<int> g_ciclo {0};
-}
-
-int avanza_ciclo ()
-{
-  return g_ciclo.fetch_add (1, std::memory_order_relaxed) + 1;
-}
-
-namespace
-{
-std::atomic<int> g_ciclo_ft2 {0};
-}
-
-int avanza_ciclo_ft2 ()
-{
-  return g_ciclo_ft2.fetch_add (1, std::memory_order_relaxed) + 1;
-}
-
-int ciclo_corrente_ft2 ()
-{
-  return g_ciclo_ft2.load (std::memory_order_relaxed);
+  registra (freq_hz, mittente, modo);
 }
 
 // Le frequenze dove qualcuno e' stato sentito di recente, dalla piu' recente,
 // senza doppioni entro `hz`.
-int frequenze_mittenti (int ciclo, int memoria, float hz, float* out, int max_out,
-                        int modo)
+int frequenze_mittenti (float hz, float* out, int max_out, int modo)
 {
   if (!out || max_out <= 0)
     {
       return 0;
     }
+  long long const adesso = ora (modo);
   std::lock_guard<std::mutex> guardia {g_mutex};
   int n = 0;
   for (auto it = g_voci.rbegin (); it != g_voci.rend () && n < max_out; ++it)
     {
-      if (it->modo != modo || it->ciclo >= ciclo || it->ciclo < ciclo - memoria)
-        {
-          continue;
-        }
+      if (it->modo != modo || !puo_ritrasmettere (*it, adesso)) continue;
       bool doppione = false;
-      for (int k = 0; k < n && !doppione; ++k)
-        {
-          doppione = std::fabs (out[k] - it->freq) <= hz;
-        }
-      if (!doppione)
-        {
-          out[n++] = it->freq;
-        }
+      for (int k = 0; k < n && !doppione; ++k) doppione = std::fabs (out[k] - it->freq) <= hz;
+      if (!doppione) out[n++] = it->freq;
     }
   return n;
-}
-
-int ciclo_corrente ()
-{
-  return g_ciclo.load (std::memory_order_relaxed);
 }
 
 // ---------------------------------------------------------------------------
@@ -255,22 +210,17 @@ constexpr int kBit = 77;
 struct Messaggio
 {
   int modo {kModoFt8};
-  long long ms;                  // quando, su orologio monotono
+  long long ms;
   float freq;
   signed char bits[kBit];
 };
 
 std::mutex g_mutex_msg;
-std::deque<Messaggio> g_messaggi;
+std::vector<Messaggio> g_messaggi;
 
-// Il tetto e' generoso ma non infinito: con ~50 decodifiche per slot e una
-// memoria di poche decine di secondi bastano poche centinaia di voci.
-constexpr size_t kMaxMessaggi = 4000;
-
-long long adesso_ms ()
+long long eta (Messaggio const& m)
 {
-  using namespace std::chrono;
-  return duration_cast<milliseconds> (steady_clock::now ().time_since_epoch ()).count ();
+  return ftx::since (m.ms, ora (m.modo));
 }
 
 }  // namespace
@@ -281,18 +231,12 @@ void registra_messaggio (float freq_hz, signed char const* bits77, int modo)
     {
       return;
     }
-  Messaggio m {};
+  std::lock_guard<std::mutex> guardia {g_mutex_msg};
+  Messaggio& m = g_messaggi.emplace_back ();
   m.modo = modo;
-  m.ms = adesso_ms ();
+  m.ms = ora (modo);
   m.freq = freq_hz;
   std::memcpy (m.bits, bits77, kBit);
-
-  std::lock_guard<std::mutex> guardia {g_mutex_msg};
-  g_messaggi.push_back (m);
-  while (g_messaggi.size () > kMaxMessaggi)
-    {
-      g_messaggi.pop_front ();
-    }
 }
 
 int trova_messaggio (float freq_hz, float hz, long long min_ms, long long max_ms,
@@ -302,17 +246,7 @@ int trova_messaggio (float freq_hz, float hz, long long min_ms, long long max_ms
     {
       return 0;
     }
-  long long const ora = adesso_ms ();
-
   std::lock_guard<std::mutex> guardia {g_mutex_msg};
-
-  // Le voci piu' vecchie della finestra non serviranno mai piu': si buttano
-  // qui, l'unico punto in cui la lista viene percorsa comunque.
-  while (!g_messaggi.empty () && ora - g_messaggi.front ().ms > max_ms)
-    {
-      g_messaggi.pop_front ();
-    }
-
   // Dal piu' recente: se una stazione ha ripetuto piu' volte, l'ultima e' la
   // piu' probabile.
   for (auto it = g_messaggi.rbegin (); it != g_messaggi.rend (); ++it)
@@ -321,8 +255,8 @@ int trova_messaggio (float freq_hz, float hz, long long min_ms, long long max_ms
         {
           continue;
         }
-      long long const eta = ora - it->ms;
-      if (eta < min_ms || eta > max_ms)
+      long long const passati = eta (*it);
+      if (passati < min_ms || passati > max_ms)
         {
           continue;
         }
@@ -349,7 +283,6 @@ int frequenze_messaggi (long long min_ms, long long max_ms, float* out, int max_
     {
       return 0;
     }
-  long long const ora = adesso_ms ();
   int n = 0;
   std::lock_guard<std::mutex> guardia {g_mutex_msg};
   for (auto it = g_messaggi.rbegin (); it != g_messaggi.rend () && n < max_out; ++it)
@@ -358,8 +291,8 @@ int frequenze_messaggi (long long min_ms, long long max_ms, float* out, int max_
         {
           continue;
         }
-      long long const eta = ora - it->ms;
-      if (eta < min_ms || eta > max_ms)
+      long long const passati = eta (*it);
+      if (passati < min_ms || passati > max_ms)
         {
           continue;
         }
@@ -374,6 +307,18 @@ int frequenze_messaggi (long long min_ms, long long max_ms, float* out, int max_
         }
     }
   return n;
+}
+
+// Cio' che e' troppo vecchio per servire ancora si butta quando l'ora cambia.
+void imposta_ora (long long ms, int modo)
+{
+  if (g_ora[static_cast<size_t> (modo)].exchange (ms) == ms) return;
+  auto const pulisci = [&] (auto& elenco, std::mutex& mutex) {
+    std::lock_guard<std::mutex> guardia {mutex};
+    elenco.erase (std::remove_if (elenco.begin (), elenco.end (), [&] (auto const& voce) {
+      return voce.modo == modo && std::llabs (ftx::since (voce.ms, ms)) > (kTurni + 1) * turno (modo); }), elenco.end ()); };
+  pulisci (g_voci, g_mutex);
+  pulisci (g_messaggi, g_mutex_msg);
 }
 
 void azzera ()

@@ -1355,7 +1355,7 @@ bool SstvRxRuntime::start(SstvAudioSourceKind kind,
     m_stopRequested.store(false, std::memory_order_release);
     setStateOnOwner(State::Running);
     try {
-        m_worker = std::thread(&SstvRxRuntime::workerMain, this);
+        m_worker = decodium::QtWorkerThread([this]() { workerMain(); });
     } catch (...) {
         m_stopRequested.store(true, std::memory_order_release);
         m_ingress->deactivate();
@@ -1761,7 +1761,7 @@ void SstvRxRuntime::joinWorker() noexcept
     if (!m_worker.joinable()) {
         return;
     }
-    if (m_worker.get_id() == std::this_thread::get_id()) {
+    if (m_worker.isCurrentThread()) {
         qFatal("SstvRxRuntime cannot join or destroy itself from its DSP worker");
     }
     m_worker.join();

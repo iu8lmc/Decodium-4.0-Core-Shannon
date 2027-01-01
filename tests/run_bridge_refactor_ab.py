@@ -933,6 +933,9 @@ def main():
         raise SystemExit('ALL.TXT timestamp helper differs from baseline')
     old_alltxt = section(baseline, 'QString DecodiumBridge::legacyAllTxtPath() const', 'QString DecodiumBridge::resolveFt8HashPlaceholdersFromRecentAllTxt(')
     new_alltxt = section((ROOT / 'src/bridge/DecodiumBridgeLegacyAllTxt.cpp').read_text(), 'QString DecodiumBridge::legacyAllTxtPath() const', 'QString DecodiumBridge::logAllTxtPath() const').replace('decodiumBridgeApproxUtcDateTimeForDisplayToken(', 'approxUtcDateTimeForDisplayToken(')
+    # A message that was only recognised now has its type after it: tests/test_recent_alltxt_hash_index.cpp.
+    old_alltxt = old_alltxt.replace(
+        '.arg(message)', '.arg(message + decodium::NativeDecodeLogBatch::recognisedMark(entry.value(QStringLiteral("aptype")).toString()))', 1)
     if old_alltxt != new_alltxt:
         raise SystemExit('legacy ALL.TXT path and append differ from baseline')
     print('legacy ALL.TXT path and append: A/B source equivalence OK')

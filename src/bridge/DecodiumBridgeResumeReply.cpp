@@ -1,5 +1,6 @@
 #include "Sequencer/Ft2TimerRules.hpp"
 #include "DecodiumBridge.h"
+#include "DecodeValidationRules.h"
 #include "Sequencer/MessageTokenRules.hpp"
 #include <QDateTime>
 #include <QRegularExpression>
@@ -53,7 +54,7 @@ bool DecodiumBridge::tryResumeQsoOnReply(const QStringList& rows)
     QString const targetBase = m_resumeTargetCall;  // già base-call upper
     for (QString const& row : rows) {
         QStringList f = parseFt8Row(row);
-        if (f.size() < 5) continue;
+        if (f.size() < 5 || decodium::decode_validation::isRecognisedDecode(f.value(5))) continue;
         QString const msg = f[4];
         if (!shouldAcceptDecodedMessage(msg)) continue;
         QStringList const parts = msg.trimmed().split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
@@ -66,7 +67,7 @@ bool DecodiumBridge::tryResumeQsoOnReply(const QStringList& rows)
         if (!messageContainsCallToken(msg, myCallUpper, myBaseUpper)) continue;
         if (modeUpper == QStringLiteral("FT2")
             && (!ft2CanResume(m_resumeArmedMs, nowMs, f.value(5).trimmed() == QLatin1String("7"),
-                              f[3].toInt())
+                              f.value(7).toInt())
                 || shouldSuppressConflictingDirectedReportDecode(f, QStringLiteral("resume-on-reply"))))
             continue;
         QString echoReason;
@@ -77,7 +78,7 @@ bool DecodiumBridge::tryResumeQsoOnReply(const QStringList& rows)
         decodiumBridgeDecodeFlowLog(QStringLiteral("[Resume] %1 è tornato a rispondere → riprendo il QSO (msg='%2')")
                       .arg(targetBase, msg));
         clearResumeQsoOnReplyArm(QStringLiteral("matched direct reply"));
-        processDecodeDoubleClick(msg, f[0], f[1], f[3].toInt());
+        processDecodeDoubleClick(msg, f[0], f[1], f.value(7).toInt());   // field 3 is relative to m_nfa
         return true;
     }
     return false;

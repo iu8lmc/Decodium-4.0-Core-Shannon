@@ -83,8 +83,10 @@ extern "C" {
 
 class GGMORSE_API GGMorse {
 public:
-    static constexpr auto kBaseSampleRate = 4000.0f;
-    static constexpr auto kDefaultSamplesPerFrame = 128;
+    // 4000/128 upstream: raised together (same 32 ms frame) to receive
+    // tones up to 3 kHz.
+    static constexpr auto kBaseSampleRate = 8000.0f;
+    static constexpr auto kDefaultSamplesPerFrame = 256;
     static constexpr auto kMaxSamplesPerFrame = 2048;
     static constexpr auto kDefaultVolume = 10;
     static constexpr auto kMaxWindowToAnalyze_s = 3.0f;

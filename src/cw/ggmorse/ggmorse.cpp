@@ -202,7 +202,7 @@ const GGMorse::ParametersDecode & GGMorse::getDefaultParametersDecode() {
         -1.0f,
         -1.0f,
         200.0f,
-        1200.0f,
+        3000.0f,
         true,
         true,
     };

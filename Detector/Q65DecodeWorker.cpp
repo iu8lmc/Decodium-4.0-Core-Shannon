@@ -32,13 +32,14 @@ namespace
   constexpr int kBitsPerMessage {77};
   constexpr int kDecodedChars {37};
 
-  QString format_decode_utc (int nutc)
+  // Periods shorter than a minute begin at HHMMSS, the others at HHMM. 0 is midnight.
+  QString format_decode_utc (int nutc, int ntrperiod)
   {
-    if (nutc <= 0)
+    if (nutc < 0)
       {
         return QString {};
       }
-    int const width = nutc > 9999 ? 6 : 4;
+    int const width = ntrperiod < 60 || nutc > 9999 ? 6 : 4;
     return QString::number (nutc).rightJustified (width, QLatin1Char {'0'});
   }
 
@@ -204,7 +205,7 @@ void Q65DecodeWorker::decode (DecodeRequest const& request)
     Q_EMIT decodeReady (request.serial, {});
     return;
   }
-  QString const utcPrefix = format_decode_utc (request.nutc);
+  QString const utcPrefix = format_decode_utc (request.nutc, ntrperiod);
   if (request.coherentAvgEnabled)
     {
       // navg[] interno non e' esposto dalla C API: proxy basato su nused>=2 (accumulato>=2 epoche).

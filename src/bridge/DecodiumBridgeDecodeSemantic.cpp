@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "ContestMessages.h"
 #include "DecodeValidationRules.h"
 #include "SpecialOperationBounds.h"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -19,13 +20,27 @@ bool DecodiumBridge::contestDecodeExchangesEnabled() const
         || getSetting(QStringLiteral("ContestingOnly"), false).toBool();
 }
 
+bool DecodiumBridge::isContestAnswerToMe(const QString& message) const
+{
+    if (contestMessage(message) == decodium::ftx::ContestMessage::no) return false;
+    QStringList tokens = normalizedMessageTokens(message);
+    if (tokens.constFirst() == QStringLiteral("TU")) tokens.removeFirst();
+    QString const call = m_callsign.trimmed().toUpper();
+    QString const base = normalizedBaseCall(call);
+    return !base.isEmpty()
+        && tokenMatchesCall(tokens.at(0), call, base)
+        && !tokenMatchesCall(tokens.at(1), call, base)
+        && isPlausibleDecodedCallsign(tokens.at(1))
+        && !hasHighConfidenceGhostPrefix(tokens.at(1));
+}
+
 bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
                                                 QString* reason,
                                                 bool allowUnresolvedPlaceholder) const
 {
     // Type 0.1 carries the Fox in word four. RR73; is not a callsign.
     if (m_mode == QStringLiteral("FT8") && isFoxCombinedMessage(message)) return true;
-    QStringList const tokens = normalizedMessageTokens(message);
+    QStringList tokens = normalizedMessageTokens(message);
 
     // Il messaggio e' nella forma canonica del tipo 4 ("<IU8LMC> II8IHBC")?
     // La domanda va fatta sul testo GREZZO, perche' i token qui sopra hanno
@@ -38,6 +53,12 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
     if (tokens.isEmpty()) {
         if (reason) *reason = QStringLiteral("empty message");
         return false;
+    }
+
+    decodium::ftx::ContestMessage const contest = contestMessage(message);
+    // "TU; K1ABC W9XYZ 579 WI": the thanks are for the station before.
+    if (contest != decodium::ftx::ContestMessage::no && tokens.constFirst() == QStringLiteral("TU")) {
+        tokens.removeFirst();
     }
 
     // FST4W carries beacon reports (call [grid] power), not a directed
@@ -105,7 +126,7 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
             QString const t1 = tokens.at(1);
             if (tokens.size() >= 3 && isCqRoutingModifierToken(t1)) {
                 callIdx = 2;
-            } else if (tokens.size() >= 3 && t1.size() == 4 && isFt8FourLetterCq(m_mode, message)
+            } else if (tokens.size() >= 3 && t1.size() == 4 && isFourLetterCq(m_mode, message)
                        && !hasHighConfidenceGhostPrefix(tokens.at(2))) {
                 callIdx = 2;
             }
@@ -167,7 +188,7 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
                 return false;
             }
         }
-        if (ft2StrictSemanticGate) {
+        if (ft2StrictSemanticGate && contest == decodium::ftx::ContestMessage::no) {
             if (tokens.size() < 3) {
                 if (reason) *reason = QStringLiteral("FT2 third-party directed message without payload");
                 return false;
@@ -210,12 +231,20 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
         return true;
     }
 
+    // The sequence has nothing to go on with: see isContestAnswerToMe().
+    if (contest == decodium::ftx::ContestMessage::report) {
+        if (reason) *reason = QStringLiteral("contest report");
+        return false;
+    }
+
     // Il tipo 4 ("<IU8LMC> II8IHBC") ha DUE soli token ed e' gia' completo:
     // il nominativo non standard per esteso e quello dell'altro come hash.
     // Senza questa eccezione veniva scartato qui, prima ancora del controllo
     // sul payload: 67 chiamate perse in una sola serata.
-    bool const hashedPairOnly = tokens.size() == 2 && hashedCallInMessage;
-    if (tokens.size() < 3 && !hashedPairOnly) {
+    // FT8 and FT4 take the brackets off a call they have resolved, and a standard call can come
+    // without its locator: two calls, the first one ours, are a whole message too.
+    bool const callAlone = tokens.size() == 2 && (hashedCallInMessage || tokenIsMine(0));
+    if (tokens.size() < 3 && !callAlone) {
         if (reason) *reason = QStringLiteral("directed message without payload");
         return false;
     }
@@ -303,7 +332,7 @@ bool DecodiumBridge::shouldAcceptDecodedMessage(const QString& message,
     // vedeva chi lo stava chiamando. Segnalato in aria da IU8LMC l'11/9/2026.
     bool const hashedNonStandardForm = payload.isEmpty() && hashedCallInMessage;
 
-    if (!payloadValid && !hashedNonStandardForm) {
+    if (!payloadValid && !hashedNonStandardForm && !callAlone) {
         if (reason) *reason = payloadRejectReason;
         return false;
     }

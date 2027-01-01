@@ -1,10 +1,16 @@
 #include "PrimeProfile.hpp"
 #include "PrimeShortSync.hpp"
 #include <cstring>
+#if defined(__linux__)
 thread_local std::vector<int> prime_short::recovered;
+#else
+// Leaked on purpose, see ThreadObject.hpp.
+thread_local std::vector<int>& prime_short::recovered = *new std::vector<int>;
+#endif
 #include "Ft8PrimeRetry.hpp"
 #include "Ft8PrimeProjection.hpp"
 #include "Ft8PrimeBatch.hpp"
+#include "FtxSyncShare.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -155,20 +161,39 @@ struct Sync4Templates
   }
 };
 
+using Sync4Powers = std::array<float, 4>;
+
+Sync4Powers sync4_powers (Complex const* cd0, int np, int i0, Sync4Templates const& tpl)
+{
+  return {sync4_power (cd0, np, i0, *tpl.ref[0], true, false),
+          sync4_power (cd0, np, i0 + 33 * 32, *tpl.ref[1], false, false),
+          sync4_power (cd0, np, i0 + 66 * 32, *tpl.ref[2], false, false),
+          sync4_power (cd0, np, i0 + 99 * 32, *tpl.ref[3], false, true)};
+}
+
+float sync4_sum (Sync4Powers const& p)
+{
+  float const pmin = std::min (std::min (p[0], p[1]), std::min (p[2], p[3]));
+  return p[0] + p[1] + p[2] + p[3] - pmin;
+}
+
+// How much of its own energy each group explains, added over the four. `energy`: of the samples
+// before each one. The powers come from every other sample, so from half of the energy.
+float sync4_share (Sync4Powers const& p, int np, int i0, float const* energy)
+{
+  float share = 0.0f;
+  for (int k = 0; k < 4; ++k)
+    {
+      int const start = i0 + k * 33 * 32;
+      float const e = energy[std::clamp (start + 128, 0, np)] - energy[std::clamp (start, 0, np)];
+      if (e > 0.0f) share += 128.0f * p[static_cast<size_t> (k)] * p[static_cast<size_t> (k)] / e;
+    }
+  return share;
+}
+
 float sync4_metric_templates (Complex const* cd0, int np, int i0, Sync4Templates const& tpl)
 {
-  int const i1 = i0;
-  int const i2 = i0 + 33 * 32;
-  int const i3 = i0 + 66 * 32;
-  int const i4 = i0 + 99 * 32;
-
-  float const p1 = sync4_power (cd0, np, i1, *tpl.ref[0], true, false);
-  float const p2 = sync4_power (cd0, np, i2, *tpl.ref[1], false, false);
-  float const p3 = sync4_power (cd0, np, i3, *tpl.ref[2], false, false);
-  float const p4 = sync4_power (cd0, np, i4, *tpl.ref[3], false, true);
-  float const pmin = std::min (std::min (p1, p2), std::min (p3, p4));
-
-  return p1 + p2 + p3 + p4 - pmin;
+  return sync4_sum (sync4_powers (cd0, np, i0, tpl));
 }
 
 float sync4_metric (Complex const* cd0, int np, int i0, Complex const* ctwk, bool itwk)
@@ -1135,14 +1160,25 @@ extern "C" int ftx_ft2_costas_peak_c (Complex const* samples, int np, int lo, in
 // Best FT2 sync over a range of start offsets for one frequency tweak: same result as calling
 // ftx_sync2d_c for every offset and keeping the first strict maximum, with the tweaked templates built
 // once. Start offsets can be negative, so "nothing found" is signalled by *sync_best staying at -1e30
-// (below any real metric), never by *ibest.
-extern "C" void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ibmax, int ibstp,
-                                    Complex const* ctwk, int itwk, float* sync_best, int* ibest)
+// (below any real metric), never by *ibest. With `share`, also the share of every offset (see
+// sync4_share and Detector/FtxSyncShare.hpp).
+extern "C" void ftx_sync2d_scan_share_c (Complex const* cd0, int np, int ibmin, int ibmax, int ibstp,
+                                          Complex const* ctwk, int itwk, float* sync_best, int* ibest,
+                                          float const* energy, float* share)
 {
   Sync4Templates const tpl (ctwk, itwk != 0);
   float best = -1.0e30f;
   int best_i = -1;
   int i0 = ibmin;
+  auto take = [&] (int i, Sync4Powers const& p) {
+    float const sync = sync4_sum (p);
+    if (sync > best)
+      {
+        best = sync;
+        best_i = i;
+      }
+    if (share) *share++ = sync4_share (p, np, i, energy);
+  };
 #if defined(DECODIUM_FT2_FT4_SYNC_SSE2)
   // Four independent start offsets share each template. Each SIMD lane keeps
   // the original accumulation order; unusual/nonfinite values use scalar.
@@ -1193,32 +1229,20 @@ extern "C" void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ib
                                               *tpl.ref[k], k == 0, k == 3);
             }
           for (int j = 0; j < 4; ++j)
-            {
-              float sync;
-              if (finite)
-                {
-                  float const pmin = std::min (std::min (powers[0][j], powers[1][j]),
-                                               std::min (powers[2][j], powers[3][j]));
-                  sync = powers[0][j] + powers[1][j] + powers[2][j] + powers[3][j] - pmin;
-                }
-              else
-                sync = sync4_metric_templates (cd0, np, i0 + j * ibstp, tpl);
-              if (sync > best) { best = sync; best_i = i0 + j * ibstp; }
-            }
+            take (i0 + j * ibstp, finite ? Sync4Powers {powers[0][j], powers[1][j], powers[2][j], powers[3][j]}
+                                         : sync4_powers (cd0, np, i0 + j * ibstp, tpl));
         }
     }
 #endif
-  for (; i0 <= ibmax; i0 += ibstp)
-    {
-      float const sync = sync4_metric_templates (cd0, np, i0, tpl);
-      if (sync > best)
-        {
-          best = sync;
-          best_i = i0;
-        }
-    }
+  for (; i0 <= ibmax; i0 += ibstp) take (i0, sync4_powers (cd0, np, i0, tpl));
   *sync_best = best;
   *ibest = best_i;
+}
+
+extern "C" void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ibmax, int ibstp,
+                                    Complex const* ctwk, int itwk, float* sync_best, int* ibest)
+{
+  ftx_sync2d_scan_share_c (cd0, np, ibmin, ibmax, ibstp, ctwk, itwk, sync_best, ibest, nullptr, nullptr);
 }
 
 extern "C" void ftx_sync4d_c (Complex const* cd0, int np, int i0,

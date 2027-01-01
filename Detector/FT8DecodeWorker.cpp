@@ -1,6 +1,7 @@
 #include "PrimeProfile.hpp"
 // -*- Mode: C++ -*-
 #include "Detector/FT8DecodeWorker.hpp"
+#include "QtWorkerThread.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -36,6 +37,7 @@
 #include "commons.h"
 #include "Detector/DecodeMetricLogging.hpp"
 #include "Detector/FtxFrequencyRecovery.hpp"
+#include "Detector/FtxSlotClock.hpp"
 #include "Detector/DecodeWorkerScheduling.hpp"
 #include "Detector/FortranRuntimeGuard.hpp"
 #ifdef _OPENMP
@@ -56,6 +58,7 @@ extern "C"
   int ftx_ft8_leve_adattive_aggiorna_c (int decode_ms, int max_ms, int pressure_limited);
   int ftx_ft8_leve_adattive_attive_c ();
   void ftx_ft8_stage4_reset_c ();
+  void ftx_ft8_forget_band_c ();
   void ftx_ft8_stage4_set_cancel_c (int cancel);
   int ftx_ft8_stage4_cancelled_c ();
   void ftx_ft8_stage4_set_deadline_ms_c (long long deadline_ms);
@@ -67,6 +70,7 @@ extern "C"
   void ftx_ft8_stage4_set_superfox_options_c (int enabled, int ntol_hz);
   void ftx_ft8_stage4_set_force_fresh_slot_c (int force);
   void ftx_ft8_stage4_set_freqpart_c (int bins);
+  void ftx_ft8_stage4_set_second_search_c (int mode);
   void ftx_ft8_stage4_set_syncmin_scale_c (float scale);
   void ftx_ft8_stage4_set_decode_syncmin_c (int gate);
   void ftx_ft8_stage4_set_ldpc_max_iter_c (int max_iter);
@@ -178,7 +182,8 @@ namespace
 
   QString format_decode_utc (int nutc)
   {
-    if (nutc <= 0)
+    // 0 is the slot that begins at midnight.
+    if (nutc < 0)
       {
         return QString {};
       }
@@ -458,6 +463,7 @@ namespace
     QHash<QString, KnownCqCallSeed> cqCallSeeds;
     QHash<QString, A7MessageSeed> a7Seeds;
     int currentNutc {0};
+    qint64 dialHz {0};
     bool seedKnownCqReplay {false};
     bool seedExternalA7 {false};
     int filesRead {0};
@@ -563,7 +569,18 @@ namespace
     QString freqText;  // cattura 4
     QString text;      // cattura 5: nominativo (CQ) o messaggio (A7)
     QString grid;      // cattura 6: solo KnownCq
+    qint64 dialHz {0}; // 0: la riga non la dice (JTDX)
   };
+
+  // What was heard on another band, before a QSY or by another program next to this one, says
+  // nothing of the stations that are here.
+  std::atomic<qint64> g_seedDialHz {0};
+
+  bool same_band (qint64 dialHz)
+  {
+    qint64 const now = g_seedDialHz.load (std::memory_order_relaxed);
+    return dialHz <= 0 || now <= 0 || std::llabs (dialHz - now) <= 100000;
+  }
 
   // Eta' massima (in secondi) che il filtro di ogni raccoglitore accetta.
   qint64 logged_seed_line_max_age_seconds (SeedLineKind kind)
@@ -591,15 +608,17 @@ namespace
       QRegularExpression::CaseInsensitiveOption
     };
     static QRegularExpression const decodiumCqCallRx {
-      QStringLiteral (R"(^(\d{6})_(\d{6})\s+\S+\s+Rx\s+FT8\s+-?\d+\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+CQ\s+([A-Z0-9/]{3,12})(?:\s+[\^*?#]+)?\s*$)"),
+      QStringLiteral (R"(^(\d{6})_(\d{6})\s+\S+\s+Rx\s+FT8\s+-?\d+\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+CQ\s+([A-Z0-9/]{3,12})(?:\s+(?:[\^*?#]+|A[78]))*\s*$)"),
       QRegularExpression::CaseInsensitiveOption
     };
     static QRegularExpression const jtdxCqRx {
       QStringLiteral (R"(^(\d{8})_(\d{6})\s+-?\d+\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+~\s+CQ\s+([A-Z0-9/]{3,12})\s+([A-R]{2}\d{2})\b)"),
       QRegularExpression::CaseInsensitiveOption
     };
+    // A9 is a station of the past that was recognised and never decoded (Detector/FtxStationBook.hpp).
+    // Taken from here it would be replayed like a decoded one, and logged as such.
     static QRegularExpression const decodiumCqRx {
-      QStringLiteral (R"(^(\d{6})_(\d{6})\s+\S+\s+Rx\s+FT8\s+-?\d+\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+CQ\s+([A-Z0-9/]{3,12})\s+([A-R]{2}\d{2})\b)"),
+      QStringLiteral (R"(^(\d{6})_(\d{6})\s+\S+\s+Rx\s+FT8\s+-?\d+\s+(-?\d+(?:\.\d+)?)\s+(\d+)\s+CQ\s+([A-Z0-9/]{3,12})\s+([A-R]{2}\d{2})\b(?!.*\sA9$))"),
       QRegularExpression::CaseInsensitiveOption
     };
     static QRegularExpression const jtdxA7Rx {
@@ -624,14 +643,16 @@ namespace
         decodium = &decodiumCqRx;
       }
 
+    out.dialHz = 0;
     QRegularExpressionMatch match = jtdx->match (line);
     if (!match.hasMatch ())
       {
         match = decodium->match (line);
-      }
-    if (!match.hasMatch ())
-      {
-        return false;
+        if (!match.hasMatch ())
+          {
+            return false;
+          }
+        out.dialHz = qRound64 (line.section (QLatin1Char (' '), 1, 1, QString::SectionSkipEmpty).toDouble () * 1e6);
       }
 
     QDate const date = logged_seed_line_date (match.captured (1));
@@ -666,7 +687,7 @@ namespace
                                  QDateTime const& nowUtc, int currentNutc)
   {
     qint64 const age = line.when.isValid () ? line.when.secsTo (nowUtc) : -1;
-    if (age < 0 || age > logged_seed_line_max_age_seconds (SeedLineKind::KnownCqCall))
+    if (!same_band (line.dialHz) || age < 0 || age > logged_seed_line_max_age_seconds (SeedLineKind::KnownCqCall))
       {
         return;
       }
@@ -693,7 +714,7 @@ namespace
                             QDateTime const& nowUtc, int currentNutc)
   {
     qint64 const age = line.when.isValid () ? line.when.secsTo (nowUtc) : -1;
-    if (age < 0 || age > logged_seed_line_max_age_seconds (SeedLineKind::KnownCq))
+    if (!same_band (line.dialHz) || age < 0 || age > logged_seed_line_max_age_seconds (SeedLineKind::KnownCq))
       {
         return;
       }
@@ -787,7 +808,7 @@ namespace
 
   QString normalize_a7_logged_message (QString message)
   {
-    static QRegularExpression const trailingMarksRx {QStringLiteral (R"(\s+[\^*?#]+$)")};
+    static QRegularExpression const trailingMarksRx {QStringLiteral (R"((?:\s+(?:[\^*?#]+|A[78]))+$)")};
     message = message.trimmed ().toUpper ();
     message.remove (trailingMarksRx);
     message = message.simplified ();
@@ -915,7 +936,7 @@ namespace
   {
     constexpr int kMaxDecodeAgeSeconds = 75;
     qint64 const wallAge = line.when.isValid () ? line.when.secsTo (nowUtc) : -1;
-    if (wallAge < 0 || wallAge > logged_seed_line_max_age_seconds (SeedLineKind::A7))
+    if (!same_band (line.dialHz) || wallAge < 0 || wallAge > logged_seed_line_max_age_seconds (SeedLineKind::A7))
       {
         return;
       }
@@ -1909,6 +1930,7 @@ namespace
     timer.start ();
     HashContextRefresh refresh;
     refresh.currentNutc = currentNutc;
+    refresh.dialHz = g_seedDialHz.load (std::memory_order_relaxed);
     refresh.seedKnownCqReplay = external_known_cq_seed_enabled ();
     refresh.seedExternalA7 = external_a7_seed_enabled ();
 
@@ -2062,7 +2084,7 @@ namespace
     std::condition_variable workAvailable;
     bool workerStarted {false};
     bool shutdownRequested {false};
-    std::thread worker;
+    decodium::QtWorkerThread worker;
     bool initialStarted {false};
     bool initialRequested {false};
     bool initialReady {false};
@@ -2093,7 +2115,7 @@ namespace
         return;
       }
     state.workerStarted = true;
-    state.worker = std::thread ([&state] {
+    state.worker = decodium::QtWorkerThread ([&state] {
       g_isHashSeedWorker = true;
       QThread::currentThread ()->setObjectName (QStringLiteral ("FT8HashSeedWorker"));
       QThread::currentThread ()->setPriority (QThread::LowPriority);
@@ -2162,7 +2184,7 @@ namespace
     }
     g_hashSeedShutdownRequested.store (true, std::memory_order_release);
     HashSeedAsyncState& state = hash_seed_async_state ();
-    std::thread worker;
+    decodium::QtWorkerThread worker;
     {
       std::lock_guard<std::mutex> lock {state.mutex};
       state.shutdownRequested = true;
@@ -2412,6 +2434,10 @@ namespace
         QByteArray const field = call.toLatin1 ().leftJustified (13, ' ', true);
         ftx_ft8_stage4_seed_hash_call_c (field.constData ());
       }
+    if (!same_band (refresh.dialHz))
+      {
+        return;
+      }
     if (refresh.seedKnownCqReplay)
       {
         for (KnownCqSeed const& seed : refresh.cqSeeds)
@@ -2644,7 +2670,7 @@ decodium::prime8::RetryPlan decodium::prime8::plan (const ft8::DecodeRequest& re
   // depth-4 pass is the OSD follow-up, which can also use subpass search.
   // A separate harvest after an ordinary depth-4 decode must not retry twice.
   bool const collect = enabled && request.nzhsym >= 50 && request.ndepth >= 4
-      && (!request.subpass || request.osdFollowup)
+      && (!request.subpass || request.osdFollowup) && !request.secondSearch
       && !request.cpuPressureLimited && !request.nagain && !request.ncontest
       && !request.superFoxEnabled && !request.emedelay
       && request.hasFreshAudio && request.audio.size () >= kFt8SampleCount;
@@ -2747,6 +2773,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
                        << "team=" << priorityTeamSize
                        << "elapsed_us=" << priorityTimer.nsecsElapsed () / 1000;
   set_ft8_stage4_cancel (false);
+  g_seedDialHz.store (request.primeDialHz, std::memory_order_relaxed);
   start_ft8_pack77_hash_seed_collection_once ();
   if (!pressureLimitedRequest)
     {
@@ -2764,6 +2791,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
     {
       return;
     }
+  if (decodium::ftx::band_left (m_dialHz, request.primeDialHz)) ftx_ft8_forget_band_c ();
   // Apply the immutable request only while owning the shared DSP runtime.
   // A queued GUI request must never change the gate of an in-flight decode.
   int const previousMyCallAp = ftx_ft8_ap_mycall_enabled_c ();
@@ -2849,6 +2877,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   // parallelized subpass re-scans for weak signals, not the deep residual.
   ftx_ft8_stage4_set_force_fresh_slot_c (effectiveSubpass ? 1 : 0);
   ftx_ft8_stage4_set_freqpart_c (effectiveSubpass ? 4 : 0);
+  ftx_ft8_stage4_set_second_search_c (!request.secondSearch ? 0 : effectiveSubpass ? 2 : 1);
   // Harvest: detection piu' aggressiva (sweep S4) -> +mid-weak. Deep invariato.
   ftx_ft8_stage4_set_syncmin_scale_c (effectiveSubpass ? 0.55f : 1.0f);
   ftx_ft8_stage4_set_decode_syncmin_c (effectiveSubpass ? 2 : -1);
@@ -2973,7 +3002,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
       ? request.maxDecodeMs - primeSyncReserveMs
       : static_cast<int> (decodeTimer.elapsed ()) + 1800;
   if (frequencyRecoveryEnabled && !nearRx && nfqso >= nfa && nfqso <= nfb
-      && request.audio.size () >= 162000 && nzhsym >= 50 && !request.supplemental
+      && request.audio.size () >= 162000 && nzhsym >= 50 && !request.supplemental && !request.secondSearch
       && recoveryDeadlineMs - decodeTimer.elapsed () >= 700)
     {
       if (request.maxDecodeMs <= 0)
@@ -3051,7 +3080,9 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   // Chiude l'anello del governatore: quanto e' costato questo slot rispetto al
   // budget decide se le leve di sensibilita' restano concesse. Si registra solo
   // il cambio di stato, non ogni slot, altrimenti il log diventa illeggibile.
-  if (ftx_ft8_leve_adattive_aggiorna_c (static_cast<int> (decodeMs),
+  // The harvest and the second search always take all the time they are given.
+  if (!effectiveSubpass && !request.secondSearch
+      && ftx_ft8_leve_adattive_aggiorna_c (static_cast<int> (decodeMs),
                                         request.maxDecodeMs,
                                         pressureLimitedRequest ? 1 : 0) != 0)
     {
@@ -3105,7 +3136,7 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
   if (decodium::logging::should_log_decode_metric (waitMs, decodeMs, totalMs, lastMetricLogMs))
     {
       qInfo().noquote()
-          << QStringLiteral ("[DECODEMETRIC] mode=FT8 serial=%1 wait_ms=%2 decode_ms=%3 total_ms=%4 threads_req=%5 threads_active=%6 audio=%7 nout=%8 depth=%9 nfa=%10 nfb=%11 ap=%12 low=%13 subpass=%14 cycles=%15 requested_low=%16 requested_subpass=%17 requested_cycles=%18 requested_depth=%19 supplemental=%20 max_ms=%21 constrained=%22 hashprep_ms=%23 hashreplay=%24 candthin=%25 thread=0x%26 freqpart=%27 pressure_limited=%28 ap_storico=%29 ap_voci=%30 ap_ciclo=%31 ap_msg=%32 ap_msgmem=%33 ap_msgok=%34 ap_mycall=%35")
+          << QStringLiteral ("[DECODEMETRIC] mode=FT8 serial=%1 wait_ms=%2 decode_ms=%3 total_ms=%4 threads_req=%5 threads_active=%6 audio=%7 nout=%8 depth=%9 nfa=%10 nfb=%11 ap=%12 low=%13 subpass=%14 cycles=%15 requested_low=%16 requested_subpass=%17 requested_cycles=%18 requested_depth=%19 supplemental=%20 max_ms=%21 constrained=%22 hashprep_ms=%23 hashreplay=%24 candthin=%25 thread=0x%26 freqpart=%27 pressure_limited=%28 ap_storico=%29 ap_voci=%30 ap_msg=%31 ap_msgmem=%32 ap_msgok=%33 ap_mycall=%34")
                  .arg (request.serial)
                  .arg (waitMs)
                  .arg (decodeMs)
@@ -3136,7 +3167,6 @@ void FT8DecodeWorker::decode (DecodeRequest const& request)
                  .arg (pressureLimitedRequest ? 1 : 0)
                  .arg (ftx_ft8_ap_storico_tentativi_c ())
                  .arg (decodium::apstorico::quante ())
-                 .arg (decodium::apstorico::ciclo_corrente ())
                  .arg (ftx_ft8_ap_msg_tentativi_c ())
                  .arg (decodium::apstorico::quanti_messaggi ())
                  .arg (ftx_ft8_ap_msg_successi_c ())

@@ -21,6 +21,7 @@ bool isResolvablePlaceholderDirectedPayload(QStringList const&, bool);
 bool decodeListModel_isTelemetryHexToken(QString const&);
 bool decodeListModel_isTelemetryOnlyMessage(QString const&);
 bool isValidDecode(QString const&, int, QString const&, float);
+bool isRecognisedDecode(QString const&);
 }
 
 bool decodiumBridgeDecodeTelemetryOnly(QString const&);

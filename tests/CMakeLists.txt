@@ -243,6 +243,12 @@ target_include_directories (test_hash_seed_own_dirs PRIVATE ${CMAKE_SOURCE_DIR})
 target_link_libraries (test_hash_seed_own_dirs Qt6::Test)
 add_test (NAME test_hash_seed_own_dirs COMMAND $<TARGET_FILE:test_hash_seed_own_dirs>)
 
+# The stations that call CQ, from the logs of decodes (Detector/FtxStationLog.hpp).
+add_executable (test_ftx_station_log test_ftx_station_log.cpp ../Detector/FtxStationLog.cpp)
+target_include_directories (test_ftx_station_log PRIVATE ${CMAKE_SOURCE_DIR})
+target_link_libraries (test_ftx_station_log Qt6::Test)
+add_test (NAME test_ftx_station_log COMMAND $<TARGET_FILE:test_ftx_station_log>)
+
 # FlexRadio nativo: VITA-49, annunci, stato, 24/12 kHz e il dialogo con una
 # radio finta.
 add_executable (test_flex_radio test_flex_radio.cpp
@@ -404,11 +410,32 @@ add_executable (test_wsprnet_post
 target_link_libraries (test_wsprnet_post Qt6::Test Qt6::Core Qt6::Network)
 add_test (NAME test_wsprnet_post COMMAND $<TARGET_FILE:test_wsprnet_post>)
 
+add_executable (ft4_snr_bench EXCLUDE_FROM_ALL ft4_snr_bench.cpp)
+target_link_libraries (ft4_snr_bench wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+add_executable (ftx_residual_bench EXCLUDE_FROM_ALL ftx_residual_bench.cpp)
+if (APPLE)
+  target_link_libraries (ftx_residual_bench wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+else ()
+  target_link_libraries (ftx_residual_bench
+    "-Wl,--start-group" wsjt_qt wsjt_cxx "-Wl,--end-group" wsjt_fort Qt6::Core)
+endif ()
 add_executable (ft4_stage_compare ft4_stage_compare.cpp)
 target_link_libraries (ft4_stage_compare wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
 
 add_executable (ft8_stage_compare ft8_stage_compare.cpp)
 target_link_libraries (ft8_stage_compare wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+# The passes the application runs on every FT8 slot, on consecutive recordings.
+add_executable (ft8_live_bench EXCLUDE_FROM_ALL
+  ft8_live_bench.cpp
+  ../Detector/FT4DecodeWorker.cpp
+  ../Detector/FT8DecodeWorker.cpp
+  ../Decoder/decodedtext.cpp)
+target_include_directories (ft8_live_bench PRIVATE ${PROJECT_BINARY_DIR})
+target_compile_options (ft8_live_bench PRIVATE -include wsjtx_config.h)
+target_link_libraries (ft8_live_bench wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+if (MINGW)
+  target_link_options (ft8_live_bench PRIVATE -Wl,--stack,67108864)
+endif ()
 add_executable (osd_vector_probe EXCLUDE_FROM_ALL osd_vector_probe.cpp)
 target_link_libraries (osd_vector_probe wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
 add_executable (ldpc_bp_vector_probe EXCLUDE_FROM_ALL ldpc_bp_vector_probe.cpp)
@@ -472,7 +499,9 @@ add_dependencies (test_qt_helpers ft8_make_test_wav)
 # Banco del ricevitore asincrono FT2 (FT2 asincrono, fase F0): scene
 # lunghe con trasmissioni a istanti casuali e simulazione del path vivo del
 # bridge (timer 100 ms, finestra 3,75 s, single-flight, doppioni per slot).
-add_executable (ft2_async_bench ft2_async_bench.cpp)
+add_executable (ft2_async_bench ft2_async_bench.cpp ../Detector/FT2DecodeWorker.cpp)
+target_include_directories (ft2_async_bench PRIVATE ${PROJECT_BINARY_DIR})
+target_compile_options (ft2_async_bench PRIVATE -include wsjtx_config.h)
 target_link_libraries (ft2_async_bench wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
 if (MINGW)
   target_link_options (ft2_async_bench PRIVATE -Wl,--stack,67108864)
@@ -583,6 +612,10 @@ endif ()
 
 add_executable (test_tx_pipeline test_tx_pipeline.cpp)
 target_link_libraries (test_tx_pipeline wsjt_qt wsjt_cxx wsjt_fort Qt6::Core)
+if (MINGW)
+  # Same large stack frames as test_ftx_weak_decode.
+  target_link_options (test_tx_pipeline PRIVATE -Wl,--stack,67108864)
+endif ()
 add_test (NAME test_tx_pipeline COMMAND $<TARGET_FILE:test_tx_pipeline>)
 
 add_executable (test_bridge_txwave_real_ab test_bridge_txwave_real_ab.cpp
@@ -1213,6 +1246,9 @@ target_link_libraries (test_callsign_intelligence Qt6::Test Qt6::Core Qt6::Netwo
 if (APPLE)
   target_link_libraries (test_callsign_intelligence "-framework Security")
 endif ()
+if (WIN32)
+  target_link_libraries (test_callsign_intelligence crypt32)
+endif ()
 add_test (NAME test_callsign_intelligence COMMAND $<TARGET_FILE:test_callsign_intelligence>)
 
 add_executable (test_dxcc_lookup
@@ -1227,7 +1263,7 @@ add_executable (test_filedownload test_filedownload.cpp)
 # wsjt_qt (Modulator/FtxWaveformGenerator.cpp). With a single left-to-right
 # pass over the two archives that reference stays unresolved in unoptimised
 # builds, so scan them as a group like link_wsjtx_cycle_group() does.
-if (APPLE OR WIN32)
+if (APPLE)
   target_link_libraries (test_filedownload wsjt_qt wsjt_cxx Qt6::Test)
 else ()
   target_link_libraries (test_filedownload
@@ -1383,6 +1419,9 @@ target_compile_definitions (test_ft2link_qml_adapter
     DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
     DECODIUM_FT2LINK_QML_ADAPTER_STANDALONE=1)
 add_test (NAME test_ft2link_qml_adapter COMMAND $<TARGET_FILE:test_ft2link_qml_adapter>)
+# The CI runners have no display: the default xcb plugin aborts at start-up.
+set_tests_properties (test_ft2link_qml_adapter PROPERTIES
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable (ft2link_bench EXCLUDE_FROM_ALL ft2link_bench.cpp)
 target_link_libraries (ft2link_bench PRIVATE ft2link_core)
@@ -1534,7 +1573,13 @@ endif ()
 
 add_executable (test_ft4_decode_cancellation test_ft4_decode_cancellation.cpp)
 target_include_directories (test_ft4_decode_cancellation PRIVATE ${CMAKE_SOURCE_DIR})
-target_link_libraries (test_ft4_decode_cancellation PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+if (APPLE)
+  target_link_libraries (test_ft4_decode_cancellation PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  # The two libraries use each other: wsjt_cxx needs the FST4 wave from wsjt_qt.
+  target_link_libraries (test_ft4_decode_cancellation PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
 target_compile_definitions (test_ft4_decode_cancellation PRIVATE FT4_WAV_GENERATOR="$<TARGET_FILE:ft4_make_test_wav>")
 set_target_properties (test_ft4_decode_cancellation PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_dependencies (test_ft4_decode_cancellation ft4_make_test_wav)
@@ -1543,6 +1588,110 @@ if (MINGW)
 endif ()
 add_test (NAME test_ft4_decode_cancellation COMMAND $<TARGET_FILE:test_ft4_decode_cancellation>)
 set_tests_properties (test_ft4_decode_cancellation PROPERTIES TIMEOUT 60)
+
+# The fading tracker of FT4 and FT2.
+add_executable (test_ftx_short_fading test_ftx_short_fading.cpp)
+target_include_directories (test_ftx_short_fading PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_compile_options (test_ftx_short_fading PRIVATE -include wsjtx_config.h)
+if (APPLE)
+  target_link_libraries (test_ftx_short_fading PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  target_link_libraries (test_ftx_short_fading PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
+set_target_properties (test_ftx_short_fading PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+if (MINGW)
+  target_link_options (test_ftx_short_fading PRIVATE -Wl,--stack,67108864)
+endif ()
+add_test (NAME test_ftx_short_fading COMMAND $<TARGET_FILE:test_ftx_short_fading>)
+set_tests_properties (test_ftx_short_fading PROPERTIES TIMEOUT 600)
+
+# The same tracker in the live FT2 decoder.
+add_executable (test_ft2_fading test_ft2_fading.cpp ../Detector/FT2DecodeWorker.cpp)
+target_include_directories (test_ft2_fading PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_compile_options (test_ft2_fading PRIVATE -include wsjtx_config.h)
+if (APPLE)
+  target_link_libraries (test_ft2_fading PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  target_link_libraries (test_ft2_fading PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
+set_target_properties (test_ft2_fading PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+if (MINGW)
+  target_link_options (test_ft2_fading PRIVATE -Wl,--stack,67108864)
+endif ()
+add_test (NAME test_ft2_fading COMMAND $<TARGET_FILE:test_ft2_fading>)
+set_tests_properties (test_ft2_fading PROPERTIES TIMEOUT 600)
+
+# The second search of a slot, alone and through the three real workers.
+add_executable (test_ftx_second_search test_ftx_second_search.cpp
+  ../Detector/FT2DecodeWorker.cpp
+  ../Detector/FT4DecodeWorker.cpp
+  ../Detector/FT8DecodeWorker.cpp
+  ../Decoder/decodedtext.cpp)
+target_include_directories (test_ftx_second_search PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_compile_options (test_ftx_second_search PRIVATE -include wsjtx_config.h)
+if (APPLE)
+  target_link_libraries (test_ftx_second_search PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  target_link_libraries (test_ftx_second_search PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
+set_target_properties (test_ftx_second_search PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+if (MINGW)
+  target_link_options (test_ftx_second_search PRIVATE -Wl,--stack,67108864)
+endif ()
+add_test (NAME test_ftx_second_search COMMAND $<TARGET_FILE:test_ftx_second_search>)
+set_tests_properties (test_ftx_second_search PROPERTIES TIMEOUT 600)
+
+# The stations heard in the past, and what is remembered of the last minutes.
+add_executable (test_ftx_station_book test_ftx_station_book.cpp)
+target_include_directories (test_ftx_station_book PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_compile_options (test_ftx_station_book PRIVATE -include wsjtx_config.h)
+if (APPLE)
+  target_link_libraries (test_ftx_station_book PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  target_link_libraries (test_ftx_station_book PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
+set_target_properties (test_ftx_station_book PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+if (MINGW)
+  target_link_options (test_ftx_station_book PRIVATE -Wl,--stack,67108864)
+endif ()
+add_test (NAME test_ftx_station_book COMMAND $<TARGET_FILE:test_ftx_station_book>)
+set_tests_properties (test_ftx_station_book PROPERTIES TIMEOUT 600)
+
+# The FT8 round that follows a fading signal.
+add_executable (test_ft8_fading test_ft8_fading.cpp)
+target_include_directories (test_ft8_fading PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_compile_options (test_ft8_fading PRIVATE -include wsjtx_config.h)
+if (APPLE)
+  target_link_libraries (test_ft8_fading PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  target_link_libraries (test_ft8_fading PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
+set_target_properties (test_ft8_fading PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+if (MINGW)
+  target_link_options (test_ft8_fading PRIVATE -Wl,--stack,67108864)
+endif ()
+add_test (NAME test_ft8_fading COMMAND $<TARGET_FILE:test_ft8_fading>)
+set_tests_properties (test_ft8_fading PROPERTIES TIMEOUT 600)
+
+# The marks that the log of decodes puts after a message, as the FT8 worker reads them.
+add_executable (test_ft8_log_marks test_ft8_log_marks.cpp
+  ../Detector/FT8DecodeWorker.hpp
+  ../Decoder/decodedtext.cpp)
+target_include_directories (test_ft8_log_marks PRIVATE ${CMAKE_SOURCE_DIR} ${PROJECT_BINARY_DIR})
+target_compile_options (test_ft8_log_marks PRIVATE -include wsjtx_config.h)
+if (APPLE)
+  target_link_libraries (test_ft8_log_marks PRIVATE wsjt_qt wsjt_cxx wsjt_fort Qt6::Test Qt6::Core)
+else ()
+  target_link_libraries (test_ft8_log_marks PRIVATE
+    "-Wl,--start-group" wsjt_qt wsjt_cxx wsjt_fort "-Wl,--end-group" Qt6::Test Qt6::Core)
+endif ()
+set_target_properties (test_ft8_log_marks PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_test (NAME test_ft8_log_marks COMMAND $<TARGET_FILE:test_ft8_log_marks>)
 
 # Exercise the real queue/worker with a controlled wsprd entry point. The native
 # algorithm is covered separately by frozen-signal A/B and application labs.

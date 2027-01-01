@@ -186,6 +186,10 @@ void DecodiumUpdater::checkOnStartupIfDue()
 {
     if (m_offlineMode || !m_checkOnStartup)
         return;
+    // Le prove automatiche avviano il programma decine di volte di fila: il
+    // limite di richieste di GitHub e' per indirizzo, e lo pagherebbe l'utente.
+    if (QStandardPaths::isTestModeEnabled() && !m_provaFinestra)
+        return;
     // Non tempestare GitHub (e l'utente) a ogni avvio: al massimo una volta al
     // giorno. Chi vuole puo' sempre forzare il controllo dal menu.
     const QDateTime last = settingsStore().value(kKeyLastCheckUtc).toDateTime();

@@ -1535,6 +1535,7 @@ Component.onCompleted: {
                                         font.pixelSize: 11
                                         // 1.0.144: precomputed in C++ (enrichDecodeEntry)
                                         font.bold: decodeWindow.decodeEntryBold(modelData)
+                                        font.italic: modelData.recognised === true
                                         // Shannon strikethrough per B4
                                         font.strikeout: modelData.isB4 && bridge.b4Strikethrough
                                         color: getDxccColor(modelData)
@@ -2072,6 +2073,7 @@ Component.onCompleted: {
                                         font.pixelSize: 11
                                         // 1.0.144: precomputed in C++ (enrichDecodeEntry)
                                         font.bold: decodeWindow.decodeEntryBold(modelData)
+                                        font.italic: modelData.recognised === true
                                         font.strikeout: modelData.isB4 && bridge.b4Strikethrough
                                         color: getDxccColor(modelData)
                                         Layout.fillHeight: true

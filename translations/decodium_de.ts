@@ -8973,6 +8973,21 @@ du live tippst.</translation>
         <source>DXCC</source>
         <translation>DXCC</translation>
     </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="450"/>
+        <source>List only</source>
+        <translation>Nur Liste</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="314"/>
+        <source>SOURCE</source>
+        <translation>QUELLE</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="451"/>
+        <source>Unknown</source>
+        <translation>Unbekannt</translation>
+    </message>
 </context>
 <context>
     <name>HRDTransceiver</name>
@@ -30675,6 +30690,26 @@ Verursacht zusätzliche CPU-Last während QSOs. Standard: EIN.</translation>
         <location filename="../qml/decodium/components/SignalRxPanel.qml" line="482"/>
         <source>No RX-frequency decodes</source>
         <translation>Keine Dekodierungen auf der RX-Frequenz</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="479"/>
+        <source>List only</source>
+        <translation>Nur Liste</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="330"/>
+        <source>SOURCE</source>
+        <translation>QUELLE</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="332"/>
+        <source>MESSAGE</source>
+        <translation>NACHRICHT</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="480"/>
+        <source>Unknown</source>
+        <translation>Unbekannt</translation>
     </message>
 </context>
 <context>

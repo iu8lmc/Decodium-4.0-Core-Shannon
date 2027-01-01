@@ -1198,6 +1198,56 @@ namespace
             << right_message_map.value (key) << '\n';
       }
   }
+
+  // `nutc`: lo slot del file. Quello che si semina e' stato sentito nel turno prima.
+  void semina_apriori (int nutc)
+  {
+    decodium::apstorico::imposta_ora (1000LL * (nutc / 10000 * 3600 + nutc / 100 % 100 * 60 + nutc % 100 - 30),
+                                      decodium::apstorico::kModoFt8);
+    // Innesco di prova per l'a priori storico. Il banco processa un file per
+    // invocazione, quindi l'elenco delle stazioni sentite parte vuoto e il
+    // tipo 7 non avrebbe niente da provare: la misura direbbe "nessuna
+    // differenza" e sarebbe una misura sbagliata, non un risultato negativo.
+    //
+    // Innesco per il tipo 8: il MESSAGGIO INTERO che si suppone sentito
+    // due slot fa a quella frequenza. Come per il tipo 7, il banco processa
+    // un file per invocazione e senza innesco l'elenco sarebbe vuoto: la
+    // misura direbbe "nessuna differenza" per il motivo sbagliato.
+    //
+    // I bit si ricavano codificando il messaggio, cioe' esattamente come
+    // farebbe una decodifica riuscita allo slot precedente.
+    if (char const* seed = std::getenv ("DECODIUM_AP_MSG_SEED"))
+      {
+        QByteArray const raw {seed};
+        int const sep = raw.lastIndexOf (':');
+        if (sep > 0)
+          {
+            QByteArray const testo = raw.left (sep);
+            float const hz = raw.mid (sep + 1).toFloat ();
+            QByteArray const campo = to_fortran_field (testo, kDecodedChars);
+            std::array<char, kDecodedChars> inviato {};
+            std::array<int, 79> toni {};
+            std::array<signed char, 174> parola {};
+            if (ftx_encode_ft8_candidate_c (campo.constData (), inviato.data (),
+                                            toni.data (), parola.data ()) != 0)
+              {
+                // i primi 77 bit della parola di codice sono il messaggio
+                decodium::apstorico::registra_messaggio (hz, parola.data ());
+              }
+          }
+      }
+
+    if (char const* seed = std::getenv ("DECODIUM_AP_STORICO_SEED"))
+      {
+        QByteArray const raw {seed};
+        int const sep = raw.indexOf (':');
+        if (sep > 0)
+          {
+            QByteArray const call = raw.left (sep);
+            decodium::apstorico::registra (raw.mid (sep + 1).toFloat (), call.constData ());
+          }
+      }
+  }
 }
 
 int main (int argc, char * argv[])
@@ -1206,55 +1256,6 @@ int main (int argc, char * argv[])
     {
       QCoreApplication app {argc, argv};
 
-      // Innesco di prova per l'a priori storico. Il banco processa un file per
-      // invocazione, quindi l'elenco delle stazioni sentite parte vuoto e il
-      // tipo 7 non avrebbe niente da provare: la misura direbbe "nessuna
-      // differenza" e sarebbe una misura sbagliata, non un risultato negativo.
-      //
-      // Sta QUI e non accanto alla preparazione dell'a priori del banco:
-      // quella e' in un ramo che per questa invocazione non viene mai eseguito
-      // -- verificato con una stampa incondizionata che non compariva mai.
-      // L'a priori vero lo prepara il decodificatore al suo interno.
-      // Innesco per il tipo 8: il MESSAGGIO INTERO che si suppone sentito
-      // due slot fa a quella frequenza. Come per il tipo 7, il banco processa
-      // un file per invocazione e senza innesco l'elenco sarebbe vuoto: la
-      // misura direbbe "nessuna differenza" per il motivo sbagliato.
-      //
-      // I bit si ricavano codificando il messaggio, cioe' esattamente come
-      // farebbe una decodifica riuscita allo slot precedente.
-      if (char const* seed = std::getenv ("DECODIUM_AP_MSG_SEED"))
-        {
-          QByteArray const raw {seed};
-          int const sep = raw.lastIndexOf (':');
-          if (sep > 0)
-            {
-              QByteArray const testo = raw.left (sep);
-              float const hz = raw.mid (sep + 1).toFloat ();
-              QByteArray const campo = to_fortran_field (testo, kDecodedChars);
-              std::array<char, kDecodedChars> inviato {};
-              std::array<int, 79> toni {};
-              std::array<signed char, 174> parola {};
-              if (ftx_encode_ft8_candidate_c (campo.constData (), inviato.data (),
-                                              toni.data (), parola.data ()) != 0)
-                {
-                  // i primi 77 bit della parola di codice sono il messaggio
-                  decodium::apstorico::registra_messaggio (hz, parola.data ());
-                }
-            }
-        }
-
-      if (char const* seed = std::getenv ("DECODIUM_AP_STORICO_SEED"))
-        {
-          QByteArray const raw {seed};
-          int const sep = raw.indexOf (':');
-          if (sep > 0)
-            {
-              QByteArray const call = raw.left (sep);
-              decodium::apstorico::registra (
-                  decodium::apstorico::ciclo_corrente (),
-                  raw.mid (sep + 1).toFloat (), call.constData ());
-            }
-        }
       QCoreApplication::setApplicationName (QStringLiteral ("ft8_stage_compare"));
       QCoreApplication::setApplicationVersion (QStringLiteral ("1.0"));
 
@@ -1729,6 +1730,7 @@ int main (int argc, char * argv[])
         {
       QString const wav_path = QFileInfo {positional.at (fileIndex)}.absoluteFilePath ();
       int const effective_nutc = nutc != 0 ? nutc : infer_nutc_from_path (wav_path, nutc);
+      semina_apriori (effective_nutc);
       ftx_ft8_stage4_apply_hash_seed_cache_c ();
       WavData wav = read_wav_file (wav_path);
 
@@ -1838,8 +1840,7 @@ int main (int argc, char * argv[])
       if (std::getenv ("DECODIUM_AP_STORICO_DIAG"))
         {
           std::cout << "ap_storico: " << decodium::apstorico::quante ()
-                    << " voci, ciclo " << decodium::apstorico::ciclo_corrente ()
-                    << ", tipo7 " << ftx_ft8_ap_storico_tentativi_c ()
+                    << " voci, tipo7 " << ftx_ft8_ap_storico_tentativi_c ()
                     << ", tipo8 " << ftx_ft8_ap_msg_tentativi_c ()
                     << ", messaggi " << decodium::apstorico::quanti_messaggi ()
                     << std::endl;

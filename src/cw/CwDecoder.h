@@ -23,6 +23,8 @@ namespace decodium::cw {
 
 class CwDecoder {
 public:
+    static constexpr int kMinToneHz = 200;
+    static constexpr int kMaxToneHz = 3000;
     explicit CwDecoder(int sampleRate = 8000);
     ~CwDecoder();
 
@@ -32,8 +34,8 @@ public:
     void setSampleRate(int sampleRate);
     int sampleRate() const { return m_sampleRate; }
 
-    // Il tono da ascoltare, in hertz. 0: lo cerca da solo fra 200 e 1200 Hz,
-    // che e' dove sta il CW di chiunque.
+    // Il tono da ascoltare, in hertz. 0: lo cerca da solo fra kMinToneHz e
+    // kMaxToneHz, cioe' in tutto il passabanda SSB.
     void setTone(int hz);
     int tone() const { return m_tone; }
     double toneHz() const { return m_toneHz; }

@@ -192,15 +192,13 @@ bool SstvWavReplayController::startReplay(const QUrl& localFile)
     setState(State::Replaying);
     m_workerRunning.store(true, std::memory_order_release);
     try {
-        m_worker = std::thread(
-            &SstvWavReplayController::workerMain,
-            this,
-            path,
-            token,
-            session,
-            baseline.ingress.queue.droppedChunks,
-            baseline.processingFailures,
-            baseline.staleChunksDiscarded);
+        m_worker = decodium::QtWorkerThread(
+            [this, path, token, session,
+             dropped = baseline.ingress.queue.droppedChunks,
+             failures = baseline.processingFailures,
+             stale = baseline.staleChunksDiscarded]() {
+                workerMain(path, token, session, dropped, failures, stale);
+            });
     } catch (...) {
         m_workerRunning.store(false, std::memory_order_release);
         m_activeSession.store(0U, std::memory_order_release);

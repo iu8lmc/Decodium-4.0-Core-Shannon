@@ -175,6 +175,9 @@ bool weakSignoffEndsRr73Repeats (const QString& message, int slotProgress, int s
 
 bool mayFeedRescuedDecodeToSequencer (const QString& message)
 {
+    // "K1ABC RR73; W9XYZ <FOX> -10" closes a QSO, whatever comes last.
+    if (message.contains (QLatin1String ("RR73;"), Qt::CaseInsensitive))
+        return false;
     QStringList tokens = message.simplified ().split (QLatin1Char (' '), Qt::SkipEmptyParts);
     while (!tokens.isEmpty () && tokens.last () == QLatin1String ("?"))
         tokens.removeLast ();

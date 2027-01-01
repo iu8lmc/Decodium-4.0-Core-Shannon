@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "LegacyDspIoHelpers.hpp"
 #include "LegacyAudioTail.hpp"
 #include "Detector/FftCompat.hpp"
@@ -818,7 +819,7 @@ void compute_averms (float const* x, int n, int nskip, float* ave, float* rms)
 
 QByteArray& jt65_data_dir_hint_storage ()
 {
-  static thread_local QByteArray hint;
+  DECODIUM_THREAD_OBJECT (QByteArray, hint, {});
   return hint;
 }
 

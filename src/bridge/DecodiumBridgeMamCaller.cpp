@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodeValidationRules.h"
 #include "Radio.hpp"
 #include "DecodeSignalReport.h"
 #include "Sequencer/MessageTokenRules.hpp"
@@ -75,7 +76,15 @@ void DecodiumBridge::maybeEnqueueMamCallerFromDecode(const QStringList& fields,
     if ((!m_multiAnswerMode && !m_autoCqRepeat) || m_manualTxHold || fields.size() < 5) {
         return;
     }
+    // Whoever is recognised has already been queued when the message was read.
+    if (decodium::decode_validation::isRecognisedDecode(fields.value(5))) {
+        return;
+    }
     if (shouldSuppressDirectedGhostDecode(fields, QStringLiteral("mam-queue"))) {
+        return;
+    }
+    // Listed, but not something the sequence can answer.
+    if (isContestAnswerToMe(fields.value(4)) && !shouldAcceptDecodedMessage(fields.value(4))) {
         return;
     }
 

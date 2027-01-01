@@ -40,7 +40,7 @@ static QString legacyDecodeFilterWord2Subject(const QString& message, const QStr
     QString const word2 = words.at(1);
     if (words.constFirst() == QStringLiteral("CQ")
         && words.size() > 2
-        && (isDirectedCqModifierToken(word2) || decodium::seq::isFt8FourLetterCq(mode, message))) {
+        && (isDirectedCqModifierToken(word2) || decodium::seq::isFourLetterCq(mode, message))) {
         index = 2;
     } else if (message.contains(QLatin1Char(';')) && words.size() > 3) {
         index = 3;

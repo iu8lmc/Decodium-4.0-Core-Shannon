@@ -47,8 +47,11 @@
 #include <QStringList>
 #include <QVector>
 
+#include "Detector/FT2DecodeWorker.hpp"
 #include "Detector/Ft2AsyncRegistry.hpp"
 #include "Detector/Ft2AsyncSottrazione.hpp"
+#include "Detector/FtxResidualSearch.hpp"
+#include "Detector/FtxStationBook.hpp"
 #include "Modulator/FtxMessageEncoder.hpp"
 #include "Modulator/FtxWaveformGenerator.hpp"
 
@@ -61,9 +64,11 @@ extern "C"
                                       float* quals, signed char* bits77, char* decodeds,
                                       int* nout);
   void ftx_ft2_stage7_clravg_c ();
+  void ftx_ft2_set_time_c (long long ms);
   void ftx_ft2_set_async_ib_range_c (int lo, int hi);
   void ftx_ft2_set_async_expected_c (float f, int lo, int hi);
   void ftx_subtract_ft2_c (float* dd, int const* itone, float f0, float dt);
+  int ftx_ft2_message77_to_itone_c (signed char const*, int*);
 }
 
 namespace
@@ -75,6 +80,7 @@ constexpr int kNsps = 288;
 constexpr int kSymbols = 103;
 constexpr double kTxSeconds = kSymbols * kNsps / double (kRate);   // 2,472 s
 constexpr int kPeriodMs = 3750;
+constexpr long long kStartMs = 12LL * 3600 * 1000;   // l'orologio al primo campione, sull'inizio di uno slot
 constexpr int kMaxLines = 100;
 
 // ------------------------------------------------------------------ WAV
@@ -192,16 +198,47 @@ std::string random_message (std::mt19937& rng)
     }
 }
 
+// Potenza del rumore in 2500 Hz, dallo spettro fra 300 e 2700 Hz di un tratto.
+double noise_power (float const* x, int n)
+{
+  std::vector<float> in (x, x + n);
+  std::vector<fftwf_complex> out (std::size_t (n / 2 + 1));
+  fftwf_plan plan = fftwf_plan_dft_r2c_1d (n, in.data (), out.data (), FFTW_ESTIMATE);
+  fftwf_execute (plan);
+  fftwf_destroy_plan (plan);
+  double const hz = double (kRate) / n;
+  double sum = 0;
+  for (int k = int (300 / hz); k < int (2700 / hz); ++k)
+    sum += double (out[std::size_t (k)][0]) * out[std::size_t (k)][0] + double (out[std::size_t (k)][1]) * out[std::size_t (k)][1];
+  return 2 * sum / (double (n) * n) * 2500. / 2400.;
+}
+
 int gen (Args const& a)
 {
   if (a.pos.size () < 2)
     {
       std::fprintf (stderr, "gen out.wav truth.txt [--seconds=120] [--seed=1] [--rate=12] (tx/min)\n"
                             "    [--snr-min=-20] [--snr-max=-8] [--repeat=0.15] [--fmin=300] [--fmax=2700]\n"
-                            "    [--overlap=0] (1: permette sovrapposizioni in tempo e frequenza)\n");
+                            "    [--overlap=0] (1: permette sovrapposizioni in tempo e frequenza)\n"
+                            "    [--noise=banda.wav] rumore vero di banda al posto di quello bianco; la\n"
+                            "    durata e' quella del file e l'SNR e' riferito al rumore durante la TX\n"
+                            "    [--messages=file] i messaggi, uno per riga, nell'ordine in cui trasmetterli\n");
       return 2;
     }
-  double const seconds = a.num ("seconds", 120);
+  std::vector<std::string> messages;
+  if (!a.get ("messages", "").empty ())
+    {
+      std::ifstream in (a.get ("messages", ""));
+      for (std::string line; std::getline (in, line);)
+        {
+          while (!line.empty () && (line.back () == '\r' || line.back () == ' ')) line.pop_back ();
+          if (!line.empty ()) messages.push_back (line);
+        }
+      if (messages.empty ()) return 1;
+    }
+  std::vector<short> band;
+  if (!a.get ("noise", "").empty () && !read_wav (a.get ("noise", ""), band)) return 1;
+  double const seconds = band.empty () ? a.num ("seconds", 120) : double (band.size ()) / kRate;
   unsigned const seed = unsigned (a.num ("seed", 1));
   double const rate = a.num ("rate", 12);
   double const snr_min = a.num ("snr-min", -20), snr_max = a.num ("snr-max", -8);
@@ -239,11 +276,17 @@ int gen (Args const& a)
         }
     }
   std::sort (txs.begin (), txs.end (), [] (Tx const& x, Tx const& y) { return x.t0 < y.t0; });
+  std::size_t const first = std::size_t (a.num ("first-message", 0));
+  for (std::size_t i = 0; i < txs.size () && !messages.empty (); ++i) txs[i].msg = messages[(first + i) % messages.size ()];
 
   std::size_t const total = std::size_t (seconds * kRate);
   std::vector<float> buf (total, 0.0f);
   std::normal_distribution<float> N (0.0f, 1.0f);
-  for (auto& s : buf) s = N (rng);
+  if (band.empty ())
+    for (auto& s : buf) s = N (rng);
+  else
+    buf.assign (band.begin (), band.begin () + long (total));
+  std::vector<float> const noise = band.empty () ? std::vector<float> {} : buf;
   for (auto const& t : txs)
     {
       auto const enc = decodium::txmsg::encodeFt2 (QString::fromStdString (t.msg));
@@ -251,13 +294,15 @@ int gen (Args const& a)
       QVector<float> const w = decodium::txwave::generateFt2Wave (enc.tones.constData (), enc.tones.size (), kNsps,
                                                                   float (kRate), float (t.freq));
       // SNR nella banda di 2500 Hz, come sjtty/ft8sim: rumore di varianza 1.
-      float const amp = float (std::sqrt (2.0 * 2500.0 / 6000.0) * std::pow (10.0, t.snr / 20.0));
       // Frazione di campione: l'inizio non e' allineato a niente.
       std::size_t const i0 = std::size_t (t.t0 * kRate);
+      double const power = noise.empty () ? 2500.0 / 6000.0
+          : noise_power (noise.data () + std::min (i0, noise.size () - std::size_t (kSymbols * kNsps)), kSymbols * kNsps);
+      float const amp = float (std::sqrt (2.0 * power) * std::pow (10.0, t.snr / 20.0));
       for (int i = 0; i < w.size () && i0 + std::size_t (i) < total; ++i) buf[i0 + std::size_t (i)] += amp * w[i];
     }
   std::vector<short> pcm (total);
-  float const gain = 1000.0f;
+  float const gain = noise.empty () ? 1000.0f : 1.0f;
   for (std::size_t i = 0; i < total; ++i)
     pcm[i] = short (std::lround (std::max (-32767.0f, std::min (32767.0f, gain * buf[i]))));
   if (!write_wav (a.pos[0], pcm)) return 1;
@@ -848,8 +893,20 @@ int run (Args const& a)
     {
       std::fprintf (stderr, "run in.wav [truth.txt] [--depth=3] [--tick=100] [--mycall=IU8LMC] [--hiscall=]\n"
                             "    [--nfa=200] [--nfb=4000] [--nfqso=1500] [--speed=1] (moltiplica i tempi CPU)\n"
-                            "    [--rows=file] (tutte le righe mostrate) [--label=nome]\n");
+                            "    [--rows=file] (tutte le righe mostrate) [--label=nome]\n"
+                            "    [--slot=0] (1: anche il decode di fine slot, profondita' 4|16, sullo stesso worker)\n"
+                            "    [--again=\"20/800 5/0\"] seconda ricerca nella finestra (blocchi ms/bande Hz)\n"
+                            "    [--again-every=1.2] s fra due seconde ricerche; [--again-slot=...] nel decode di slot\n"
+                            "    [--worker=0] (1: decodifica con FT2DecodeWorker; 2: anche la sua seconda ricerca)\n"
+                            "    [--threads=1] [--stations=file] stazioni gia' sentite, \"NOMINATIVO LOCATORE PESO\" per riga (worker=2)\n");
       return 2;
+    }
+  if (!a.get ("stations", "").empty ())
+    {
+      std::ifstream in (a.get ("stations", ""));
+      std::vector<decodium::ftx::BookStation> stations;
+      for (decodium::ftx::BookStation one; in >> one.call >> one.grid >> one.odds;) stations.push_back (one);
+      decodium::ftx::ft2_book ().replace (stations);
     }
   std::vector<short> audio;
   if (!read_wav (a.pos[0], audio))
@@ -899,7 +956,29 @@ int run (Args const& a)
   ftx_ft2_stage7_clravg_c ();
 
   double const total_s = double (audio.size ()) / kRate;
-  double busy_until = -1.0;
+  double busy_until = -1.0;      // il giro asincrono in corso ha consegnato le righe
+  double worker_free = -1.0;     // il worker ha finito anche il resto della coda
+  bool const slot_pass = a.num ("slot", 0) != 0;
+  std::int64_t next_slot = 1;
+  auto const looks_of = [&] (char const* key) {
+    std::vector<decodium::ftx::NoiseWeight> looks;
+    std::istringstream in (a.get (key, ""));
+    for (std::string word; in >> word;)
+      {
+        decodium::ftx::NoiseWeight w {0, 0};
+        if (std::sscanf (word.c_str (), "%d/%d", &w.ms, &w.band) == 2) looks.push_back (w);
+      }
+    return looks;
+  };
+  auto const again = looks_of ("again"), again_slot = looks_of ("again-slot");
+  double const again_every = a.num ("again-every", 1.2);
+  double last_again = -10.0;
+  int again_runs = 0, again_rows = 0, slot_runs = 0;
+  double again_ms = 0, slot_ms = 0;
+  // Segnali gia' decodificati, in campioni assoluti: la seconda ricerca li toglie
+  // tutti dalla finestra, anche quelli che la finestra contiene solo in parte.
+  struct Heard { std::int64_t start; float hz; int snr; std::vector<int> tones; };
+  std::vector<Heard> heard;
   std::int64_t last_pos = -1;
   int ticks = 0, dispatched = 0, skipped_busy = 0;
   std::vector<double> cpu_ms;
@@ -907,10 +986,141 @@ int run (Args const& a)
   std::vector<Shown> shown;
   int raw_rows = 0;
 
+  // Una riga decodificata: doppioni come nel bridge, poi in lista a t_ready.
+  auto const show = [&] (decodium::ft2::AsyncDecodeOut const& dec, int i, double window_end, double t_ready) {
+    std::string const msg = canon (dec.decodeds + i * 37, 37);
+    if (msg.empty ()) return false;
+    if (registro)
+      {
+        // Inizio assoluto: la finestra comincia 3,75 s prima del dispatch
+        // e il DT della riga ha un decimale, come nel bridge.
+        double const dt1 = std::round (double (dec.dts[i]) * 10.0) / 10.0;
+        double const start = window_end - kWindow / double (kRate) + dt1;
+        // A clean copy takes the place of a doubtful one.
+        using Registry = decltype (registry);
+        Registry::Worth before = Registry::Unseen;
+        bool const doubtful = msg.size () > 2 && msg.compare (msg.size () - 2, 2, " ?") == 0;
+        if (!registry.admit (doubtful ? msg.substr (0, msg.size () - 2) : msg, std::round (dec.freqs[i]), start, window_end,
+                             doubtful ? Registry::Doubtful : Registry::Read, &before)
+            || before != Registry::Unseen) return false;
+      }
+    else
+      {
+        std::int64_t const slot = (std::int64_t (std::llround (window_end * 1000.0)) - kPeriodMs + kPeriodMs / 2) / kPeriodMs;
+        int const fbucket = (int (dec.freqs[i]) / 20) * 20;
+        if (!dedup.insert (std::to_string (slot) + "|" + std::to_string (fbucket) + "|" + msg).second) return false;
+      }
+    Shown s;
+    s.t_show = t_ready;
+    s.freq = dec.freqs[i];
+    s.snr = dec.snrs[i];
+    s.dt = dec.dts[i];
+    s.msg = msg;
+    shown.push_back (s);
+    return true;
+  };
+  // --worker=1|2: gli stessi giri con il worker dell'app e le sue righe di testo.
+  int const use_worker = int (a.num ("worker", 0));
+  decodium::ft2::FT2DecodeWorker worker;
+  decodium::ft2::AsyncDecodeOut worker_rows;
+  std::chrono::steady_clock::time_point worker_start, worker_ready;
+  double worker_window_end = 0, worker_queue = 0;
+  auto const read_rows = [&] (QStringList const& rows) {
+    worker_rows.nout = 0;
+    for (QString const& row : rows)
+      {
+        int const i = worker_rows.nout++;
+        worker_rows.snrs[i] = row.mid (0, 4).toInt ();
+        worker_rows.dts[i] = row.mid (4, 5).toFloat ();
+        worker_rows.freqs[i] = row.mid (9, 5).toFloat ();
+        std::copy_n (row.mid (18, 37).toLatin1 ().leftJustified (37, ' ', true).constData (), 37, worker_rows.decodeds + i * 37);
+      }
+  };
+  auto const since_start = [&] {
+    return std::chrono::duration<double> (std::chrono::steady_clock::now () - worker_start).count () * cpu_scale;
+  };
+  QObject::connect (&worker, &decodium::ft2::FT2DecodeWorker::asyncDecodeReady, [&] (QStringList const& rows) {
+    worker_ready = std::chrono::steady_clock::now ();
+    read_rows (rows);
+    for (int i = 0; i < worker_rows.nout; ++i) show (worker_rows, i, worker_window_end, worker_queue + since_start ());
+  });
+  QObject::connect (&worker, &decodium::ft2::FT2DecodeWorker::asyncSecondSearchReady, [&] (QStringList const& rows, qint64 end) {
+    read_rows (rows);
+    for (int i = 0; i < worker_rows.nout; ++i)
+      again_rows += show (worker_rows, i, double (end - kStartMs) / 1000., worker_queue + since_start ());
+  });
+
+  auto const remember = [&] (decodium::ft2::AsyncDecodeOut const& dec, std::int64_t window_start) {
+    for (int i = 0; i < dec.nout; ++i)
+      {
+        Heard h {window_start + std::llround ((dec.dts[i] + 0.5) * kRate), dec.freqs[i], dec.snrs[i],
+                 std::vector<int> (kSymbols)};
+        if (!ftx_ft2_message77_to_itone_c (dec.bits77 + i * 77, h.tones.data ())) continue;
+        auto const known = std::find_if (heard.begin (), heard.end (), [&] (Heard const& k) {
+          return std::abs (k.hz - h.hz) <= 5.f && std::llabs (k.start - h.start) <= 600 && k.tones == h.tones;
+        });
+        if (known == heard.end ()) heard.push_back (h); else *known = h;
+      }
+  };
+  // La seconda ricerca di una finestra; ritorna i ms spesi.
+  auto const search_again = [&] (short const* samples, std::int64_t window_start, double t0, int depth,
+                                 std::vector<decodium::ftx::NoiseWeight> const& looks) {
+    auto const c0 = std::chrono::steady_clock::now ();
+    auto const elapsed = [&] {
+      return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now () - c0).count () * cpu_scale;
+    };
+    heard.erase (std::remove_if (heard.begin (), heard.end (), [&] (Heard const& h) {
+      return h.start + kSymbols * kNsps <= window_start; }), heard.end ());
+    decodium::ftx::SlotResidual residual {std::vector<float> (samples, samples + kWindow), ftx_subtract_ft2_c};
+    for (Heard const& h : heard)
+      if (h.start < window_start + kWindow)
+        residual.add ({h.tones, h.hz, float (h.start - window_start) / kRate, h.snr});
+    residual.refit (3, [] { return false; });
+    for (auto const& look : looks)
+      {
+        std::vector<short> audio = residual.weighted (look);
+        decodium::ft2::AsyncDecodeOut dec;
+        int nqso = 0, ncontest = 0, f = nfqso;
+        ftx_ft2_set_async_expected_c (0.0f, 0, -1);
+        ftx_ft2_async_decode_stage7_c (audio.data (), &nqso, &f, &nfa, &nfb, &depth, &ncontest, my.constData (),
+                                       his.constData (), dec.snrs, dec.dts, dec.freqs, dec.naps, dec.quals,
+                                       dec.bits77, dec.decodeds, &dec.nout);
+        for (int i = 0; i < dec.nout; ++i)
+          again_rows += show (dec, i, double (window_start + kWindow) / kRate, t0 + elapsed () / 1000.0);
+        remember (dec, window_start);
+      }
+    ++again_runs;
+    again_ms += elapsed ();
+    return elapsed ();
+  };
+
   std::vector<short> window (kWindow);
   for (double t = tick_ms / 1000.0; t <= total_s; t += tick_ms / 1000.0)
     {
       ++ticks;
+      ftx_ft2_set_time_c (kStartMs + std::llround (t * 1000.));
+      // Il decode di fine slot passa dallo stesso worker, in coda agli altri.
+      if (slot_pass && t >= double (next_slot * kPeriodMs) / 1000.0)
+        {
+          std::int64_t const start = (next_slot - 1) * kPeriodMs * (kRate / 1000);
+          ++next_slot;
+          std::vector<short> samples (audio.begin () + start, audio.begin () + start + kWindow);
+          decodium::ft2::AsyncDecodeOut dec;
+          int nqso = 0, ncontest = 0, f = nfqso, depth = 4 | 16;
+          ftx_ft2_set_async_expected_c (0.0f, 0, -1);
+          auto const c0 = std::chrono::steady_clock::now ();
+          ftx_ft2_async_decode_stage7_c (samples.data (), &nqso, &f, &nfa, &nfb, &depth, &ncontest, my.constData (),
+                                         his.constData (), dec.snrs, dec.dts, dec.freqs, dec.naps, dec.quals,
+                                         dec.bits77, dec.decodeds, &dec.nout);
+          double const ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now () - c0).count () * cpu_scale;
+          ++slot_runs;
+          slot_ms += ms;
+          worker_free = std::max (worker_free, t) + ms / 1000.0;
+          for (int i = 0; i < dec.nout; ++i) show (dec, i, double (start + kWindow) / kRate, worker_free);
+          remember (dec, start);
+          if (!again_slot.empty ())
+            worker_free += search_again (samples.data (), start, worker_free, 3, again_slot) / 1000.0;
+        }
       if (t < busy_until)
         {
           ++skipped_busy;
@@ -921,9 +1131,33 @@ int run (Args const& a)
       last_pos = pos;
       std::copy (audio.begin () + (pos - kWindow), audio.begin () + pos, window.begin ());
 
-      // Il token di slot del bridge: finestra che inizia 3,75 s fa, arrotondata.
-      std::int64_t const now_ms = std::int64_t (std::llround (t * 1000.0));
-      std::int64_t const slot = (now_ms - kPeriodMs + kPeriodMs / 2) / kPeriodMs;
+      if (use_worker)
+        {
+          decodium::ft2::AsyncDecodeRequest request;
+          request.audio = QVector<short> (window.begin (), window.end ());
+          request.nfqso = nfqso;
+          request.nfa = nfa;
+          request.nfb = nfb;
+          request.ndepth = ndepth;
+          request.threadCount = int (a.num ("threads", 1));
+          request.mycall = my.trimmed ();
+          request.hiscall = his.trimmed ();
+          request.audioEnd = pos;
+          request.secondSearch = use_worker > 1;
+          request.dispatchMs = kStartMs + std::llround (t * 1000.);
+          worker_window_end = t;
+          worker_queue = std::max (worker_free, t);
+          worker_start = worker_ready = std::chrono::steady_clock::now ();
+          worker.decodeAsync (request);
+          double const total = since_start ();
+          double const ordinary = std::chrono::duration<double> (worker_ready - worker_start).count () * cpu_scale;
+          cpu_ms.push_back (ordinary * 1000.);
+          ++dispatched;
+          busy_until = worker_queue + ordinary;
+          worker_free = worker_queue + total;
+          if (total - ordinary > .01 * cpu_scale) { ++again_runs; again_ms += (total - ordinary) * 1000.; }
+          continue;
+        }
 
       decodium::ft2::AsyncDecodeOut dec;
       int nqso = 0, ncontest = 0;
@@ -984,7 +1218,8 @@ int run (Args const& a)
       if (incremental) ftx_ft2_set_async_ib_range_c (0, -1);
       cpu_ms.push_back (ms);
       ++dispatched;
-      busy_until = t + ms / 1000.0;
+      busy_until = std::max (worker_free, t) + ms / 1000.0;
+      worker_free = busy_until;
       double const t_ready = busy_until;
       raw_rows += nout;
       for (int i = 0; i < nout; ++i)
@@ -998,28 +1233,16 @@ int run (Args const& a)
                              snrs[i], double (dts[i]), msg.c_str ());
               raw_log << line;
             }
-          if (msg.empty ()) continue;
-          if (registro)
+          show (dec, i, t, t_ready);
+        }
+      if (!again.empty ())
+        {
+          remember (dec, pos - kWindow);
+          if (t - last_again >= again_every)
             {
-              // Inizio assoluto: la finestra comincia 3,75 s prima del dispatch
-              // e il DT della riga ha un decimale, come nel bridge.
-              double const dt1 = std::round (double (dts[i]) * 10.0) / 10.0;
-              double const start = t - kWindow / double (kRate) + dt1;
-              if (!registry.admit (msg, std::round (freqs[i]), start, t)) continue;
+              last_again = t;
+              worker_free += search_again (window.data (), pos - kWindow, worker_free, ndepth, again) / 1000.0;
             }
-          else
-            {
-              int const fbucket = (int (freqs[i]) / 20) * 20;
-              std::string const key = std::to_string (slot) + "|" + std::to_string (fbucket) + "|" + msg;
-              if (!dedup.insert (key).second) continue;
-            }
-          Shown s;
-          s.t_show = t_ready;
-          s.freq = freqs[i];
-          s.snr = snrs[i];
-          s.dt = dts[i];
-          s.msg = msg;
-          shown.push_back (s);
         }
     }
 
@@ -1120,6 +1343,8 @@ int run (Args const& a)
   std::printf ("tick %d, dispatch %d, saltati (worker occupato) %d\n", ticks, dispatched, skipped_busy);
   std::printf ("CPU per dispatch: media %.0f ms, p95 %.0f ms, max %.0f ms\n", cpu_mean, pct (cpu_ms, 0.95), cpu_max);
   if (avanti) std::printf ("F4 avanti: segnali presottratti %ld\n", sottrazione.presottratti ());
+  if (slot_runs) std::printf ("decode di slot %d, media %.0f ms\n", slot_runs, slot_ms / slot_runs);
+  if (again_runs) std::printf ("seconde ricerche %d, media %.0f ms, righe in piu' %d\n", again_runs, again_ms / again_runs, again_rows);
   std::printf ("righe grezze %d, mostrate %zu\n", raw_rows, shown.size ());
   if (!truth.empty ())
     {

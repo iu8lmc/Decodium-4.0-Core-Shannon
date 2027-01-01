@@ -8977,6 +8977,21 @@ je live typt.</translation>
         <source>DXCC</source>
         <translation>DXCC</translation>
     </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="450"/>
+        <source>List only</source>
+        <translation>Alleen lijst</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="314"/>
+        <source>SOURCE</source>
+        <translation>BRON</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="451"/>
+        <source>Unknown</source>
+        <translation>Onbekend</translation>
+    </message>
 </context>
 <context>
     <name>HRDTransceiver</name>
@@ -30685,6 +30700,26 @@ Kost extra CPU tijdens QSO&apos;s. Standaard: AAN.</translation>
         <location filename="../qml/decodium/components/SignalRxPanel.qml" line="482"/>
         <source>No RX-frequency decodes</source>
         <translation>Geen decoderingen op de RX-frequentie</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="479"/>
+        <source>List only</source>
+        <translation>Alleen lijst</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="330"/>
+        <source>SOURCE</source>
+        <translation>BRON</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="332"/>
+        <source>MESSAGE</source>
+        <translation>BERICHT</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="480"/>
+        <source>Unknown</source>
+        <translation>Onbekend</translation>
     </message>
 </context>
 <context>

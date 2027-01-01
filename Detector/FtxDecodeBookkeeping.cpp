@@ -109,12 +109,10 @@ extern "C" int ftx_ft8_ap_bits_mittente_c (char const* nominativo, int bits[29])
 //
 //   +-5 Hz      allargare a +-50 porta la resa da 85,8% a 86,8% ma le ipotesi
 //               per candidato da 2,9 a 9,5: le stazioni stanno ferme
-//   10 cicli    la memoria oltre cui una stazione non dice piu' niente
 //   3 ipotesi   K=1 copre il 42,5%, K=2 il 70,2%, K=3 il 77,3%, K=5 l'82,1%:
 //               oltre tre il guadagno per ipotesi crolla, e ogni ipotesi e'
 //               una chiamata al decoder in piu' PER CANDIDATO
 constexpr float kApStoricoHz = 5.0f;
-constexpr int kApStoricoMemoria = 10;
 constexpr int kApStoricoMax = 3;
 
 // ---------------------------------------------------------------------------
@@ -3097,9 +3095,7 @@ int prepare_ap_pass_impl (int ipass, int nQSOProgress, int lapcqonly, int nconte
           return 0;
         }
       char trovati[kApStoricoMax][decodium::apstorico::kLunghezzaCall] {};
-      int const n = decodium::apstorico::vicini (
-          decodium::apstorico::ciclo_corrente (), f1, kApStoricoHz,
-          kApStoricoMemoria, kApStoricoMax, trovati);
+      int const n = decodium::apstorico::vicini (f1, kApStoricoHz, kApStoricoMax, trovati);
       if (slot >= n)
         {
           return 0;

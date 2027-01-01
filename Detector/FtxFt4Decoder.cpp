@@ -3,6 +3,12 @@
 extern "C" bool prime29_ft4 (float*, int const*, float, float);
 #include "wsjtx_config.h"
 #include "commons.h"
+#include "Detector/FtxKnownMessages.hpp"
+#include "Detector/FtxStationBook.hpp"
+#include "Detector/FtxResidualSearch.hpp"
+#include "Detector/FtxShortFading.hpp"
+#include "Detector/FtxSlotClock.hpp"
+#include "Detector/FtxSyncShare.hpp"
 #include "Detector/FtxFourTonePower.hpp"
 #include "Detector/Ft4DecodeCancellation.hpp"
 
@@ -38,9 +44,26 @@ extern "C" void ftx_ft4_set_recovery_budget_c (int milliseconds)
                                     : std::chrono::steady_clock::time_point {};
 }
 
+// Start of the slot being decoded, in ms (any origin, one day at most). Set by the
+// caller before each decode; -1: unknown, the wall clock is used instead.
+thread_local long long slot_clock_ms {-1};
+extern "C" void ftx_ft4_set_slot_ms_c (long long milliseconds) { slot_clock_ms = milliseconds; }
+
+// Seconds of the slot that come before the audio. Set by the caller before each decode: the
+// lines have the times of the audio, the memory of the past turns those of the slot.
+thread_local float window_start {0.0f};
+extern "C" void ftx_ft4_set_window_start_c (float seconds) { window_start = seconds; }
+
+// Nobody wants this decode any more: another one has taken its place.
+bool ft4_decode_withdrawn ()
+{
+  return cancel_generation && cancel_generation->load (std::memory_order_relaxed) != cancel_expected;
+}
+
+// Withdrawn, or out of its time.
 bool ft4_decode_cancelled ()
 {
-  return (cancel_generation && cancel_generation->load (std::memory_order_relaxed) != cancel_expected)
+  return ft4_decode_withdrawn ()
       || (recovery_deadline != std::chrono::steady_clock::time_point {}
           && std::chrono::steady_clock::now () >= recovery_deadline);
 }
@@ -101,13 +124,12 @@ extern "C"
                              float* sbase);
   void ftx_sync4d_c (Complex const* cd0, int np, int i0, Complex const* ctwk, int itwk,
                      float* sync);
-  void ftx_sync2d_scan_c (Complex const* cd0, int np, int ibmin, int ibmax, int ibstp,
-                          Complex const* ctwk, int itwk, float* sync_best, int* ibest);
   void ftx_ft4_bitmetrics_c (Complex const* cd, float* bitmetrics, int* badsync);
   void ftx_ft4_downsample_c (float const* dd, int* newdata, float f0, Complex* c);
   void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, float dt);
   void ftx_twkfreq1_c (Complex const* ca, int const* npts, float const* fsample,
                        float const* a, Complex* cb);
+  void ftx_ft8_stage4_seed_heard_message_c (char const msg37[37], signed char const* message77);
   void decode174_91_ (float* llr_in, int* Keff, int* maxosd, int* norder,
                       signed char* apmask_in, signed char* message91_out, signed char* cw_out,
                       int* ntype_out, int* nharderrors_out, float* dmin_out);
@@ -123,7 +145,7 @@ extern "C"
 
 
 extern "C" int ftx_ft4_sync_candidates_c (float const* dd, int nmax, float fa, float fb, int maxn,
-                                          float* freq_out, float* score_out);
+                                          float* freq_out, float* score_out, int* start_out);
 
 // Candidati dal sincronismo anche per FT4 (stessa ricerca di FT2, vedi
 // ftx_ft2_sync_candidates_c in FtxCandidates.cpp). DECODIUM_FT4_SYNC2D: 0 spento (default,
@@ -1480,7 +1502,297 @@ bool append_line (Ft4DecodeLine const& line, std::vector<Ft4DecodeLine>& lines,
   return true;
 }
 
-void run_ft4_decode (short const* iwave,
+// Messages of the past turns that are being sent again, too weak to decode ("type 8"): see
+// Detector/FtxKnownMessages.hpp. DECODIUM_FT4_AP_MSG=0 turns it off.
+bool ft4_ap_msg_enabled ()
+{
+  static bool const enabled = [] {
+    char const* value = std::getenv ("DECODIUM_FT4_AP_MSG");
+    return !value || value[0] != '0';
+  }();
+  return enabled;
+}
+
+// One more attempt per candidate, where a station that fades on its sync begins: see
+// Detector/FtxSyncShare.hpp. DECODIUM_FT4_SYNC_SHARE=0 turns it off.
+bool ft4_sync_share_enabled ()
+{
+  static bool const enabled = [] {
+    char const* value = std::getenv ("DECODIUM_FT4_SYNC_SHARE");
+    return !value || value[0] != '0';
+  }();
+  return enabled;
+}
+
+decodium::ftx::KnownMessages& ft4_known_messages ()
+{
+  static decodium::ftx::KnownMessages messages {15000, 75000};
+  return messages;
+}
+
+long long ft4_now_ms ()
+{
+  if (slot_clock_ms >= 0) return slot_clock_ms;
+  return std::chrono::duration_cast<std::chrono::milliseconds> (
+      std::chrono::steady_clock::now ().time_since_epoch ()).count ();
+}
+
+void ft4_remember_messages (std::vector<Ft4DecodeLine> const& lines)
+{
+  long long const now = ft4_now_ms ();
+  for (Ft4DecodeLine const& line : lines)
+    ft4_known_messages ().add ({now, line.freq, line.dt + window_start, line.bits, line.decoded});
+}
+
+// The fading tracker on what the passes below leave undecoded: see Detector/FtxShortFading.hpp.
+// DECODIUM_FT4_FADING=0 turns it off.
+bool ft4_fading_enabled ()
+{
+  static bool const enabled = [] {
+    char const* value = std::getenv ("DECODIUM_FT4_FADING");
+    return !value || value[0] != '0';
+  }();
+  return enabled;
+}
+
+// Places of the sync search that it looks at in every pass; the passes themselves take the first few.
+constexpr int kFt4FadingCandidates {40};
+
+// Bits of the message that a type of a priori takes for granted, not scrambled; -1 elsewhere.
+struct Ft4Supposed
+{
+  int type {0};
+  float hz {0.0f};              // where it holds, and how far from there
+  float reach {1.0e6f};
+  float dt {0.0f};              // type 7 at its place: of the message heard there
+  bool one_of_many {false};     // to be tried only where it fits better than the others
+  bool calls {true};            // the bits are callsigns only in messages with two of them and a report
+  std::array<signed char, kFt4Bits> bits {};
+};
+
+// What the ordinary passes suppose, in their order. Then the stations heard before: as the sender
+// (type 7) where they were in their past turns, and in the whole band as the sender or as the one
+// that is called (type 2).
+std::vector<Ft4Supposed> ft4_supposed_messages (int qso_progress, bool lapcqonly, int ncontest, int nfqso,
+                                                Ft4ApSetup const& ap_setup, std::array<int, 29> const& mcq)
+{
+  std::vector<Ft4Supposed> list;
+  if (ncontest >= 6) return list;
+  int const count = lapcqonly ? 1 : kNapPasses[static_cast<size_t> (qso_progress)];
+  for (int i = 0; i < count; ++i)
+    {
+      Ft4Supposed supposed;
+      supposed.type = lapcqonly ? 1 : kNapTypes[static_cast<size_t> (qso_progress)][static_cast<size_t> (i)];
+      if ((supposed.type >= 2 && ap_setup.apbits[0] > 1) || (supposed.type >= 3 && ap_setup.apbits[29] > 1)) continue;
+      if (supposed.type >= 3) supposed.hz = static_cast<float> (nfqso), supposed.reach = 50.0f;
+      supposed.calls = supposed.type == 1 || (ncontest != 3 && ncontest != 4);
+      supposed.bits.fill (-1);
+      auto const suppose = [&] (int from, int bits, int const* signs) {
+        for (int k = 0; k < bits; ++k)
+          supposed.bits[static_cast<size_t> (from + k)] =
+              static_cast<signed char> ((signs[k] > 0) != (kFt4Rvec[static_cast<size_t> (from + k)] != 0));
+      };
+      if (supposed.type == 1) suppose (0, 29, mcq.data ());
+      else if (supposed.type == 6) suppose (0, kFt4Bits, ap_setup.apbits.data ());
+      else if (ncontest == 4)
+        {
+          suppose (1, 28, ap_setup.apmy_ru.data ());
+          if (supposed.type == 3) suppose (29, 28, ap_setup.apbits.data () + 29);
+        }
+      else if (ncontest == 3 && supposed.type == 3)
+        {
+          suppose (0, 28, ap_setup.apbits.data ());
+          suppose (28, 28, ap_setup.aphis_fd.data ());
+        }
+      else suppose (0, supposed.type == 3 ? 58 : ncontest == 2 || ncontest == 3 ? 28 : 29, ap_setup.apbits.data ());
+      list.push_back (supposed);
+    }
+  if (lapcqonly) return list;
+  long long const now = ft4_now_ms ();
+  auto const messages = ft4_known_messages ().recent (now);
+  auto const age = [&] (decodium::ftx::KnownMessage const& m) { return decodium::ftx::since (m.ms, now); };
+  auto const past = std::find_if (messages.begin (), messages.end (), [&] (auto const& m) { return age (m) >= 2000; });
+  // `from`, `to`: first bit of the station in the message heard and in the one supposed.
+  auto const suppose_station = [&] (decodium::ftx::KnownMessage const& heard, std::ptrdiff_t from, std::ptrdiff_t to, bool here) {
+    auto const& bits = heard.bits;
+    if (bits[74] != 0 || bits[75] == bits[76]) return;      // not two stations and a report
+    int call = 0;
+    for (std::ptrdiff_t i = from; i < from + 28; ++i) call = 2 * call + (bits[static_cast<size_t> (i)] != 0);
+    constexpr int kTokens = 2063592, kHashes = 4194304;     // CQ and the like, then hashes, then calls
+    if (call < kTokens ? to != 0 : call < kTokens + kHashes) return;
+    if (to != 0 && std::any_of (messages.begin (), past, [&] (decodium::ftx::KnownMessage const& m) {
+          return std::equal (m.bits.begin () + 29, m.bits.begin () + 57, bits.begin () + from); }))
+      return;                                               // already read in this slot
+    Ft4Supposed supposed;
+    supposed.type = to != 0 ? 7 : 2;
+    if (here) supposed.hz = heard.hz, supposed.reach = 8.0f, supposed.dt = heard.dt;
+    supposed.one_of_many = !here;
+    supposed.bits.fill (-1);
+    std::copy_n (bits.begin () + from, 29, supposed.bits.begin () + to);
+    std::copy_n (bits.begin () + 74, 3, supposed.bits.begin () + 74);
+    if (std::none_of (list.begin (), list.end (), [&] (Ft4Supposed const& s) {
+          return s.one_of_many == supposed.one_of_many && s.bits == supposed.bits
+                 && std::fabs (s.hz - supposed.hz) < supposed.reach; }))
+      list.push_back (supposed);
+  };
+  for (decodium::ftx::KnownMessage const& heard : ft4_known_messages ().expected (now)) suppose_station (heard, 29, 29, true);
+  for (decodium::ftx::KnownMessage const& heard : messages)
+    {
+      // Who was sending is called in the next slot, and who was called answers.
+      bool const same = decodium::ftx::same_side (age (heard), 15000);
+      suppose_station (heard, 29, same ? 29 : 0, false);
+      suppose_station (heard, 0, same ? 0 : 29, false);
+    }
+  return list;
+}
+
+// Information that a word of the tracker must earn, in nats, by what else speaks for it
+// (HeardCalls::support). One message out of 2^77 stands out from 53 on, less what was supposed.
+struct Ft4FadingInformation
+{
+  float station, place, part, alone;
+};
+
+Ft4FadingInformation ft4_fading_information (Ft4Supposed const& supposed)
+{
+  if (supposed.one_of_many) return {40.0f, 46.0f, 55.0f, 58.0f};
+  switch (supposed.type)
+    {
+    case 0: return {48.0f, 52.0f, 56.0f, 60.0f};
+    case 1: return {40.0f, 40.0f, 55.0f, 55.0f};     // CQ
+    case 2: return {38.0f, 45.0f, 55.0f, 58.0f};     // my call
+    case 7: return {36.0f, 36.0f, 50.0f, 50.0f};     // a station of the past turns
+    default: return {25.0f, 25.0f, 25.0f, 25.0f};    // my call and his
+    }
+}
+
+// The candidates of the passes, once more.
+class Ft4FadingRound
+{
+public:
+  // A candidate with its frequency, start and samples of ftx_ft4_downsample_c.
+  void look (Complex const* samples, float hz, int start)
+  {
+    for (Place const& place : m_places)
+      if (std::fabs (place.hz - hz) <= 1.0f && std::abs (place.start - start) <= 2 && !touched (place)) return;
+    m_places.push_back ({hz, start, m_taken.size ()});
+    m_waiting.emplace_back ();
+    Candidate& candidate = m_waiting.back ();
+    candidate.place = m_places.back ();
+    if (!candidate.tracker.lock (samples, kFt4NdMax, start)) m_waiting.pop_back ();
+  }
+
+  // A signal was taken out of the audio.
+  void taken (float hz) { m_taken.push_back (hz); }
+
+  // Decodes what is waiting, clearest signals first. found (line, start in seconds)
+  template <typename Found>
+  void decode (float const* dd, std::vector<Ft4Supposed> const& supposed, Found&& found)
+  {
+    std::sort (m_waiting.begin (), m_waiting.end (), [] (Candidate const& a, Candidate const& b) {
+      return a.tracker.likelihood () > b.tracker.likelihood (); });
+    std::array<Complex, kFt4NdMax> samples {};
+    size_t transformed = static_cast<size_t> (-1);
+    for (Candidate& candidate : m_waiting)
+      {
+        if (ft4_decode_cancelled ()) break;
+        if (touched (candidate.place))
+          {
+            int newdata = transformed != m_taken.size () ? 1 : 0;
+            transformed = m_taken.size ();
+            candidate.place.taken = m_taken.size ();
+            m_places.push_back (candidate.place);
+            ftx_ft4_downsample_c (dd, &newdata, candidate.place.hz, samples.data ());
+            if (!candidate.tracker.lock (samples.data (), kFt4NdMax, candidate.place.start)) continue;
+          }
+        Ft4DecodeLine line;
+        bool good = decode (candidate, Ft4Supposed {}, line);
+        if (!good)
+          for (Ft4Supposed const* s : worth_supposing (candidate, supposed))
+            if ((good = decode (candidate, *s, line))) break;
+        if (good) found (line, line.dt + 0.5f);
+      }
+    m_waiting.clear ();
+  }
+
+private:
+  struct Place
+  {
+    float hz;
+    int start;
+    size_t taken;      // signals already taken out of the audio in which it was seen
+  };
+  struct Candidate
+  {
+    decodium::ftx::ShortFading tracker;
+    Place place {};
+  };
+
+  // Has a signal been taken out near this place since it was seen?
+  bool touched (Place const& place) const
+  {
+    constexpr float kReach = 100.0f;
+    return std::any_of (m_taken.begin () + static_cast<std::ptrdiff_t> (place.taken), m_taken.end (),
+                        [&] (float hz) { return std::fabs (hz - place.hz) < kReach; });
+  }
+
+  // All that is supposed of this place, then the best of the stations that may be anywhere.
+  static std::vector<Ft4Supposed const*> worth_supposing (Candidate const& candidate, std::vector<Ft4Supposed> const& supposed)
+  {
+    constexpr size_t kMost = 3;
+    constexpr float kWorst = -2.0f;      // nats; nine right ones out of ten are above 0
+    std::vector<Ft4Supposed const*> result;
+    std::vector<std::pair<float, Ft4Supposed const*>> many;
+    for (Ft4Supposed const& s : supposed)
+      {
+        if (std::fabs (candidate.place.hz - s.hz) > s.reach) continue;
+        float const fits = candidate.tracker.agreement (s.bits.data ());
+        if (fits < kWorst) continue;
+        if (s.one_of_many) many.emplace_back (fits, &s);
+        else result.push_back (&s);
+      }
+    std::sort (many.begin (), many.end (), [] (auto const& a, auto const& b) { return a.first > b.first; });
+    for (size_t i = 0; i < std::min (kMost, many.size ()); ++i) result.push_back (many[i].second);
+    return result;
+  }
+
+  static bool decode (Candidate& candidate, Ft4Supposed const& supposed, Ft4DecodeLine& line)
+  {
+    Ft4FadingInformation const least = ft4_fading_information (supposed);
+    return candidate.tracker.decode (supposed.type ? supposed.bits.data () : nullptr, [&] (auto const& word) {
+      if (word.information < least.station
+          || std::none_of (word.codeword.begin (), word.codeword.end (), [] (signed char bit) { return bit != 0; })
+          || (supposed.type != 0 && supposed.calls && (word.message[74] != 0 || word.message[75] == word.message[76]))
+          || !unpack_message77_with_context (word.message, &line.decoded)) return false;
+      if (word.information < least.alone)
+        {
+          using Support = decodium::ftx::HeardCalls::Support;
+          Support const support = decodium::ftx::heard_calls ().support (trim_right_spaces (line.decoded),
+                                                                         word.message.data (), supposed.type);
+          if (support == Support::none || (support == Support::part && word.information < least.part)
+              || (support == Support::place && word.information < least.place)) return false;
+        }
+      if (supposed.type == 7
+          && !decodium::ftx::heard_calls ().believe_rest (trim_right_spaces (line.decoded), word.message.data ())) return false;
+      line.sync = candidate.tracker.sync_information ();
+      line.snr = static_cast<int> (std::lround (std::max (kFt4SnrFloor,
+          10.0f * std::log10 (std::max (candidate.tracker.esn0 (), 1.0e-3f)) - 20.8f)));
+      line.dt = (static_cast<float> (candidate.place.start) + candidate.tracker.delay ()) / kFt4SamplesPerSecond - 0.5f;
+      line.freq = candidate.place.hz;
+      line.nap = supposed.type;
+      line.qual = std::min (1.0f, word.information / 100.0f);
+      line.bits = word.message;
+      return true;
+    });
+  }
+
+  std::vector<Place> m_places;
+  std::vector<Candidate> m_waiting;
+  std::vector<float> m_taken;
+};
+
+// False: it was stopped before the end, and what it read is not among the messages to expect yet.
+bool run_ft4_decode (short const* iwave,
                      int nqsoprogress, int nfqso, int nfa, int nfb,
                      int ndepth, bool lapcqonly, int ncontest,
                      std::string const& mycall, std::string const& hiscall,
@@ -1489,7 +1801,7 @@ void run_ft4_decode (short const* iwave,
   output.clear ();
   if (!iwave || ft4_decode_cancelled ())
     {
-      return;
+      return false;
     }
 
   Ft4State& state = ft4_state ();
@@ -1564,23 +1876,31 @@ void run_ft4_decode (short const* iwave,
   std::array<Complex, kFt4NdMax> cb {};
   std::array<Complex, kFt4Nn * kFt4Nss> cd {};
   std::array<float, kFt4Rows * 3> bitmetrics {};
+  decodium::ftx::SyncShares<kFt4NdMax, -344, 1120> shares;
+  Ft4FadingRound faded;
+  std::vector<Ft4Supposed> supposed;
+  if (depth >= 2 && ft4_fading_enabled ())
+    supposed = ft4_supposed_messages (qso_progress, lapcqonly, ncontest, nfqso, ap_setup, mcq);
 
   int primeRemaining = prime_short::enabled () ? 8 : 0;
   prime_short::Budget primeBudget (4, primeRemaining && depth >= 3);
   // Keep the normal SIC chain intact. At most one extra tuned candidate,
   // on an isolated copy, after all ordinary passes and cancellation checks.
   std::vector<float> alternate29;
+  bool residualSwapped = false;
   float carrier29 = 0.f;
   int anchor31 = -1;
   bool try29 = primeRemaining && depth >= 3 && prime_sic::shortModes ();
   for (int isp = 1; isp <= nsp + 1; ++isp)
     {
-      if (ft4_decode_cancelled ()) return;
+      if (ft4_decode_cancelled ()) return false;
       bool const residual29 = isp > nsp;
       if (residual29)
         {
           if (alternate29.empty ()) break;
-          std::copy (alternate29.begin (), alternate29.end (), dd.begin ());
+          // Keep the ordinary residual for the expected messages below.
+          std::swap_ranges (alternate29.begin (), alternate29.end (), dd.begin ());
+          residualSwapped = true;
         }
       else if (isp == 2)
         {
@@ -1615,14 +1935,20 @@ void run_ft4_decode (short const* iwave,
       ftx_getcandidates4_c (dd.data (), static_cast<float> (nfa), static_cast<float> (nfb),
                             syncmin_pass, static_cast<float> (nfqso), kFt4MaxCand,
                             savg.data (), candidate.data (), &ncand, sbase.data ());
-      if (int const sync_mode = ft4_sync_candidates_mode (); sync_mode > 0)
+      bool const use_fading = depth >= 2 && !residual29 && ft4_fading_enabled ();
+      std::array<float, 64> sf {};
+      std::array<float, 64> ss {};
+      std::array<int, 64> ds {};
+      std::vector<float> more_peaks;      // of the average spectrum, that the passes leave to the tracker
+      int const sync_mode = ft4_sync_candidates_mode ();
+      int const most_sync = ft4_sync_candidates_env ("DECODIUM_FT4_SYNC2D_N", 6, 40);
+      int const found_sync = sync_mode > 0 || use_fading
+          ? ftx_ft4_sync_candidates_c (dd.data (), kFt4Nmax, static_cast<float> (nfa), static_cast<float> (nfb),
+                                       use_fading ? std::max (most_sync, kFt4FadingCandidates) : most_sync,
+                                       sf.data (), ss.data (), use_fading ? ds.data () : nullptr) : 0;
+      if (sync_mode > 0)
         {
-          std::array<float, 64> sf {};
-          std::array<float, 64> ss {};
-          int const ns = ftx_ft4_sync_candidates_c (dd.data (), kFt4Nmax, static_cast<float> (nfa),
-                                                    static_cast<float> (nfb),
-                                                    ft4_sync_candidates_env ("DECODIUM_FT4_SYNC2D_N", 6, 40),
-                                                    sf.data (), ss.data ());
+          int const ns = std::min (found_sync, most_sync);
           std::array<float, 2 * kFt4MaxCand> merged {};
           int nm = 0;
           for (int k = 0; k < ns && nm < kFt4MaxCand; ++k)
@@ -1652,7 +1978,7 @@ void run_ft4_decode (short const* iwave,
               std::stable_sort (by_power.begin (), by_power.end (), [&candidate] (int a, int c) {
                 return candidate[static_cast<size_t> (a * 2 + 1)] > candidate[static_cast<size_t> (c * 2 + 1)];
               });
-              for (int jj = 0; jj < ncand && nm < kFt4MaxCand && nm - nsync < legacy_max; ++jj)
+              for (int jj = 0; jj < ncand && nm < kFt4MaxCand && (use_fading || nm - nsync < legacy_max); ++jj)
                 {
                   int const j = by_power[static_cast<size_t> (jj)];
                   float const fj = candidate[static_cast<size_t> (j * 2)];
@@ -1661,7 +1987,11 @@ void run_ft4_decode (short const* iwave,
                     {
                       vicino = std::fabs (merged[static_cast<size_t> (k * 2)] - fj) < 10.0f;
                     }
-                  if (!vicino)
+                  if (!vicino && nm - nsync >= legacy_max)
+                    {
+                      more_peaks.push_back (fj);
+                    }
+                  else if (!vicino)
                     {
                       merged[static_cast<size_t> (nm * 2)] = fj;
                       merged[static_cast<size_t> (nm * 2 + 1)] = candidate[static_cast<size_t> (j * 2 + 1)];
@@ -1676,6 +2006,9 @@ void run_ft4_decode (short const* iwave,
       append_ft4_harvest_grid_candidates (depth, nfa, nfb, isp == nsp,
                                           candidate.data (), &ncand, kFt4MaxCand);
       trace_ft4_expected_candidate_list (isp, syncmin_pass, candidate.data (), ncand);
+      int const for_passes = ncand;
+      for (float const hz : more_peaks)
+        if (ncand < kFt4MaxCand) candidate[static_cast<size_t> (2 * ncand++)] = hz;
       if (residual29)
         {
           ncand = 1;
@@ -1692,9 +2025,10 @@ void run_ft4_decode (short const* iwave,
 
       for (int icand = 0; icand < ncand; ++icand)
         {
-          if (ft4_decode_cancelled ()) return;
+          if (ft4_decode_cancelled ()) return false;
           float const f0 = candidate[static_cast<size_t> (2 * icand)];
           float const snr = candidate[static_cast<size_t> (2 * icand + 1)] - 1.0f;
+          bool const for_tracker = use_fading && icand >= for_passes;
 
           int newdata = dobigfft ? 1 : 0;
           ftx_ft4_downsample_c (dd.data (), &newdata, f0, cd2.data ());
@@ -1721,9 +2055,13 @@ void run_ft4_decode (short const* iwave,
 
           float smax1 = -99.0f;
           bool decoded_candidate = false;
-          for (int iseg = 1; iseg <= 3 && !decoded_candidate; ++iseg)
+          // The later passes find almost nothing more this way.
+          bool const use_shares = isp <= 2 && !residual29 && ft4_sync_share_enabled ();
+          if (use_shares) shares.begin (cd2.data ());
+          for (int iseg = 1; iseg <= (use_shares ? 4 : 3) && !decoded_candidate; ++iseg)
             {
-              if (ft4_decode_cancelled ()) return;
+              if (ft4_decode_cancelled ()) return false;
+              bool const by_share = iseg == 4;
               float smax = -99.0f;
               int ibest = -1;
               int idfbest = 0;
@@ -1736,7 +2074,16 @@ void run_ft4_decode (short const* iwave,
                   ftx_sync4d_c (cd2.data (), kFt4NdMax, ibest,
                       state.ctwk2[static_cast<size_t> (tweak_index (0))].data (), 1, &smax);
                 }
-              for (int isync = 1; !aligned31 && isync <= 2; ++isync)
+              if (by_share)
+                {
+                  auto const place = shares.best (ft4_wide_late_dt_enabled () ? 1120 : 1012, state.ctwk2);
+                  if (place.share < shares.kWorthTrying) break;
+                  ibest = place.start;
+                  idfbest = place.hz;
+                  ftx_sync4d_c (cd2.data (), kFt4NdMax, ibest,
+                      state.ctwk2[static_cast<size_t> (tweak_index (idfbest))].data (), 1, &smax);
+                }
+              for (int isync = 1; !aligned31 && !by_share && isync <= 2; ++isync)
                 {
                   int idfmin = 0;
                   int idfmax = 0;
@@ -1793,9 +2140,10 @@ void run_ft4_decode (short const* iwave,
                       // FT2 and FT4 use the same four sync templates. Build
                       // the frequency tweak once per scan and retain the
                       // original first-strict-maximum ordering.
-                      ftx_sync2d_scan_c (cd2.data (), kFt4NdMax, ibmin, ibmax, ibstp,
-                                         state.ctwk2[static_cast<size_t> (tweak_index (idf))].data (),
-                                         1, &sync, &istart);
+                      ftx_sync2d_scan_share_c (cd2.data (), kFt4NdMax, ibmin, ibmax, ibstp,
+                                               state.ctwk2[static_cast<size_t> (tweak_index (idf))].data (),
+                                               1, &sync, &istart, shares.energy (),
+                                               use_shares && isync == 1 ? shares.at (idf, ibmin) : nullptr);
                       if (sync > smax)
                         {
                           smax = sync;
@@ -1834,7 +2182,8 @@ void run_ft4_decode (short const* iwave,
 	              float smaxthresh = (depth >= 3) ? kFt4SyncThresholdDeep : kFt4SyncThresholdDefault;
 	              if (isp >= 2) smaxthresh *= 0.88f;
 	              if (isp >= 3) smaxthresh *= 0.76f;
-	              bool const primeRecovered = smax < smaxthresh
+	              if (by_share) smaxthresh = 0.0f;
+	              bool const primeRecovered = smax < smaxthresh && !for_tracker
                   && prime_short::retry (cd2.data (), kFt4NdMax, ibest,
                         state.ctwk2[static_cast<size_t> (tweak_index (idfbest))].data (),
                         smax, smaxthresh, primeRemaining);
@@ -1855,7 +2204,7 @@ void run_ft4_decode (short const* iwave,
 	                    }
 	                  continue;
 	                }
-	              if (iseg > 1 && smax < smax1)
+	              if (iseg > 1 && !by_share && smax < smax1)
 	                {
 	                  if (trace_target)
 	                    {
@@ -1908,6 +2257,10 @@ void run_ft4_decode (short const* iwave,
                     }
                 }
 
+              // Before the gates below: they count clear symbols, and a fade takes many away.
+              if (use_fading) faded.look (cb.data (), f1, ibest);
+              if (for_tracker) continue;
+
               cd.fill (Complex {});
               if (ibest >= 0)
                 {
@@ -1921,7 +2274,7 @@ void run_ft4_decode (short const* iwave,
               else
                 {
                   int const start_dest = -ibest;
-                  int const count = kFt4Nn * kFt4Nss + 2 * ibest;
+                  int const count = kFt4Nn * kFt4Nss - start_dest;
                   if (count > 0 && start_dest < static_cast<int> (cd.size ()))
                     {
                       std::copy_n (cb.begin (), std::min (static_cast<int>(count), static_cast<int>(static_cast<int> (cd.size ())) - start_dest),
@@ -1987,6 +2340,7 @@ void run_ft4_decode (short const* iwave,
 	                  continue;
 	                }
 
+              if (use_shares) shares.tried (ibest, idfbest);
               std::array<float, 2 * kFt4Nd> llra {};
               std::array<float, 2 * kFt4Nd> llrb {};
               std::array<float, 2 * kFt4Nd> llrc {};
@@ -2006,12 +2360,12 @@ void run_ft4_decode (short const* iwave,
               int npasses = 3 + kNapPasses[static_cast<size_t> (qso_progress)];
               if (lapcqonly) npasses = 4;
               if (depth == 1) npasses = 3;
-              if (ncontest >= 6) npasses = 3;
+              if (ncontest >= 6 || by_share) npasses = 3;   // nothing assumed
 
               int nharderror = -1;
               for (int ipass = 1; ipass <= npasses + 1; ++ipass)
                 {
-                  if (ft4_decode_cancelled ()) return;
+                  if (ft4_decode_cancelled ()) return false;
                   std::array<signed char, 2 * kFt4Nd> apmask {};
                   int iaptype = 0;
                   if (ipass == 1) llr = llra;
@@ -2023,7 +2377,8 @@ void run_ft4_decode (short const* iwave,
                   bool const extra = ipass > npasses;
                   if (extra)
                     {
-                      if (nharderror >= 0 || nsync_qual < 18 || !primeBudget.begin (f1, nsync_qual, nfqso)) break;
+                      if (by_share || nharderror >= 0 || nsync_qual < 18
+                          || !primeBudget.begin (f1, nsync_qual, nfqso)) break;
                       llr = prime_short::consensus (llra, llrb, llrc);
                       correction = prime_short::refine (cb.data (), kFt4NdMax, ibest,
                           kFt4SamplesPerSecond, ftx_ft4_bitmetrics_c, kFt4DecodeScale, nsync_qual, llr);
@@ -2165,7 +2520,7 @@ void run_ft4_decode (short const* iwave,
                   if (extra)
                     {
                       primeBudget.finish (nharderror);
-                      if (ft4_decode_cancelled ()) return;
+                      if (ft4_decode_cancelled ()) return false;
                       for (int pass = 0; pass < 14 && nharderror < 0 && ibest >= 0
                            && ibest <= kFt4NdMax - kFt4Nn*kFt4Nss; ++pass)
                         {
@@ -2197,7 +2552,7 @@ void run_ft4_decode (short const* iwave,
                           decode174_91_ (llr.data (), &Keff, &maxosd, &ndeep, apmask.data (),
                                          message91.data (), cw.data (), &ntype, &nharderror, &dmin);
                           primeBudget.finish (nharderror);
-                          if (ft4_decode_cancelled ()) return;
+                          if (ft4_decode_cancelled ()) return false;
                         }
                     }
                   if (trace_target)
@@ -2335,6 +2690,7 @@ void run_ft4_decode (short const* iwave,
                   if (ntype == 0
                       && norder_override == -999
                       && ft4_ldpc_norder4_fallback_enabled ()
+                      && !by_share
                       && extra_ldpc_budget_available ()
                       // Some weak FT4 finals decode only with OSD order 4 even
                       // when the UI profile is the normal deep depth-3 path.
@@ -2491,6 +2847,12 @@ void run_ft4_decode (short const* iwave,
                       line.decoded = message_fixed;
 
                       bool const accepted = append_line (line, output, seen);
+                      if (accepted)
+                        {
+                          std::string heard = message_fixed;
+                          heard.resize (kFt4DecodedChars, ' ');
+                          ftx_ft8_stage4_seed_heard_message_c (heard.data (), message77.data ());
+                        }
                       // Phase fitting estimates residual carrier internally, so the
                       // nominal frequency is not a reliable subtraction reference.
                       if (accepted && !phaseAttempt && dosubtract && line.qual >= ft4_subtract_min_qual ())
@@ -2509,6 +2871,7 @@ void run_ft4_decode (short const* iwave,
                                     alternate29.clear ();
                                 }
                               if (!residual29) ftx_subtract_ft4_c (dd.data (), itone.data (), line.freq, dt);
+                              faded.taken (line.freq);
                             }
                         }
                       ndecodes = static_cast<int> (output.size ());
@@ -2518,7 +2881,115 @@ void run_ft4_decode (short const* iwave,
                 }
             }
         }
+      if (!use_fading) continue;
+
+      // More places than the passes try, for the tracker alone: the weaker ones of the sync search,
+      // and those of the stations of the past turns.
+      std::vector<float> looked;
+      for (int i = 0; i < ncand; ++i) looked.push_back (candidate[static_cast<size_t> (2 * i)]);
+      int transform = 1;
+      auto const look_around = [&] (float hz, int start, int reach) {
+        if (ft4_decode_cancelled () || hz < static_cast<float> (nfa) || hz > static_cast<float> (nfb)
+            || std::any_of (looked.begin (), looked.end (), [&] (float other) { return std::fabs (other - hz) < 5.0f; }))
+          return;
+        looked.push_back (hz);
+        ftx_ft4_downsample_c (dd.data (), &transform, hz, cd2.data ());
+        float highest = -1.0f;
+        int offset = 0;
+        auto const scan = [&] (int samples, int step, int width, int hz_step) {
+          int const middle = start, around = offset;
+          for (int idf = around - width; idf <= around + width; idf += hz_step)
+            {
+              float sync = 0.0f;
+              int at = -1;
+              ftx_sync2d_scan_share_c (cd2.data (), kFt4NdMax, middle - samples, middle + samples, step,
+                                       state.ctwk2[static_cast<size_t> (tweak_index (idf))].data (), 1, &sync, &at,
+                                       nullptr, nullptr);
+              if (sync > highest) highest = sync, start = at, offset = idf;
+            }
+        };
+        scan (reach, 4, 9, 3);
+        scan (5, 1, 4, 1);
+        hz += static_cast<float> (offset);
+        ftx_ft4_downsample_c (dd.data (), &transform, hz, cb.data ());
+        faded.look (cb.data (), hz, start);
+      };
+      for (size_t k = 0; k < static_cast<size_t> (found_sync); ++k) look_around (sf[k], ds[k] / kFt4Ndown, 8);
+      for (Ft4Supposed const& s : supposed)
+        if (s.type == 7 && !s.one_of_many)
+          look_around (s.hz, static_cast<int> (std::lround ((s.dt - window_start + 0.5f) * kFt4SamplesPerSecond)), 64);
+
+      supposed.erase (std::remove_if (supposed.begin (), supposed.end (), [&] (Ft4Supposed const& s) {
+        return s.type == 7 && std::any_of (output.begin (), output.end (), [&] (Ft4DecodeLine const& line) {
+          return std::equal (s.bits.begin () + 29, s.bits.begin () + 58, line.bits.begin () + 29); }); }), supposed.end ());
+      faded.decode (dd.data (), supposed, [&] (Ft4DecodeLine const& line, float start) {
+        if (!append_line (line, output, seen)) return;
+        std::string heard = line.decoded;
+        heard.resize (kFt4DecodedChars, ' ');
+        ftx_ft8_stage4_seed_heard_message_c (heard.data (), line.bits.data ());
+        std::array<int, kFt4Nn> tones {};
+        if (message77_to_ft4_tones (line.bits, &tones))
+          {
+            ftx_subtract_ft4_c (dd.data (), tones.data (), line.freq, start);
+            faded.taken (line.freq);
+          }
+      });
+      ndecodes = static_cast<int> (output.size ());
     }
+
+  if (!ft4_ap_msg_enabled ()) return true;
+  ft4_remember_messages (output);
+  if (depth < 2 || lapcqonly) return true;
+  if (residualSwapped) std::copy (alternate29.begin (), alternate29.end (), dd.begin ());
+  constexpr float kWhole = 6.0f;
+  constexpr float kCheckShare = 0.55f;
+  decodium::ftx::Listener<4, 3> listener {{4, 37, 70}};
+  std::vector<Ft4DecodeLine> recognised;
+  int newdata = 1;
+  for (decodium::ftx::KnownMessage const& message : ft4_known_messages ().expected (ft4_now_ms ()))
+    {
+      if (ft4_decode_cancelled ()) break;
+      // Another message of the same station can have been decoded here without its callsign.
+      if (message.hz < nfa || message.hz > nfb
+          || std::any_of (output.begin (), output.end (), [&] (Ft4DecodeLine const& line) {
+               return line.bits == message.bits || std::fabs (line.freq - message.hz) < 6.0f; })) continue;
+      int const start = static_cast<int> (std::lround ((message.dt + 0.5f - window_start) * kFt4SamplesPerSecond));
+      // Two messages of one station share much of their first half. This window may cut the last
+      // few symbols; what it cuts more is left to the window that has it whole.
+      constexpr int kMostCut = 12 * kFt4Nss;
+      if (start + kFt4Nn * kFt4Nss > static_cast<int> (cb.size ()) + kMostCut || (window_start > 0.0f && start < 0)) continue;
+      std::array<int, kFt4Nn> tones {};
+      if (!message77_to_ft4_tones (message.bits, &tones)) continue;
+      ftx_ft4_downsample_c (dd.data (), &newdata, message.hz, cb.data ());
+      newdata = 0;
+      auto const match = listener.find (cb.data (), kFt4NdMax, kFt4SamplesPerSecond, start, tones.data (),
+                                        {2, 4, 6, 8}, {5, 0.8f, 10, 4});
+      if (match.whole < kWhole || match.check < kCheckShare * match.whole) continue;
+      Ft4DecodeLine line;
+      line.freq = message.hz + match.hz;
+      line.dt = static_cast<float> (start + match.samples) / kFt4SamplesPerSecond - 0.5f;
+      line.sync = match.whole;
+      float const excess = decodium::ftx::four_tone_report_excess (savg, sbase, line.freq, 0.0f);
+      line.snr = excess > 0.0f
+          ? static_cast<int> (std::lround (std::max (kFt4SnrFloor, 10.0f * std::log10 (excess) - 14.8f)))
+          : static_cast<int> (kFt4SnrFloor);
+      line.nap = 8;
+      line.qual = 0.5f;
+      line.bits = message.bits;
+      line.decoded = message.text;
+      recognised.push_back (line);
+    }
+  // One station sends one message: the best match comes first.
+  std::sort (recognised.begin (), recognised.end (), [] (auto const& a, auto const& b) { return a.sync > b.sync; });
+  std::vector<std::string> senders;
+  for (Ft4DecodeLine const& line : recognised)
+    {
+      std::string const sender = decodium::ftx::sender_of (line.decoded, line.bits.data ());
+      if (!sender.empty () && std::find (senders.begin (), senders.end (), sender) != senders.end ()) continue;
+      senders.push_back (sender);
+      if (append_line (line, output, seen)) ft4_remember_messages ({line});
+    }
+  return true;
 }
 
 void decode_ft4_into_outputs (short const* iwave,
@@ -2538,12 +3009,15 @@ void decode_ft4_into_outputs (short const* iwave,
 
   std::vector<Ft4DecodeLine> rows;
   rows.reserve (kFt4MaxLines);
-  run_ft4_decode (iwave, nqsoprogress, nfqso, nfa, nfb, ndepth, lapcqonly, ncontest,
-                  fixed_to_string (mycall, mycall_len),
-                  fixed_to_string (hiscall, hiscall_len),
-                  rows);
+  bool const whole = run_ft4_decode (iwave, nqsoprogress, nfqso, nfa, nfb, ndepth, lapcqonly, ncontest,
+                                     fixed_to_string (mycall, mycall_len),
+                                     fixed_to_string (hiscall, hiscall_len),
+                                     rows);
 
-  if (ft4_decode_cancelled ()) return;
+  if (ft4_decode_withdrawn ()) return;
+  // Out of time before the end: what was read is read, and its stations are expected at their
+  // next turn like the others.
+  if (!whole && ft4_ap_msg_enabled ()) ft4_remember_messages (rows);
 
   int const count = std::min (static_cast<int> (rows.size ()), kFt4MaxLines);
   for (int i = 0; i < count; ++i)
@@ -2613,6 +3087,13 @@ decodium::ft4::ScopedDecodeCancellation::~ScopedDecodeCancellation()
 {
   cancel_generation = m_previousGeneration;
   cancel_expected = m_previousExpected;
+}
+
+// The radio moved to another band, or a test starts again: whatever was heard so far is not here.
+extern "C" void ftx_ft4_forget_band_c ()
+{
+  ft4_known_messages ().clear ();
+  decodium::ftx::ft4_book ().forget ();
 }
 
 extern "C" void ftx_ft4_decode_c (short const* iwave,

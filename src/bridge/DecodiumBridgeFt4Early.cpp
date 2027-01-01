@@ -4,13 +4,14 @@
 #include <QDateTime>
 #include <QMetaObject>
 #include <QMutexLocker>
+#include <utility>
 
 void decodiumBridgeAudioLevelLog(const QString&);
 #define bridgeLog decodiumBridgeAudioLevelLog
 
 void DecodiumBridge::queueFt4DecodeRequest(const QVector<short>& audioSnapshot, quint64 serial,
                                            int nutc, qint64 slotIndexForUtc, int decodeDepth,
-                                           int decodeQsoProgress, int cqHint)
+                                           int decodeQsoProgress, int cqHint, int secondSearchMs)
 {
     if (!m_ft4Worker) {
         return;
@@ -31,8 +32,10 @@ void DecodiumBridge::queueFt4DecodeRequest(const QVector<short>& audioSnapshot, 
     req.lapcqonly = cqHint;
     req.mycall = m_callsign.toLocal8Bit();
     req.hiscall = m_dxCall.toLocal8Bit();
+    req.dialHz = qRound64(m_frequency);
+    req.secondSearchMs = secondSearchMs;
 
-    if (!(m_transmitting || m_tuning) && req.ndepth >= 3) {
+    if (!secondSearchMs && !(m_transmitting || m_tuning) && req.ndepth >= 3) {
         m_deepDecodeVisualSerial = serial;
         m_deepDecodeVisualThrottleUntilMs = qMax(
             m_deepDecodeVisualThrottleUntilMs,
@@ -45,6 +48,7 @@ void DecodiumBridge::queueFt4DecodeRequest(const QVector<short>& audioSnapshot, 
               " depth=" + QString::number(req.ndepth) +
               (req.ndepth != decodeDepth ? " requestedDepth=" + QString::number(decodeDepth) : QString()) +
               " threads=" + QString::number(req.threadCount) +
+              (secondSearchMs ? " secondSearchMs=" + QString::number(secondSearchMs) : QString()) +
               (ft4AdaptiveCpuLimitActive() ? " adaptive=1" : QString()));
 
     auto* worker = m_ft4Worker;
@@ -52,6 +56,40 @@ void DecodiumBridge::queueFt4DecodeRequest(const QVector<short>& audioSnapshot, 
     QMetaObject::invokeMethod(worker, [worker, req]() {
         worker->decode(req);
     }, Qt::QueuedConnection);
+}
+
+// Once the final decode of a slot has been handled, the worker is idle until the
+// early decode of the next one: use that time to search the slot again without
+// the signals already found. The rows only go to the list: the answer for this
+// slot has already been chosen.
+void DecodiumBridge::dispatchFt4SecondSearch(quint64 finishedSerial)
+{
+    if (finishedSerial == 0 || m_ft4SecondSearch.serial != finishedSerial) return;
+    Ft4SecondSearch const pending = std::exchange(m_ft4SecondSearch, {});
+    static bool const enabled = qEnvironmentVariable("DECODIUM_FT4_SECOND_SEARCH").trimmed() != QStringLiteral("0");
+    if (!enabled || !m_ft4Worker || m_mode != QStringLiteral("FT4") || !m_monitoring
+        || pending.sessionId != m_decodeSessionId
+        || m_transmitting || m_tuning || m_lowCpuModeEnabled || cpuPressureActive()
+        || ft4AdaptiveCpuLimitActive() || ft4LatencyGuardActive()) {
+        return;
+    }
+    // The next early decode starts 6250 ms into the slot.
+    static constexpr int kPeriodMs = 7500;
+    static constexpr int kDeadlineMs = 5950;
+    static constexpr int kLongestMs = 3500;
+    static constexpr int kMinimumMs = 500;
+    int const intoSlotMs = static_cast<int>(correctedUtcEpochMs() % kPeriodMs);
+    int const budgetMs = qMin(kDeadlineMs - intoSlotMs, kLongestMs);
+    if (budgetMs < kMinimumMs) return;
+
+    quint64 const serial = ++m_decodeSerial;
+    m_decodeStartMsBySerial.insert(serial, QDateTime::currentMSecsSinceEpoch());
+    m_decodeModeBySerial.insert(serial, QStringLiteral("FT4"));
+    m_decodeUtcTokenBySerial.insert(serial, pending.utcToken);
+    m_decodeSessionBySerial.insert(serial, m_decodeSessionId);
+    m_ft8DeepInTxSerials.insert(serial);   // list only, whatever the mode
+    queueFt4DecodeRequest({}, serial, pending.nutc, pending.slotIndex, qMin(pending.decodeDepth, 3),
+                          pending.decodeQsoProgress, pending.cqHint, budgetMs);
 }
 
 void DecodiumBridge::maybeDispatchFt4EarlyDecode(qint64 utcSlot, int msInSlot, int periodMs)
@@ -128,7 +166,7 @@ void DecodiumBridge::maybeDispatchFt4EarlyDecode(qint64 utcSlot, int msInSlot, i
     quint64 const serial = ++m_decodeSerial;
     int nutc = utcTokenForSlotStart(utcSlot, periodMs);
     QString utcToken = utcDisplayTokenForSlotStart(utcSlot, periodMs);
-    if (nutc <= 0) {
+    if (utcToken.isEmpty()) {   // slot not known; nutc is 0 at midnight too
         utcToken = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hhmmss"));
         nutc = utcToken.toInt();
     }

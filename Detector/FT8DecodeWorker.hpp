@@ -73,6 +73,9 @@ struct DecodeRequest
   bool hasFreshAudio {true};
   bool lowThresholds {false};
   bool subpass {false};
+  // Search the slot decoded last once more, without the signals already found:
+  // alone, or before the harvest when `subpass` is set too.
+  bool secondSearch {false};
   bool supplemental {false};
   bool osdFollowup {false};
   bool cpuPressureLimited {false};
@@ -136,6 +139,7 @@ Q_SIGNALS:
 private:
   prime8::RetryHelper* m_primeHelper {nullptr}; // QObject child, created on the decoder thread
   std::atomic<quint64> m_latestDecodeSerial {0};
+  long long m_dialHz {0};   // of the last decode; used only by the thread of the worker
   std::atomic<bool> m_shuttingDown {false};
 };
 

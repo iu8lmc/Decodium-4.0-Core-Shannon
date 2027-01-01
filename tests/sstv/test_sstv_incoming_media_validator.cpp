@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "src/sstv/core/SstvPathPrivacy.h"
 #include "src/sstv/sharing/SstvIncomingMediaValidator.h"
 
 #include <QBuffer>
@@ -192,15 +193,15 @@ private slots:
         QCOMPARE(first.handoff->width, 64U);
         QCOMPARE(first.handoff->height, 48U);
         QVERIFY(QFileInfo::exists(first.handoff->stagedCanonicalPath));
-        QImageReader normalized(first.handoff->stagedCanonicalPath);
-        QCOMPARE(normalized.format().toLower(), QByteArrayLiteral("png"));
-        QVERIFY(normalized.textKeys().isEmpty());
-        const auto permissions = QFileInfo(
-            first.handoff->stagedCanonicalPath).permissions();
-        QVERIFY(!(permissions & QFileDevice::ReadGroup));
-        QVERIFY(!(permissions & QFileDevice::ReadOther));
-        QVERIFY(!(permissions & QFileDevice::WriteGroup));
-        QVERIFY(!(permissions & QFileDevice::WriteOther));
+        {
+            // Closed again before the file is replaced: Windows needs that.
+            QImageReader normalized(first.handoff->stagedCanonicalPath);
+            QCOMPARE(normalized.format().toLower(), QByteArrayLiteral("png"));
+            QVERIFY(normalized.textKeys().isEmpty());
+        }
+        QVERIFY(decodium::sstv::isSstvPathPrivate(staging));
+        QVERIFY(decodium::sstv::isSstvPathPrivate(
+            first.handoff->stagedCanonicalPath));
 
         const auto restarted = inspectStagedIncomingMedia(
             first.handoff->stagedCanonicalPath, staging, transferId,

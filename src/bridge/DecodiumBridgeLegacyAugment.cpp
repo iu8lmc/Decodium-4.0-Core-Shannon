@@ -108,7 +108,7 @@ QVariantList DecodiumBridge::augmentLegacyMirrorWithAllTxt(QVariantList const& m
             continue;
         }
         QString semanticRejectReason;
-        if (!shouldAcceptDecodedMessage(message, &semanticRejectReason)) {
+        if (!shouldAcceptDecodedMessage(message, &semanticRejectReason) && !isContestAnswerToMe(message)) {
             decodiumBridgeDecodeFlowLog(QStringLiteral("semantic decode filter legacy-alltxt: %1 msg='%2'")
                           .arg(semanticRejectReason, message));
             continue;

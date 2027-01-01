@@ -121,6 +121,10 @@ bool DecodiumBridge::ft4LiveDecodeBacklogActive(qint64 nowMs, int minAgeMs,
         if (m_decodeModeBySerial.value(serial).trimmed().toUpper() != QStringLiteral("FT4")) {
             continue;
         }
+        // A slow second search only fills the list later: no decode is late.
+        if (m_ft8DeepInTxSerials.contains(serial)) {
+            continue;
+        }
 
         ++pendingFt4;
         qint64 const ageMs = qMax<qint64>(0, nowMs - it.value());
@@ -202,7 +206,10 @@ void DecodiumBridge::drainFt4LiveDecodeBacklog(quint64 keepSerial, const QString
     }
 }
 
-void DecodiumBridge::resetEarlyDecodeSchedule()
+// The next slot starts its early decodes from scratch. What the decoder remembers of the
+// past slots stays: a slot without audio, as after each of our transmissions, says nothing
+// against the stations heard before it.
+void DecodiumBridge::rearmEarlyDecodeSchedule()
 {
     m_ft8EarlyDecodeSlot = -1;
     m_ft8EarlyDecode41Sent = false;
@@ -211,6 +218,11 @@ void DecodiumBridge::resetEarlyDecodeSchedule()
     m_ft8DeepFollowupCooldownSlots = 0;  // P0 (1.0.403): re-abilita il deep su nuova sessione RX
     m_ft4EarlyDecodeSlot = -1;
     m_ft4EarlyDecodeSent = false;
+}
+
+void DecodiumBridge::resetEarlyDecodeSchedule()
+{
+    rearmEarlyDecodeSchedule();
 
     if (m_ft8Worker) {
         auto *worker = m_ft8Worker;

@@ -557,6 +557,7 @@ private:
         int cqZone {0};
         int ituZone {0};
         bool isCq {false};
+        bool listOnly {false};
     };
 
     struct PendingDecode {

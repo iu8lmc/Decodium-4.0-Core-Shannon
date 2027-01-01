@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "src/sstv/core/SstvPathPrivacy.h"
 #include "src/sstv/models/SstvShareController.h"
 #include "src/sstv/storage/SstvStorageWorker.h"
 
@@ -87,10 +88,7 @@ bool makeIncomingFixture(const QString& temporaryRoot,
     fixture.validatedRoot = QDir(fixture.storageRoot).absoluteFilePath(
         QStringLiteral("sharing/downloads/validated"));
     if (!QDir().mkpath(fixture.validatedRoot)
-        || !QFile::setPermissions(
-            fixture.validatedRoot,
-            QFileDevice::ReadOwner | QFileDevice::WriteOwner
-                | QFileDevice::ExeOwner)) {
+        || !decodium::sstv::makeSstvDirectoryPrivate(fixture.validatedRoot)) {
         return false;
     }
 

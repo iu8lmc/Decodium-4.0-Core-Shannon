@@ -17,7 +17,8 @@ void DecodiumBridge::queueFt8DecodeRequest(const QVector<short>& audioSnapshot, 
                                            int decodeQsoProgress, int cqHint, int nzhsym,
                                            bool ft8ApEnabled, bool suppressUiRows,
                                            bool listOnlyRows, int maxDecodeMsOverride,
-                                           bool subpassRequested, int threadCountOverride)
+                                           bool subpassRequested, int threadCountOverride,
+                                           bool secondSearch)
 {
     if (!m_ft8Worker) {
         return;
@@ -144,6 +145,7 @@ void DecodiumBridge::queueFt8DecodeRequest(const QVector<short>& audioSnapshot, 
     req.supplemental = !adaptiveFt8Pressure && !txAudioActive && boundedDepth >= 4
         && qEnvironmentVariableIsEmpty("DECODIUM_FT8_NO_SUPPLEMENTAL");
     req.subpass = !adaptiveFt8Pressure && subpassRequested && !txAudioActive && boundedDepth >= 4;  // F1: solo l'harvest chiede subpass
+    req.secondSearch = !adaptiveFt8Pressure && secondSearch && !txAudioActive;
     req.coherentAvgEnabled = !adaptiveFt8Pressure && !txAudioActive && m_coherentAvgEnabled;
     req.neuralSyncEnabled = !adaptiveFt8Pressure && !txAudioActive && m_neuralSyncEnabled;
     req.turboFeedbackEnabled = !adaptiveFt8Pressure && !txAudioActive && m_turboFeedbackEnabled;

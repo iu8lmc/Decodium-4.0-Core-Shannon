@@ -3,9 +3,13 @@
 #include "PrimeShortSync.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <iterator>
 #include <mutex>
+#include <vector>
 
+#include <QDateTime>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QMutexLocker>
@@ -15,6 +19,10 @@
 #include "commons.h"
 #include "Detector/DecodeMetricLogging.hpp"
 #include "Detector/FortranRuntimeGuard.hpp"
+#include "Detector/FtxApStorico.hpp"
+#include "Detector/FtxSlotClock.hpp"
+#include "Detector/FtxResidualSearch.hpp"
+#include "Detector/FtxStationBook.hpp"
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -28,6 +36,11 @@ extern "C"
                                       float* quals, signed char* bits77, char* decodeds,
                                       int* nout);
   void ftx_ft2_stage7_set_cancel_c (int cancel);
+  void ftx_ft2_set_second_search_c (int on);
+  void ftx_ft2_set_time_c (long long ms);
+  void ftx_ft2_set_window_end_c (long long sample);
+  int ftx_ft2_message77_to_itone_c (signed char const* message77, int* itone);
+  void ftx_subtract_ft2_c (float* dd, int const* itone, float f0, float dt);
   void ftx_ft2_set_ap_hash_cache_c (quint32 const* hashes, int count);  // 1.0.294 AP cache Fase 1
   void ftx_ft2_set_async_ib_range_c (int lo, int hi);                   // F3 finestra incrementale
   void ftx_ft2_set_async_expected_c (float f, int lo, int hi);          // F5 risposta attesa nel tempo
@@ -49,6 +62,9 @@ namespace
   constexpr int kFt2MaxLines {100};
   constexpr int kBitsPerMessage {77};
   constexpr int kDecodedChars {37};
+  constexpr int kFt2SampleRate {12000};
+  constexpr int kFt2Tones {103};
+  constexpr int kFt2SignalSamples {kFt2Tones * 288};
   constexpr int kFt2StableDspStage {7};
   char constexpr kFt2DspStageEnv[] {"DECODIUM_FT2_CPP_DSP_STAGE"};
   [[maybe_unused]] constexpr int kMaxDecodeThreads {24};
@@ -101,7 +117,8 @@ namespace
 
   QString format_decode_utc (int nutc)
   {
-    if (nutc <= 0)
+    // 0 is the slot that begins at midnight.
+    if (nutc < 0)
       {
         return QString {};
       }
@@ -229,10 +246,73 @@ namespace decodium
 namespace ft2
 {
 
+// What the last windows gave: each signal with its place in the whole audio, so
+// that a window can be freed also of those it holds only in part.
+struct FT2DecodeWorker::Heard
+{
+  // The stations of the book call at the beginning of a slot: what they are looked for in is a
+  // slot, from a little before it begins.
+  static constexpr qint64 kSlotMs = 3750, kEarlyMs = 400;
+
+  struct Decoded
+  {
+    qint64 start;
+    QString text;
+    ftx::SlotResidual::Signal signal;
+  };
+  std::vector<Decoded> decoded;
+  qint64 end {-1};
+  qint64 searched {-1};   // end of the last window searched again
+  qint64 epoch {0};       // the time of the first sample of the audio, in ms; 0: not known
+  qint64 booked {0};      // the last slot where the stations of the book were looked for
+
+  // A window is asked for some time after its last sample came in, now more and now less. The
+  // shortest delay is the good one; the clock of the sound card may drift. Much more than a delay
+  // means that the clock has been set.
+  void tell_time (qint64 now, qint64 audioEnd)
+  {
+    if (now <= 0) return;
+    qint64 const seen = now - audioEnd * 1000 / kFt2SampleRate;
+    epoch = epoch > 0 && seen - epoch < 300 ? std::min (epoch + 1, seen) : seen;
+  }
+
+  qint64 time_of (qint64 sample) const { return epoch + sample * 1000 / kFt2SampleRate; }
+  static qint64 slot_before (qint64 time) { return (time + kEarlyMs) / kSlotMs * kSlotMs - kEarlyMs; }
+
+  bool known (qint64 start, float hz, QString const& text) const
+  {
+    return std::any_of (decoded.begin (), decoded.end (), [&] (Decoded const& other) {
+      return other.text == text && std::fabs (other.signal.hz - hz) <= 10.f
+          && std::llabs (other.start - start) <= kFt2SampleRate * 6 / 10; });
+  }
+
+  void add (qint64 windowStart, int snr, float dt, float hz, signed char const* bits77, QString const& text)
+  {
+    std::vector<int> tones (kFt2Tones);
+    if (!ftx_ft2_message77_to_itone_c (bits77, tones.data ())) return;
+    Decoded const row {windowStart + std::llround ((dt + 0.5) * kFt2SampleRate), text, {std::move (tones), hz, 0.f, snr}};
+    auto const same = std::find_if (decoded.begin (), decoded.end (), [&] (Decoded const& other) {
+      return other.text == text && std::fabs (other.signal.hz - hz) <= 5.f && std::llabs (other.start - row.start) <= 600; });
+    if (same != decoded.end ())
+      {
+        *same = row;
+        return;
+      }
+    decoded.push_back (row);
+    if (epoch <= 0) return;
+    qint64 const time = time_of (row.start), slot = slot_before (time);
+    std::string const message = text.toStdString ();
+    ftx::ft2_book ().decoded (message, ftx::sender_of (message, bits77), hz, static_cast<float> (time - slot) / 1000.f, slot);
+  }
+};
+
 FT2DecodeWorker::FT2DecodeWorker (QObject * parent)
   : QObject {parent}
+  , m_heard {std::make_unique<Heard> ()}
 {
 }
+
+FT2DecodeWorker::~FT2DecodeWorker () = default;
 
 void FT2DecodeWorker::markLatestDecodeSerial (quint64 serial)
 {
@@ -265,6 +345,15 @@ void FT2DecodeWorker::beginShutdown ()
   set_ft2_stage7_cancel (true);
 }
 
+// After a change of band the stations heard so far are not here any more.
+void FT2DecodeWorker::leaveBand (qint64 dialHz)
+{
+  if (!decodium::ftx::band_left (m_dialHz, dialHz)) return;
+  decodium::apstorico::azzera ();
+  decodium::ftx::ft2_book ().forget ();
+  if (m_sottrazione) m_sottrazione->reset ();
+}
+
 void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
 {
   QElapsedTimer totalTimer;
@@ -289,6 +378,7 @@ void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
       return;
     }
 
+  leaveBand (request.dialHz);
   short int iwave[kFt2AsyncSampleCount] {};
   int const copyCount = std::min (static_cast<int>(request.audio.size ()), static_cast<int>(kFt2AsyncSampleCount));
   if (copyCount > 0)
@@ -321,6 +411,9 @@ void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
                                static_cast<int> (request.apHashCache.size ()));
   ftx_ft2_set_async_ib_range_c (request.ibLo, request.ibHi);
   ftx_ft2_set_async_expected_c (request.expectF, request.expectLo, request.expectHi);
+  qint64 const now = request.utcMs > 0 ? request.utcMs : request.dispatchMs;
+  ftx_ft2_set_time_c (now > 0 ? now : QDateTime::currentMSecsSinceEpoch ());
+  ftx_ft2_set_window_end_c (request.audioEnd);
   QElapsedTimer decodeTimer;
   decodeTimer.start ();
   // FT2 asincrono F4 (DECODIUM_FT2_ASYNC_AVANTI=1): prima del decode si
@@ -342,6 +435,7 @@ void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
       std::copy_n (out.freqs, nout, freqs);
       std::copy_n (out.naps, nout, naps);
       std::copy_n (out.quals, nout, quals);
+      std::copy_n (out.bits77, nout * kBitsPerMessage, bits77);
       std::copy_n (out.decodeds, nout * kDecodedChars, decodeds);
     }
   else
@@ -372,6 +466,7 @@ void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
   ftx_ft2_set_async_ib_range_c (0, -1);
   ftx_ft2_set_async_expected_c (0.0f, 0, -1);
   ftx_ft2_set_ap_hash_cache_c (nullptr, 0);
+  ftx_ft2_set_window_end_c (-1);
   log_ft2_drift_rescue_if_new ();
 
   if (m_shuttingDown.load (std::memory_order_relaxed)
@@ -412,6 +507,188 @@ void FT2DecodeWorker::decodeAsync (AsyncDecodeRequest const& request)
     }
   Q_EMIT asyncDecodeReady (build_rows (utcPrefix, '~', nout, snrs, dts, freqs, naps, quals,
                                        decodeds));
+
+  if (request.audioEnd < kFt2AsyncSampleCount) return;
+  runtime_lock.unlock ();
+  qint64 const windowStart = request.audioEnd - kFt2AsyncSampleCount;
+  Heard& heard = *m_heard;
+  if (request.audioEnd < heard.end)   // the audio has started again
+    {
+      heard.decoded.clear ();
+      heard.searched = -1;
+      heard.epoch = 0;
+    }
+  heard.end = request.audioEnd;
+  heard.tell_time (now, request.audioEnd);
+  heard.decoded.erase (std::remove_if (heard.decoded.begin (), heard.decoded.end (), [&] (Heard::Decoded const& row) {
+    return row.start + kFt2SignalSamples <= windowStart; }), heard.decoded.end ());
+  for (int i = 0; i < std::min (nout, kFt2MaxLines); ++i)
+    {
+      QString const text = decode_fallback (decodeds, i).simplified ();
+      ftx::heard_calls ().add_message (text.toStdString (), bits77 + i * kBitsPerMessage);
+      heard.add (windowStart, snrs[i], dts[i], freqs[i], bits77 + i * kBitsPerMessage, text);
+    }
+  if (request.secondSearch) searchAgain (request, static_cast<int> (decodeMs));
+}
+
+// Searches the window just decoded again with all its signals taken out and the
+// noise weighted: see Detector/FtxResidualSearch.hpp. A transmission stays whole
+// in the windows for 1.3 s, so there is no need to do it every time.
+void FT2DecodeWorker::searchAgain (AsyncDecodeRequest const& request, int decodeMs)
+{
+  static constexpr ftx::NoiseWeight kSearches[] {{20, 800}, {5, 0}, {80, 200}};
+  static constexpr int kEverySamples = kFt2SampleRate * 6 / 10;
+  static constexpr int kLongestMs = 300;
+  Heard& heard = *m_heard;
+  if (heard.searched >= 0 && request.audioEnd - heard.searched < kEverySamples) return;
+  // The next window waits for this one: a slow computer searches fewer times, or
+  // none at all. A search costs a little less than the ordinary decode.
+  int const searches = std::min (static_cast<int> (std::size (kSearches)), kLongestMs / std::max (1, decodeMs));
+  if (searches < 1) return;
+  heard.searched = request.audioEnd;
+
+  QElapsedTimer timer;
+  timer.start ();
+  auto const stopped = [&] {
+    return m_shuttingDown.load (std::memory_order_relaxed) || !m_decodeEnabled.load (std::memory_order_relaxed); };
+  qint64 const windowStart = request.audioEnd - kFt2AsyncSampleCount;
+  if (request.audio.size () < kFt2AsyncSampleCount) return;
+  ftx::SlotResidual residual {std::vector<float> (request.audio.constBegin (), request.audio.constBegin () + kFt2AsyncSampleCount),
+                              ftx_subtract_ft2_c};
+  for (Heard::Decoded const& row : heard.decoded)
+    if (row.start < request.audioEnd)
+      {
+        auto part = row.signal;
+        part.start = static_cast<float> (row.start - windowStart) / kFt2SampleRate;
+        residual.add (std::move (part));
+      }
+  if (!residual.refit (3, stopped)) return;
+
+  std::vector<ftx::Sighting> const stations = findStations (request, residual.audio ());
+
+  int snrs[kFt2MaxLines] {}, naps[kFt2MaxLines] {}, votes[kFt2MaxLines] {}, nout = 0;
+  float dts[kFt2MaxLines] {}, freqs[kFt2MaxLines] {}, quals[kFt2MaxLines] {};
+  signed char bits77[kFt2MaxLines * kBitsPerMessage] {};
+  char decodeds[kFt2MaxLines * kDecodedChars] {};
+  for (int search = 0; search < searches; ++search)
+    {
+      if (stopped ()) return;
+      std::vector<short> const audio = residual.weighted (kSearches[search]);
+      int rs[kFt2MaxLines] {}, ra[kFt2MaxLines] {}, rn = 0;
+      float rt[kFt2MaxLines] {}, rf[kFt2MaxLines] {}, rq[kFt2MaxLines] {};
+      signed char rb[kFt2MaxLines * kBitsPerMessage] {};
+      char rm[kFt2MaxLines * kDecodedChars] {};
+      // No guesses on the QSO under way: these rows cannot answer it.
+      int nqsoprogress = 0, nfqso = qBound (0, request.nfqso, 5000);
+      auto const hiscall = to_fortran_field ({}, 12);
+      int nfa = qBound (0, request.nfa, 5000), nfb = qMax (nfa + 50, qBound (0, request.nfb, 5000));
+      int ndepth = qBound (1, request.ndepth & 7, 3), ncontest = qBound (0, request.ncontest, 16);
+      auto const mycall = to_fortran_field (request.mycall, 12);
+      {
+        QMutexLocker search_lock {&decodium::fortran::runtime_mutex ()};
+        ftx_ft2_set_second_search_c (1);
+        ftx_ft2_set_window_end_c (request.audioEnd);
+        ftx_ft2_async_decode_stage7_c (audio.data (), &nqsoprogress, &nfqso, &nfa, &nfb, &ndepth, &ncontest,
+                                       mycall.constData (), hiscall.constData (), rs, rt, rf, ra, rq, rb, rm, &rn);
+        ftx_ft2_set_second_search_c (0);
+        ftx_ft2_set_window_end_c (-1);
+      }
+      for (int i = 0; i < std::min (rn, kFt2MaxLines); ++i)
+        {
+          if (heard.known (windowStart + std::llround ((rt[i] + 0.5) * kFt2SampleRate), rf[i],
+                           decode_fallback (rm, i).simplified ())) continue;
+          int k = 0;
+          while (k < nout && std::memcmp (decodeds + k * kDecodedChars, rm + i * kDecodedChars, kDecodedChars) != 0) ++k;
+          if (k == nout)
+            {
+              if (nout == kFt2MaxLines) continue;
+              ++nout;
+              snrs[k] = rs[i]; dts[k] = rt[i]; freqs[k] = rf[i]; naps[k] = ra[i]; quals[k] = rq[i];
+              std::copy_n (rb + i * kBitsPerMessage, kBitsPerMessage, bits77 + k * kBitsPerMessage);
+              std::copy_n (rm + i * kDecodedChars, kDecodedChars, decodeds + k * kDecodedChars);
+            }
+          ++votes[k];
+        }
+    }
+  if (stopped ()) return;
+
+  int kept = 0;
+  std::vector<std::string> senders;   // of the rows read now
+  for (int k = 0; k < nout; ++k)
+    {
+      QString const text = decode_fallback (decodeds, k).simplified ();
+      if (!ftx::heard_calls ().believe (text.toStdString (), bits77 + k * kBitsPerMessage, votes[k], naps[k],
+                                        static_cast<double> (windowStart) / kFt2SampleRate + dts[k]))
+        {
+          qInfo ().noquote () << "[FT2AGAIN] waiting for a second sighting:" << text
+                              << "snr=" << snrs[k] << "hz=" << qRound (freqs[k]);
+          continue;
+        }
+      heard.add (windowStart, snrs[k], dts[k], freqs[k], bits77 + k * kBitsPerMessage, text);
+      if (std::string const sender = ftx::sender_of (text.toStdString (), bits77 + k * kBitsPerMessage); !sender.empty ())
+        senders.push_back (sender);
+      snrs[kept] = snrs[k]; dts[kept] = dts[k]; freqs[kept] = freqs[k]; naps[kept] = naps[k]; quals[kept] = quals[k];
+      std::copy_n (decodeds + k * kDecodedChars, kDecodedChars, decodeds + kept * kDecodedChars);
+      ++kept;
+    }
+  for (ftx::Sighting const& seen : stations)
+    {
+      if (kept == kFt2MaxLines || heard.known (windowStart + std::llround (seen.start * kFt2SampleRate), seen.hz, QString::fromStdString (seen.message))) continue;
+      // A station sends one message. The book does not look for the stations decoded in the slot,
+      // but it looked at this window before these rows were read.
+      if (std::find (senders.begin (), senders.end (), seen.sender) != senders.end ()) continue;
+      snrs[kept] = static_cast<int> (std::lround (seen.snr)); dts[kept] = seen.start - 0.5f; freqs[kept] = seen.hz;
+      naps[kept] = ftx::kStationBookType; quals[kept] = 1.f;
+      std::fill_n (decodeds + kept * kDecodedChars, kDecodedChars, ' ');
+      std::copy_n (seen.message.data (), std::min (seen.message.size (), static_cast<size_t> (kDecodedChars)), decodeds + kept * kDecodedChars);
+      ++kept;
+    }
+  if (!kept) return;
+  qInfo ().noquote () << QStringLiteral ("[FT2AGAIN] utc=%1 searches=%2 rows=%3 stations=%4 ms=%5")
+      .arg (request.nutc).arg (searches).arg (kept).arg (stations.size ()).arg (timer.elapsed ());
+  Q_EMIT asyncSecondSearchReady (build_rows (format_decode_utc (request.nutc), '~', kept, snrs, dts, freqs, naps, quals, decodeds),
+                                 request.dispatchMs, request.session);
+}
+
+// The stations heard in the past that call in the slot of this window, if it holds a whole one
+// that was not looked at yet. Seconds from the beginning of the window.
+std::vector<ftx::Sighting> FT2DecodeWorker::findStations (AsyncDecodeRequest const& request, std::vector<float> const& window)
+{
+  static bool const enabled = qEnvironmentVariable ("DECODIUM_FT2_STATION_BOOK") != QStringLiteral ("0");
+  static constexpr int kLongestMs = 250;
+  Heard& heard = *m_heard;
+  if (!enabled || heard.epoch <= 0) return {};
+  qint64 const begin = heard.time_of (request.audioEnd - kFt2AsyncSampleCount);
+  qint64 const slot = Heard::slot_before (begin + Heard::kEarlyMs), late = begin - slot;
+  if (late > Heard::kEarlyMs || slot == heard.booked) return {};
+  heard.booked = slot;
+
+  QElapsedTimer timer;
+  timer.start ();
+  qint64 const shift = late * kFt2SampleRate / 1000, size = static_cast<qint64> (window.size ());
+  std::vector<float> audio (window.size (), 0.f);
+  std::copy (window.begin () + std::max<qint64> (0, -shift), window.end () - std::max<qint64> (0, shift),
+             audio.begin () + std::max<qint64> (0, shift));
+  ftx::BookSearch search {};
+  search.low = static_cast<float> (qBound (0, request.nfa, 5000));
+  search.high = static_cast<float> (qMax (request.nfa + 50, qBound (0, request.nfb, 5000)));
+  search.last_start = static_cast<float> (size - kFt2SignalSamples) / kFt2SampleRate;
+  search.places = 500;
+  search.threads = std::max (1, active_decode_thread_limit ());
+  search.now = slot;
+  search.mine = request.mycall.trimmed ().toStdString ();
+  search.stop = [&] {
+    return m_shuttingDown.load (std::memory_order_relaxed) || !m_decodeEnabled.load (std::memory_order_relaxed)
+        || timer.elapsed () > kLongestMs; };
+  // Where the decoded signals are, by their samples. The clock is set again at every window: what
+  // decoded () was told with the clock of another window may be tens of ms from here, and nobody is
+  // looked for only within a quarter of a symbol of a decoded signal.
+  qint64 const windowStart = request.audioEnd - kFt2AsyncSampleCount;
+  for (Heard::Decoded const& row : heard.decoded)
+    search.taken.push_back ({row.signal.hz, static_cast<float> (row.start - windowStart + shift) / kFt2SampleRate});
+  std::vector<ftx::Sighting> result = ftx::ft2_book ().find (audio.data (), static_cast<int> (size), search);
+  for (ftx::Sighting& seen : result) seen.start -= static_cast<float> (late) / 1000.f;
+  return result;
 }
 
 void FT2DecodeWorker::decode (DecodeRequest const& request)
@@ -440,6 +717,7 @@ void FT2DecodeWorker::decode (DecodeRequest const& request)
       return;
     }
 
+  leaveBand (request.dialHz);
   short int iwave[kFt2AsyncSampleCount] {};
   int const copyCount = std::min (static_cast<int>(request.audio.size ()), static_cast<int>(kFt2AsyncSampleCount));
   if (copyCount > 0)
@@ -470,6 +748,8 @@ void FT2DecodeWorker::decode (DecodeRequest const& request)
   // depth 4|16): stesso pattern del decodeAsync, azzerata subito dopo.
   ftx_ft2_set_ap_hash_cache_c (request.apHashCache.constData (),
                                static_cast<int> (request.apHashCache.size ()));
+  // The window of a whole slot ends with it.
+  ftx_ft2_set_time_c (1000LL * (request.nutc / 10000 * 3600 + request.nutc / 100 % 100 * 60 + request.nutc % 100) + 3750);
   QElapsedTimer decodeTimer;
   decodeTimer.start ();
   ftx_ft2_async_decode_stage7_c (iwave, &nqsoprogress, &nfqso, &nfa, &nfb,

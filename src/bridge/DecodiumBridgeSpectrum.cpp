@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "DecodiumBridge.h"
 #include "Network/RemoteCommandServer.hpp"
 #include "Detector/FftCompat.hpp"
@@ -224,7 +225,7 @@ DecodiumBridge::PanadapterFrameResult DecodiumBridge::computePanadapterFrame(con
         }
     };
 
-    thread_local FftwWorkspace fft;
+    DECODIUM_THREAD_OBJECT (FftwWorkspace, fft, {});
     if (!fft.ensure(N))
         return {};
 

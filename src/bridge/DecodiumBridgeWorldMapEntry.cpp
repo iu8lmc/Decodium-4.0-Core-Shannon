@@ -152,7 +152,10 @@ void DecodiumBridge::replayWorldMapEntry(const QVariantMap& entry,
         }
     }
 
-    if (!entryGrid.isEmpty()) {
+    // A list-only row is drawn and nothing else: the remembered grid ends up in
+    // the QSO log, and the closed mark hides the path of the contact under way.
+    bool const listOnly = NativeDecodeSecondaryWork::isListOnly(entry);
+    if (!entryGrid.isEmpty() && !listOnly) {
         if (!gridOwnerCall.isEmpty()) {
             rememberWorldMapGrid(gridOwnerCall, entryGrid);
         }
@@ -216,7 +219,7 @@ void DecodiumBridge::replayWorldMapEntry(const QVariantMap& entry,
         remoteGrid = gridForMapCall(remoteCall);
         role = roleOutgoingFromMe;
         if (isEndOfQso && !remoteCall.isEmpty()) {
-            markWorldMapQsoClosed(remoteCall);
+            if (!listOnly) markWorldMapQsoClosed(remoteCall);
             role = roleBandOnly;
         }
         if (role != roleBandOnly && worldMapQsoPathSuppressed(remoteCall)) {
@@ -238,7 +241,7 @@ void DecodiumBridge::replayWorldMapEntry(const QVariantMap& entry,
         remoteGrid = gridForMapCall(remoteCall);
         role = roleIncomingToMe;
         if (isEndOfQso && !remoteCall.isEmpty()) {
-            markWorldMapQsoClosed(remoteCall);
+            if (!listOnly) markWorldMapQsoClosed(remoteCall);
             role = roleBandOnly;
         }
         if (role != roleBandOnly && worldMapQsoPathSuppressed(remoteCall)) {
@@ -277,7 +280,7 @@ void DecodiumBridge::replayWorldMapEntry(const QVariantMap& entry,
         remoteGrid = gridForMapCall(remoteCall);
     }
 
-    if (isEndOfQso && !remoteCall.isEmpty()) {
+    if (isEndOfQso && !remoteCall.isEmpty() && !listOnly) {
         markWorldMapQsoClosed(remoteCall);
     }
     if (remoteCall.isEmpty()) {

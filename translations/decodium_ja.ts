@@ -8960,6 +8960,21 @@ type live.</source>
         <source>DXCC</source>
         <translation>DXCC</translation>
     </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="450"/>
+        <source>List only</source>
+        <translation>リストのみ</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="314"/>
+        <source>SOURCE</source>
+        <translation>ソース</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="451"/>
+        <source>Unknown</source>
+        <translation>不明</translation>
+    </message>
 </context>
 <context>
     <name>HRDTransceiver</name>
@@ -30664,6 +30679,26 @@ QSO 中に余分な CPU を消費します。デフォルト: ON。</translation
         <location filename="../qml/decodium/components/SignalRxPanel.qml" line="482"/>
         <source>No RX-frequency decodes</source>
         <translation>受信周波数のデコードはありません</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="479"/>
+        <source>List only</source>
+        <translation>リストのみ</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="330"/>
+        <source>SOURCE</source>
+        <translation>ソース</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="332"/>
+        <source>MESSAGE</source>
+        <translation>メッセージ</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="480"/>
+        <source>Unknown</source>
+        <translation>不明</translation>
     </message>
 </context>
 <context>

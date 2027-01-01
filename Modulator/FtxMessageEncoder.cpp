@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "FtxMessageEncoder.hpp"
 #include "Detector/FtxQ65Core.hpp"
 #include "FtxFst4LdpcData.hpp"
@@ -24,6 +25,8 @@ void legacy_pack77_pack_c (char const msg0[37], int* i3, int* n3,
 void legacy_pack77_unpack_c (char const c77[77], int received,
                              char msgsent[37], bool* success);
 void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int* n22);
+void legacy_pack77_save_heard_hash_call_c (char const c13[13]);
+void legacy_pack77_save_logged_hash_call_c (char const c13[13]);
 int legacy_pack77_hash_call_bits_c (char const c13[13], int bits, int* hash_out);
 void legacy_pack77_pack28_c (char const c13[13], int* n28, bool* success);
 void legacy_pack77_unpack28_c (int n28, char c13[13], bool* success);
@@ -1541,7 +1544,8 @@ Maybe<QByteArray> unpack77_cpp (MessageBits77 const& bits, int i3, int n3,
         {
           msg += QStringLiteral ("R ");
         }
-      msg += QStringLiteral ("5%19 ").arg (irpt + 2, 1, 10, QLatin1Char ('0'));
+      // Not "5%19 ": arg () would take it for its nineteenth place, and eat the 9.
+      msg += QStringLiteral ("5%1").arg (irpt + 2) + QStringLiteral ("9 ");
       if (nexch > 8000)
         {
           int const imult = nexch - 8000;
@@ -3065,6 +3069,8 @@ void Decode77Context::clear ()
 {
   std::fill (m_calls10.begin (), m_calls10.end (), QString {});
   std::fill (m_calls12.begin (), m_calls12.end (), QString {});
+  m_heard10.fill (false);
+  m_heard12.fill (false);
   m_hash22.clear ();
   m_calls22.clear ();
   m_recentCalls.clear ();
@@ -3183,6 +3189,32 @@ void Decode77Context::saveHashCall (QString const& call)
       m_hash22.removeLast ();
       m_calls22.removeLast ();
     }
+}
+
+void Decode77Context::saveHeardHashCall (QString const& call)
+{
+  saveHashCall (call);
+  QString const cw = normalize_hash_callsign (call);
+  Maybe<int> h10 = ihashcall_cpp (cw, 10);
+  Maybe<int> h12 = ihashcall_cpp (cw, 12);
+  if (h10.ok && h10.value >= 0 && h10.value < m_calls10.size () && m_calls10[h10.value] == cw)
+    m_heard10[h10.value] = true;
+  if (h12.ok && h12.value >= 0 && h12.value < m_calls12.size () && m_calls12[h12.value] == cw)
+    m_heard12[h12.value] = true;
+}
+
+void Decode77Context::saveLoggedHashCall (QString const& call)
+{
+  QString const cw = normalize_hash_callsign (call);
+  Maybe<int> h10 = ihashcall_cpp (cw, 10);
+  Maybe<int> h12 = ihashcall_cpp (cw, 12);
+  bool const keep10 = h10.ok && h10.value >= 0 && h10.value < m_calls10.size () && m_heard10[h10.value];
+  bool const keep12 = h12.ok && h12.value >= 0 && h12.value < m_calls12.size () && m_heard12[h12.value];
+  QString const heard10 = keep10 ? m_calls10[h10.value] : QString {};
+  QString const heard12 = keep12 ? m_calls12[h12.value] : QString {};
+  saveHashCall (call);
+  if (keep10) m_calls10[h10.value] = heard10;
+  if (keep12) m_calls12[h12.value] = heard12;
 }
 
 void Decode77Context::addRecentCall (QString const& callsign)
@@ -3444,8 +3476,8 @@ DecodedMessage decode77 (QByteArray const& msgbits, int i3, int n3,
 
 namespace
 {
-thread_local decodium::txmsg::Decode77Context g_legacy_pack77_context;
-thread_local QString g_legacy_pack77_dxbase;
+DECODIUM_THREAD_OBJECT (decodium::txmsg::Decode77Context, g_legacy_pack77_context, {});
+DECODIUM_THREAD_OBJECT (QString, g_legacy_pack77_dxbase, {});
 
 QString from_fixed_chars (char const* data, int length)
 {
@@ -6889,6 +6921,18 @@ void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int
   if (n10 && h10.ok) *n10 = h10.value;
   if (n12 && h12.ok) *n12 = h12.value;
   if (n22 && h22.ok) *n22 = h22.value;
+}
+
+void legacy_pack77_save_heard_hash_call_c (char const c13[13])
+{
+  QString const call = normalized_call_from_fixed (c13, 13);
+  if (call.size () >= 3) g_legacy_pack77_context.saveHeardHashCall (call);
+}
+
+void legacy_pack77_save_logged_hash_call_c (char const c13[13])
+{
+  QString const call = normalized_call_from_fixed (c13, 13);
+  if (call.size () >= 3) g_legacy_pack77_context.saveLoggedHashCall (call);
 }
 
 int legacy_pack77_hash_call_bits_c (char const c13[13], int bits, int* hash_out)

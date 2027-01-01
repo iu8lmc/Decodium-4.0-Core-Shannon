@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "QtWorkerThread.hpp"
+
 #include "SstvRxRuntime.h"
 #include "SstvWavPcmReader.h"
 
@@ -18,7 +20,7 @@
 namespace decodium::sstv {
 
 // Owner-thread facade for deterministic WAV replay through the one native RX
-// runtime. File I/O and PCM conversion live on a dedicated std::thread; audio
+// runtime. File I/O and PCM conversion live on a dedicated thread; audio
 // blocks cross into SstvRxRuntime only through its direct, bounded producer
 // API. No QVector audio is ever posted through the Qt event queue.
 class SstvWavReplayController final : public QObject
@@ -170,7 +172,7 @@ private:
     quint64 m_durationMs {0U};
     quint64 m_sessionId {0U};
 
-    std::thread m_worker;
+    decodium::QtWorkerThread m_worker;
     std::atomic_bool m_workerRunning {false};
     std::atomic_bool m_cancelRequested {false};
     std::atomic_bool m_progressPostPending {false};

@@ -37,7 +37,14 @@ public:
 
   // true se e' una trasmissione nuova (va mostrata), false se e' gia' stata
   // vista. start e now sono in secondi, sulla stessa scala assoluta.
-  bool admit (Text const& message, double freq_hz, double start, double now)
+  // A message recognised from memory has not been read, what the second search finds
+  // is only shown, and the ordinary decode marks some of its rows as doubtful. The
+  // first better copy of the same transmission still has to be handled: true again,
+  // and *before tells what the list already has of it. The message comes without the
+  // mark.
+  enum Worth {Unseen, Recognised, OnlyShown, Doubtful, Read};
+  bool admit (Text const& message, double freq_hz, double start, double now,
+              Worth worth = Read, Worth* before = nullptr)
   {
     while (!m_entries.empty () && now - m_entries.front ().seen > kRetentionSec) m_entries.pop_front ();
     for (auto& e : m_entries)
@@ -45,9 +52,12 @@ public:
           && std::abs (e.start - start) <= kStartToleranceSec)
         {
           e.seen = now;
-          return false;
+          if (worth <= e.worth) return false;
+          if (before) *before = e.worth;
+          e.worth = worth;
+          return true;
         }
-    m_entries.push_back ({message, freq_hz, start, now});
+    m_entries.push_back ({message, freq_hz, start, now, worth});
     return true;
   }
 
@@ -60,6 +70,7 @@ private:
     double freq;
     double start;
     double seen;
+    Worth worth;
   };
   std::deque<Entry> m_entries;
 };

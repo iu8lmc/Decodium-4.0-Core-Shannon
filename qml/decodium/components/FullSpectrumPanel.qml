@@ -70,7 +70,7 @@ Item {
     readonly property int wDb:   34
     readonly property int wDt:   compact ? 40 : 46
     readonly property int wFreq: 46
-    readonly property int wSource: compact ? 64 : 92
+    readonly property int wSource: compact ? 64 : 93
     readonly property int gap:   8
     readonly property int wDxcc: compact ? 0 : Math.min(180, Math.max(90, Math.round(width * 0.20)))
 
@@ -447,7 +447,8 @@ Item {
                 Item { Layout.preferredWidth: root.gap }
                 Text {
                     visible: root.showDecodeProvenance
-                    text: !modelData ? "" : (del.entry.provenance || del.entry.source || qsTr("Unknown"))
+                    text: !modelData ? "" : del.entry.ft8ListOnly === true ? qsTr("List only")
+                                            : (del.entry.provenance || del.entry.source || qsTr("Unknown"))
                     color: !modelData ? root.cTextDim : root.cCyan
                     font.pixelSize: Math.max(8, root.fSize - 1); font.family: decodiumMonoFontFamily
                     elide: Text.ElideRight
@@ -459,6 +460,7 @@ Item {
                     color: root.decodeMessageColor(del.entry)
                     font.pixelSize: root.fSize; font.family: decodiumMonoFontFamily
                     font.bold: root.decodeMessageBold(del.entry)
+                    font.italic: !!modelData && del.entry.recognised === true
                     font.strikeout: !!modelData
                                         && (del.entry.isB4 === true || del.entry.dxIsWorked === true)
                                         && !!root.bridge

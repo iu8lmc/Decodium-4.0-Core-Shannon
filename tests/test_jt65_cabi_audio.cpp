@@ -34,5 +34,7 @@ int main(int argc,char**argv)
   add(rshift.data(),sizeof(rshift));add(rflip.data(),sizeof(rflip));add(rwidth.data(),sizeof(rwidth));add(decoded.data(),sizeof(decoded));
   add(rft.data(),sizeof(rft));add(rqual.data(),sizeof(rqual));add(rnsmo.data(),sizeof(rnsmo));add(rnsum.data(),sizeof(rnsum));add(avgLines.data(),sizeof(avgLines));
   bool const unchanged=inputBefore==digest();std::printf("records=%d average=%d input_unchanged=%d state=%s\n",nrecords,navg,unchanged,stateHash.result().toHex().constData());bool found=false;for(int i=0;i<nrecords;++i){QByteArray text(decoded[i].data(),22);std::printf("%d %d %.3f %s\n",rfreq[i],rsnr[i],double(rdt[i]),text.constData());if(text.contains("CQ K1ABC FN42"))found=true;}
-  if(!unchanged)return 5;if(argc==1&&!found)return 6;return 0;
+  if(!unchanged)return 5;
+  if(argc==1&&!found)return 6;
+  return 0;
 }

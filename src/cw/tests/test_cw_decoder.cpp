@@ -266,6 +266,30 @@ private slots:
         QVERIFY2(text.trimmed().isEmpty(), qPrintable(text));
     }
 
+    void findsHighPitchedStations_data()
+    {
+        QTest::addColumn<int>("hz");
+        for (int hz : {300, 700, 1190, 1250, 1500, 1800, 2200, 2500, 2800})
+            QTest::newRow(qPrintable(QString::number(hz))) << hz;
+    }
+    void findsHighPitchedStations()
+    {
+        QFETCH(int, hz);
+        constexpr int rate = 12000;
+        CwDecoder decoder(rate);
+        const auto audio = morseAudio(QStringLiteral("CQ CQ TEST DE IU8LMC IU8LMC"), 20, rate, hz);
+        QString text;
+        int marker = 0;
+        for (int i = 0; i < audio.size(); i += 512) {
+            text += decoder.feed(audio.constData() + i, qMin(512, audio.size() - i));
+            if (const int tone = decoder.newMarkerTone())
+                marker = tone;
+        }
+        text += decoder.flush();
+        QVERIFY2(text.contains(QStringLiteral("IU8LMC")), qPrintable(text));
+        QVERIFY2(qAbs(marker - hz) <= 16, qPrintable(QString::number(marker)));
+    }
+
     void listensOnlyWhereItIsTold()
     {
         // Col tono fissato non va a cercare: ascolta li' e basta.

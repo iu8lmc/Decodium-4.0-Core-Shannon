@@ -8957,6 +8957,21 @@ type live.</source>
         <source>DXCC</source>
         <translation>DXCC</translation>
     </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="450"/>
+        <source>List only</source>
+        <translation>僅清單</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="314"/>
+        <source>SOURCE</source>
+        <translation>來源</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/FullSpectrumPanel.qml" line="451"/>
+        <source>Unknown</source>
+        <translation>未知</translation>
+    </message>
 </context>
 <context>
     <name>HRDTransceiver</name>
@@ -30662,6 +30677,26 @@ QSO 期間耗用額外 CPU。預設：ON。</translation>
         <location filename="../qml/decodium/components/SignalRxPanel.qml" line="482"/>
         <source>No RX-frequency decodes</source>
         <translation>接收頻率上沒有解碼</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="479"/>
+        <source>List only</source>
+        <translation>僅清單</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="330"/>
+        <source>SOURCE</source>
+        <translation>來源</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="332"/>
+        <source>MESSAGE</source>
+        <translation>訊息</translation>
+    </message>
+    <message>
+        <location filename="../qml/decodium/components/SignalRxPanel.qml" line="480"/>
+        <source>Unknown</source>
+        <translation>未知</translation>
     </message>
 </context>
 <context>

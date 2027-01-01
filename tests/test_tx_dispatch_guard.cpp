@@ -1,4 +1,5 @@
 #include <QFile>
+#include <QRegularExpression>
 #include <QtTest>
 
 namespace {
@@ -77,6 +78,10 @@ private slots:
     void txPowerWheelUsesHeldRightButtonState();
     void enteringCwPreservesTheOperatorDial();
     void cwExitVerifiesRadioModeAfterStartupCw();
+    void automaticCallsUseTheAudioFrequency();
+    void listOnlyRowsLeaveNoTrace();
+    void recognisedMessagesCallNobody();
+    void aCallWithoutLocatorIsAnswered();
 };
 
 void TestTxDispatchGuard::commonGuardIsWiredIntoTxEntryPoints()
@@ -391,6 +396,114 @@ void TestTxDispatchGuard::cwExitVerifiesRadioModeAfterStartupCw()
     QVERIFY(desiredMerge > guardedMerge);
     QVERIFY(manager.contains(QStringLiteral(
         "Crossed CAT update kept for telemetry; desired state preserved")));
+}
+
+void TestTxDispatchGuard::automaticCallsUseTheAudioFrequency()
+{
+    // Field 3 of a parsed row counts from the bottom of the decode range, 200 Hz
+    // by default. RX must go where the station is, like after a double click: field 7.
+    const QRegularExpression relative(
+        QStringLiteral("\\bf(ields)?(\\[3\\]|\\.(at|value)\\(3\\))"));
+    for (const char* name : {"AutoCallSelect", "ResumeReply", "TargetCallSettings"}) {
+        const QString source = readSource(
+            QStringLiteral("src/bridge/DecodiumBridge%1.cpp").arg(QLatin1String(name)));
+        QVERIFY2(source.contains(QStringLiteral("processDecodeDoubleClick(")), name);
+        QVERIFY2(source.contains(QStringLiteral("value(7).toInt()")), name);
+        QVERIFY2(!relative.match(source).hasMatch(), name);
+    }
+}
+
+void TestTxDispatchGuard::listOnlyRowsLeaveNoTrace()
+{
+    // Rows of the second search are drawn and nothing else: they must not change
+    // what the application does with the ordinary decodes that follow.
+    const QString ft8Ready = readSource(QStringLiteral("src/bridge/DecodiumBridgeFt8Ready.cpp"));
+    const QString ft2Ready = readSource(QStringLiteral("src/bridge/DecodiumBridgeFt2AsyncReady.cpp"));
+    QVERIFY(ft8Ready.contains(QRegularExpression(QStringLiteral(
+        "\"ft8-ui\"\\),\\s*&reportConflictReason,\\s*!rowListOnly\\)"))));
+    QVERIFY(ft2Ready.contains(QRegularExpression(QStringLiteral(
+        "\"ft2-ui\"\\),\\s*&reportConflictReason,\\s*!rowListOnly\\)"))));
+
+    const QString ghostFilter = readSource(QStringLiteral("src/bridge/DecodiumBridgeGhostFilter.cpp"));
+    QVERIFY(ghostFilter.contains(QStringLiteral("isListOnly(entry) ? listOnly : ordinary;")));
+    QVERIFY(ghostFilter.contains(QStringLiteral("own.add(")) && !ghostFilter.contains(QStringLiteral("ordinary.add(")));
+
+    // Once the message has been read the row counts, also when a filter hides the new ones.
+    const QString dedup = readSource(QStringLiteral("src/bridge/DecodiumBridgeDecodeDedup.cpp"));
+    QVERIFY(dedup.contains(QRegularExpression(QStringLiteral(
+        "    if \\(NativeDecodeSecondaryWork::promote\\(m_decodeList, [^{]*\\{[^}]*\\} else if \\(visible\\)"))));
+
+    const QString worldMap = readSource(QStringLiteral("src/bridge/DecodiumBridgeWorldMapEntry.cpp"));
+    QVERIFY(worldMap.contains(QStringLiteral("if (!entryGrid.isEmpty() && !listOnly)")));
+
+    // A slow FT4 second search is not a late decode.
+    const QString backlog = functionBody(
+        readSource(QStringLiteral("src/bridge/DecodiumBridgeDecodeBacklog.cpp")),
+        QStringLiteral("bool DecodiumBridge::ft4LiveDecodeBacklogActive("), QStringLiteral("\n}\n"));
+    QVERIFY(backlog.contains(QStringLiteral("m_ft8DeepInTxSerials.contains(serial)")));
+    QCOMPARE(ft8Ready.count(QStringLiteral("if (ft4LiveCallback && elapsedMs")), qsizetype(3));
+}
+
+void TestTxDispatchGuard::recognisedMessagesCallNobody()
+{
+    // A message that was recognised from memory proves that the station is still there. It must
+    // not start a call, open a slot or close a QSO: each way into a transmission asks first.
+    const QString rule = QStringLiteral("isRecognisedDecode(");
+    const struct { const char* file; const char* function; const char* before; } ways[] = {
+        {"AutoCallSelect", "bool DecodiumBridge::tryAutoCallFromRows(", "fields.at(4)"},
+        {"ResumeReply", "bool DecodiumBridge::tryResumeQsoOnReply(", "f[4]"},
+        {"TargetCallSettings", "bool DecodiumBridge::targetCallRowsContainTarget(", "f[4]"},
+        {"MamCaller", "void DecodiumBridge::maybeEnqueueMamCallerFromDecode(", "enqueue"},
+        {"MamIngest", "void DecodiumBridge::mamIngestDecode(", "mayFeedRescuedDecodeToSequencer("},
+        {"AutoSequence", "void DecodiumBridge::autoSequenceStep(", "mayFeedRescuedDecodeToSequencer("},
+        {"WaitPounce", "bool DecodiumBridge::tryStartWaitPounceFromEntry(", "return false;"},
+    };
+    for (auto const& way : ways) {
+        const QString source = readSource(
+            QStringLiteral("src/bridge/DecodiumBridge%1.cpp").arg(QLatin1String(way.file)));
+        const qsizetype start = source.indexOf(QLatin1String(way.function));
+        QVERIFY2(start >= 0, way.file);
+        const qsizetype asked = source.indexOf(rule, start);
+        const qsizetype used = source.indexOf(QLatin1String(way.before), start);
+        QVERIFY2(asked > start && used > start, way.file);
+        QVERIFY2(asked < used || QLatin1String(way.file) == QLatin1String("WaitPounce"), way.file);
+    }
+    // Nor may it prepare one: to the rest of the bridge it is a list-only row, in every pass,
+    // and only a message that the sequencer has used wakes the transmitter.
+    for (const char* name : {"Ft8Ready", "Ft2AsyncReady"}) {
+        const QString source = readSource(
+            QStringLiteral("src/bridge/DecodiumBridge%1.cpp").arg(QLatin1String(name)));
+        QVERIFY2(source.contains(QRegularExpression(QStringLiteral(
+            "bool const rowListOnly = \\w+ \\|\\| (recognised|isRecognisedDecode\\(f\\.value\\(5\\)\\));"))), name);
+        QVERIFY2(source.contains(QStringLiteral("recognisedMessageCounts(")), name);
+    }
+    QVERIFY(readSource(QStringLiteral("src/bridge/DecodiumBridgeMamIngest.cpp")).contains(
+        QRegularExpression(QStringLiteral("s\\.lastHeardMs = nowMs;\\s*if \\(recognised\\) return;"))));
+    QVERIFY(functionBody(readSource(QStringLiteral("src/bridge/DecodiumBridgePskReporter.cpp")),
+                         QStringLiteral("void DecodiumBridge::maybeQueuePskReporterSpot("),
+                         QStringLiteral("\n}\n")).contains(QStringLiteral("isListOnly(entry)")));
+
+    const QString rules = readSource(QStringLiteral("src/bridge/DecodeValidationRules.cpp"));
+    QVERIFY(rules.contains(QStringLiteral("QLatin1String(\"8\")")) && rules.contains(QStringLiteral("QLatin1String(\"9\")")));
+    // The old window, which decodes FT4 on macOS, takes every row as read.
+    QVERIFY(functionBody(readSource(QStringLiteral("widgets/mainwindow.cpp")),
+                         QStringLiteral("void MainWindow::processFt4DecodedRows ("), QStringLiteral("readFromStdout"))
+                .contains(QStringLiteral("!row.endsWith (QStringLiteral (\" a8\"))")));
+}
+
+void TestTxDispatchGuard::aCallWithoutLocatorIsAnswered()
+{
+    // "<K1ABC> II8IHBC" has no room for the locator, and FT8 and FT4 bring it without brackets.
+    // The list shows it, the sequence, MAM and a double click answer with the report.
+    QVERIFY(readSource(QStringLiteral("src/bridge/DecodiumBridgeDecodeSemantic.cpp")).contains(
+        QStringLiteral("callAlone = tokens.size() == 2 && (hashedCallInMessage || tokenIsMine(0));")));
+    QVERIFY(functionBody(readSource(QStringLiteral("src/bridge/DecodiumBridgeAutoSequence.cpp")),
+                         QStringLiteral("} else if (calledWithoutLocator && "), QStringLiteral("} else"))
+                .contains(QStringLiteral("nextTx = 2;")));
+    QVERIFY(readSource(QStringLiteral("src/bridge/DecodiumBridgeMamIngest.cpp")).contains(
+        QStringLiteral("if (!hasGrid && !plainReportReply && tokens.size() > 2) {")));
+    QVERIFY(readSource(QStringLiteral("src/bridge/DecodiumBridgeDecodeClick.cpp")).contains(
+        QStringLiteral("if (parts.size() == 2 && incomingDirectedToMe) newCurrentTx = 2;")));
 }
 
 QTEST_MAIN(TestTxDispatchGuard)

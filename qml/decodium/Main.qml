@@ -11619,6 +11619,7 @@ NumberAnimation {
                                                             cellText: mainWindow.fsCellText(fsRowEmbedded.entry, fsCellE.col.id)
                                                             color: mainWindow.fsCellColor(fsRowEmbedded.entry, fsCellE.col.id, fsRowEmbedded.highlightHex, fsRowEmbedded.baseHighlightHex)
                                                             font.bold: mainWindow.fsCellBold(fsRowEmbedded.entry, fsCellE.col.id)
+                                                            font.italic: fsCellE.col.id === "msg" && fsRowEmbedded.entry.recognised === true
                                                             font.strikeout: fsCellE.col.id === "msg" ? decodePanel.decodeEntryStrikeout(fsRowEmbedded.entry) : false
                                                             horizontalAlignment: fsCellE.meta.align === "right" ? Text.AlignRight : Text.AlignLeft
                                                         }
@@ -17566,6 +17567,7 @@ NumberAnimation {
                                             cellText: mainWindow.fsCellText(fsRowFloating.entry, fsCellF.col.id)
                                             color: mainWindow.fsCellColor(fsRowFloating.entry, fsCellF.col.id, fsRowFloating.highlightHex, fsRowFloating.baseHighlightHex)
                                             font.bold: mainWindow.fsCellBold(fsRowFloating.entry, fsCellF.col.id)
+                                            font.italic: fsCellF.col.id === "msg" && fsRowFloating.entry.recognised === true
                                             font.strikeout: fsCellF.col.id === "msg" ? decodePanel.decodeEntryStrikeout(fsRowFloating.entry) : false
                                             horizontalAlignment: fsCellF.meta.align === "right" ? Text.AlignRight : Text.AlignLeft
                                         }

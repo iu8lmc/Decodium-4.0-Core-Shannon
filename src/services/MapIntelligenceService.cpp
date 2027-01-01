@@ -4893,6 +4893,8 @@ MapIntelligenceService::liveSpotFromEntry(const QVariantMap& entry,
     spot.isCq = entry.value(QStringLiteral("isCQ")).toBool()
         || spot.message.compare(QStringLiteral("CQ"), Qt::CaseInsensitive) == 0
         || spot.message.startsWith(QStringLiteral("CQ "), Qt::CaseInsensitive);
+    spot.listOnly = entry.value(QStringLiteral("ft8ListOnly")).toBool()
+        || entry.value(QStringLiteral("recognised")).toBool();
     spot.observedMs = entry.value(QStringLiteral("timestamp")).toLongLong();
     if (spot.observedMs <= 0) {
         spot.observedMs = QDateTime::currentMSecsSinceEpoch();
@@ -7795,7 +7797,8 @@ bool MapIntelligenceService::appendLiveSpots(const QString& databasePath,
             db.rollback();
             return false;
         }
-        if (!visibleSpot) {
+        // A list-only decode is drawn, but it raises no alert.
+        if (!visibleSpot || spot.listOnly) {
             continue;
         }
 

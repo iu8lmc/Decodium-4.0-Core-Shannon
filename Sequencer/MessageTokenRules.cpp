@@ -230,12 +230,13 @@ bool isDirectedCqModifierToken(QString const& token)
 }
 
 
-bool isFt8FourLetterCq(QString const& mode, QString const& message)
+bool isFourLetterCq(QString const& mode, QString const& message)
 {
-    if (mode != QStringLiteral("FT8"))
+    // FT4 and FT2 send the same 77 bits as FT8: "CQ WWDX" in a contest is as real there.
+    if (mode != QStringLiteral("FT8") && mode != QStringLiteral("FT4") && mode != QStringLiteral("FT2"))
         return false;
 
-    // FT8 type 1/2 permits any four A-Z letters after CQ. Check the raw
+    // Type 1/2 permits any four A-Z letters after CQ. Check the raw
     // message so that "<YOTA>" or a malformed tail cannot become a tag
     // through call normalisation. The optional ? and AP suffix are local.
     static const QRegularExpression form {
@@ -499,7 +500,11 @@ bool isSpecialEventStyleCallsignToken(QString const& token)
 
     }
 
-    if (!hasLetter || !hasDigit || digitCount < 2
+    // A special event call can also spell a word after its only digit (II8IHBC, AM3MERCE,
+    // PC6REMOTE). No more than six letters and nothing around the call: the noise that passes
+    // for a type 4 message has eleven random characters there.
+    static const QRegularExpression wordAfterDigit {R"(\A[A-Z]{1,2}[0-9][A-Z]{4,6}\z)"};
+    if (!hasLetter || !hasDigit || (digitCount < 2 && !wordAfterDigit.match(t).hasMatch())
 
         || (!hasLetterBeforeDigit && !hasDigitLetterPrefix)
 

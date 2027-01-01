@@ -3,6 +3,7 @@
 #include "Modulator/Modulator.hpp"
 #include "DecoPortRigDriver.h"
 #include "DecodiumDecoPortGateway.h"
+#include "Detector/FtxStationLog.hpp"
 #include "src/rtl/RtlSdrAudioOutput.h"
 #if DECODIUM_HAS_SSTV
 #include "src/sstv/integration/SstvRxRuntime.h"
@@ -68,6 +69,7 @@ DecodiumBridge::~DecodiumBridge()
             }
         }
     };
+    m_stationLog.reset();
     safeQuitThread(m_workerThread,       "ft8");
     safeQuitThread(m_workerThreadFt2,    "ft2");
     safeQuitThread(m_workerThreadFt4,    "ft4");

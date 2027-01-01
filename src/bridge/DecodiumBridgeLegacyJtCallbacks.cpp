@@ -10,6 +10,7 @@ QString decodiumBridgeDedupKey(const QString&, const QString&, const QString&);
 void DecodiumBridge::onFt4DecodeReady(quint64 serial, QStringList rows)
 {
     onFt8DecodeReady(serial, rows);
+    dispatchFt4SecondSearch(serial);
 }
 
 void DecodiumBridge::onQ65DecodeReady(quint64 serial, QStringList rows)

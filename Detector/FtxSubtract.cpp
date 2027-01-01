@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "PrimeProfile.hpp"
 #include "PrimeSic.hpp"
 #include <cstdio>
@@ -243,25 +244,25 @@ struct Ft4ComplexFft
 
 Ft8ComplexFft& complex_fft ()
 {
-  thread_local Ft8ComplexFft fft;
+  DECODIUM_THREAD_OBJECT (Ft8ComplexFft, fft, {});
   return fft;
 }
 
 Ft8RealFft& real_fft ()
 {
-  thread_local Ft8RealFft fft;
+  DECODIUM_THREAD_OBJECT (Ft8RealFft, fft, {});
   return fft;
 }
 
 Ft2ComplexFft& ft2_complex_fft ()
 {
-  thread_local Ft2ComplexFft fft;
+  DECODIUM_THREAD_OBJECT (Ft2ComplexFft, fft, {});
   return fft;
 }
 
 Ft4ComplexFft& ft4_complex_fft ()
 {
-  thread_local Ft4ComplexFft fft;
+  DECODIUM_THREAD_OBJECT (Ft4ComplexFft, fft, {});
   return fft;
 }
 
@@ -293,7 +294,7 @@ struct Ft2SubtractWorkspace
 
 Ft2SubtractWorkspace& ft2_workspace ()
 {
-  thread_local Ft2SubtractWorkspace state;
+  DECODIUM_THREAD_OBJECT (Ft2SubtractWorkspace, state, {});
   return state;
 }
 
@@ -304,7 +305,7 @@ struct Ft4SubtractWorkspace
 
 Ft4SubtractWorkspace& ft4_workspace ()
 {
-  thread_local Ft4SubtractWorkspace state;
+  DECODIUM_THREAD_OBJECT (Ft4SubtractWorkspace, state, {});
   return state;
 }
 

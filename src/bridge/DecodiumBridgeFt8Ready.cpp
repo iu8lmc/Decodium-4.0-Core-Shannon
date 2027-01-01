@@ -21,11 +21,11 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QScopeGuard>
-#include <QScopedValueRollback>
 #include <QSet>
 #include <QStandardPaths>
 #include <utility>
 using namespace decodium::seq;
+using decodium::decode_validation::isRecognisedDecode;
 using decodium::decode_validation::isValidDecode;
 static constexpr int kNativeDecodeDedupFreqToleranceHz = 5;
 using namespace decodium::decode_message;
@@ -39,6 +39,12 @@ int decodiumBridgeAdaptiveInteractiveFtThreadCount(int);
 #define decodeDedupKey decodiumBridgeDedupKey
 #define decodeMirrorSemanticKey decodiumBridgeMirrorSemanticKey
 #define adaptiveInteractiveFtThreadCount decodiumBridgeAdaptiveInteractiveFtThreadCount
+
+static bool ft8SecondSearchEnabled()
+{
+    static bool const enabled = qEnvironmentVariable("DECODIUM_FT8_SECOND_SEARCH").trimmed() != QStringLiteral("0");
+    return enabled;
+}
 
 void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, double dt,
                                          int hz, double quality, qint64 dialHz)
@@ -64,7 +70,9 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
     ensureNativeDecodeDedupIndex();
     for (int delta = -kNativeDecodeDedupFreqToleranceHz;
          delta <= kNativeDecodeDedupFreqToleranceHz; ++delta) {
-        if (m_nativeDecodeDedupKeys.contains(decodeDedupKey(utc, QString::number(hz + delta), message)))
+        QString const key = decodeDedupKey(utc, QString::number(hz + delta), message);
+        if (m_nativeDecodeDedupKeys.contains(key)
+            || m_nativeDecodeDedupKeys.contains(NativeDecodeSecondaryWork::dedupKey(key, true)))
             return;
     }
     // Legacy widget deltas go straight into the visible history and do not
@@ -85,15 +93,9 @@ void DecodiumBridge::onPrimeLateRecovery(QString utc, QString message, int snr, 
     QString const db = QString::number(snr);
     QString const offset = QString::number(dt, 'f', 1);
     QString const score = QString::number(quality);
-    {
-        // Consult the normal conflict guard without making a late report
-        // suppress a future live exchange.
-        QScopedValueRollback savedTimes(m_recentDirectedReportDecodeMs);
-        QScopedValueRollback savedMessages(m_recentDirectedReportDecodeMessage);
-        if (shouldSuppressConflictingDirectedReportDecode(
-                {utc, db, offset, freq, message, aptype, score, freq}, QStringLiteral("prime-late")))
-            return;
-    }
+    if (shouldSuppressConflictingDirectedReportDecode(
+            {utc, db, offset, freq, message, aptype, score, freq}, QStringLiteral("prime-late"), nullptr, false))
+        return;
 
     QVariantMap entry;
     entry["time"] = utc;
@@ -234,14 +236,17 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     // before the next early pass. Treating a healthy 2.5-3.5 s depth-3 pass
     // as pressure needlessly disabled DEEP on capable 8-thread systems.
     // Keep one second of scheduling headroom and match the backlog threshold.
-    if (serialMode == QStringLiteral("FT4") && elapsedMs > 5000) {
+    // The second search (list only) uses the idle time: it is never late.
+    bool const ft4LiveCallback = serialMode == QStringLiteral("FT4")
+        && !m_ft8DeepInTxSerials.contains(serial);
+    if (ft4LiveCallback && elapsedMs > 5000) {
         activateFt4LatencyGuard(QDateTime::currentMSecsSinceEpoch(),
                                 QStringLiteral("slow callback serial=%1 elapsedMs=%2 rows=%3")
                                     .arg(serial)
                                     .arg(elapsedMs)
                                     .arg(rows.size()));
     }
-    if (serialMode == QStringLiteral("FT4") && elapsedMs > 9000) {
+    if (ft4LiveCallback && elapsedMs > 9000) {
         ++m_ft4LateCallbackStreak;
         activateFt4AdaptiveCpuLimit(QDateTime::currentMSecsSinceEpoch(),
                                     QStringLiteral("late callback serial=%1 elapsedMs=%2 rows=%3")
@@ -255,7 +260,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         forgetDecodeSerial();
         return;
     }
-    if (serialMode == QStringLiteral("FT4") && elapsedMs >= 0 && elapsedMs <= 7500) {
+    if (ft4LiveCallback && elapsedMs >= 0 && elapsedMs <= 7500) {
         m_ft4LateCallbackStreak = 0;
     }
 
@@ -360,10 +365,17 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     if (!legacyUiMirrorActive) {
         ensureNativeDecodeDedupIndex();
     }
-    auto isRecentNativeDuplicate = [this, legacyUiMirrorActive](QString const& key) {
+    auto isShownListOnly = [this, legacyUiMirrorActive](QString const& key) {
         return !legacyUiMirrorActive
             && !key.isEmpty()
-            && m_nativeDecodeDedupKeys.contains(key);
+            && m_nativeDecodeDedupKeys.contains(NativeDecodeSecondaryWork::dedupKey(key, true));
+    };
+    auto isRecentNativeDuplicate = [this, legacyUiMirrorActive,
+                                    isShownListOnly](QString const& key, bool listOnly) {
+        return !legacyUiMirrorActive
+            && !key.isEmpty()
+            && (m_nativeDecodeDedupKeys.contains(key)
+                || (listOnly && isShownListOnly(key)));
     };
     bool const signoffWatch = signoffDecodeWatchActive();
     phaseSetupMs = ft8PhaseTimer.elapsed();
@@ -397,7 +409,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                 filteredRows.append(row);
                 continue;
             }
-            if (isRecentNativeDuplicate(key) || batchDecodeDedupKeys.contains(key)) {
+            if (isRecentNativeDuplicate(key, isRecognisedDecode(f.value(5)))
+                || batchDecodeDedupKeys.contains(key)) {
                 skippedDuplicateDecodeKeys.insert(key);
                 ++adaptivePrefilteredRows;
                 continue;
@@ -484,7 +497,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                                  fields.at(7),
                                  msgText)
                 : QString();
-            if (isRecentNativeDuplicate(autoSeqDedupKey)) {
+            bool const recognised = isRecognisedDecode(fields.value(5));
+            if (isRecentNativeDuplicate(autoSeqDedupKey, recognised)) {
                 continue;
             }
             bool const signoffRescue =
@@ -515,7 +529,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                               .arg(localHashPartner, msgText));
             }
             autoSequenceStep(fields);
-            autoSeqGotResponse = true;
+            if (!recognised || recognisedMessageCounts(msgText)) autoSeqGotResponse = true;
         }
     }
 
@@ -637,6 +651,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         entry[QStringLiteral("dt")] = currentDt;
         entry[QStringLiteral("quality")] = currentQuality;
         entry[QStringLiteral("aptype")] = currentAptype;
+        entry[QStringLiteral("recognised")] = isRecognisedDecode(currentAptype.toString());
         entry[QStringLiteral("decodeSessionId")] = currentDecodeSessionId;
         entry[QStringLiteral("hasUnresolvedPeer")] = currentHasUnresolvedPeer;
         refreshReusedFt8DisplayFields(entry);
@@ -728,6 +743,9 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             ++parseFailures;
             continue;
         }
+        // The early FT4 decode may recognise a message that the final one then reads: like
+        // the late rows, the first must not make a duplicate of the second.
+        bool const rowListOnly = ft8DeepInTxListOnly || isRecognisedDecode(f.value(5));
         bool const signoffWatchCandidate = signoffWatch && isDirectedActivePartnerSignoffDecode(f);
         auto logSignoffWatchDrop = [&](QString const& stage, QString const& detail = QString()) {
             if (!signoffWatchCandidate) {
@@ -764,7 +782,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         }
 
         QString semanticRejectReason;
-        if (!shouldAcceptDecodedMessage(f[4], &semanticRejectReason, true)) {
+        if (!shouldAcceptDecodedMessage(f[4], &semanticRejectReason, true) && !isContestAnswerToMe(f[4])) {
             bridgeLog(QStringLiteral("semantic decode filter: %1 mode=%2 msg='%3'")
                           .arg(semanticRejectReason, decodeMode.isEmpty() ? m_mode : decodeMode, f[4]));
             logSignoffWatchDrop(QStringLiteral("filtered semantic"), semanticRejectReason);
@@ -782,7 +800,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         QString reportConflictReason;
         if (shouldSuppressConflictingDirectedReportDecode(f,
                                                           QStringLiteral("ft8-ui"),
-                                                          &reportConflictReason)) {
+                                                          &reportConflictReason,
+                                                          !rowListOnly)) {
             logSignoffWatchDrop(QStringLiteral("filtered report-conflict"), reportConflictReason);
             ++duplicatesSkipped;
             continue;
@@ -830,6 +849,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         // percorso FT2 async quantizzava gia' la frequenza per lo stesso
         // motivo; qui si confronta con una tolleranza di pochi hertz.
         bool nearDuplicate = false;
+        bool shown = false;   // already in the list, but only as a list-only row
         if (!legacyUiMirrorActive && !dedupKey.isEmpty()) {
             // The worker flags a low-quality AP hypothesis in column 37.
             // A later uncertain copy must not duplicate a clean fast result.
@@ -843,18 +863,18 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                 for (int delta = -kNativeDecodeDedupFreqToleranceHz;
                      delta <= kNativeDecodeDedupFreqToleranceHz && !nearDuplicate;
                      ++delta) {
-                    if (delta == 0 && !markedAp) continue;
                     QString const freq = QString::number(freqHz + delta);
-                    nearDuplicate = (delta != 0 && isRecentNativeDuplicate(
-                                         decodeDedupKey(entryTime, freq, msg)))
-                        || (markedAp && isRecentNativeDuplicate(
-                                decodeDedupKey(entryTime, freq, cleanMsg)));
+                    QString const key = decodeDedupKey(entryTime, freq, msg);
+                    QString const cleanKey = markedAp ? decodeDedupKey(entryTime, freq, cleanMsg) : QString();
+                    shown = shown || (!rowListOnly && isShownListOnly(key));
+                    nearDuplicate = (delta != 0 && isRecentNativeDuplicate(key, rowListOnly))
+                        || isRecentNativeDuplicate(cleanKey, true);
                 }
             }
         }
         if (!legacyUiMirrorActive
             && !dedupKey.isEmpty()
-            && (isRecentNativeDuplicate(dedupKey) || nearDuplicate)) {
+            && (isRecentNativeDuplicate(dedupKey, rowListOnly) || nearDuplicate)) {
             skippedDuplicateDecodeKeys.insert(dedupKey);
             logSignoffWatchDrop(QStringLiteral("filtered recent-duplicate"), dedupKey);
             ++duplicatesSkipped;
@@ -923,13 +943,16 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
         // ALL.TXT must reflect valid decoder output, not the current frontend
         // presentation filter. Keep this before CQ/MyCall UI filters so
         // "CQ Only" hides reports on screen without losing them on disk.
+        QString const rememberedKey = NativeDecodeSecondaryWork::dedupKey(dedupKey, rowListOnly);
         if (!legacyUiMirrorActive) {
-            if (!dedupKey.isEmpty()) {
-                rememberNativeDecodeDedupKey(dedupKey);
-            }
+            rememberNativeDecodeDedupKey(rememberedKey);
 
-            QString const utcNow = approxUtcDateTimeForDisplayToken(entryTime).toString("yyMMdd_hhmmss");
-            allTxt.append(utcNow, m_frequency / 1e6, f[1], f[2], f[7], msg);
+            // Of the rows that were only shown, the late Prime ones have no line yet and
+            // the recognised ones have one that does not count as a reading.
+            if (!shown || decodeMode != QStringLiteral("FT2")) {
+                QString const utcNow = approxUtcDateTimeForDisplayToken(entryTime).toString("yyMMdd_hhmmss");
+                allTxt.append(utcNow, m_frequency / 1e6, f[1], f[2], f[7], msg, f[5]);
+            }
         }
 
         bool const filteredByCqOnly = !m_filtersBypassed && m_filterCqOnly && !passesCqFilter(isCQ, msg);
@@ -942,7 +965,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             secondaryWork.entry = entry;
             secondaryWork.rawRow = row;
             secondaryWork.serial = serial;
-            secondaryWork.key = dedupKey;
+            secondaryWork.key = rememberedKey;
             secondaryWork.route(!filteredByCqOnly && !filteredByMyCallOnly, ft8DeepInTxListOnly);
             if (secondaryWork.hasWork()) {
                 QElapsedTimer sectionTimer;
@@ -956,9 +979,10 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             // una vista: con "solo CQ" acceso perdeva tutte le righe dirette
             // (misurato il 10/9/2026: 14% conservate in un'ora con il filtro
             // acceso, 100% con il filtro spento). Si archivia prima di nascondere.
-            persistDecodeHistoryEntry(entry);
+            if (!shown) persistDecodeHistoryEntry(entry);
             if (!legacyUiMirrorActive && filteredByCqOnly && !filteredByMyCallOnly) {
-                appendRxDecodeEntry(entry);
+                if (shown) promoteListOnlyDecode(entry, kNativeDecodeDedupFreqToleranceHz, 0, false);
+                else appendRxDecodeEntry(entry);
             }
             if (filteredByCqOnly) {
                 ++cqOnlyFiltered;
@@ -983,7 +1007,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             // queue invece di append-and-emit. Altrimenti path legacy.
             if (useSmoothFlow) {
                 m_pendingDecodeReleaseQueue.append(entry);
-            } else {
+            } else if (!shown) {
                 // 1.0.239 (Phase 5.2 fix): usa appendDecodeMapToList per il
                 // path legacy inline. Garantisce hook noteDecodeCommitted +
                 // enqueuePersistDecode senza duplicare.
@@ -995,7 +1019,8 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             {
                 QElapsedTimer sectionTimer;
                 sectionTimer.start();
-            appendRxDecodeEntry(entry);
+                if (shown) promoteListOnlyDecode(entry, kNativeDecodeDedupFreqToleranceHz, 0);
+                else appendRxDecodeEntry(entry);
                 rowRxMirrorMs += sectionTimer.elapsed();
             }
             changed = true;
@@ -1181,9 +1206,11 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
     // F1 subpass harvest: al RISULTATO del deep, lancia un terzo decode subpass=1
     // list-only nel gap prima del boundary (recupero deboli tardivo, mai auto-seq/TX).
     // Cap auto-dimensionato al gap (F1a conservativo: niente preemption).
+    // Lo stesso decode cerca prima di nuovo nello slot senza i segnali gia'
+    // decodificati (FtxResidualSearch.hpp); senza GAL fa solo quello.
     {
         Ft8PendingDeepFollowup pendingHarvest = m_ft8PendingSubpassHarvest.take(serial);
-        if (!pendingHarvest.audio.isEmpty() && m_ft8SubpassHarvest
+        if (!pendingHarvest.audio.isEmpty() && (m_ft8SubpassHarvest || ft8SecondSearchEnabled())
             && m_mode == QStringLiteral("FT8")
             && pendingHarvest.sessionId == m_decodeSessionId) {
             bool const harvestBusyTx = m_transmitting || m_tuning;
@@ -1195,19 +1222,29 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
             static constexpr int kHarvestMinUsefulMs = 4000;
             static constexpr int kHarvestMaxMs = 6500;  // F1a: cap basso, finisce prima del boundary
             int const harvestGapMs = qMax(0, harvestPeriodMs - harvestIntoSlotMs - kHarvestBoundaryMarginMs);
-            int const harvestCapMs = qMin(harvestGapMs, kHarvestMaxMs);
-            if (!harvestBusyTx && !harvestPressure && harvestCapMs >= kHarvestMinUsefulMs) {
+            bool const harvest = m_ft8SubpassHarvest && harvestGapMs >= kHarvestMinUsefulMs;
+            // Alone, the second search leaves the worker free for the early
+            // decode of this slot (maybeDispatchFt8EarlyDecode, 10900 ms).
+            static constexpr int kSearchAgainEndMs = 10800;
+            static constexpr int kSearchAgainMinMs = 1200;
+            static constexpr int kSearchAgainMaxMs = 4000;
+            int const harvestCapMs = harvest
+                ? qMin(harvestGapMs, kHarvestMaxMs)
+                : ft8SecondSearchEnabled() ? qBound(0, kSearchAgainEndMs - harvestIntoSlotMs, kSearchAgainMaxMs) : 0;
+            if (!harvestBusyTx && !harvestPressure && (harvest || harvestCapMs >= kSearchAgainMinMs)) {
                 quint64 const harvestSerial = ++m_decodeSerial;
                 m_decodeStartMsBySerial.insert(harvestSerial, QDateTime::currentMSecsSinceEpoch());
                 m_decodeModeBySerial.insert(harvestSerial, QStringLiteral("FT8"));
                 m_decodeUtcTokenBySerial.insert(harvestSerial, pendingHarvest.utcToken);
                 m_decodeSessionBySerial.insert(harvestSerial, m_decodeSessionId);
-                bridgeLog(QStringLiteral("FT8 subpass harvest dispatch: serial=%1 capMs=%2 gapMs=%3 intoSlotMs=%4")
-                              .arg(harvestSerial).arg(harvestCapMs).arg(harvestGapMs).arg(harvestIntoSlotMs));
+                bridgeLog(QStringLiteral("FT8 subpass harvest dispatch: serial=%1 capMs=%2 gapMs=%3 intoSlotMs=%4 subpass=%5 secondSearch=%6")
+                              .arg(harvestSerial).arg(harvestCapMs).arg(harvestGapMs).arg(harvestIntoSlotMs)
+                              .arg(harvest ? 1 : 0).arg(ft8SecondSearchEnabled() ? 1 : 0));
                 queueFt8DecodeRequest(pendingHarvest.audio, harvestSerial, pendingHarvest.nutc,
                                       pendingHarvest.slotIndex, pendingHarvest.decodeDepth,
                                       pendingHarvest.decodeQsoProgress, pendingHarvest.cqHint,
-                                      50, pendingHarvest.ft8ApEnabled, false, true, harvestCapMs, true);
+                                      50, pendingHarvest.ft8ApEnabled, false, true, harvestCapMs,
+                                      harvest, 0, ft8SecondSearchEnabled());
             } else {
                 bridgeLog(QStringLiteral("FT8 subpass harvest skipped: tx=%1 pressure=%2 gapMs=%3 capMs=%4")
                               .arg(harvestBusyTx ? 1 : 0).arg(harvestPressure ? 1 : 0)
@@ -1325,7 +1362,7 @@ void DecodiumBridge::onFt8DecodeReady(quint64 serial, QStringList rows)
                                   pendingDeep.decodeQsoProgress, pendingDeep.cqHint,
                                   50, pendingDeep.ft8ApEnabled, false, pendingDeep.inTx,
                                   budgetMs, false, deepThreadCount);
-            if (m_ft8SubpassHarvest && !pendingDeep.inTx && !labLowCpuFollowup) {
+            if ((m_ft8SubpassHarvest || ft8SecondSearchEnabled()) && !pendingDeep.inTx && !labLowCpuFollowup) {
                 // F1: prepara l'harvest subpass (terzo decode nel gap dopo il deep).
                 Ft8PendingDeepFollowup harvest = pendingDeep;
                 harvest.sessionId = m_decodeSessionId;

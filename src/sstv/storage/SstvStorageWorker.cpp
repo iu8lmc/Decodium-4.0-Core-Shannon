@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "../core/SstvPathPrivacy.h"
 #include "SstvStorageWorker.h"
 
 #include "src/sstv/diagnostics/SstvDiagnosticLogging.h"
@@ -505,16 +506,7 @@ bool isPrivateStagedPath(
         }
     }
     const QFileInfo validatedRoot(directory);
-    const auto permissions = validatedRoot.permissions();
-    const auto requiredDirectoryPermissions = QFileDevice::ReadOwner
-        | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
-    const auto forbiddenPermissions = QFileDevice::ReadGroup
-        | QFileDevice::WriteGroup | QFileDevice::ExeGroup
-        | QFileDevice::ReadOther | QFileDevice::WriteOther
-        | QFileDevice::ExeOther;
-    if ((permissions & requiredDirectoryPermissions)
-            != requiredDirectoryPermissions
-        || (permissions & forbiddenPermissions)) {
+    if (!isSstvPathPrivate(directory)) {
         return fail(error, QStringLiteral(
             "validated incoming staging directory is not private"));
     }
@@ -548,11 +540,7 @@ bool isPrivateStagedPath(
         return fail(error, QStringLiteral(
             "validated incoming staging PNG is unsafe"));
     }
-    const auto filePermissions = fileInfo.permissions();
-    const auto requiredFilePermissions = QFileDevice::ReadOwner
-        | QFileDevice::WriteOwner;
-    if ((filePermissions & requiredFilePermissions) != requiredFilePermissions
-        || (filePermissions & (forbiddenPermissions | QFileDevice::ExeOwner))) {
+    if (!isSstvPathPrivate(handoff.stagedCanonicalPath)) {
         return fail(error, QStringLiteral(
             "validated incoming staging PNG is not private"));
     }
@@ -1350,6 +1338,8 @@ bool SstvStorageWorker::recoverDeletionStaging(QSqlDatabase& database,
                 "could not open an SSTV deletion recovery journal"));
         }
         const QByteArray encoded = journal.read(kMaximumJournalBytes + 1);
+        // Windows does not remove an open file: the cleanup below needs it closed.
+        journal.close();
         if (encoded.size() != journalInfo.size()) {
             return fail(error, QStringLiteral(
                 "an SSTV deletion recovery journal changed while reading"));

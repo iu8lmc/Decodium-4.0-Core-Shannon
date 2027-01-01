@@ -152,6 +152,7 @@ void DecodiumBridge::onAsyncDecodeTimer()
     req.ncontest = m_ncontest;
     req.mycall   = m_callsign.toLocal8Bit();
     req.hiscall  = m_dxCall.toLocal8Bit();
+    req.dialHz = qRound64(m_frequency);
     // 1.0.294 — AP cache Fase 1: passa lo snapshot (by-value) degli hash28 validi al
     // worker. Single-thread GUI → nessun lock. Solo se il toggle è ON.
     if (m_ft2ApHashCache)
@@ -201,6 +202,17 @@ void DecodiumBridge::onAsyncDecodeTimer()
     // Istante (orologio di sistema) in cui la finestra di 45 000 campioni
     // finiva: l'inizio assoluto di ogni riga e' questo meno 3,75 s piu' il DT.
     m_ft2AsyncRegistryDispatchMs = QDateTime::currentMSecsSinceEpoch();
+    // The second search delays the next window by its own time: never while an
+    // answer to us may be coming in.
+    static bool const secondSearch =
+        qEnvironmentVariable("DECODIUM_FT2_SECOND_SEARCH").trimmed() != QStringLiteral("0");
+    bool const answerExpected = (m_txEnabled || m_autoCqRepeat || !m_dxCall.trimmed().isEmpty())
+        && decodium::ft2::withinWindow(nowMs, m_lastTxEndMs, 6000);
+    req.secondSearch = secondSearch && !m_transmitting && !m_tuning && !m_lowCpuModeEnabled
+        && !cpuPressureActive() && !answerExpected;
+    req.dispatchMs = m_ft2AsyncRegistryDispatchMs;
+    req.utcMs = correctedUtcEpochMs();
+    req.session = m_decodeSessionId;
     m_ft2AsyncLastDispatchAudioPos = pos;
     // Sprint3-C: decode async oltre la deadline (p99 osservato 2.7s, max 9.7s)
     // blocca il single-flight su audio ormai vecchio di uno slot. Cancel

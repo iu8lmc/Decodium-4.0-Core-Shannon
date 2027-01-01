@@ -347,12 +347,11 @@ using decodium::seq::directedPeerTokenFromMessage;
 using decodium::seq::messageCarries73Payload;
 using decodium::seq::messageCarries73PayloadForCall;
 
-// 1.0.373 - ghost strutturale FT2/FT8: token "R" NUDO (singola lettera) seguito da un
-// grid valido (es. "CALL1 CALL2 R MK86", "CQ CALL/P R LD05"). Nessun tipo-messaggio
-// 77-bit standard produce "R <GRID>" (l'exchange con R e' "CALL CALL R-NN", mai "R GRID";
-// un CQ valido e' "CQ CALL GRID" senza R). Tipico falso-positivo LDPC a SNR basso con
-// callsign compound spazzatura. Sicuro: NON confonde R-12/R+05/Rdd (token interi != "R")
-// ne' RR73 col token "R" nudo. Default-ON: un TX conforme non lo genera mai.
+// 1.0.373 - token "R" NUDO (singola lettera) seguito da un grid valido (es. "CALL1 CALL2 R MK86",
+// "CQ CALL/P R LD05"). Dopo un CQ non lo trasmette nessuno. Dopo due nominativi e' invece un
+// messaggio normale dei contest (WW Digi, VHF), che un falso-positivo LDPC imita: decide il
+// locatore, che deve essere del paese di chi trasmette (vedi looksLikeGhostDecode). NON confonde
+// R-12/R+05/Rdd (token interi != "R") ne' RR73 col token "R" nudo.
 
 // Sanity gate per callsign — rifiuta i ghost del decoder LDPC.
 // Pattern ITU-R 19.68: prefisso (1-2 lettere | lettera+cifra | cifra 2-9 + lettera)

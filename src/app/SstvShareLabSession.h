@@ -469,6 +469,9 @@ private:
                     if (config_.value(QStringLiteral("expiryWhileAwaiting")).toBool()
                         && filename == QStringLiteral("image-") + path("expiryTarget") + QStringLiteral(".png")) {
                         if (source.isEmpty() || !QFileInfo::exists(source)) {
+                            // Once the expiry has been triggered the file may go before
+                            // the inbox model stops offering it.
+                            if (QFileInfo::exists(path("expiryMarker"))) continue;
                             fail(QStringLiteral("no validated image before expiry")); return;
                         }
                         if (path("expiryTarget") == QStringLiteral("b") && copied_.size() != 1) return;

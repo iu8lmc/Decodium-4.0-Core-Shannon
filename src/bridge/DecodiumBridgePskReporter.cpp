@@ -170,7 +170,8 @@ void DecodiumBridge::maybeQueuePskReporterSpot(const QVariantMap& entry,
         ? entry.value(QStringLiteral("mode"), m_mode).toString().trimmed()
         : mode.trimmed();
     if (entry.value(QStringLiteral("partialDecode")).toBool()
-        || entry.value(QStringLiteral("unresolvedHash")).toBool()) {
+        || entry.value(QStringLiteral("unresolvedHash")).toBool()
+        || NativeDecodeSecondaryWork::isListOnly(entry)) {
         return;
     }
 

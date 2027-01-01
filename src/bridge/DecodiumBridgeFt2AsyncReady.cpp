@@ -3,6 +3,7 @@
 #include "DecodeUserFilterConfig.h"
 #include "DecodeMessageNormalization.h"
 #include "DecodeUtcTime.h"
+#include "DecodeValidationRules.h"
 #include "Detector/CallsignHash28.h"
 #include "Sequencer/MessageTokenRules.hpp"
 #include "Sequencer/QsoSequencerRules.hpp"
@@ -12,6 +13,7 @@
 #include <QTimer>
 using namespace decodium::seq;
 using namespace decodium::decode_message;
+using decodium::decode_validation::isRecognisedDecode;
 void decodiumBridgeDecodeFlowLog(const QString&);
 QString decodiumBridgeFt2AsyncDedupKey(const QString&, const QString&, const QString&, qint64);
 #define bridgeLog decodiumBridgeDecodeFlowLog
@@ -207,6 +209,7 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
                                   .arg(localHashPartner, f[4]));
                 }
                 autoSequenceStep(f);
+                if (isRecognisedDecode(f.value(5)) && !recognisedMessageCounts(f[4])) continue;
                 QString const peer = normalizedBaseCall(directedToLocalHash ? localHashPartner
                     : directedPeerTokenFromMessage(f[4], myCallUpper, myBaseUpper));
                 if (peer.isEmpty() || peer != normalizedBaseCall(m_dxCall.trimmed().toUpper()))
@@ -299,6 +302,33 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         }
     }
 
+    appendFt2AsyncRows(rows, m_ft2AsyncRegistryDispatchMs, false);
+
+    // Shannon cbAsyncDecode legacy: quando arriva un decode con il nostro
+    // callsign, elabora auto-seq e avvia TX IMMEDIATAMENTE senza aspettare
+    // il boundary del periodo. IMPORTANTE: checkAndStartPeriodicTx() solo
+    // se gotResponse=true (CQ periodico è gestito dal boundary).
+    // Auto-seq FT2 async is handled before UI work at the top of this method.
+}
+
+// Rows of a window already handled, found once its signals had been taken out.
+// They only go to the list: nothing may start or change a QSO that late.
+void DecodiumBridge::onFt2SecondSearchReady(QStringList rows, qint64 dispatchMs, quint64 session)
+{
+#if DECODIUM_HAS_SSTV
+    if (m_sstvWorkspaceActive) return;
+#endif
+    if (rows.isEmpty() || shouldIgnoreDecodeCallbacks() || m_mode != QStringLiteral("FT2")
+        || !m_monitoring || session != m_decodeSessionId) {
+        return;
+    }
+    appendFt2AsyncRows(rows, dispatchMs, true);
+}
+
+void DecodiumBridge::appendFt2AsyncRows(const QStringList& rows, qint64 dispatchMs, bool listOnly)
+{
+    MainThreadTraceScope trace(QStringLiteral("append_ft2_async_rows"),
+                               QStringLiteral("rows=%1 list_only=%2").arg(rows.size()).arg(listOnly ? 1 : 0));
     // Stage7 emits overlapping batches every 100 ms. The persistent bounded
     // index makes duplicate lookup O(1); this batch set also suppresses repeats
     // before accepted rows are committed to the live model.
@@ -323,10 +353,14 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
             ++parseFailures;
             continue;
         }
+        // Recognised in one window, read in the next: the second still has all its work to do.
+        bool const recognised = isRecognisedDecode(f.value(5));
+        bool const rowListOnly = listOnly || recognised;
         QString msg = f[4];
         QString semanticRejectReason;
         bool const directedToLocalHashForUi = isDirectedToLocalHashFromActivePartner(msg);
-        if (!shouldAcceptDecodedMessage(msg, &semanticRejectReason, directedToLocalHashForUi)) {
+        if (!shouldAcceptDecodedMessage(msg, &semanticRejectReason, directedToLocalHashForUi)
+            && !isContestAnswerToMe(msg)) {
             bridgeLog(QStringLiteral("semantic decode filter FT2 async: %1 msg='%2'")
                           .arg(semanticRejectReason, msg));
             ++semanticFiltered;
@@ -342,7 +376,8 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         QString reportConflictReason;
         if (shouldSuppressConflictingDirectedReportDecode(f,
                                                           QStringLiteral("ft2-ui"),
-                                                          &reportConflictReason)) {
+                                                          &reportConflictReason,
+                                                          !rowListOnly)) {
             ++duplicatesSkipped;
             continue;
         }
@@ -371,6 +406,7 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         entry["isMyCall"] = isMyCall;
         entry["fromCall"] = extractDecodedCallsign(msg, isCQ);
         entry["decodeSessionId"] = static_cast<qulonglong>(m_decodeSessionId);
+        if (listOnly) entry["ft8ListOnly"] = true;
         // Keep the model timestamp tied to the decoded FT2 window, not to the
         // delayed callback delivery time. Otherwise late async rows can show an
         // old UTC label after newer TX/RX rows in Signal RX.
@@ -402,13 +438,19 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         static bool const ft2AsyncRegistro =
             qEnvironmentVariable("DECODIUM_FT2_ASYNC_REGISTRO").trimmed() != QStringLiteral("0");
         bool duplicate = false;
-        if (ft2AsyncRegistro && m_ft2AsyncRegistryDispatchMs > 0) {
+        using Registry = decltype(m_ft2AsyncRegistry);
+        Registry::Worth before = Registry::Unseen;   // a poorer copy that is already in the list
+        if (ft2AsyncRegistro && dispatchMs > 0) {
             bool dtOk = false, fOk = false;
             double const dt = f[2].trimmed().toDouble(&dtOk);
             double const fHz = f[7].trimmed().toDouble(&fOk);
-            double const start = m_ft2AsyncRegistryDispatchMs / 1000.0 - 3.75 + (dtOk ? dt : 0.0);
-            duplicate = !m_ft2AsyncRegistry.admit(canonicalDecodeMessage(msg), fOk ? fHz : 0.0, start,
-                                                  QDateTime::currentMSecsSinceEpoch() / 1000.0);
+            double const start = dispatchMs / 1000.0 - 3.75 + (dtOk ? dt : 0.0);
+            bool const doubtful = NativeDecodeSecondaryWork::isDoubtful(msg);
+            duplicate = !m_ft2AsyncRegistry.admit(NativeDecodeSecondaryWork::withoutDoubt(msg), fOk ? fHz : 0.0, start,
+                                                  QDateTime::currentMSecsSinceEpoch() / 1000.0,
+                                                  recognised ? Registry::Recognised : listOnly ? Registry::OnlyShown
+                                                      : doubtful ? Registry::Doubtful : Registry::Read,
+                                                  &before);
         } else {
             duplicate = m_ft2AsyncDecodeDedupKeys.contains(dedupKey)
                 || batchDedupKeys.contains(dedupKey);
@@ -419,32 +461,37 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         }
         batchDedupKeys.insert(dedupKey);
 
-        maybeEnqueueMamCallerFromDecode(f);
-        maybeQueuePskReporterSpot(entry, msg, isCQ, f[7], f[1], QStringLiteral("FT2"));
-        appendLegacyAllTxtDecodeLine(entry);
+        if (!rowListOnly) {
+            maybeEnqueueMamCallerFromDecode(f);
+            maybeQueuePskReporterSpot(entry, msg, isCQ, f[7], f[1], QStringLiteral("FT2"));
+        }
+        bool const shown = before != Registry::Unseen;
+        if (before != Registry::OnlyShown) appendLegacyAllTxtDecodeLine(entry);
         rememberFt2AsyncDecodeDedupKey(dedupKey);
 
         bool const filteredByCqOnly = !m_filtersBypassed && m_filterCqOnly && !passesCqFilter(isCQ, msg);
         bool const filteredByMyCallOnly = !m_filtersBypassed && m_filterMyCallOnly && !isMyCall;
         if (filteredByCqOnly || filteredByMyCallOnly) {
-            persistDecodeHistoryEntry(entry);   // archivio = registro, non vista (vedi il ramo FT8)
+            if (!shown) persistDecodeHistoryEntry(entry);   // archivio = registro, non vista (vedi il ramo FT8)
             if (filteredByCqOnly && !filteredByMyCallOnly) {
-                appendRxDecodeEntry(entry);
+                if (shown) promoteListOnlyDecode(entry, 10, 4000, false);
+                else appendRxDecodeEntry(entry);
             }
             ++uiFiltered;
             continue;
         }
 
-        tryStartWaitPounceFromEntry(entry, m_decodeList, QStringLiteral("ft2-async"));
+        if (!rowListOnly)
+            tryStartWaitPounceFromEntry(entry, m_decodeList, QStringLiteral("ft2-async"));
 
-        appendDecodeMapToList(entry);
+        if (!shown) appendDecodeMapToList(entry);
 
         // 1.0.293/294 — AP hashed-callsign cache: registra in cache le call viste in
         // banda + misura hit-rate. USA decodium::ft2MessageCallHashes(msg) — la STESSA
         // funzione del confirm in Stage7, così seed e confirm hashano in modo IDENTICO
         // (altrimenti la cache è inerte). Anti-loop: NON seminare i decode cache-confirmed
         // (nap=7), per non auto-rinforzare un eventuale falso (Fase 1).
-        if (m_ft2ApHashCache && entry.value(QStringLiteral("aptype")).toString() != QLatin1String("7")) {
+        if (m_ft2ApHashCache && !rowListOnly && entry.value(QStringLiteral("aptype")).toString() != QLatin1String("7")) {
             qint64 const apNowMs = entry.value(QStringLiteral("timestamp")).toLongLong();
             QVector<quint32> const apHashes = decodium::ft2MessageCallHashes(msg);
             int apSeeded = 0, apHits = 0;
@@ -461,11 +508,13 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
             }
         }
 
-        appendRxDecodeEntry(entry);
+        // Two windows may give the same transmission to neighbouring slots.
+        if (shown) promoteListOnlyDecode(entry, 10, 4000);
+        else appendRxDecodeEntry(entry);
         // 1.0.212 — Live Map feed incrementale per FT2 async (vedi nota FT8)
         queueWorldMapEntryForReplay(entry, false, 250);
         // 1.0.162 — DecoSyncTime fase 4: feed dt al self-calibrator
-        if (m_decoSyncTime && !entry.value("isTx").toBool()) {
+        if (m_decoSyncTime && !rowListOnly && !entry.value("isTx").toBool()) {
             bool dtOk = false, snrOk = false;
             double const dt = entry.value("dt").toString().toDouble(&dtOk);
             int const db = entry.value("db").toString().toInt(&snrOk);
@@ -480,8 +529,9 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
         // full main-thread pass for every FT2 async callback.
         emitDecodeListChangedThrottled();  // 1.0.142: throttle FT2 async (5-20Hz → 4Hz)
     }
-    if (bestSnr > -99) setAsyncSnrDb(bestSnr);
-    bridgeLog(QStringLiteral("onFt2AsyncDecodeReady summary: raw=%1 accepted=%2 parse_fail=%3 semantic=%4 user_filtered=%5 ui_filtered=%6 dupes=%7")
+    if (bestSnr > -99 && !listOnly) setAsyncSnrDb(bestSnr);
+    bridgeLog(QStringLiteral("%1 summary: raw=%2 accepted=%3 parse_fail=%4 semantic=%5 user_filtered=%6 ui_filtered=%7 dupes=%8")
+                  .arg(listOnly ? QStringLiteral("FT2 second search") : QStringLiteral("onFt2AsyncDecodeReady"))
                   .arg(rows.size())
                   .arg(accepted)
                   .arg(parseFailures)
@@ -497,11 +547,5 @@ void DecodiumBridge::onFt2AsyncDecodeReady(QStringList rows)
                         .arg(uiFiltered)
                         .arg(duplicatesSkipped)
                         .arg(changed ? 1 : 0));
-
-    // Shannon cbAsyncDecode legacy: quando arriva un decode con il nostro
-    // callsign, elabora auto-seq e avvia TX IMMEDIATAMENTE senza aspettare
-    // il boundary del periodo. IMPORTANTE: checkAndStartPeriodicTx() solo
-    // se gotResponse=true (CQ periodico è gestito dal boundary).
-    // Auto-seq FT2 async is handled before UI work at the top of this method.
 }
 

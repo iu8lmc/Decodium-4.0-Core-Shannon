@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodeValidationRules.h"
 #include "DecodiumProfileSettings.h"
 #include <QSettings>
 #include <QDateTime>
@@ -301,6 +302,8 @@ bool DecodiumBridge::targetCallRowsContainTarget(const QStringList& rows, QStrin
     for (QString const& row : rows) {
         QStringList f = parseFt8Row(row);
         if (f.size() < 5) continue;
+        // Being recognised keeps a station present, but the first call waits for a decode.
+        if (m_targetCallArmedWaiting && decodium::decode_validation::isRecognisedDecode(f.value(5))) continue;
         QString const msg = f[4];
         if (!shouldAcceptDecodedMessage(msg)) continue;
 
@@ -381,7 +384,7 @@ bool DecodiumBridge::tryArmedWatchSeesTarget(const QStringList& rows)
         // (advanceQsoState) e regola il periodo. Senza questo, beginTargetCallCalling
         // abilitava solo il TX ma buildCurrentTxMessage restava vuoto (m_currentTx mai
         // a TX1) -> il DX-watch si armava ma non chiamava mai.
-        processDecodeDoubleClick(msg, f[0], f[1], f[3].toInt());
+        processDecodeDoubleClick(msg, f[0], f[1], f.value(7).toInt());   // field 3 is relative to m_nfa
         beginTargetCallCalling();
         return true;
     }

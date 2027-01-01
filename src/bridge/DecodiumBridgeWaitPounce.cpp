@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodeValidationRules.h"
 #include "BridgeConfigConstants.h"
 #include "DecodeUserFilterConfig.h"
 #include "DecodeUtcTime.h"
@@ -36,7 +37,8 @@ bool DecodiumBridge::tryStartWaitPounceFromEntry(const QVariantMap& entry,
         || m_manualTxHold
         || !m_dxCall.trimmed().isEmpty()
         || (m_qsoProgress > 1 && m_qsoProgress < 6);
-    if (qsoBusy || entry.value(QStringLiteral("isTx")).toBool()) {
+    if (qsoBusy || entry.value(QStringLiteral("isTx")).toBool()
+        || decodium::decode_validation::isRecognisedDecode(entry.value(QStringLiteral("aptype")).toString())) {
         return false;
     }
 
@@ -84,7 +86,9 @@ bool DecodiumBridge::tryStartWaitPounceFromEntry(const QVariantMap& entry,
     QString const key = decodiumBridgeMirrorEntryKey(entry);
     if (!key.isEmpty()) {
         for (QVariant const& value : previousEntries) {
-            if (decodiumBridgeMirrorEntryKey(value.toMap()) == key) {
+            QVariantMap const previous = value.toMap();
+            if (decodiumBridgeMirrorEntryKey(previous) == key
+                && !NativeDecodeSecondaryWork::isListOnly(previous)) {
                 return false;
             }
         }

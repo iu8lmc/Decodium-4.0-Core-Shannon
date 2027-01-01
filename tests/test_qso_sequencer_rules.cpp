@@ -485,18 +485,19 @@ private slots:
               QString ("IK8OLM"));
   }
 
-  void ft8FourLetterDirectedCq ()
+  void fourLetterDirectedCq ()
   {
     using namespace decodium::seq;
     for (QString const& text : QStringList {"CQ YOTA K8Y FN20", "CQ TRAP KB2KBC FN20",
                                            "CQ CQDX IK1DQG JN44", "CQ VOTA 9H1SR",
                                            "CQ ABCD K1ABC FN42 ? a1", "cq abcd k1abc fn42"}) {
-      QVERIFY2 (isFt8FourLetterCq ("FT8", text), qPrintable (text));
+      for (QString const& mode : QStringList {"FT8", "FT4", "FT2"})
+        QVERIFY2 (isFourLetterCq (mode, text), qPrintable (mode + ": " + text));
       auto const tokens = normalizedMessageTokens (text);
       QCOMPARE (decodedDxCallToken (text), tokens.at (2));
       QVERIFY (normalizedUsableCallToken (tokens.at (1)).isEmpty ());
-      for (QString const& mode : QStringList {"FT2", "FT4", "FST4", "Q65"})
-        QVERIFY (!isFt8FourLetterCq (mode, text));
+      for (QString const& mode : QStringList {"FST4", "Q65"})
+        QVERIFY (!isFourLetterCq (mode, text));
     }
     for (QString const& text : QStringList {"QRZ YOTA K8Y FN20", "CQ <YOTA> K8Y FN20",
                                            "CQ Y0TA K8Y FN20", "CQ YO-A K8Y FN20",
@@ -504,7 +505,8 @@ private slots:
                                            "CQ YOTA <...> FN20", "CQ YOTA NOPE FN20",
                                            "CQ YOTA K8Y ZZ99", "CQ YOTA K8Y RR73",
                                            "CQ YOTA K8Y -08", "CQ YOTA K8Y FN20 extra"}) {
-      QVERIFY2 (!isFt8FourLetterCq ("FT8", text), qPrintable (text));
+      for (QString const& mode : QStringList {"FT8", "FT4", "FT2"})
+        QVERIFY2 (!isFourLetterCq (mode, text), qPrintable (mode + ": " + text));
     }
     QVERIFY (isDirectedCqModifierToken ("POTA"));
     QVERIFY (isDirectedCqModifierToken ("DX"));
@@ -559,6 +561,17 @@ private slots:
     QVERIFY (isPlausibleDecodedCallsignToken ("II8IHBC"));
     QVERIFY (isPlausibleDecodedCallsignToken ("IQ8XYZW"));
     QVERIFY (isPlausibleDecodedCallsignToken ("PJ4/K1ABC"));
+
+    // A word after the only digit. WSJT-X and JTDX logged these for weeks; here the row was
+    // hidden and the contact never went past TX1.
+    using decodium::seq::isSpecialEventStyleCallsignToken;
+    for (QString const& call : QStringList {"II8IHBC", "AM3MERCE", "GB5KYLIE", "VI4ANZAC", "PC6REMOTE"}) {
+      QVERIFY2 (isPlausibleDecodedCallsignToken (call), qPrintable (call));
+      QVERIFY2 (isSpecialEventStyleCallsignToken (call), qPrintable (call));
+    }
+    // Random characters of a type 4 message, and telemetry.
+    for (QString const& call : QStringList {"PB6RQAUTYA", "T2HWBHU/OOK", "TNX4MERCE", "AB1CDEFA"})
+      QVERIFY2 (!isPlausibleDecodedCallsignToken (call), qPrintable (call));
 
     // --- Forma canonica del tipo 4 (nominativi non standard).
     //
@@ -790,6 +803,7 @@ void TestQsoSequencerRules::rescuedDecodeNeverClosesTheQso ()
     QVERIFY (!mayFeedRescuedDecodeToSequencer (QStringLiteral ("T77RN M0PWL RRR")));
     QVERIFY (!mayFeedRescuedDecodeToSequencer (QStringLiteral ("T77RN M0PWL R+05 TU ?")));
     QVERIFY (!mayFeedRescuedDecodeToSequencer (QStringLiteral ("T77RN M0PWL 73?")));
+    QVERIFY (!mayFeedRescuedDecodeToSequencer (QStringLiteral ("T77RN RR73; W9XYZ <3Y0J> -10")));
     QVERIFY (!mayFeedRescuedDecodeToSequencer (QString ()));
     // the weak-partner cases the shortcut was made for stay allowed
     QVERIFY (mayFeedRescuedDecodeToSequencer (QStringLiteral ("T77RN M0PWL IN69 ?")));

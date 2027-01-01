@@ -65,10 +65,10 @@ void DecodiumBridge::rememberDecodeDedupEntry(const QVariantMap& entry)
     if (m_nativeDecodeDedupSessionId != m_decodeSessionId) {
         resetNativeDecodeDedupIndex();
     }
-    rememberNativeDecodeDedupKey(decodiumBridgeDedupKey(
+    rememberNativeDecodeDedupKey(NativeDecodeSecondaryWork::dedupKey(decodiumBridgeDedupKey(
         entry.value(QStringLiteral("time")).toString(),
         entry.value(QStringLiteral("freq")).toString(),
-        entry.value(QStringLiteral("message")).toString()));
+        entry.value(QStringLiteral("message")).toString()), NativeDecodeSecondaryWork::isListOnly(entry)));
 
     QString const mode = entry.value(QStringLiteral("mode"), m_mode)
                              .toString().trimmed().toUpper();
@@ -99,10 +99,29 @@ void DecodiumBridge::ensureNativeDecodeDedupIndex()
             || entry.value(QStringLiteral("decodeSessionId")).toULongLong() != m_decodeSessionId) {
             continue;
         }
-        rememberNativeDecodeDedupKey(decodiumBridgeDedupKey(
+        rememberNativeDecodeDedupKey(NativeDecodeSecondaryWork::dedupKey(decodiumBridgeDedupKey(
             entry.value(QStringLiteral("time")).toString(),
             entry.value(QStringLiteral("freq")).toString(),
-            entry.value(QStringLiteral("message")).toString()));
+            entry.value(QStringLiteral("message")).toString()), NativeDecodeSecondaryWork::isListOnly(entry)));
+    }
+}
+
+// An ordinary decode has found a transmission that was only shown: from here
+// on its row counts like any other, wherever it is still in the lists.
+// With visible false a filter keeps a new row out of the band list.
+void DecodiumBridge::promoteListOnlyDecode(const QVariantMap& entry, int toleranceHz, qint64 toleranceMs,
+                                           bool visible)
+{
+    if (NativeDecodeSecondaryWork::promote(m_decodeList, entry, toleranceHz, toleranceMs)) {
+        rememberDecodeDedupEntry(entry);
+    } else if (visible) {
+        appendDecodeMapToList(entry);
+    }
+    if (NativeDecodeSecondaryWork::promote(m_rxDecodeList, entry, toleranceHz, toleranceMs)) {
+        m_rxDecodeMirrorKeys.clear();   // rebuilt by the next append
+        emitRxDecodeListChangedThrottled(true);
+    } else {
+        appendRxDecodeEntry(entry);
     }
 }
 

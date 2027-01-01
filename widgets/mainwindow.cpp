@@ -29626,7 +29626,8 @@ static QString legacy_hash_clean_message (QString message)
 
 static QString legacy_alltxt_clean_output_message (QString message)
 {
-  static QRegularExpression const internalSuffix {R"(\s+(?:\?\s*)?(?:a\d+|q\d{1,2})\s*$)",
+  // a7 and up stay: see decodium::NativeDecodeLogBatch::recognisedMark ().
+  static QRegularExpression const internalSuffix {R"(\s+(?:\?\s*)?(?:a[0-6]|q\d{1,2})\s*$)",
                                                   QRegularExpression::CaseInsensitiveOption};
   static QRegularExpression const trailingMark {R"(\s+[?*#^]\s*$)"};
   message.remove (internalSuffix);
@@ -30826,7 +30827,9 @@ void MainWindow::processFt4DecodedRows (quint64 serial, QStringList const& rows)
 
   int newRows = 0;
   for (auto const& row : rows) {
-    if (!row.trimmed ().isEmpty ()) {
+    // Every row counts as read here: one recognised from memory could start or close a QSO, and
+    // would hide the same message when it is read.
+    if (!row.trimmed ().isEmpty () && !row.endsWith (QStringLiteral (" a8"))) {
       QString const key = ft4_progressive_decode_key (row);
       if (!m_ft4DeliveredDecodeKeys.contains (key)) {
         m_ft4DeliveredDecodeKeys.insert (key);

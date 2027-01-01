@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "../core/SstvPathPrivacy.h"
 #include "SstvIncomingMediaValidator.h"
 
 #include "SstvShareSecurity.h"
@@ -85,9 +86,7 @@ bool ensurePrivateDirectory(const QString& path)
     const QFileInfo after(path);
     return after.exists() && after.isDir() && !after.isSymLink()
         && !after.canonicalFilePath().isEmpty()
-        && QFile::setPermissions(path, QFileDevice::ReadOwner
-                                      | QFileDevice::WriteOwner
-                                      | QFileDevice::ExeOwner);
+        && makeSstvDirectoryPrivate(path);
 }
 
 std::optional<QString> hashFile(const QString& path,
@@ -181,16 +180,7 @@ SstvIncomingMediaValidationResult buildHandoff(
         return failure(SstvShareProviderFailure::Validation,
                        QStringLiteral("validated incoming PNG exceeded its byte bound"));
     }
-    const auto permissions = info.permissions();
-    const auto requiredPermissions = QFileDevice::ReadOwner
-        | QFileDevice::WriteOwner;
-    const auto forbiddenPermissions = QFileDevice::ExeOwner
-        | QFileDevice::ReadGroup | QFileDevice::WriteGroup
-        | QFileDevice::ExeGroup
-        | QFileDevice::ReadOther | QFileDevice::WriteOther
-        | QFileDevice::ExeOther;
-    if ((permissions & requiredPermissions) != requiredPermissions
-        || (permissions & forbiddenPermissions)) {
+    if (!isSstvPathPrivate(stagedPath)) {
         return failure(SstvShareProviderFailure::Integrity,
                        QStringLiteral("validated incoming PNG permissions are unsafe"));
     }

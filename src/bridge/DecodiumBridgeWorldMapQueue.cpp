@@ -49,7 +49,10 @@ void DecodiumBridge::queueWorldMapEntryForReplay(const QVariantMap& entry,
         return;
     }
 
-    QString const key = worldMapFeedEntryKey(entry);
+    // A list-only row is drawn and nothing else: it must not take the place of
+    // the ordinary decode of the same transmission in this queue.
+    QString const key = NativeDecodeSecondaryWork::dedupKey(
+        worldMapFeedEntryKey(entry), NativeDecodeSecondaryWork::isListOnly(entry));
     if (!key.isEmpty() && m_deferredWorldMapFeedKeys.contains(key)) {
         return;
     }

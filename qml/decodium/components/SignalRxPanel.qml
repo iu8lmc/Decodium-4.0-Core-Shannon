@@ -59,7 +59,7 @@ Item {
     readonly property int wUtc:  compact ? 58 : 76
     readonly property int wDb:   34
     readonly property int wDt:   compact ? 40 : 46
-    readonly property int wSource: compact ? 64 : 92
+    readonly property int wSource: compact ? 64 : 93
     readonly property int gap:   8
 
     function usStateLabel(entry) {
@@ -329,7 +329,7 @@ Item {
             Item { Layout.preferredWidth: root.gap }
             Text { visible: root.showDecodeProvenance; text: qsTr("SOURCE"); color: root.cBlue; font.pixelSize: 10; font.bold: true; font.family: decodiumMonoFontFamily; Layout.preferredWidth: root.wSource }
             Item { visible: root.showDecodeProvenance; Layout.preferredWidth: root.gap }
-            Text { text: "MESSAGE"; color: root.cBlue; font.pixelSize: 10; font.bold: true; font.family: decodiumMonoFontFamily; Layout.fillWidth: true }
+            Text { text: qsTr("MESSAGE"); color: root.cBlue; font.pixelSize: 10; font.bold: true; font.family: decodiumMonoFontFamily; Layout.fillWidth: true }
         }
     }
 
@@ -476,7 +476,8 @@ Item {
                 }
                 Text {
                     visible: root.showDecodeProvenance
-                    text: !modelData ? "" : (del.entry.provenance || del.entry.source || qsTr("Unknown"))
+                    text: !modelData ? "" : del.entry.ft8ListOnly === true ? qsTr("List only")
+                                            : (del.entry.provenance || del.entry.source || qsTr("Unknown"))
                     color: !modelData ? root.cTextDim : root.cCyan
                     font.pixelSize: Math.max(8, root.fSize - 1); font.family: decodiumMonoFontFamily
                     elide: Text.ElideRight
@@ -488,6 +489,7 @@ Item {
                     color: root.decodeMessageColor(del.entry)
                     font.pixelSize: root.fSize; font.family: decodiumMonoFontFamily
                     font.bold: root.decodeMessageBold(del.entry)
+                    font.italic: !!modelData && del.entry.recognised === true
                     font.strikeout: !!modelData
                                         && (del.entry.isB4 === true || del.entry.dxIsWorked === true)
                                         && !!root.bridge

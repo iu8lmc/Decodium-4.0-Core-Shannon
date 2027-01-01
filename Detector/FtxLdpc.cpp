@@ -1107,13 +1107,20 @@ static bool ldpc174_reject_by_nd (signed char const* cw, float const* llr,
   if (limit <= 0.0f && max_hard >= kLdpc17491N) return false;   // entrambi spenti
 
   double num = 0.0, den = 0.0;
-  int free_bits = 0, nhard = 0;
+  int free_bits = 0, nhard = 0, received = 0;
   for (int i = 0; i < kLdpc17491N; ++i)
     {
       int const hdec = llr[i] >= 0.0f ? 1 : 0;
       int const bit = cw[i] != 0 ? 1 : 0;
       bool const flipped = (bit != hdec);
-      if (flipped) ++nhard;                 // conta su TUTTI i bit, AP inclusi
+      // conta su TUTTI i bit, AP inclusi. Fuori restano quelli mai ricevuti
+      // (llr nullo: la coda di un segnale che l'audio taglia), che per caso
+      // risulterebbero ribaltati una volta su due.
+      if (llr[i] != 0.0f)
+        {
+          ++received;
+          if (flipped) ++nhard;
+        }
       if (apmask && apmask[i]) continue;    // ma nd esclude gli AP
       double const a = std::fabs (llr[i]);
       den += a;
@@ -1134,7 +1141,7 @@ static bool ldpc174_reject_by_nd (signed char const* cw, float const* llr,
       std::fflush (stderr);
     }
 
-  if (nhard > max_hard) return true;
+  if (nhard * kLdpc17491N > max_hard * received) return true;
   if (limit <= 0.0f) return false;
   if (den <= 0.0 || free_bits <= 0) return false;
   float const r = static_cast<float> (kLdpc17491N) / static_cast<float> (free_bits);

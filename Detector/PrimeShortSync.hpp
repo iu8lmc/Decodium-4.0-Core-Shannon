@@ -12,7 +12,11 @@
 namespace prime_short {
 // Side channel for the current synchronous call only. Keep the Fortran
 // output arrays and AP flags unchanged.
+#if defined(__linux__)
 extern thread_local std::vector<int> recovered;
+#else
+extern thread_local std::vector<int>& recovered;
+#endif
 inline void record (int index)
 {
   recovered.push_back (index);

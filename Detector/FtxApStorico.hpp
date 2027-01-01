@@ -25,8 +25,14 @@
 //     piu' PER CANDIDATO -- cioe' esposizione alla CRC-14, che e' la valuta
 //     con cui in questo progetto si pagano i nominativi fantasma.
 //
-// Da qui i valori predefiniti: +-5 Hz, dieci cicli di memoria, al massimo tre
+// Da qui i valori predefiniti: +-5 Hz, dieci slot di memoria, al massimo tre
 // ipotesi. Sono tarati sul traffico, non scelti a occhio.
+//
+// L'ETA' SI MISURA IN TEMPO. Fino al 31/12/2026 i mittenti la contavano in
+// chiamate del decodificatore, e ne ricordavano dieci: nell'applicazione, uno
+// slot (in FT8 una decina di chiamate per slot, nel registro da 4 a 15; in FT2
+// una ogni 100 ms). La trasmissione precedente di una stazione, due slot prima,
+// di solito non c'era gia' piu', e le ipotesi erano quelle appena lette.
 #pragma once
 
 #include <cstddef>
@@ -38,23 +44,33 @@ namespace decodium::apstorico
 // catena (pack77 usa c13).
 constexpr int kLunghezzaCall = 14;
 
-// Registra un MITTENTE sentito a una certa frequenza. `ciclo` e' un contatore
-// monotono di slot: chi chiama decide la scala, purche' sia coerente.
-// Chiamarla piu' volte con lo stesso nominativo e' normale e voluto -- serve a
-// sapere quale sia il piu' recente.
-// `modo` tiene separati FT8 e FT2: le due liste vivono nello stesso processo
-// ma un mittente sentito a 1500 Hz in FT8 non dice niente su chi trasmette a
-// 1500 Hz in FT2 (dial diversi, traffico diverso), e mescolarli costerebbe
-// ipotesi sbagliate. Vedi kModoFt8/kModoFt2 piu' sotto.
-void registra (int ciclo, float freq_hz, char const* nominativo, int modo = 0);
+// Il modo che ha prodotto il messaggio. L'archivio e' uno solo per tutto il
+// processo, ma FT8 e FT2 NON devono leggersi a vicenda: un messaggio FT8 non
+// sara' mai presente nell'audio di uno slot FT2, quindi come ipotesi e' un
+// tentativo che non puo' andare a buon fine e in compenso espone alla CRC.
+constexpr int kModoFt8 = 0;
+constexpr int kModoFt2 = 1;
 
-// I mittenti sentiti entro +-hz nei `memoria` cicli precedenti a `ciclo`, dal
-// piu' recente al piu' vecchio, senza ripetizioni. Ritorna quanti ne ha
-// scritti in `out`, al massimo `max`.
+// L'ora di un modo, in millisecondi del giorno: la dice chi decodifica, prima
+// di ogni chiamata. Per FT8 e' quella dello slot, per FT2 quella della fine
+// della finestra. Tutto cio' che si registra prende quest'ora.
+void imposta_ora (long long ms, int modo);
+long long ora (int modo);
+
+// Registra un MITTENTE sentito a una certa frequenza. Chiamarla piu' volte con
+// lo stesso nominativo e' normale e voluto -- serve a sapere quale sia il piu'
+// recente.
+void registra (float freq_hz, char const* nominativo, int modo = kModoFt8);
+
+// I mittenti che a quest'ora possono trasmettere di nuovo entro +-hz, dal piu'
+// recente al piu' vecchio, senza ripetizioni: quelli sentiti nei cinque turni
+// precedenti, in FT8 solo dalla parte giusta (pari o dispari), tolti quelli
+// gia' letti qui in questo turno. Ritorna quanti ne ha scritti in `out`, al
+// massimo `max`.
 //
 // out deve essere un array [max][kLunghezzaCall].
-int vicini (int ciclo, float freq_hz, float hz, int memoria, int max,
-            char (*out)[kLunghezzaCall], int modo = 0);
+int vicini (float freq_hz, float hz, int max, char (*out)[kLunghezzaCall],
+            int modo = kModoFt8);
 
 // Estrae il MITTENTE da un messaggio decodificato e lo registra.
 //
@@ -64,27 +80,13 @@ int vicini (int ciclo, float freq_hz, float hz, int memoria, int max,
 // e, se non regge come nominativo, il terzo: chi costruisce i bit rifiuta
 // comunque tutto cio' che non e' codificabile in forma standard, quindi un
 // errore di lettura costa un'ipotesi saltata e non un'ipotesi SBAGLIATA.
-void registra_da_messaggio (int ciclo, float freq_hz, char const* messaggio, int modo = 0);
+void registra_da_messaggio (float freq_hz, char const* messaggio, int modo = kModoFt8);
 
-// Il contatore di cicli di FT2, separato da quello di FT8: uno slot FT2 dura
-// 3,75 s contro i 15 di FT8, quindi "dieci cicli" e' una memoria diversa e i
-// due modi non devono farsi avanzare il contatore a vicenda.
-int avanza_ciclo_ft2 ();
-int ciclo_corrente_ft2 ();
-
-// Le frequenze dove un MITTENTE e' stato sentito nei `memoria` cicli
-// precedenti, distinte entro `hz`, dalla piu' recente. Serve a FT2 per forzare
-// un candidato dove una stazione e' attesa: il banco del 16/9 ha mostrato che
-// le decodifiche perse le perde l'aggancio, non il decodificatore.
-int frequenze_mittenti (int ciclo, int memoria, float hz, float* out, int max_out,
-                        int modo = 0);
-
-// Il contatore di slot. avanza_ciclo() va chiamata una volta per invocazione
-// del decodificatore, ciclo_corrente() ovunque serva sapere a che punto si e'.
-// Sono qui e non nel chiamante perche' l'elenco e' l'unico che debba conoscere
-// la propria scala temporale.
-int avanza_ciclo ();
-int ciclo_corrente ();
+// Le frequenze a cui un MITTENTE puo' trasmettere di nuovo (come `vicini`),
+// distinte entro `hz`, dalla piu' recente. Serve a FT2 per forzare un candidato
+// dove una stazione e' attesa: il banco del 16/9 ha mostrato che le decodifiche
+// perse le perde l'aggancio, non il decodificatore.
+int frequenze_mittenti (float hz, float* out, int max_out, int modo = kModoFt8);
 
 // ---------------------------------------------------------------------------
 // IL MESSAGGIO INTERO, non solo il mittente.
@@ -107,20 +109,8 @@ int ciclo_corrente ();
 // Un'ipotesi sola per candidato, contro le tre del mittente: il costo in
 // esposizione alla CRC-14 cala di venti volte, perche' l'ipotesi esiste solo
 // dove una stazione e' stata davvero sentita.
-//
-// LA FINESTRA E' IN TEMPO, NON IN SLOT. Il contatore di cicli avanza a ogni
-// invocazione del decodificatore, e in FT8 ce n'e' piu' d'una per slot (una
-// anticipata sul buffer parziale, una completa): "due cicli fa" non e' "due
-// slot fa". L'orologio non ha questo problema.
 constexpr long long kDueSlotMinMs = 25000;   // 30 s +- 5, cioe' due slot FT8
 constexpr long long kDueSlotMaxMs = 35000;
-
-// Il modo che ha prodotto il messaggio. L'archivio e' uno solo per tutto il
-// processo, ma FT8 e FT2 NON devono leggersi a vicenda: un messaggio FT8 non
-// sara' mai presente nell'audio di uno slot FT2, quindi come ipotesi e' un
-// tentativo che non puo' andare a buon fine e in compenso espone alla CRC.
-constexpr int kModoFt8 = 0;
-constexpr int kModoFt2 = 1;
 
 // Registra i 77 bit di un messaggio decodificato, con la sua frequenza.
 void registra_messaggio (float freq_hz, signed char const* bits77, int modo = kModoFt8);

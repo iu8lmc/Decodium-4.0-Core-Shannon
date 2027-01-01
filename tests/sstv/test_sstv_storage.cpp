@@ -974,7 +974,7 @@ void TestSstvStorage::concurrentAtomicSavesNeverOverwrite()
     QCOMPARE(successCount, 1);
     const SstvImageSaveResult& winner = results[0].ok ? results[0] : results[1];
     const SstvImageSaveResult& loser = results[0].ok ? results[1] : results[0];
-    QCOMPARE(loser.code, SstvStoreError::Collision);
+    QVERIFY2(loser.code == SstvStoreError::Collision, qPrintable(loser.error));
     QString error;
     QVERIFY2(store.verify(winner.record, true, &error), qPrintable(error));
     const QDir directory(QFileInfo(winner.record.imagePath).absolutePath());
@@ -2143,8 +2143,10 @@ void TestSstvStorage::quotaRetentionProtectionManualApplyAndAutoOptIn()
     QCOMPARE(external.write("outside"), qint64(7));
     external.close();
     QVERIFY(QFile::remove(unsafe.record.thumbnailPath));
-    QVERIFY(QFile::link(externalPath, unsafe.record.thumbnailPath));
-    QVERIFY(QFileInfo(unsafe.record.thumbnailPath).isSymLink());
+    if (!QFile::link(externalPath, unsafe.record.thumbnailPath)
+        || !QFileInfo(unsafe.record.thumbnailPath).isSymLink()) {
+        QSKIP("symbolic links are unavailable on this test platform");
+    }
 
     QSignalSpy quotaSpy(session.worker,
                         &SstvStorageWorker::quotaCalculated);

@@ -150,6 +150,12 @@ void DecodiumBridge::restartAudioCaptureFromWatchdog(const QString& reason)
     if (!m_monitoring || m_transmitting || m_tuning) {
         return;
     }
+    // Con la radio remota l'audio arriva dalla rete: non c'e' una scheda locale
+    // da riaprire. Fermarla e dire "Audio RX riavviato" non ripristina niente.
+    if (m_decoPortUseRemote) {
+        ensureAudioSink();
+        return;
+    }
 
     qint64 const now = QDateTime::currentMSecsSinceEpoch();
     constexpr qint64 kFt2LinkPostTxAckGuardMs = 15000;

@@ -166,6 +166,11 @@ void DecodiumBridge::resumeRxAudioAfterTx(const QString& reason)
         return;
     }
 
+    // La radio remota non passa dalla scheda locale: niente da sorvegliare qui.
+    if (m_decoPortUseRemote) {
+        return;
+    }
+
     auto scheduleResumeProbe = [this, reason, resumeSerial, resumeStartMs](int delayMs) {
         QTimer::singleShot(delayMs, this, [this, reason, resumeSerial, resumeStartMs, delayMs]() {
             if (resumeSerial != m_postTxRxResumeSerial

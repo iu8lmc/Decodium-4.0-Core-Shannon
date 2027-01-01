@@ -18,10 +18,11 @@ namespace decodium
 //
 // Domain: x <= 88. Below -87 it returns 0 (the exact result is a denormal below 1.2e-38, which can
 // not change a sum that contains the term exp(0) = 1). Not meant for NaN inputs.
-inline float ftx_expf (float x)
+//
+// GCC does not vectorise a loop around ftx_expf, because of its last branch. It does with
+// ftx_expf_in_range, which wants -87 <= x <= 88.
+inline float ftx_expf_in_range (float x)
 {
-  x = x > 88.0f ? 88.0f : x;
-  x = x < -87.0f ? -87.0f : x;
   // n = round (x / ln2) with the 1.5 * 2^23 trick: float add/sub rounds to nearest, no libm call.
   float const t = x * 1.44269504088896341f;
   float const n = (t + 12582912.0f) - 12582912.0f;
@@ -39,7 +40,14 @@ inline float ftx_expf (float x)
   std::int32_t const bits = (static_cast<std::int32_t> (n) + 127) << 23;
   float scale;
   std::memcpy (&scale, &bits, sizeof scale);
-  float const result = p * scale;
+  return p * scale;
+}
+
+inline float ftx_expf (float x)
+{
+  x = x > 88.0f ? 88.0f : x;
+  x = x < -87.0f ? -87.0f : x;
+  float const result = ftx_expf_in_range (x);
   return x <= -87.0f ? 0.0f : result;
 }
 

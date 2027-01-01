@@ -76,6 +76,12 @@ inline bool operator!= (StringSlice lhs, char const* rhs)
   return !(lhs == rhs);
 }
 
+// Dozens of stations with a Russian callsign transmit from these squares.
+bool russian_calls_in(StringSlice grid)
+{
+  return (ch(grid, 3) == '7' || ch(grid, 3) == '8') && (ch(grid, 4) == '7' || ch(grid, 4) == '8');
+}
+
 void ft8var_chkgrid_impl(StringSlice callsign, StringSlice grid, bool& lchkcall, bool& lgvalid, bool& lwrongcall)
 {
   lchkcall = false;
@@ -1006,7 +1012,7 @@ label_2:
         lgvalid = false;
       } else if (slice(grid, 1, 2) == "MO" && ((ch(grid, 3) > '0' && ch(grid, 3) < '9' && ch(grid, 4) > '/' && ch(grid, 4) < '3') || (ch(grid, 3) > '1' && ch(grid, 3) < '6' && ch(grid, 4) == '3'))) {
         lgvalid = false;
-      } else if (slice(grid, 1, 2) == "KN" && (ch(grid, 3) > '5' && ch(grid, 3) < '9' && ((ch(grid, 4) > '6' && ch(grid, 4) < ':') || ch(grid, 4) == '3'))) {
+      } else if (slice(grid, 1, 2) == "KN" && !russian_calls_in(grid) && (ch(grid, 3) > '5' && ch(grid, 3) < '9' && ((ch(grid, 4) > '6' && ch(grid, 4) < ':') || ch(grid, 4) == '3'))) {
         lgvalid = false;
       } else if (slice(grid, 1, 2) == "KP" && (slice(grid, 3, 4) == "42" || slice(grid, 3, 4) == "43" || slice(grid, 3, 4) == "99")) {
         lgvalid = false;
@@ -1209,7 +1215,7 @@ label_2:
           lgvalid = false;
         } else if (slice(grid, 1, 2) == "MO" && ((ch(grid, 3) > '0' && ch(grid, 3) < '9' && ch(grid, 4) > '/' && ch(grid, 4) < '3') || (ch(grid, 3) > '1' && ch(grid, 3) < '6' && ch(grid, 4) == '3'))) {
           lgvalid = false;
-        } else if (slice(grid, 1, 2) == "KN" && (ch(grid, 3) > '5' && ch(grid, 3) < '9' && ((ch(grid, 4) > '6' && ch(grid, 4) < ':') || ch(grid, 4) == '3'))) {
+        } else if (slice(grid, 1, 2) == "KN" && !russian_calls_in(grid) && (ch(grid, 3) > '5' && ch(grid, 3) < '9' && ((ch(grid, 4) > '6' && ch(grid, 4) < ':') || ch(grid, 4) == '3'))) {
           lgvalid = false;
         } else if (slice(grid, 1, 2) == "KP" && (slice(grid, 3, 4) == "42" || slice(grid, 3, 4) == "43" || slice(grid, 3, 4) == "99")) {
           lgvalid = false;

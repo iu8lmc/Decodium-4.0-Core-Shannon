@@ -392,10 +392,14 @@ private slots:
         const QString symlinkPath = temporary.filePath(
             QStringLiteral("linked.png"));
         QVERIFY(QFile::link(metadataPath, symlinkPath));
-        QVERIFY(SstvImagePreprocessor::readValidated(
-                    symlinkPath, &error).isNull());
-        QVERIFY(error.contains(QStringLiteral("symbolic"),
-                               Qt::CaseInsensitive));
+        // On Windows QFile::link() writes a shortcut, not a symbolic link.
+        const bool symlinkAvailable = QFileInfo(symlinkPath).isSymLink();
+        if (symlinkAvailable) {
+            QVERIFY(SstvImagePreprocessor::readValidated(
+                        symlinkPath, &error).isNull());
+            QVERIFY(error.contains(QStringLiteral("symbolic"),
+                                   Qt::CaseInsensitive));
+        }
 
         const QVariantList events
             = SstvDiagnosticLogBuffer::instance().snapshot();
@@ -417,12 +421,13 @@ private slots:
             QCOMPARE(fields.value(QStringLiteral("success")).toBool(), false);
             QVERIFY(!fields.contains(QStringLiteral("path")));
         }
-        QCOMPARE(validationRejections, 5);
+        QCOMPARE(validationRejections, symlinkAvailable ? 5 : 4);
         QVERIFY(reasons.contains(QStringLiteral("compressed-size")));
         QVERIFY(reasons.contains(QStringLiteral("decoded-dimensions")));
         QVERIFY(reasons.contains(QStringLiteral("multi-frame")));
         QVERIFY(reasons.contains(QStringLiteral("metadata-bound")));
-        QVERIFY(reasons.contains(QStringLiteral("symbolic-link")));
+        QCOMPARE(reasons.contains(QStringLiteral("symbolic-link")),
+                 symlinkAvailable);
         const QByteArray serialized = QJsonDocument::fromVariant(events).toJson(
             QJsonDocument::Compact);
         QVERIFY(!serialized.contains(temporary.path().toUtf8()));

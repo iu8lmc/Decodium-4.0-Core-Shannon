@@ -104,7 +104,7 @@ int CwDecoder::currentFrameTone() const
     // toneHz() deliberately survives silence. Require a current reading that
     // passed the same stability and quality checks as decoded characters.
     if (m_tone || m_qualityStreak < kRequiredQualityFrames || !m_scope.reading
-        || m_toneHz < 200 || m_toneHz > 1200)
+        || m_toneHz < kMinToneHz || m_toneHz > kMaxToneHz)
         return 0;
     const auto& signal = m_scope.signal;
     const auto recent = signal.cend() - qRound(signal.size() * kFrameSeconds / GGMorse::kMaxWindowToAnalyze_s);
@@ -129,6 +129,8 @@ void CwDecoder::applyDecodeParameters()
     // Con -1 se lo cerca da solo; con un numero ascolta solo li'.
     decode.frequency_hz = m_tone > 0 ? static_cast<float>(m_tone) : -1.0f;
     // Con -1 cerca anche la velocita'; un valore positivo la blocca.
+    decode.frequencyRangeMin_hz = kMinToneHz;
+    decode.frequencyRangeMax_hz = kMaxToneHz;
     decode.speed_wpm = m_speed > 0 ? static_cast<float>(m_speed) : -1.0f;
     m_morse->setParametersDecode(decode);
 }

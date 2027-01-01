@@ -243,6 +243,26 @@ set_target_properties (decodium_sstv_studio PROPERTIES
   CXX_STANDARD_REQUIRED ON
   )
 
+# Storage and sharing both need it, and neither links the DSP core.
+add_library (decodium_sstv_path_privacy STATIC
+  core/SstvPathPrivacy.cpp
+  core/SstvPathPrivacy.h
+  )
+add_library (Decodium::SstvPathPrivacy ALIAS decodium_sstv_path_privacy)
+target_include_directories (decodium_sstv_path_privacy PUBLIC ${CMAKE_SOURCE_DIR})
+target_link_libraries (decodium_sstv_path_privacy
+  PUBLIC Qt6::Core
+  PRIVATE $<$<PLATFORM_ID:Windows>:advapi32>)
+target_compile_features (decodium_sstv_path_privacy PUBLIC cxx_std_17)
+set_target_properties (decodium_sstv_path_privacy PROPERTIES
+  AUTOMOC OFF
+  AUTORCC OFF
+  AUTOUIC OFF
+  CXX_EXTENSIONS OFF
+  CXX_STANDARD 17
+  CXX_STANDARD_REQUIRED ON
+  )
+
 add_library (decodium_sstv_storage STATIC
   storage/SstvGalleryQuery.cpp
   storage/SstvGalleryQuery.h
@@ -261,6 +281,7 @@ target_include_directories (decodium_sstv_storage
   )
 target_link_libraries (decodium_sstv_storage
   PUBLIC
+    Decodium::SstvPathPrivacy
     Decodium::SstvDiagnosticLogging
     Qt6::Core
     Qt6::Gui
@@ -402,6 +423,7 @@ target_include_directories (decodium_sstv_sharing_queue
   )
 target_link_libraries (decodium_sstv_sharing_queue
   PUBLIC
+    Decodium::SstvPathPrivacy
     Decodium::SstvSharingCore
     Qt6::Core
     Qt6::Gui

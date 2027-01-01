@@ -307,6 +307,20 @@ private slots:
         QCOMPARE(sends, 0);
     }
 
+    void choosingAutoFromAHeldToneKeepsTheMarker()
+    {
+        CwController c;
+        auto audio = morseAudio("CQ CQ CQ DE W1AW TEST", 20, 617, 12000);
+        audio.resize(audio.size() - 12000);
+        c.feedRxAudio(audio, 12000);
+        QVERIFY(c.toggleDecoderToneHold());
+        QCOMPARE(c.heldDecoderTone(), 617);
+        c.setDecoderToneLock(0);
+        QCOMPARE(c.heldDecoderTone(), 0);
+        QCOMPARE(c.decoderToneLock(), 0);
+        QCOMPARE(c.autoDecoderTone(), 617);
+    }
+
     void autoMarkerResumesTrackingAfterHold()
     {
         QSettings settings(iniPath(), QSettings::IniFormat);

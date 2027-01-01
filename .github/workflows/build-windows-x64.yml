@@ -337,8 +337,8 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="${QT_PREFIX}/bin:${OPENSSL3_PREFIX}/bin:/ucrt64/bin:${HAMLIB_PREFIX}/bin:${RTLSDR_PREFIX}/bin:${PATH}"
-          cmake --build build-windows --target test_settings_profile_restart test_decode_list_model test_world_map_frame_cadence test_ft4_decode_cancellation test_wspr_worker_queue test_lab_storage_isolation test_q65_decoder_continuity test_fst4_decode_cancellation test_wspr_resource_cleanup --parallel "$(nproc)"
-          ctest --test-dir build-windows -j1 --output-on-failure -R '^(test_settings_profile_restart|test_decode_list_model|test_world_map_frame_cadence|test_ft4_decode_cancellation|test_wspr_worker_queue|test_lab_storage_isolation|test_q65_decoder_continuity|test_fst4_decode_cancellation|test_wspr_resource_valid|test_wspr_resource_missing)$'
+          cmake --build build-windows --target test_settings_profile_restart test_decode_list_model test_world_map_frame_cadence test_ft4_decode_cancellation test_wspr_worker_queue test_lab_storage_isolation test_q65_decoder_continuity test_fst4_decode_cancellation test_wspr_resource_cleanup test_ftx_station_book test_ftx_second_search test_ftx_station_log test_ftx_short_fading test_ft2_fading test_ft8_fading --parallel "$(nproc)"
+          ctest --test-dir build-windows -j1 --output-on-failure -R '^(test_settings_profile_restart|test_decode_list_model|test_world_map_frame_cadence|test_ft4_decode_cancellation|test_wspr_worker_queue|test_lab_storage_isolation|test_q65_decoder_continuity|test_fst4_decode_cancellation|test_wspr_resource_valid|test_wspr_resource_missing|test_ftx_station_book|test_ftx_second_search|test_ftx_station_log|test_ftx_short_fading|test_ft2_fading|test_ft8_fading)$'
 
       - name: Verify Windows PowerShell test harness
         if: env.APP_VERSION != '1.0.1029'

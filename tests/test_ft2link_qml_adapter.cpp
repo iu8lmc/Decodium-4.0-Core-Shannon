@@ -2367,7 +2367,9 @@ private Q_SLOTS:
     auto wave=weakEnvelopeToAudio(acknowledgementWave(weak.expectedAck,5),12000);double power=0;for(float x:wave)power+=x*x;power/=wave.size();
     double sigma=std::sqrt(power*12000.0/(2*2500.0)*std::pow(10.0,24.0/10.0));std::mt19937 rng(48152);std::normal_distribution<double> normal;
     QVector<short> pcm;pcm.reserve(18000+wave.size()+72000);auto put=[&](double v){pcm.push_back(static_cast<short>(qBound(-32768,qRound(v*600),32767)));};
-    for(int i=0;i<18000;++i)put(sigma*normal(rng));for(float v:wave)put(v+sigma*normal(rng));for(int i=0;i<72000;++i)put(sigma*normal(rng));
+    for(int i=0;i<18000;++i)put(sigma*normal(rng));
+    for(float v:wave)put(v+sigma*normal(rng));
+    for(int i=0;i<72000;++i)put(sigma*normal(rng));
     for(qsizetype i=0;i<pcm.size();i+=6000)adapter.ingestAdaptiveAckSamples(pcm.mid(i,6000));
     QTRY_VERIFY_WITH_TIMEOUT(state.sender->state()==BurstOutboundState::Delivered,15000);
   }
@@ -2515,7 +2517,8 @@ private Q_SLOTS:
       QElapsedTimer timer;timer.start();bool started=false;auto duration=wave.size()*1000/48000;
       while(timer.elapsed()<duration+1800){QCoreApplication::processEvents();recorded+=capture->readAll();if(!forward())return QVector<short>{};if(!started && timer.elapsed()>=300){sink.start(&playback);started=true;}QTest::qWait(10);}
       recorded+=capture->readAll();auto error=source.error()!=QAudio::NoError || sink.error()!=QAudio::NoError;sink.stop();source.stop();if(error)return QVector<short>{};
-      if(!forward())return QVector<short>{};if(!chunk.isEmpty())target.ingestRxSamples(chunk,QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
+      if(!forward())return QVector<short>{};
+      if(!chunk.isEmpty())target.ingestRxSamples(chunk,QString{},static_cast<quint64>(QDateTime::currentMSecsSinceEpoch()));
       QVector<short> pcm;pcm.push_back(1);return pcm;
     };
     FT2LinkQmlAdapter caller,receiver;caller.setLocalStation("IU8LMC","JN70","Salvo");receiver.setLocalStation("K1ABC","FN42","Ann");

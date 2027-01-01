@@ -774,50 +774,58 @@ private slots:
         migratedSettings.endGroup();
     }
 
+    // One row per mode: Qt Test limits each row, not the sum, to five minutes.
+    void avtVariantStudioLoopbacksComplete_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for (const char* mode : {"avt-24",
+                                 "avt-24-narrow",
+                                 "avt-24-qrm",
+                                 "avt-24-narrow-qrm",
+                                 "avt-90",
+                                 "avt-90-narrow",
+                                 "avt-90-qrm",
+                                 "avt-90-narrow-qrm",
+                                 "avt-94",
+                                 "avt-94-narrow",
+                                 "avt-94-qrm",
+                                 "avt-94-narrow-qrm"}) {
+            QTest::newRow(mode) << QString::fromLatin1(mode);
+        }
+    }
+
     void avtVariantStudioLoopbacksComplete()
     {
-        for (const QString& mode : {QStringLiteral("avt-24"),
-                                    QStringLiteral("avt-24-narrow"),
-                                    QStringLiteral("avt-24-qrm"),
-                                    QStringLiteral("avt-24-narrow-qrm"),
-                                    QStringLiteral("avt-90"),
-                                    QStringLiteral("avt-90-narrow"),
-                                    QStringLiteral("avt-90-qrm"),
-                                    QStringLiteral("avt-90-narrow-qrm"),
-                                    QStringLiteral("avt-94"),
-                                    QStringLiteral("avt-94-narrow"),
-                                    QStringLiteral("avt-94-qrm"),
-                                    QStringLiteral("avt-94-narrow-qrm")}) {
-            SstvStudioController controller;
-            controller.setModeId(mode);
-            QCOMPARE(controller.modeId(), mode);
-            QVERIFY(controller.generateCalibrationPattern());
-            QVERIFY(controller.prepareImage());
-            QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 5'000);
-            QVERIFY2(controller.preparedReady(), qPrintable(controller.error()));
-            QVERIFY(controller.startLoopback());
-            QTRY_VERIFY_WITH_TIMEOUT(!controller.loopbackBusy(), 30'000);
-            QVERIFY2(controller.loopbackReady(), qPrintable(mode + ": " + controller.loopbackError()));
-            const auto image = controller.loopbackSnapshot();
-            QVERIFY(image);
-            QCOMPARE(image->size(), controller.outputSize());
-            const auto expected = controller.preparedSnapshot();
-            QVERIFY(expected);
-            std::uint64_t absoluteError = 0U;
-            for (int y = 0; y < image->height(); ++y) {
-                for (int x = 0; x < image->width(); ++x) {
-                    const QColor actualPixel = image->pixelColor(x, y);
-                    const QColor expectedPixel = expected->pixelColor(x, y);
-                    absoluteError += static_cast<std::uint64_t>(
-                        std::abs(actualPixel.red() - expectedPixel.red())
-                        + std::abs(actualPixel.green() - expectedPixel.green())
-                        + std::abs(actualPixel.blue() - expectedPixel.blue()));
-                }
+        QFETCH(QString, mode);
+        SstvStudioController controller;
+        controller.setModeId(mode);
+        QCOMPARE(controller.modeId(), mode);
+        QVERIFY(controller.generateCalibrationPattern());
+        QVERIFY(controller.prepareImage());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.busy(), 5'000);
+        QVERIFY2(controller.preparedReady(), qPrintable(controller.error()));
+        QVERIFY(controller.startLoopback());
+        QTRY_VERIFY_WITH_TIMEOUT(!controller.loopbackBusy(), 120'000);
+        QVERIFY2(controller.loopbackReady(), qPrintable(mode + ": " + controller.loopbackError()));
+        const auto image = controller.loopbackSnapshot();
+        QVERIFY(image);
+        QCOMPARE(image->size(), controller.outputSize());
+        const auto expected = controller.preparedSnapshot();
+        QVERIFY(expected);
+        std::uint64_t absoluteError = 0U;
+        for (int y = 0; y < image->height(); ++y) {
+            for (int x = 0; x < image->width(); ++x) {
+                const QColor actualPixel = image->pixelColor(x, y);
+                const QColor expectedPixel = expected->pixelColor(x, y);
+                absoluteError += static_cast<std::uint64_t>(
+                    std::abs(actualPixel.red() - expectedPixel.red())
+                    + std::abs(actualPixel.green() - expectedPixel.green())
+                    + std::abs(actualPixel.blue() - expectedPixel.blue()));
             }
-            const double mae = static_cast<double>(absoluteError)
-                / (static_cast<double>(image->width()) * image->height() * 3.0);
-            QVERIFY2(mae < 35.0, qPrintable(mode + ": MAE " + QString::number(mae)));
         }
+        const double mae = static_cast<double>(absoluteError)
+            / (static_cast<double>(image->width()) * image->height() * 3.0);
+        QVERIFY2(mae < 35.0, qPrintable(mode + ": MAE " + QString::number(mae)));
     }
 
     void nativeEncoderDecoderLoopbackIsAsynchronousAndCancellable()

@@ -1,4 +1,5 @@
 #include "DecodiumBridge.h"
+#include "DecodeValidationRules.h"
 #include "AdifDocumentInternal.h"
 #include "DecodeUserFilterConfig.h"
 #include "DecodeUtcTime.h"
@@ -49,7 +50,7 @@ bool DecodiumBridge::tryAutoCallFromRows(const QStringList& rows)
     // rows, touch the waterfall, or perform network I/O.
     for (int i = 0; i < rowLimit; ++i) {
         const QStringList fields = parseFt8Row(rows.at(i));
-        if (fields.size() < 5) {
+        if (fields.size() < 5 || decodium::decode_validation::isRecognisedDecode(fields.value(5))) {
             continue;
         }
         const QString message = fields.at(4).trimmed();
@@ -84,7 +85,7 @@ bool DecodiumBridge::tryAutoCallFromRows(const QStringList& rows)
         entry[QStringLiteral("time")] = fields.value(0);
         entry[QStringLiteral("db")] = fields.value(1);
         entry[QStringLiteral("dt")] = fields.value(2);
-        entry[QStringLiteral("freq")] = fields.value(3);
+        entry[QStringLiteral("freq")] = fields.value(7);
         entry[QStringLiteral("message")] = message;
         entry[QStringLiteral("mode")] = m_mode;
         entry[QStringLiteral("isTx")] = false;
@@ -113,7 +114,7 @@ bool DecodiumBridge::tryAutoCallFromRows(const QStringList& rows)
             fields.value(1),
             call,
             distanceKm,
-            fields.value(3).toInt(),
+            fields.value(7).toInt(),   // field 3 is relative to m_nfa
             i
         });
     }

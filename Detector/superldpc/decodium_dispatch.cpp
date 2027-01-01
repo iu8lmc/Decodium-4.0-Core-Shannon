@@ -348,7 +348,7 @@ CpuCapabilities const& cpuCapabilities ()
 
 std::atomic<int> g_enabledFromUi {-1};
 std::atomic<bool> g_initialLogWritten {false};
-thread_local bool g_ft8Mode = false;
+thread_local int g_ft8Mode = 0;       // 0 FT2, 1 FT8, 2 FT8 with the search on (174,77)
 // FT2 flipped-bit cap requested for the next decode calls, 0 = mode default.
 thread_local int g_ft2MaxHard = 0;
 
@@ -597,7 +597,7 @@ extern "C" int superldpc_active_tier_c ()
 
 extern "C" void superldpc_set_ft8_mode_c (int on)
 {
-    g_ft8Mode = on != 0;
+    g_ft8Mode = on == 2 ? 2 : on != 0;
 }
 
 // FT2 only: per-candidate flipped-bit cap (0 = mode default). Thread-local
@@ -618,7 +618,7 @@ extern "C" void superldpc_decode174_91_c (float const* llrIn, int Keff, int maxo
     logDecoderSelection ("decode", false);
     Backend const* const backend = Keff == 91 ? activeBackend () : nullptr;
     if (backend) {
-        backend->setFt8Mode (g_ft8Mode ? 1 : 0);
+        backend->setFt8Mode (g_ft8Mode);
         if (!g_ft8Mode) backend->setFt2MaxHard (g_ft2MaxHard);
         backend->decode (llrIn, Keff, maxosd, norder, apmaskIn, message91Out, cwOut,
                          ntypeOut, nharderrorOut, dminOut);
@@ -640,7 +640,7 @@ extern "C" void superldpc_decode174_91_batch_c (int n, float const* llrIn,
     logDecoderSelection ("batch-decode", false);
     Backend const* const backend = Keff == 91 ? activeBackend () : nullptr;
     if (backend) {
-        backend->setFt8Mode (g_ft8Mode ? 1 : 0);
+        backend->setFt8Mode (g_ft8Mode);
         if (!g_ft8Mode) backend->setFt2MaxHard (g_ft2MaxHard);
         backend->decodeBatch (n, llrIn, apmaskIn, Keff, maxosd, norder, message91Out,
                               cwOut, ntypeOut, nharderrorOut, dminOut);
@@ -671,7 +671,7 @@ extern "C" int superldpc_extrinsic174_91_c (float const* llrIn, int norder,
     if (!llrIn || !extrinsicOut) return 0;
     logDecoderSelection ("extrinsic", false);
     if (Backend const* const backend = activeBackend ()) {
-        backend->setFt8Mode (g_ft8Mode ? 1 : 0);
+        backend->setFt8Mode (g_ft8Mode);
         return backend->extrinsic (llrIn, norder, clamp, extrinsicOut);
     }
     return 0;
@@ -686,7 +686,7 @@ extern "C" int superldpc_extrinsic174_91_v2_c (float const* llrIn, int norder, i
     if (extrinsicOut) std::memset (extrinsicOut, 0, kN * sizeof (float));
     if (!llrIn || !extrinsicOut) return -1;
     if (Backend const* const backend = activeBackend ()) {
-        backend->setFt8Mode (g_ft8Mode ? 1 : 0);
+        backend->setFt8Mode (g_ft8Mode);
         return backend->extrinsicV2 (llrIn, norder, word, flags, clamp, extrinsicOut);
     }
     return -1;

@@ -102,7 +102,7 @@ QStringList DecodiumBridge::localDecodeCallCandidates() const
         if (first == QStringLiteral("CQ") || first == QStringLiteral("QRZ")) {
             ownIndex = 1;
             if (tokens.size() > 2 && (isDirectedCqModifierToken(tokens.at(1))
-                                      || decodium::seq::isFt8FourLetterCq(m_mode, payload))) {
+                                      || decodium::seq::isFourLetterCq(m_mode, payload))) {
                 ownIndex = 2;
             }
         } else if (tokens.size() >= 2) {

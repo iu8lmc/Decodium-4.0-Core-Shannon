@@ -863,9 +863,11 @@ bool runEncryptedEnvelopeCrossesIndependentClients(bool useTls)
             QSslConfiguration::setDefaultConfiguration(trusted);
             auto mismatchConfig = untrustedConfig;
             mismatchConfig.baseUrl.setHost(QStringLiteral("localhost"));
+            // Windows tries ::1 first and needs about two seconds to give up on it.
+            mismatchConfig.transport.timeoutMs = 10'000;
             SstvGenericRestShareProvider wrongHost(mismatchConfig, {});
             CHECK(wrongHost.isConfigurationValid());
-            const auto mismatch = awaitResult([&](SstvShareProviderCompletion done) { return wrongHost.refreshCapabilitiesAsync(std::move(done)); });
+            const auto mismatch = awaitResult([&](SstvShareProviderCompletion done) { return wrongHost.refreshCapabilitiesAsync(std::move(done)); }, 12'000);
             CHECK(mismatch.result.category() == SstvShareProviderFailure::TlsValidation);
             CHECK(server.requests().isEmpty());
         }

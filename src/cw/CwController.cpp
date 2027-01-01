@@ -18,7 +18,7 @@ namespace {
 constexpr int kMinWpm = 5;
 constexpr int kMaxWpm = 60;
 constexpr int kRxTimeoutMs = 750;
-constexpr double kAutoPitchSpanHz = 1200.0 - 200.0;
+constexpr double kAutoPitchSpanHz = 1000.0;
 constexpr int kKeyerRetryIntervalMs = 250;
 constexpr int kKeyerRetryLimit = 120;
 // A native keyer request normally completes in a few milliseconds, but a
@@ -325,7 +325,9 @@ void CwController::setDecoderToneLock(int hz)
 {
     const int clean = (hz <= 0) ? 0 : std::clamp(hz, 100, 3000);
     if ((m_heldDecoderTone || m_autoDecoderTone) && !clean) {
-        releaseDecoderToneHold();
+        // Choosing Auto while a tone is held keeps the marker there, as the
+        // Hold button does, until another signal is confirmed.
+        releaseDecoderToneHold(m_heldDecoderTone > 0);
         return;
     }
     if (m_decoderToneLock == clean)
@@ -463,7 +465,7 @@ bool CwController::centerSignal()
     const auto& scope = m_decoder.scope();
     if (!m_decoderOn || decoderToneLock() != 0 || !m_lastRxClock.isValid()
         || m_lastRxClock.elapsed() > kRxTimeoutMs || !scope.reading
-        || !std::isfinite(scope.pitch) || scope.pitch < 200 || scope.pitch > 1200
+        || !std::isfinite(scope.pitch) || scope.pitch < CwDecoder::kMinToneHz || scope.pitch > CwDecoder::kMaxToneHz
         || (m_retuneClock.isValid() && m_retuneClock.elapsed() < 1500)) {
         emit message(tr("Wait for a CW signal with Decoder tone set to Auto."), QStringLiteral("warning"));
         return false;

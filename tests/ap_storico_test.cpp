@@ -83,14 +83,17 @@ int main (int argc, char* argv[])
 
   out << "\n3) l'elenco a scorrimento\n";
   using namespace decodium::apstorico;
+  // Slot di 15 s: chi trasmette negli slot pari torna 30, 60, 90 s dopo.
+  auto const slot = [] (int n) { imposta_ora (n * 15000LL, kModoFt8); };
   azzera ();
-  registra (10, 1500.0f, "K1ABC");
-  registra (11, 1502.0f, "DL9XYZ");
-  registra (12, 1600.0f, "JA1XYZ");        // lontano in frequenza
-  registra (13, 1501.0f, "K1ABC");         // doppione, ma piu' recente
+  slot (10); registra (1500.0f, "K1ABC");
+  slot (12); registra (1502.0f, "DL9XYZ"); registra (1600.0f, "JA1XYZ");   // il secondo e' lontano
+  slot (13); registra (1500.0f, "F5ABC");                                  // dall'altra parte
+  slot (14); registra (1501.0f, "K1ABC");                                  // doppione, ma piu' recente
 
   char trovati[4][kLunghezzaCall] {};
-  int n = vicini (14, 1500.0f, 5.0f, 10, 4, trovati);
+  slot (16);
+  int n = vicini (1500.0f, 5.0f, 4, trovati);
   esito (out, n == 2, QStringLiteral ("entro +-5 Hz se ne trovano 2, trovati %1").arg (n));
   esito (out, n > 0 && std::strcmp (trovati[0], "K1ABC") == 0,
          QStringLiteral ("il piu' recente e' K1ABC, e' \"%1\"")
@@ -99,24 +102,54 @@ int main (int argc, char* argv[])
          QStringLiteral ("il secondo e' DL9XYZ, e' \"%1\"")
              .arg (n > 1 ? trovati[1] : "-"));
 
-  n = vicini (14, 1600.0f, 5.0f, 10, 4, trovati);
+  n = vicini (1600.0f, 5.0f, 4, trovati);
   esito (out, n == 1 && std::strcmp (trovati[0], "JA1XYZ") == 0,
          QStringLiteral ("a 1600 Hz si trova solo JA1XYZ (%1)").arg (n));
 
-  n = vicini (14, 1500.0f, 5.0f, 2, 4, trovati);   // memoria corta: solo cicli 12,13
-  esito (out, n == 1 && std::strcmp (trovati[0], "K1ABC") == 0,
-         QStringLiteral ("con memoria 2 resta solo K1ABC (%1)").arg (n));
-
-  n = vicini (14, 1500.0f, 5.0f, 10, 1, trovati);
+  n = vicini (1500.0f, 5.0f, 1, trovati);
   esito (out, n == 1, QStringLiteral ("il tetto su quante ne torna e' rispettato (%1)").arg (n));
 
-  // Il ciclo corrente non e' storia: una stazione sentita ADESSO non deve
-  // diventare ipotesi per se stessa, altrimenti la misura del guadagno sarebbe
-  // falsata (si "indovinerebbe" cio' che si e' appena letto).
+  slot (17);
+  n = vicini (1500.0f, 5.0f, 4, trovati);
+  esito (out, n == 1 && std::strcmp (trovati[0], "F5ABC") == 0,
+         QStringLiteral ("nello slot dopo tocca a F5ABC (%1)").arg (n));
+
+  // Chi e' gia' stato letto qui in questo slot non e' un'ipotesi, quante che
+  // siano le passate: si "indovinerebbe" cio' che si e' appena letto.
+  slot (16);
+  registra (1500.0f, "K1ABC");
+  for (int passata = 0; passata < 15; ++passata) slot (16);
+  n = vicini (1500.0f, 5.0f, 4, trovati);
+  esito (out, n == 1 && std::strcmp (trovati[0], "DL9XYZ") == 0,
+         QStringLiteral ("chi e' gia' stato letto in questo slot non torna (%1)").arg (n));
+
+  slot (22);
+  n = vicini (1500.0f, 5.0f, 4, trovati);
+  esito (out, n == 2, QStringLiteral ("dopo cinque turni DL9XYZ c'e' ancora (%1)").arg (n));
+  slot (24);
+  n = vicini (1500.0f, 5.0f, 4, trovati);
+  esito (out, n == 1 && std::strcmp (trovati[0], "K1ABC") == 0,
+         QStringLiteral ("dopo sei non piu' (%1)").arg (n));
+
+  // Mezzanotte: l'ora ricomincia da zero.
   azzera ();
-  registra (20, 1500.0f, "K1ABC");
-  n = vicini (20, 1500.0f, 5.0f, 10, 4, trovati);
-  esito (out, n == 0, QStringLiteral ("il ciclo corrente non conta (%1)").arg (n));
+  slot (5758); registra (1500.0f, "K1ABC");
+  slot (0);
+  n = vicini (1500.0f, 5.0f, 4, trovati);
+  esito (out, n == 1, QStringLiteral ("la mezzanotte non cancella niente (%1)").arg (n));
+
+  // In FT2 ognuno parte quando vuole, e la stessa trasmissione si legge per
+  // piu' di un secondo.
+  azzera ();
+  imposta_ora (100000, kModoFt2); registra (1500.0f, "K1ABC", kModoFt2);
+  imposta_ora (101200, kModoFt2);
+  std::array<float, 4> dove {};
+  esito (out, vicini (1500.0f, 5.0f, 4, trovati, kModoFt2) == 0 && frequenze_mittenti (5.0f, dove.data (), 4, kModoFt2) == 0,
+         QStringLiteral ("FT2: la trasmissione in corso non e' un'attesa"));
+  imposta_ora (106300, kModoFt2);
+  esito (out, vicini (1500.0f, 5.0f, 4, trovati, kModoFt2) == 1 && frequenze_mittenti (5.0f, dove.data (), 4, kModoFt2) == 1,
+         QStringLiteral ("FT2: la successiva si'"));
+  azzera ();
 
   out << "\n4) l'estrazione del mittente dal messaggio\n";
   struct Caso { char const* msg; char const* atteso; };
@@ -129,9 +162,11 @@ int main (int argc, char* argv[])
                  Caso {"K1ABC IU8LMC RR73", "IU8LMC"}})
     {
       azzera ();
-      registra_da_messaggio (5, 1500.0f, c.msg);
+      slot (4);
+      registra_da_messaggio (1500.0f, c.msg);
       char t[2][kLunghezzaCall] {};
-      int const n = vicini (6, 1500.0f, 5.0f, 10, 2, t);
+      slot (6);
+      int const n = vicini (1500.0f, 5.0f, 2, t);
       esito (out, n == 1 && std::strcmp (t[0], c.atteso) == 0,
              QStringLiteral ("\"%1\" -> %2 (trovato \"%3\")")
                  .arg (c.msg, c.atteso, n > 0 ? t[0] : "-"));
@@ -139,7 +174,7 @@ int main (int argc, char* argv[])
 
   // Un messaggio che non contiene nominativi non deve sporcare l'elenco.
   azzera ();
-  registra_da_messaggio (5, 1500.0f, "CQ");
+  registra_da_messaggio (1500.0f, "CQ");
   esito (out, quante () == 0, QStringLiteral ("\"CQ\" da solo non registra niente"));
 
   // 4b) FT8 e FT2 non devono leggersi l'archivio a vicenda. Un messaggio FT8
@@ -182,12 +217,6 @@ int main (int argc, char* argv[])
            QStringLiteral ("l'archivio resta uno solo (2 voci)"));
     azzera ();
   }
-
-  out << "\n5) il contatore di ciclo avanza\n";
-  int const c0 = ciclo_corrente ();
-  int const c1 = avanza_ciclo ();
-  esito (out, c1 == c0 + 1 && ciclo_corrente () == c1,
-         QStringLiteral ("%1 -> %2").arg (c0).arg (c1));
 
   out << '\n' << (falliti == 0 ? "TUTTO A POSTO" : QStringLiteral ("%1 FALLITI").arg (falliti))
       << '\n';

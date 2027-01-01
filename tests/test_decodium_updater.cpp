@@ -89,10 +89,11 @@ private slots:
         FakeNetwork network;
         DecodiumUpdater updater(nullptr,&network);
         const auto current=release(updater.currentVersion());
-        network.responses = scenario==0 ? QList<FakeNetwork::Response>{{{},true},{{},true}}
-            : scenario==1 ? QList<FakeNetwork::Response>{{current,false},{{},true}}
-            : scenario==2 ? QList<FakeNetwork::Response>{{{},true},{current,false}}
-            : QList<FakeNetwork::Response>{{QByteArrayLiteral("{\"tag_name\":\"not-a-version\"}"),false},{current,false}};
+        const FakeNetwork::Response failed{{},true};
+        const FakeNetwork::Response valid{current,false};
+        const FakeNetwork::Response malformed{QByteArrayLiteral("{\"tag_name\":\"not-a-version\"}"),false};
+        network.responses.append(scenario==1 ? valid : scenario==3 ? malformed : failed);
+        network.responses.append(scenario>=2 ? valid : failed);
         QSignalSpy errors(&updater,&DecodiumUpdater::errorOccurred);
         QSignalSpy currentSignal(&updater,&DecodiumUpdater::upToDate);
         updater.check(false);
@@ -100,7 +101,8 @@ private slots:
         QCOMPARE(network.requests.size(),2);
         QVERIFY(network.requests[0].path().contains(QStringLiteral("/elisir80/")));
         QVERIFY(network.requests[1].path().contains(QStringLiteral("/iu8lmc/")));
-        QCOMPARE(network.timeouts,QList<int>({15000,15000}));
+        const QList<int> expectedTimeouts{15000,15000};
+        QCOMPARE(network.timeouts,expectedTimeouts);
         QCOMPARE(errors.size(),1);
         QCOMPARE(currentSignal.size(),0);
         QVERIFY(!settings().contains(QStringLiteral("Update/LastCheckUtc")));

@@ -927,7 +927,8 @@ private slots:
             48'000U,
             VectorSource::Behaviour::Normal,
             [&target, &lateLink, &linkCreated] {
-                linkCreated = QFile::link(target, lateLink);
+                linkCreated = QFile::link(target, lateLink)
+                    && QFileInfo(lateLink).isSymLink();
             });
         SstvWavExportRequest replaceRequest = requestFor(lateLink);
         replaceRequest.replaceExisting = true;
@@ -1206,7 +1207,7 @@ private slots:
         file.close();
 
         const QString link = directory.filePath(QStringLiteral("link.wav"));
-        if (!QFile::link(target, link)) {
+        if (!QFile::link(target, link) || !QFileInfo(link).isSymLink()) {
             QTest::qSkip("symbolic links are unavailable on this test platform",
                          __FILE__,
                          __LINE__);

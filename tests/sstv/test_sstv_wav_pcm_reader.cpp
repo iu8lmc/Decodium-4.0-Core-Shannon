@@ -369,8 +369,8 @@ private slots:
             canonicalPcm16(pcm16({0, 1})));
         QVERIFY(!target.isEmpty());
         const QString link = directory.filePath(QStringLiteral("link.wav"));
-        if (QFile::link(target, link)) {
-            QVERIFY(QFileInfo(link).isSymLink());
+        // On Windows QFile::link() writes a shortcut, not a symbolic link.
+        if (QFile::link(target, link) && QFileInfo(link).isSymLink()) {
             QVERIFY(!reader.open(link, &error));
             QVERIFY(error.contains(QStringLiteral("non-symbolic")));
         }

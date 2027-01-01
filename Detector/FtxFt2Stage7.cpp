@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "PrimeSic.hpp"
 #include <vector>
 extern "C" bool prime29_ft2 (float*, int const*, float, float);
@@ -32,6 +33,8 @@ extern "C" bool prime29_ft2 (float*, int const*, float, float);
 #include "Modulator/FtxMessageEncoder.hpp"
 #include "Detector/CallsignHash28.h"  // 1.0.294 — hash28 condiviso per AP cache
 #include "Detector/FtxApStorico.hpp"   // tipo 8: il messaggio intero sentito due slot fa
+#include "Detector/FtxResidualSearch.hpp"
+#include "Detector/FtxShortFading.hpp"
 
 // I 29 bit che dicono "il mittente e' questo nominativo" (Modulator/
 // FtxMessageEncoder.cpp). FT2 usa lo stesso pack77 di FT8, quindi la stessa
@@ -70,13 +73,16 @@ thread_local int g_ft2AsyncIbHi = -1;
 thread_local float g_ft2ExpectF = 0.0f;
 thread_local int g_ft2ExpectLo = 0;
 thread_local int g_ft2ExpectHi = -1;
+thread_local bool g_ft2SecondSearch = false;
+// Where the window ends in the received audio, in samples; -1: a window on its own.
+thread_local long long g_ft2WindowEnd = -1;
 std::atomic<int> g_ft2_expect_candidati {0};
 // Esito dell'ultima decodifica di questo thread per la prova in aria di F5:
 // righe uscite dal candidato atteso, e se quel candidato la ricerca normale
 // non l'aveva trovato (forzato = guadagno vero di F5).
 thread_local int g_ft2_expect_righe = 0;
 thread_local int g_ft2_expect_forzate = 0;
-thread_local std::string g_ft2_expect_ultimo;
+DECODIUM_THREAD_OBJECT (std::string, g_ft2_expect_ultimo, {});
 
 // Vero se almeno una call del messaggio decodificato è nella cache band-wide.
 // USA ft2MessageCallHashes (CallsignHash28.h), IDENTICA al seed del bridge → match garantito.
@@ -747,7 +753,8 @@ enum Ft2SearchStatus
   kFt2SearchRejectSegment1 = 2,
   kFt2SearchRejectFreq = 3,
   kFt2SearchRejectBadsync = 4,
-  kFt2SearchRejectNsync = 5
+  kFt2SearchRejectNsync = 5,
+  kFt2SearchRejectGlance = 6
 };
 
 struct SegmentSearchTrace
@@ -1150,17 +1157,20 @@ void fill_scrambled_symbol (std::array<int, 29>& dest,
 }
 
 // ---------------------------------------------------------------------------
-// MEMORIA DEI MITTENTI IN FT2 (opt-in: DECODIUM_FT2_STORICO=1). Vedi il
+// MEMORIA DEI MITTENTI IN FT2. Accesa di serie dal 30/12/2026: su 960 slot a
+// sequenze alterne porta le decodifiche da 277 a 336 senza righe non previste.
+// Si spegne con DECODIUM_FT2_STORICO=0. Vedi il
 // commento esteso accanto a ft2_storico_registra, piu' in basso.
 inline bool ft2_storico_attivo ()
 {
   static bool const v = [] {
     char const* e = std::getenv ("DECODIUM_FT2_STORICO");
-    return e && e[0] != 0 && e[0] != '0';
+    return !(e && e[0] == '0');
   }();
   return v;
 }
 
+std::atomic<bool> g_ft2_ora_detta {false};
 std::atomic<int> g_ft2_storico_voci {0};
 std::atomic<int> g_ft2_storico_candidati {0};
 std::atomic<int> g_ft2_storico_tentativi {0};
@@ -1182,8 +1192,8 @@ inline bool ft2_storico_ap_attivo ()
   return v;
 }
 
-// +-5 Hz e dieci cicli: gli stessi valori tarati su FT8 e confermati sul
-// traffico FT2 (86,2% di copertura, 1,7 ipotesi per candidato).
+// +-5 Hz: lo stesso valore tarato su FT8 e confermato sul traffico FT2 (86,2%
+// di copertura, 1,7 ipotesi per candidato).
 // DECODIUM_FT2_STORICO_HZ li allarga, per misurare se in FT2 le stazioni si
 // spostano piu' che in FT8.
 inline float ft2_storico_hz ()
@@ -1192,16 +1202,6 @@ inline float ft2_storico_hz ()
     char const* e = std::getenv ("DECODIUM_FT2_STORICO_HZ");
     float const f = e ? static_cast<float> (std::atof (e)) : 5.0f;
     return std::max (1.0f, std::min (f, 100.0f));
-  }();
-  return v;
-}
-
-inline int ft2_storico_memoria ()
-{
-  static int const v = [] {
-    char const* e = std::getenv ("DECODIUM_FT2_STORICO_CICLI");
-    int const n = e ? std::atoi (e) : 10;
-    return std::max (1, std::min (n, 60));
   }();
   return v;
 }
@@ -1858,7 +1858,7 @@ void extract_ft2_window (std::array<Complex, kFt2NSeg>& cd,
   else
     {
       int const start = -istart;
-      int const count = kFt2NSeg + 2 * istart;
+      int const count = kFt2NSeg - start;
       if (start >= 0 && count > 0 && start + count <= kFt2NSeg)
         {
           std::copy_n (cb.begin (), count, cd.begin () + start);
@@ -2780,7 +2780,7 @@ float ft2_ap_msg_nd_max ()
 
 // Registra i 77 bit (de-scrambled) di una riga emessa, se il tipo 8 e' acceso.
 // ---------------------------------------------------------------------------
-// MEMORIA DEI MITTENTI IN FT2 (opt-in: DECODIUM_FT2_STORICO=1)
+// MEMORIA DEI MITTENTI IN FT2 (accesa di serie; DECODIUM_FT2_STORICO=0 la spegne)
 //
 // FT8 ha da tempo l'elenco delle stazioni sentite di recente a ogni frequenza
 // (FtxApStorico) e ci costruisce sopra l'a priori tipo 7, che al banco vale un
@@ -2801,9 +2801,7 @@ void ft2_storico_registra (float freq, QByteArray const& messaggio)
     {
       return;
     }
-  decodium::apstorico::registra_da_messaggio (
-      decodium::apstorico::ciclo_corrente_ft2 (), freq, messaggio.constData (),
-      decodium::apstorico::kModoFt2);
+  decodium::apstorico::registra_da_messaggio (freq, messaggio.constData (), decodium::apstorico::kModoFt2);
   g_ft2_storico_voci.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -2930,10 +2928,8 @@ bool prepare_ap_pass (Stage7State const& state, ApSetup const& setup,
           if (state.naptypes[static_cast<size_t> (qso_progress)][k] == 7) ++slot;
         }
       char trovati[kFt2StoricoMaxIpotesi][decodium::apstorico::kLunghezzaCall] {};
-      int const n = decodium::apstorico::vicini (
-          decodium::apstorico::ciclo_corrente_ft2 (), f_for_ap, ft2_storico_hz (),
-          ft2_storico_memoria (), kFt2StoricoMaxIpotesi, trovati,
-          decodium::apstorico::kModoFt2);
+      int const n = decodium::apstorico::vicini (f_for_ap, ft2_storico_hz (), kFt2StoricoMaxIpotesi, trovati,
+                                                 decodium::apstorico::kModoFt2);
       if (slot >= n)
         {
           return false;
@@ -3012,6 +3008,29 @@ bool prepare_ap_pass (Stage7State const& state, ApSetup const& setup,
     }
 
   return true;
+}
+
+// The fading tracker (Detector/FtxShortFading.hpp) on the candidates that the passes leave
+// undecoded. DECODIUM_FT2_FADING=0 takes it out, and with it the glance that spares the passes
+// most of the noise, and what it says of the messages of type 8.
+bool ft2_fading_on ()
+{
+  static bool const on = [] {
+    auto flag = std::getenv ("DECODIUM_FT2_FADING");
+    return !flag || flag[0] != '0';
+  } ();
+  return on;
+}
+
+// A station that goes on to its next message often changes only the last word, and most of the
+// bits still agree with the message before. The symbols do not: they give it 13 nats at most, and
+// some 70 to the one that is really there.
+bool ft2_another_message (Complex const* samples, int start, std::array<signed char, kFt2Codeword> const& codeword)
+{
+  constexpr float kSame = 20.0f;
+  if (!samples || !ft2_fading_on ()) return false;
+  decodium::ftx::ShortFading tracker;
+  return tracker.lock (samples, kFt2NdMax, start) && tracker.information (codeword) < kSame;
 }
 
 // noinline: run_decode_passes ha gia' un frame locale non piccolo
@@ -3326,7 +3345,8 @@ DecodePassResult run_decode_passes (Stage7State const& state, ApSetup const& set
                 {
                   QByteArray decoded;
                   if (unpack_message77_with_context (bits, context, &decoded)
-                      && is_plausible_ft2_decoded_message (decoded))
+                      && is_plausible_ft2_decoded_message (decoded)
+                      && !ft2_another_message (base, start, codeword))
                     {
                       atteso.ok = true;
                       atteso.stop_candidate = true;
@@ -3827,6 +3847,198 @@ void clear_outputs (float* syncs, int* snrs, float* dts, float* freqs, int* naps
   if (nout) *nout = 0;
 }
 
+struct FadingPlace
+{
+  float hz;
+  int start;      // samples at 1333 Hz from the beginning of the window
+  float sync;
+
+  bool beside (FadingPlace const& other, float most_hz, int most_samples) const
+  {
+    return std::fabs (hz - other.hz) <= most_hz && std::abs (start - other.start) <= most_samples;
+  }
+};
+
+// A transmission is whole in a dozen windows of the live decoder, 100 ms apart, and what the
+// tracker cannot read in one it cannot read in the next. These are the places it has been to: it
+// goes back only when more of the neighbours have come out of the audio.
+struct FadingMemory
+{
+  struct Visit { long long start; float hz; int neighbours; };
+  long long end {-1};
+  std::vector<Visit> visits;
+};
+using FadingMemories = std::array<FadingMemory, 2>;   // of the ordinary searches, of the second ones
+DECODIUM_THREAD_OBJECT (FadingMemories, g_ft2FadingMemories, {});
+
+// What a type of a priori takes for granted of the message: bits not scrambled, -1 for the others.
+struct FadingSupposed
+{
+  int type;
+  float hz, reach;      // where
+  std::array<signed char, kFt2Bits> bits;
+};
+
+// My call as the one that is called; in a QSO, near RX, also that of the other station.
+std::vector<FadingSupposed> fading_supposed (Stage7State const& state, ApSetup const& setup, int ncontest,
+                                             int qso_progress, int nfqso)
+{
+  std::vector<FadingSupposed> list;
+  if (setup.apbits[0] > 1 || ncontest == 3 || ncontest == 4 || ncontest > 5) return list;
+  auto const suppose = [&] (int type, size_t count, float hz, float reach) {
+    list.push_back ({type, hz, reach, {}});
+    list.back ().bits.fill (-1);
+    for (size_t i = 0; i < count; ++i)
+      list.back ().bits[i] = static_cast<signed char> ((setup.apbits[i] > 0) != (state.rvec[i] != 0));
+  };
+  if (qso_progress > 0 && setup.apbits[29] <= 1) suppose (3, 58, static_cast<float> (nfqso), 75.0f);
+  suppose (2, 29, 0.0f, 1.0e6f);
+  return list;
+}
+
+// Whether a standard message ends with a locator: the 15 bits after the two calls hold one up to
+// 32400 and a report above, so 99 words of 100 that noise makes up have a locator. RR73 is sent
+// as the locator that it also is, 32373.
+bool fading_locator (std::array<signed char, kFt2Bits> const& bits)
+{
+  int const i3 = 4 * bits[74] + 2 * bits[75] + bits[76];
+  int field = 0;
+  for (size_t i = 59; i < 74; ++i) field = 2 * field + bits[i];
+  return (i3 == 1 || i3 == 2) && field <= 32400 && field != 32373;
+}
+
+// `places` were left undecoded, `decoded` are the signals already out of `dd`. Calls
+// row (place, start, esn0, nap, bits, message) for every message. False when told to stop.
+template<class Stopped, class Row>
+bool decode_fading_places (std::array<float, kFt2NMax>& dd, std::vector<FadingPlace> places,
+                           std::vector<FadingPlace> const& decoded, std::vector<FadingSupposed> const& supposed,
+                           decodium::txmsg::Decode77Context& context, Stopped&& stopped, Row&& row)
+{
+  using decodium::ftx::ShortFading;
+  // Nats that a word must explain. Those near the right one pass the CRC once in a thousand
+  // messages, with up to 58 in the windows of the live decoder, or 48 when one call was supposed.
+  // They make up one station at least: less is enough when all were already heard, or when the
+  // locator of the new one is in its country. With both calls supposed only 19 bits are left to
+  // make up. But the other station is there also when it answers somebody else, and its call
+  // alone earns up to 20 nats: "MYCALL HIS R KI89" came out with 28 while HIS was sending RR73 to
+  // another, 11 of them outside its call. The answers to me earn more than 20 there, all but one
+  // in a hundred, and the locator of such a word must be in the country of the other station.
+  struct Need { float heard, placed, alone; };
+  constexpr Need kNeed {50.0f, 60.0f, 60.0f}, kNeedOfSender {44.0f, 50.0f, 50.0f}, kNeedOfMe {44.0f, 48.0f, 55.0f},
+                 kNeedOfBoth {25.0f, 25.0f, 25.0f};
+  constexpr float kNeedBesideHim = 20.0f;
+  constexpr float kNeighbour = 170.0f;    // Hz; the width of a signal
+  struct Candidate { FadingPlace place; ShortFading tracker; };
+
+  bool const live = g_ft2WindowEnd >= 0;
+  long long const origin = live ? (g_ft2WindowEnd - kFt2NMax) / kFt2NDown : 0;
+  FadingMemory& memory = g_ft2FadingMemories[g_ft2SecondSearch ? 1 : 0];
+  std::vector<FadingMemory::Visit> visits;
+  if (live && g_ft2WindowEnd >= memory.end)    // or the audio has started again
+    for (FadingMemory::Visit const& visit : memory.visits)
+      if (visit.start >= origin - 800) visits.push_back (visit);    // the search goes back to -688
+
+  std::vector<Complex> samples (kFt2NdMax);
+  int newdata = 1;
+  auto const lock = [&] (Candidate& candidate) {
+    ftx_ft2_downsample_c (dd.data (), &newdata, candidate.place.hz, samples.data ());
+    newdata = 0;
+    return candidate.tracker.lock (samples.data (), kFt2NdMax, candidate.place.start); };
+
+  std::sort (places.begin (), places.end (), [] (FadingPlace const& a, FadingPlace const& b) { return a.sync > b.sync; });
+  std::vector<FadingPlace> seen;
+  std::vector<Candidate> candidates;
+  for (FadingPlace const& place : places)
+    {
+      if (stopped ()) return false;
+      if (place.start > kFt2NdMax - kFt2NSeg) continue;     // the end of it is still to come
+      if (std::any_of (decoded.begin (), decoded.end (), [&] (FadingPlace const& p) { return p.beside (place, 5.0f, 24); })
+          || std::any_of (seen.begin (), seen.end (), [&] (FadingPlace const& p) { return p.beside (place, 2.5f, 12); })) continue;
+      seen.push_back (place);
+      if (live)
+        {
+          long long const start = origin + place.start;
+          int const neighbours = static_cast<int> (std::count_if (decoded.begin (), decoded.end (), [&] (FadingPlace const& p) {
+            return p.beside (place, kNeighbour, kFt2NSeg); }));
+          auto const visit = std::find_if (visits.begin (), visits.end (), [&] (FadingMemory::Visit const& v) {
+            return std::fabs (v.hz - place.hz) <= 2.5f && std::llabs (v.start - start) <= 12; });
+          if (visit == visits.end ()) visits.push_back ({start, place.hz, neighbours});
+          else if (visit->neighbours < neighbours) visit->neighbours = neighbours;
+          else continue;
+        }
+      candidates.emplace_back ();
+      candidates.back ().place = place;
+      if (!lock (candidates.back ())) candidates.pop_back ();
+    }
+
+  std::sort (candidates.begin (), candidates.end (), [] (Candidate const& a, Candidate const& b) {
+    return a.tracker.likelihood () > b.tracker.likelihood (); });
+  for (size_t i = 0; i < candidates.size (); ++i)
+    {
+      if (stopped ()) return false;
+      FadingPlace const place = candidates[i].place;
+      ShortFading& tracker = candidates[i].tracker;
+      std::array<signed char, kFt2Bits> bits {};
+      QByteArray message;
+      int nap = 0;
+      auto const read = [&] (int type, signed char const* known, Need const& need) {
+        nap = type;
+        return tracker.decode (known, [&] (ShortFading::Word const& word) {
+          bits = word.message;
+          if (word.information < need.heard || !unpack_message77_with_context (bits, &context, &message)
+              || !is_plausible_ft2_decoded_message (message)) return false;
+          using Support = decodium::ftx::HeardCalls::Support;
+          auto& calls = decodium::ftx::heard_calls ();
+          std::string const text = message.trimmed ().toStdString ();
+          if (type == 3
+              && (tracker.information_outside (word, 29, 58) < kNeedBesideHim
+                  || (fading_locator (bits) && calls.support (text, bits.data (), type) != Support::place)))
+            return false;
+          if (word.information >= kNeed.alone) return true;
+          if (!calls.believe_rest (text, bits.data ())) return false;
+          if (word.information >= need.alone) return true;
+          Support const support = calls.support (text, bits.data (), type);
+          return support == Support::station || (support == Support::place && word.information >= need.placed); }); };
+      bool found = read (0, nullptr, kNeed);
+      for (size_t k = 0; k < supposed.size () && !found; ++k)
+        if (std::fabs (place.hz - supposed[k].hz) <= supposed[k].reach)
+          found = read (supposed[k].type, supposed[k].bits.data (), supposed[k].type == 3 ? kNeedOfBoth : kNeedOfMe);
+      if (!found)
+        {
+          // The stations decoded here a moment ago may be sending again.
+          char senders[kFt2StoricoMaxIpotesi][decodium::apstorico::kLunghezzaCall] {};
+          int const count = decodium::apstorico::vicini (place.hz, ft2_storico_hz (), kFt2StoricoMaxIpotesi, senders,
+                                                         decodium::apstorico::kModoFt2);
+          for (int k = 0; k < count && !found; ++k)
+            {
+              int call[29] {};
+              if (ftx_ft8_ap_bits_mittente_c (senders[k], call) != 1) continue;
+              std::array<signed char, kFt2Bits> known;
+              known.fill (-1);
+              for (size_t b = 0; b < 29; ++b) known[29 + b] = call[b] > 0 ? 1 : 0;
+              found = read (7, known.data (), kNeedOfSender);
+            }
+        }
+      std::array<int, kFt2Nn> tones {};
+      if (!found || !message77_to_ft2_tones (bits, &tones)) continue;
+      float const start = static_cast<float> (place.start) + tracker.delay ();
+      ftx_subtract_ft2_c (dd.data (), tones.data (), place.hz, start * kFt2FreqDtScale);
+      newdata = 1;
+      row (place, start, tracker.esn0 (), nap, bits, message);
+      // Its neighbours are clearer now, and what looked like a station may have been part of it.
+      for (size_t k = i + 1; k < candidates.size ();)
+        if (std::fabs (candidates[k].place.hz - place.hz) <= kNeighbour && !lock (candidates[k]))
+          candidates.erase (candidates.begin () + static_cast<std::ptrdiff_t> (k));
+        else ++k;
+    }
+  if (live)
+    {
+      memory.end = g_ft2WindowEnd;
+      memory.visits = std::move (visits);
+    }
+  return true;
+}
+
 void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa, int nfb,
                         int ndepth, int ncontest, QString const& mycall, QString const& hiscall,
                         float* syncs, int* snrs, float* dts, float* freqs, int* naps, float* quals,
@@ -3840,12 +4052,13 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
     }
 
   CompatibilityBudget const budget;
+  auto const deadline = compatibility_deadline;
   int ndecodes = 0;
   Stage7State& state = stage7_state ();
   ensure_tweaks (state);
   ensure_symbol_tables (state);
-  // Un'invocazione del decodificatore = uno slot, per la memoria dei mittenti.
-  decodium::apstorico::avanza_ciclo_ft2 ();
+  // Chi non dice l'ora decodifica uno slot dopo l'altro.
+  if (!g_ft2_ora_detta) decodium::apstorico::imposta_ora (decodium::apstorico::ora (decodium::apstorico::kModoFt2) + 3750, decodium::apstorico::kModoFt2);
   // Marca temporale unica per tutti i candidati di questo ciclo (dump LLR).
   double const inizio_ciclo_utc = llr_dump_adesso_utc ();
   decodium::txmsg::Decode77Context context = make_decode77_context (mycall, hiscall);
@@ -3877,7 +4090,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
   // senza questo, in aria (dove questa funzione gira ogni 100 ms) l'eta'
   // sarebbe misurata in centesimi di slot invece che in slot, e ogni voce
   // decadrebbe ben prima della ripetizione vera 3,75 s dopo.
-  bool const accumulo = ft2_accumulo_attivo ();
+  bool const accumulo = !g_ft2SecondSearch && ft2_accumulo_attivo ();
   if (accumulo)
     {
       state.accumulo_call = ft2_accumulo_slot_id ();
@@ -3942,6 +4155,8 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
   std::vector<Complex> best_spectra_avg;
   std::vector<QByteArray> seen_decodes;
   seen_decodes.reserve (kFt2MaxLines);
+  bool const fading = ft2_fading_on ();
+  std::vector<FadingPlace> decodedPlaces, undecodedPlaces;
 
   std::array<float, kFt2Nh1> savg {};
   std::array<float, kFt2Nh1> sbase {};
@@ -3956,6 +4171,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
   // Keep the normal SIC chain intact. At most one extra tuned candidate,
   // on an isolated copy, after all ordinary passes and cancellation checks.
   std::vector<float> alternate29;
+  bool swapped29 = false;
   float carrier29 = 0.f;
   int anchor31 = -1;
   bool try29 = primeRemaining && ndepth0 >= 3 && prime_sic::shortModes ();
@@ -4030,7 +4246,8 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
       if (residual29)
         {
           if (alternate29.empty ()) break;
-          std::copy (alternate29.begin (), alternate29.end (), dd.begin ());
+          std::swap_ranges (alternate29.begin (), alternate29.end (), dd.begin ());
+          swapped29 = true;
         }
       else if (isp == 2)
         {
@@ -4203,7 +4420,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
         }
 
       // Stessa idea, ma dalla memoria dei MITTENTI invece che dei messaggi
-      // interi (DECODIUM_FT2_STORICO=1). Copre molto di piu': il messaggio
+      // interi (DECODIUM_FT2_STORICO=0 la spegne). Copre molto di piu': il messaggio
       // intero si ritrova nel 48,8% dei casi e solo entro 25-35 s, il mittente
       // nell'86,2% ed entro dieci cicli, cioe' 37 s. Il banco del 16/9 ha
       // mostrato che cio' che si perde lo perde l'aggancio, non il
@@ -4213,9 +4430,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
         {
           std::array<float, 24> fmit {};
           int const nmit = decodium::apstorico::frequenze_mittenti (
-              decodium::apstorico::ciclo_corrente_ft2 (), ft2_storico_memoria (),
-              ft2_storico_hz (), fmit.data (), static_cast<int> (fmit.size ()),
-              decodium::apstorico::kModoFt2);
+              ft2_storico_hz (), fmit.data (), static_cast<int> (fmit.size ()), decodium::apstorico::kModoFt2);
           for (int k = 0; k < nmit && ncand < kFt2MaxCand; ++k)
             {
               float const fm = fmit[static_cast<size_t> (k)];
@@ -4730,6 +4945,16 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                     }
                 }
 
+              // Four candidates of five are noise, and a glance at the whole frame tells: it costs a
+              // fifth of the metrics below. Not where someone has asked to search.
+              bool const asked = accumulo || cochannel || residual29 || tuned || expect_window || exactSync
+                  || primeRecovered || std::fabs (f1 - static_cast<float> (nfqso)) <= 100.0f;
+              if (fading && !asked && !decodium::ftx::ShortFading::likely (cb.data (), kFt2NdMax, ibest))
+                {
+                  segment_trace.status = kFt2SearchRejectGlance;
+                  continue;
+                }
+
               extract_ft2_window (cd, cb, ibest);
 
               // Copia della finestra COSI' COM'E' (deriva zero), prima che il
@@ -4820,6 +5045,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                   continue;
                 }
               segment_trace.status = kFt2SearchAccept;
+              undecodedPlaces.push_back ({f1, ibest, smax});
               if (traceSync)
                 std::fprintf (stderr, "FT2SYNC input %.3f %d\n", f1, ibest);
 
@@ -5333,6 +5559,7 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
                 }
 
               seen_decodes.push_back (decoded_best.message_fixed);
+              decodedPlaces.push_back ({f1_best, ibest, smax});
               ++nwork_decodes;
               float const excess = decodium::ftx::four_tone_report_excess (
                   savg, sbase, f1_best, snr);
@@ -5379,6 +5606,26 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
               dd_before_candidate, f0, isp, icand + 1, ndepth0, search_trace);
         }
     }
+
+  // The passes near RX leave their own deadline and the last one its own audio.
+  compatibility_deadline = deadline;
+  if (swapped29) std::copy (alternate29.begin (), alternate29.end (), dd.begin ());
+  if (fading && !undecodedPlaces.empty ()
+      && !decode_fading_places (dd, std::move (undecodedPlaces), decodedPlaces,
+                                fading_supposed (state, ap_setup, ncontest, qso_progress, nfqso), context, abort_if_cancelled,
+                                [&] (FadingPlace const& place, float start, float esn0, int nap,
+                                     std::array<signed char, kFt2Bits> const& bits, QByteArray const& message) {
+           if (ndecodes >= kFt2MaxLines
+               || std::find (seen_decodes.begin (), seen_decodes.end (), message) != seen_decodes.end ()) return;
+           seen_decodes.push_back (message);
+           copy_decode_row (ndecodes, place.sync, ft2_report_db (esn0 * (12000.0 / kFt2Nsps / 2500.0)),
+                            start * kFt2FreqDtScale - 0.5f, place.hz, nap, 1.0f, bits, message,
+                            syncs, snrs, dts, freqs, naps, quals, bits77, decodeds);
+           ft2_ap_msg_registra (place.hz, nap, bits);
+           ft2_storico_registra (place.hz, message);
+           ++nwork_decodes;
+           ++ndecodes; }))
+    return;
 
   // Accumulo fra slot: per ogni stazione in tabella vista anche in questa
   // chiamata e non decodificata da sola, si decodifica la SOMMA degli ultimi
@@ -5649,7 +5896,9 @@ void decode_ft2_stage7 (short const* iwave, int nqsoprogress, int nfqso, int nfa
           stage7_debug_compare_with_reference (
               llra, llrb, llrc, llrd, llre, decoded, ndepth0, ncontest, qso_progress,
               false, nfqso, state.f_avg, true, doosd, apmag, mycall, hiscall);
-          if (decoded.ok && ndecodes < kFt2MaxLines)
+          // Without the signal in the slot just heard, the average only repeats the slots before.
+          if (decoded.ok && ndecodes < kFt2MaxLines
+              && ft2_current_slot_supports (best_spectra_avg.data (), decoded.bits))
             {
               float const qual =
                   1.0f - (static_cast<float> (decoded.nharderror) + decoded.dmin) / 60.0f;
@@ -5693,6 +5942,28 @@ extern "C" void ftx_ft2_set_async_expected_c (float f, int lo, int hi)
   g_ft2ExpectF = f;
   g_ft2ExpectLo = lo;
   g_ft2ExpectHi = hi;
+}
+
+// When the end of the next windows was received, in ms: what the memory of the past transmissions
+// measures its age with. Told before each decode.
+extern "C" void ftx_ft2_set_time_c (long long ms)
+{
+  g_ft2_ora_detta = true;
+  decodium::apstorico::imposta_ora (ms, decodium::apstorico::kModoFt2);
+}
+
+// The last sample of the next window in the received audio, or -1: what was tried in the windows
+// before, which hold the same transmissions, is not tried again. Told before each decode.
+extern "C" void ftx_ft2_set_window_end_c (long long sample)
+{
+  g_ft2WindowEnd = sample;
+}
+
+// The window about to be decoded is what is left of one already decoded (see
+// Detector/FtxResidualSearch.hpp): its spectra must not enter the sums over slots.
+extern "C" void ftx_ft2_set_second_search_c (int on)
+{
+  g_ft2SecondSearch = on != 0;
 }
 
 // F5 in aria: esito dell'ultima decodifica del thread chiamante (poi azzerato).

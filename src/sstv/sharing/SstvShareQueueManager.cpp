@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "../core/SstvPathPrivacy.h"
 #include "SstvShareQueueManager.h"
 
 #include "SstvIncomingMediaValidator.h"
@@ -1391,14 +1392,8 @@ bool SstvShareQueueStore::open(QString* error)
         .absoluteFilePath(QStringLiteral("validated"));
     if (!ensurePlainDirectory(partialRoot, error)
         || !ensurePlainDirectory(validatedRoot, error)
-        || !QFile::setPermissions(partialRoot,
-                                  QFileDevice::ReadOwner
-                                      | QFileDevice::WriteOwner
-                                      | QFileDevice::ExeOwner)
-        || !QFile::setPermissions(validatedRoot,
-                                  QFileDevice::ReadOwner
-                                      | QFileDevice::WriteOwner
-                                      | QFileDevice::ExeOwner)) {
+        || !makeSstvDirectoryPrivate(partialRoot)
+        || !makeSstvDirectoryPrivate(validatedRoot)) {
         return false;
     }
     const QFileInfo databaseInfo(m_impl->config.databasePath);

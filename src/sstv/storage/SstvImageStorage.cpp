@@ -957,13 +957,24 @@ QString SstvStorageLayout::datedCategoryDirectory(
             .arg(utcDate.month(), 2, 10, QLatin1Char('0')));
 }
 
+// QDir::mkpath() can fail when another thread or process creates part of the
+// same path in between: the next attempt finds it in place.
+static bool makePath(const QString& path)
+{
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (QDir().mkpath(path) || QFileInfo(path).isDir()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SstvStorageLayout::ensure(QString* error) const
 {
     if (m_rootPath.isEmpty() || !QFileInfo(m_rootPath).isAbsolute()) {
         return fail(error, QStringLiteral("SSTV storage root is empty or relative"));
     }
-    QDir root;
-    if (!root.mkpath(m_rootPath)) {
+    if (!makePath(m_rootPath)) {
         return fail(error, errorWithPath(
             QStringLiteral("cannot create SSTV storage root"), m_rootPath));
     }
@@ -979,7 +990,7 @@ bool SstvStorageLayout::ensure(QString* error) const
     };
     for (SstvImageCategory category : categories) {
         const QString path = categoryRoot(category);
-        if (!root.mkpath(path)) {
+        if (!makePath(path)) {
             return fail(error, errorWithPath(
                 QStringLiteral("cannot create SSTV category directory"), path));
         }
@@ -988,7 +999,7 @@ bool SstvStorageLayout::ensure(QString* error) const
         }
     }
     const QString wavPath = wavExportRoot();
-    if (!root.mkpath(wavPath)) {
+    if (!makePath(wavPath)) {
         return fail(error, errorWithPath(
             QStringLiteral("cannot create SSTV WAV export directory"),
             wavPath));
@@ -1012,7 +1023,7 @@ bool SstvStorageLayout::ensureDatedCategoryDirectory(
         return false;
     }
     const QString path = datedCategoryDirectory(category, utcDate);
-    if (path.isEmpty() || !QDir().mkpath(path)) {
+    if (path.isEmpty() || !makePath(path)) {
         return fail(error, errorWithPath(
             QStringLiteral("cannot create dated SSTV directory"), path));
     }

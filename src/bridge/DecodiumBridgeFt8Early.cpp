@@ -148,7 +148,7 @@ void DecodiumBridge::maybeDispatchFt8EarlyDecode(qint64 utcSlot, int msInSlot, i
     quint64 const serial = ++m_decodeSerial;
     int nutc = utcTokenForSlotStart(utcSlot, periodMs);
     QString utcToken = utcDisplayTokenForSlotStart(utcSlot, periodMs);
-    if (nutc <= 0) {
+    if (utcToken.isEmpty()) {   // slot not known; nutc is 0 at midnight too
         utcToken = QDateTime::currentDateTimeUtc().toString(QStringLiteral("hhmmss"));
         nutc = utcToken.toInt();
     }

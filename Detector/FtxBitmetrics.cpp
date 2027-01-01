@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -2938,6 +2939,652 @@ extern "C" void ftx_ft2_bitmetrics_diag_c (Complex const* cd,
                            snr_min, snr_max, snr_mean, fading_depth, noise_var, noise_var_eq);
 }
 
+// Fading tracker for FT4 and FT2: forward-backward over the strength, the
+// residual frequency and the phase of the carrier.
+//
+// Both modes send 103 symbols of 4-GFSK with h = 1, so the transmitted tone of
+// every symbol carries the same carrier phase. The metrics above add up four
+// symbols at most and then forget the phase. The tracker carries it through the
+// whole frame, unknown symbols included, and through a fade:
+//
+//   strength   three levels, visited as on a Rayleigh channel: every symbol
+//              weighs as much as the signal is strong there
+//   frequency  steps of exactly one phase bin per symbol, 1.3 Hz in FT4 and
+//              2.6 Hz in FT2: turning the phase is a plain rotation of the bins.
+//              With finer steps the rounding would blur the phase more than the
+//              channel does, because these symbols are so short
+//   phase      16 bins; it moves faster at the bottom of a fade
+//
+// The sync search leaves errors that matter here: a delay of one sample turns
+// tone t by t * 11.25 degrees. ftx_short_fading_align_c finds the timing and the
+// fraction of a frequency step that explain the whole frame best.
+//
+// The likelihood of the frame also tells a right word from a wrong one, see
+// ftx_short_fading_information_c. Detector/FtxShortFading.hpp puts tracker and
+// corrector together.
+namespace
+{
+
+constexpr int kShortSymbols = 103;
+constexpr int kShortPhases = 16;            // the innermost index of every loop
+constexpr int kShortFreqs = 5;              // -2..2 phase bins per symbol
+constexpr int kShortLevelStates = kShortFreqs * kShortPhases;
+constexpr int kShortSpread = 2;             // bins, farthest phase step of the channel in one symbol
+constexpr float kShortFreqWalk = 0.02f;     // to either neighbouring frequency, per symbol
+
+using ShortSpectra = std::array<Complex, kShortSymbols * 4>;
+using ShortPhases = std::array<float, kShortPhases>;
+
+template<int Levels>
+struct ShortFadeModel
+{
+  std::array<float, Levels> gain {};                         // amplitude over the RMS amplitude
+  std::array<float, Levels> start {};                        // probability of each level
+  std::array<std::array<float, Levels>, Levels> step {};     // [from][to], per symbol
+  std::array<std::array<float, kShortSpread + 1>, Levels> spread {};   // of the phase, by distance in bins
+};
+
+template<int Levels>
+ShortFadeModel<Levels> make_short_fade_model (std::array<float, Levels> const& gain,
+                                              std::array<float, Levels> const& start,
+                                              std::array<std::array<float, Levels>, Levels> const& step,
+                                              std::array<float, Levels> const& sigma_deg)
+{
+  ShortFadeModel<Levels> model;
+  model.gain = gain;
+  model.start = start;
+  model.step = step;
+  for (size_t a = 0; a < Levels; ++a)
+    {
+      // Mass of a normal distribution in each phase bin.
+      float const unit = 360.0f / (kShortPhases * sigma_deg[a] * 1.41421356f);
+      float sum = 0.0f;
+      for (int j = 0; j <= kShortSpread; ++j)
+        {
+          float const x = static_cast<float> (j) * unit;
+          float const w = std::erf (x + 0.5f * unit) - std::erf (x - 0.5f * unit);
+          model.spread[a][static_cast<size_t> (j)] = w;
+          sum += j ? 2.0f * w : w;
+        }
+      for (float& w : model.spread[a]) w /= sum;
+    }
+  return model;
+}
+
+// One strength is enough to choose timing and frequency.
+ShortFadeModel<1> const& short_steady_model ()
+{
+  static ShortFadeModel<1> const model = make_short_fade_model<1> ({1.0f}, {1.0f}, {{{1.0f}}}, {8.0f});
+  return model;
+}
+
+ShortFadeModel<3> const& short_fading_model ()
+{
+  static ShortFadeModel<3> const model = make_short_fade_model<3> (
+      {0.40f, 0.85f, 1.40f}, {0.26f, 0.44f, 0.30f},
+      {{{0.9214f, 0.0786f, 0.0f}, {0.0464f, 0.9f, 0.0536f}, {0.0f, 0.0786f, 0.9214f}}},
+      {15.0f, 8.0f, 5.0f});
+  return model;
+}
+
+int short_pilot_tone (int symbol)
+{
+  static int const sync[4][4] = {{0, 1, 3, 2}, {1, 0, 2, 3}, {2, 3, 1, 0}, {3, 2, 0, 1}};
+  int const place = symbol % 33;
+  return place < 4 ? sync[symbol / 33][place] : -1;
+}
+
+struct ShortFadePower
+{
+  std::array<float, 4> noise {};   // of each tone
+  float mean_noise {};
+  float signal {};                 // mean over the frame
+};
+
+// Es/N0 kept where tracking makes sense.
+void short_fade_limit_signal (ShortFadePower& power)
+{
+  power.signal = clamp_value (power.signal, 0.25f * power.mean_noise, 40.0f * power.mean_noise);
+}
+
+// From the 16 pilots. The noise is measured tone by tone, because a neighbour in
+// frequency raises some of them only, and pulled towards the mean of all.
+bool short_fade_pilot_power (ShortSpectra const& cs, ShortFadePower& power)
+{
+  constexpr double kMeanWeight = 20.0;     // against 12 readings of each tone
+  std::array<double, 4> off_tone {};
+  double on_tone = 0.0;
+  for (int k = 0; k < kShortSymbols; ++k)
+    {
+      int const pilot = short_pilot_tone (k);
+      if (pilot < 0) continue;
+      for (int t = 0; t < 4; ++t)
+        (t == pilot ? on_tone : off_tone[static_cast<size_t> (t)]) += std::norm (cs[static_cast<size_t> (k * 4 + t)]);
+    }
+  double noise = 0.0;
+  for (double v : off_tone) noise += v / 48.0;
+  for (size_t t = 0; t < 4; ++t)
+    power.noise[t] = static_cast<float> ((kMeanWeight * noise + off_tone[t]) / (kMeanWeight + 12.0));
+  power.mean_noise = static_cast<float> (noise);
+  power.signal = static_cast<float> (on_tone / 16.0 - noise);
+  return noise > 0.0 && std::isfinite (noise) && std::isfinite (on_tone);
+}
+
+// Added in pairs, which does not wait for one addition after the other.
+inline float sum_of_phases (ShortPhases const& v)
+{
+  std::array<float, 8> half;
+  for (size_t i = 0; i < 8; ++i) half[i] = v[i] + v[i + 8];
+  return ((half[0] + half[4]) + (half[1] + half[5])) + ((half[2] + half[6]) + (half[3] + half[7]));
+}
+
+// Forward-backward over strength x residual frequency x phase.
+// Returns the log-likelihood of the frame against noise alone, or -infinity
+// when it cannot be computed.
+// la: decoder feedback, natural log odds of a 1. tones: [103], -1 where unknown;
+// without them the pilots are known and the data are not. raw: [174] LLR, or
+// nullptr when only the likelihood is wanted.
+// power: with `refine`, replaced by what the posterior says of the whole frame
+// (one step of EM); 16 pilots alone measure it with an error of 1 dB and more.
+template<int Levels>
+double short_fade_trellis (ShortFadeModel<Levels> const& model, ShortSpectra const& cs, ShortFadePower& power,
+                           float const* la, int const* tones, float* raw, bool refine)
+{
+  constexpr int NN = kShortSymbols;
+  constexpr int NP = kShortPhases;
+  constexpr int NF = kShortFreqs;
+  constexpr int kStates = Levels * kShortLevelStates;
+  constexpr double kFailed = -std::numeric_limits<double>::infinity ();
+  // A strong signal would push the products below the normal range of a float,
+  // where some processors are very slow.
+  constexpr float kFloor = 1.0e-10f;
+  constexpr float kLeast = -35.0f;
+  static int const graymap[4] = {0, 1, 3, 2};
+  struct Circle { ShortPhases c {}, s {}; };
+  static Circle const circle = [] {
+    Circle v;
+    for (size_t p = 0; p < NP; ++p)
+      {
+        double const angle = 6.283185307179586 * static_cast<double> (p) / NP;
+        v.c[p] = static_cast<float> (std::cos (angle));
+        v.s[p] = static_cast<float> (std::sin (angle));
+      }
+    return v;
+  } ();
+
+  DECODIUM_THREAD_OBJECT (std::vector<float>, tone_store, {});
+  DECODIUM_THREAD_OBJECT (std::vector<float>, symbol_store, {});
+  DECODIUM_THREAD_OBJECT (std::vector<float>, alpha_store, {});
+  tone_store.resize (static_cast<size_t> (NN) * Levels * 4 * NP);
+  symbol_store.resize (static_cast<size_t> (NN) * Levels * NP);
+  alpha_store.resize (static_cast<size_t> (NN) * kStates);
+  float* const tone_like = tone_store.data ();       // [symbol][level][tone][phase]
+  float* const symbol_like = symbol_store.data ();   // [symbol][level][phase]
+  float* const alpha = alpha_store.data ();          // [symbol][level][frequency][phase]
+  auto const data_symbol = [] (int k) { return static_cast<size_t> (k - 4 * (1 + k / 33)); };
+
+  std::array<std::array<float, 4>, 87> tone_prior;
+  std::array<std::array<float, 2>, 87> bit_odds;
+  for (size_t d = 0; d < 87; ++d)
+    {
+      for (size_t ib = 0; ib < 2; ++ib)
+        bit_odds[d][ib] = la ? decodium::ftx_expf (clamp_value (la[2 * d + ib], -20.0f, 20.0f)) : 1.0f;
+      float const inv = 1.0f / ((1.0f + bit_odds[d][0]) * (1.0f + bit_odds[d][1]));
+      for (int i = 0; i < 4; ++i)
+        tone_prior[d][static_cast<size_t> (graymap[i])] =
+            inv * (i & 2 ? bit_odds[d][0] : 1.0f) * (i & 1 ? bit_odds[d][1] : 1.0f);
+    }
+
+  // Log-likelihood ratio of a reading y on the carrier: slope * Re (y / carrier) - base.
+  std::array<std::array<float, 4>, Levels> slope, base;
+  std::array<float, 4> limit;
+  for (size_t t = 0; t < 4; ++t)
+    {
+      float strongest = 0.0f;
+      for (size_t a = 0; a < Levels; ++a)
+        {
+          float const amplitude = std::sqrt (power.signal) * model.gain[a];
+          slope[a][t] = 2.0f * amplitude / power.noise[t];
+          base[a][t] = amplitude * amplitude / power.noise[t];
+          strongest = std::max (strongest, amplitude);
+        }
+      // A bin louder than the signal can be holds somebody else.
+      limit[t] = strongest + 2.0f * std::sqrt (power.noise[t]);
+    }
+
+  double loglik = 0.0;
+  for (int k = 0; k < NN; ++k)
+    {
+      int const pilot = short_pilot_tone (k);
+      int const known = tones ? tones[k] : pilot;
+      size_t const first = static_cast<size_t> (known >= 0 ? known : 0);
+      size_t const last = static_cast<size_t> (known >= 0 ? known : 3);
+      std::array<Complex, 4> bins {};
+      float top = -std::numeric_limits<float>::infinity ();
+      for (size_t t = first; t <= last; ++t)
+        {
+          Complex z = cs[static_cast<size_t> (k) * 4 + t];
+          float level = std::sqrt (std::norm (z));
+          if (level > limit[t])
+            {
+              z *= limit[t] / level;
+              level = limit[t];
+            }
+          bins[t] = z;
+          for (size_t a = 0; a < Levels; ++a) top = std::max (top, slope[a][t] * level - base[a][t]);
+        }
+      loglik += top;
+      for (size_t a = 0; a < Levels; ++a)
+        {
+          float* const likes = tone_like + (static_cast<size_t> (k) * Levels + a) * 4 * NP;
+          float* const sum = symbol_like + (static_cast<size_t> (k) * Levels + a) * NP;
+          std::fill_n (sum, NP, kTiny);
+          for (size_t t = first; t <= last; ++t)
+            {
+              float const re = slope[a][t] * bins[t].real ();
+              float const im = slope[a][t] * bins[t].imag ();
+              float const down = base[a][t] + top;
+              float const prior = known >= 0 ? 1.0f : pilot >= 0 ? 0.25f : tone_prior[data_symbol (k)][t];
+              float* const out = likes + t * NP;
+              for (size_t p = 0; p < NP; ++p)
+                {
+                  // Never above 1.
+                  float const x = re * circle.c[p] + im * circle.s[p] - down;
+                  float const like = decodium::ftx_expf (x < kLeast ? kLeast : x);
+                  out[p] = like;
+                  sum[p] += prior * like;
+                }
+            }
+        }
+    }
+
+  // One level, [frequency][phase]. The frequency walk is symmetric, so it serves both passes.
+  auto const drift = [] (float const* in, float* out) {
+    constexpr float w = kShortFreqWalk;
+    for (int p = 0; p < NP; ++p) out[p] = (1.0f - w) * in[p] + w * in[p + NP];
+    for (int i = NP; i < kShortLevelStates - NP; ++i) out[i] = (1.0f - 2.0f * w) * in[i] + w * (in[i - NP] + in[i + NP]);
+    for (int i = kShortLevelStates - NP; i < kShortLevelStates; ++i) out[i] = (1.0f - w) * in[i] + w * in[i - NP];
+  };
+  // Rotation by the step of each frequency and spread. side: +1 forward, -1 backward.
+  auto const turn = [] (float const* in, std::array<float, kShortSpread + 1> const& spread, int side, float* out) {
+    constexpr int kMargin = NF / 2 + kShortSpread;
+    std::array<float, NP + 2 * kMargin> ring;      // both ends repeated: a rotation is a shifted read
+    float const w0 = spread[0], w1 = spread[1], w2 = spread[2];
+    for (int f = 0; f < NF; ++f, in += NP, out += NP)
+      {
+        std::copy_n (in, NP, ring.data () + kMargin);
+        std::copy_n (in + NP - kMargin, kMargin, ring.data ());
+        std::copy_n (in, kMargin, ring.data () + kMargin + NP);
+        float const* const from = ring.data () + kMargin - side * (f - NF / 2);
+        for (int p = 0; p < NP; ++p)
+          out[p] = w0 * from[p] + w1 * (from[p - 1] + from[p + 1]) + w2 * (from[p - 2] + from[p + 2]);
+      }
+  };
+  auto const weigh = [] (float const* in, float const* like, float* out) {
+    for (int f = 0; f < NF; ++f)
+      for (int p = 0; p < NP; ++p) out[f * NP + p] = in[f * NP + p] * like[p];
+  };
+  auto const total = [] (float const* in) {
+    ShortPhases sum {};
+    for (int i = 0; i < kStates; i += NP)
+      for (int p = 0; p < NP; ++p) sum[static_cast<size_t> (p)] += in[i + p];
+    return sum_of_phases (sum);
+  };
+
+  using LevelStates = std::array<float, kShortLevelStates>;
+  std::array<float, kStates> work;
+  for (size_t a = 0; a < Levels; ++a)
+    std::fill_n (alpha + a * kShortLevelStates, kShortLevelStates, model.start[a] / kShortLevelStates);
+  for (int k = 0; k + 1 < NN; ++k)
+    {
+      float const* const now = alpha + static_cast<size_t> (k) * kStates;
+      float* const next = alpha + static_cast<size_t> (k + 1) * kStates;
+      float const* const like = symbol_like + static_cast<size_t> (k) * Levels * NP;
+      std::fill_n (next, kStates, 0.0f);
+      for (size_t a = 0; a < Levels; ++a)
+        {
+          LevelStates weighed, drifted, moved;
+          weigh (now + a * kShortLevelStates, like + a * NP, weighed.data ());
+          drift (weighed.data (), drifted.data ());
+          turn (drifted.data (), model.spread[a], 1, moved.data ());
+          for (size_t b = 0; b < Levels; ++b)
+            {
+              float const w = model.step[a][b];
+              if (!(w > 0.0f)) continue;
+              float* const to = next + b * kShortLevelStates;
+              for (size_t i = 0; i < kShortLevelStates; ++i) to[i] += w * moved[i];
+            }
+        }
+      float const sum = total (next);
+      if (!(sum > 0.0f) || !std::isfinite (sum)) return kFailed;
+      float const inv = 1.0f / sum;
+      for (int i = 0; i < kStates; ++i) next[i] = next[i] * inv + kFloor;
+      loglik += std::log (sum);
+    }
+
+  std::array<float, kStates> beta;
+  beta.fill (1.0f);
+  double energy = 0.0, on = 0.0, weight = 0.0;                      // for `refine`: sums over the frame of
+  std::array<double, 4> tone_energy {}, tone_on {}, tone_weight {};   // |y|^2, gain * Re (y / carrier), gain^2
+  for (int k = NN - 1; k >= 0; --k)
+    {
+      float const* const now = alpha + static_cast<size_t> (k) * kStates;
+      float const* const like = symbol_like + static_cast<size_t> (k) * Levels * NP;
+      for (size_t a = 0; a < Levels; ++a)
+        weigh (beta.data () + a * kShortLevelStates, like + a * NP, work.data () + a * kShortLevelStates);
+      if (k == NN - 1)
+        {
+          std::array<float, kStates> joint;
+          for (size_t i = 0; i < kStates; ++i) joint[i] = now[i] * work[i];
+          float const sum = total (joint.data ());
+          if (!(sum > 0.0f) || !std::isfinite (sum)) return kFailed;
+          loglik += std::log (sum);
+          if (!raw && !refine) return loglik;
+        }
+      int const pilot = short_pilot_tone (k);
+      if (pilot < 0 || refine)
+        {
+          // Posterior of level and phase, the symbol itself left out.
+          std::array<ShortPhases, Levels> around {};
+          for (size_t a = 0; a < Levels; ++a)
+            for (size_t f = 0; f < NF; ++f)
+              {
+                size_t const at = (a * NF + f) * NP;
+                for (size_t p = 0; p < NP; ++p) around[a][p] += now[at + p] * beta[at + p];
+              }
+          float const* const likes = tone_like + static_cast<size_t> (k) * Levels * 4 * NP;
+          std::array<float, 4> app {};
+          for (size_t t = 0; t < 4; ++t)
+            {
+              if (pilot >= 0 && static_cast<int> (t) != pilot) continue;
+              ShortPhases sum {};
+              for (size_t a = 0; a < Levels; ++a)
+                for (size_t p = 0; p < NP; ++p) sum[p] += around[a][p] * likes[(a * 4 + t) * NP + p];
+              app[t] = sum_of_phases (sum);
+            }
+          if (refine)
+            {
+              std::array<float, 4> prior {{1.0f, 1.0f, 1.0f, 1.0f}};
+              if (pilot < 0) prior = tone_prior[data_symbol (k)];
+              double const mass = static_cast<double> (app[0]) * prior[0] + static_cast<double> (app[1]) * prior[1]
+                                + static_cast<double> (app[2]) * prior[2] + static_cast<double> (app[3]) * prior[3];
+              if (!(mass > 0.0) || !std::isfinite (mass)) return kFailed;
+              for (size_t t = 0; t < 4; ++t)
+                {
+                  Complex const y = cs[static_cast<size_t> (k) * 4 + t];
+                  tone_energy[t] += std::norm (y);
+                  if (pilot >= 0 && static_cast<int> (t) != pilot) continue;
+                  ShortPhases along {}, squares {};
+                  for (size_t a = 0; a < Levels; ++a)
+                    {
+                      float const gain = model.gain[a];
+                      for (size_t p = 0; p < NP; ++p)
+                        {
+                          float const w = gain * around[a][p] * likes[(a * 4 + t) * NP + p];
+                          along[p] += w * (y.real () * circle.c[p] + y.imag () * circle.s[p]);
+                          squares[p] += w * gain;
+                        }
+                    }
+                  double const scale = prior[t] / mass;
+                  tone_on[t] += scale * sum_of_phases (along);
+                  tone_weight[t] += scale * sum_of_phases (squares);
+                }
+            }
+          if (raw && pilot < 0)
+            {
+              size_t const d = data_symbol (k);
+              float const odds0 = bit_odds[d][0], odds1 = bit_odds[d][1];
+              // app is ordered by tone, the bits by the Gray map: 00 01 11 10.
+              raw[2 * d] = std::log (kTiny + app[3] + odds1 * app[2]) - std::log (kTiny + app[0] + odds1 * app[1]);
+              raw[2 * d + 1] = std::log (kTiny + app[1] + odds0 * app[2]) - std::log (kTiny + app[0] + odds0 * app[3]);
+            }
+        }
+      if (k == 0) break;
+      for (size_t a = 0; a < Levels; ++a)
+        {
+          LevelStates ahead {}, turned;
+          for (size_t b = 0; b < Levels; ++b)
+            {
+              float const w = model.step[a][b];
+              if (!(w > 0.0f)) continue;
+              float const* const from = work.data () + b * kShortLevelStates;
+              for (size_t i = 0; i < kShortLevelStates; ++i) ahead[i] += w * from[i];
+            }
+          turn (ahead.data (), model.spread[a], -1, turned.data ());
+          drift (turned.data (), beta.data () + a * kShortLevelStates);
+        }
+      float const sum = total (beta.data ());
+      if (!(sum > 0.0f) || !std::isfinite (sum)) return kFailed;
+      float const inv = static_cast<float> (kStates) / sum;
+      for (float& v : beta) v = v * inv + kFloor;
+    }
+
+  if (refine)
+    {
+      constexpr double kMeanWeight = 60.0;     // against 103 readings of each tone
+      for (size_t t = 0; t < 4; ++t)
+        {
+          energy += tone_energy[t];
+          on += tone_on[t];
+          weight += tone_weight[t];
+        }
+      double const root = std::max (0.0, on / weight);
+      auto const residual = [root] (double all, double along, double squares) {
+        return all - 2.0 * root * along + root * root * squares;
+      };
+      power.signal = static_cast<float> (root * root);
+      power.mean_noise = static_cast<float> (residual (energy, on, weight) / (4.0 * NN));
+      for (size_t t = 0; t < 4; ++t)
+        power.noise[t] = static_cast<float> (
+            (kMeanWeight * power.mean_noise + residual (tone_energy[t], tone_on[t], tone_weight[t])) / (kMeanWeight + NN));
+      short_fade_limit_signal (power);
+    }
+  return loglik;
+}
+
+ShortFadePower short_fade_power_from (float const* values)
+{
+  ShortFadePower power;
+  std::copy_n (values, 4, power.noise.begin ());
+  power.mean_noise = values[4];
+  power.signal = values[5];
+  return power;
+}
+
+// Of the 103 symbols that start at sample `first`; samples outside count as zero.
+ShortSpectra short_fade_spectra (Complex const* samples, int count, int first)
+{
+  ShortSpectra result;
+  for (int k = 0; k < kShortSymbols; ++k)
+    {
+      std::array<Complex, 32> symbol {};
+      int const at = first + 32 * k;
+      for (int n = std::max (0, -at); n < std::min (32, count - at); ++n) symbol[static_cast<size_t> (n)] = samples[at + n];
+      std::array<Complex, 4> bins {};
+      std::array<float, 4> unused {};
+      fft_symbol_4tones (symbol.data (), bins, unused);
+      std::copy (bins.begin (), bins.end (), result.begin () + 4 * k);
+    }
+  return result;
+}
+
+}
+
+// Symbol spectra at the timing and the frequency that explain the frame best.
+// samples: `count` samples of complex baseband, 32 per symbol, tone 0 at 0 Hz;
+// the first symbol starts near `start`, samples outside count as zero.
+// cs: [103][4]. power: [6], noise of each tone, their mean, signal. Both are
+// for the functions below. info: [0] Es/N0, [1] timing correction in samples,
+// [2] log-likelihood of the frame against noise alone, with a steady carrier.
+// Returns 0 when there is no signal to speak of: most candidates are noise, and
+// the first look, a tenth of the work, is enough for most of them.
+extern "C" int ftx_short_fading_align_c (Complex const* samples, int count, int start,
+                                         Complex* cs, float* power_out, float* info)
+{
+  constexpr int kReach = 4;
+  constexpr double kFirstLook = 10.0;      // nats, before any correction
+  constexpr double kSecondLook = 20.0;     // with timing and frequency corrected
+  std::array<ShortSpectra, 2 * kReach + 1> tried;
+  std::array<double, 2 * kReach + 1> score;
+  score.fill (-std::numeric_limits<double>::infinity ());
+  ShortFadePower power;
+  auto const measure = [&] (int shift) {
+    size_t const slot = static_cast<size_t> (shift + kReach);
+    ShortSpectra& here = tried[slot];
+    here = short_fade_spectra (samples, count, start + shift);
+    if (shift == 0)
+      {
+        if (!short_fade_pilot_power (here, power)) return;
+        short_fade_limit_signal (power);
+      }
+    // The search errors spread about 2 samples.
+    score[slot] = short_fade_trellis (short_steady_model (), here, power, nullptr, nullptr, nullptr, false)
+                - 0.05 * shift * shift;
+  };
+
+  std::fill_n (info, 3, 0.0f);
+  measure (0);
+  if (!(score[kReach] >= kFirstLook)) return 0;
+  measure (-1);
+  measure (1);
+  // The score has one peak: go on only while it rises.
+  int const way = score[kReach + 1] >= score[kReach - 1] ? 1 : -1;
+  auto const at_shift = [&score] (int shift) { return score[static_cast<size_t> (shift + kReach)]; };
+  for (int i = 1; i < kReach && at_shift (way * i) > at_shift (way * (i - 1)); ++i) measure (way * (i + 1));
+  size_t const best = static_cast<size_t> (std::max_element (score.begin (), score.end ()) - score.begin ());
+  float delay = 0.0f;
+  if (best > 0 && best < 2 * kReach && std::isfinite (score[best - 1]) && std::isfinite (score[best + 1]))
+    {
+      double const bend = score[best - 1] - 2.0 * score[best] + score[best + 1];
+      if (bend < -1.0e-6)
+        delay = static_cast<float> (clamp_value (0.5 * (score[best - 1] - score[best + 1]) / bend, -0.5, 0.5));
+    }
+  // The rest of the delay is below one sample: only the turn of each tone.
+  constexpr float kTwoPi = 6.28318530717958647692f;
+  std::array<Complex, 4> late {};
+  for (size_t t = 0; t < 4; ++t) late[t] = std::polar (1.0f, kTwoPi / 32.0f * delay * static_cast<float> (t));
+  ShortSpectra& spectra = tried[best];
+  for (size_t i = 0; i < spectra.size (); ++i) spectra[i] *= late[i % 4];
+  if (!short_fade_pilot_power (spectra, power)) return 0;
+  short_fade_limit_signal (power);
+
+  // Frequency, in fractions of the step between two states. The score repeats
+  // at every step, so three of them, a third of a step apart, tell the peak.
+  auto const detuned = [&spectra] (float fraction) {
+    ShortSpectra result;
+    for (int k = 0; k < kShortSymbols; ++k)
+      {
+        Complex const back = std::polar (1.0f, -kTwoPi / kShortPhases * fraction * static_cast<float> (k - kShortSymbols / 2));
+        for (size_t t = 0; t < 4; ++t)
+          result[static_cast<size_t> (k) * 4 + t] = back * spectra[static_cast<size_t> (k) * 4 + t];
+      }
+    return result;
+  };
+  double across = 0.0, along = 0.0, highest = 0.0;
+  for (int i = -1; i <= 1; ++i)
+    {
+      double const angle = 2.0943951023931955 * i;
+      double const value = short_fade_trellis (short_steady_model (), detuned (static_cast<float> (i) / 3.0f), power,
+                                               nullptr, nullptr, nullptr, false);
+      if (!std::isfinite (value)) return 0;
+      along += value * std::cos (angle);
+      across += value * std::sin (angle);
+      highest = std::max (highest, value);
+    }
+  if (highest < kSecondLook) return 0;
+  ShortSpectra const result = detuned (static_cast<float> (std::atan2 (across, along)) / kTwoPi);
+
+  if (!std::isfinite (short_fade_trellis (short_fading_model (), result, power, nullptr, nullptr, nullptr, true))) return 0;
+  std::copy (result.begin (), result.end (), cs);
+  std::copy (power.noise.begin (), power.noise.end (), power_out);
+  power_out[4] = power.mean_noise;
+  power_out[5] = power.signal;
+  info[0] = power.signal / power.mean_noise;
+  info[1] = static_cast<float> (best) - kReach + delay;
+  info[2] = static_cast<float> (highest);
+  return 1;
+}
+
+// Only the first look of ftx_short_fading_align_c: nats of the frame at exactly this place against
+// noise alone, with a steady carrier. Below 10 there is nothing to decode.
+extern "C" float ftx_short_fading_glance_c (Complex const* samples, int count, int start)
+{
+  ShortSpectra const spectra = short_fade_spectra (samples, count, start);
+  ShortFadePower power;
+  if (!short_fade_pilot_power (spectra, power)) return -std::numeric_limits<float>::infinity ();
+  short_fade_limit_signal (power);
+  return static_cast<float> (short_fade_trellis (short_steady_model (), spectra, power, nullptr, nullptr, nullptr, false));
+}
+
+// Bit metrics on the spectra from ftx_short_fading_align_c.
+// la (optional, [174]): extrinsic information of the corrector, natural log
+// odds of a 1. It enters twice, as in the trellis for FT8: the symbols the
+// corrector is sure of hold the phase of the others, and each bit sees the
+// other bit of its symbol. llr: [174], scale times the natural log odds of a
+// 1, without la. info (optional): [0] mean information per bit, 0..1,
+// [1] log-likelihood of the frame.
+extern "C" int ftx_short_fading_metrics_c (Complex const* cs, float const* power_in, float scale, float const* la,
+                                           float* llr, float* info)
+{
+  std::fill_n (llr, 174, 0.0f);
+  ShortSpectra spectra;
+  std::copy_n (cs, spectra.size (), spectra.begin ());
+  ShortFadePower power = short_fade_power_from (power_in);
+  std::array<float, 174> raw {};
+  double const loglik = short_fade_trellis (short_fading_model (), spectra, power, la, nullptr, raw.data (), false);
+  if (!std::isfinite (loglik)) return 0;
+  double bits = 0.0;
+  for (size_t i = 0; i < raw.size (); ++i)
+    {
+      llr[i] = scale * raw[i];
+      double const wrong = 1.0 / (1.0 + std::exp (std::min (30.0, std::fabs (static_cast<double> (raw[i])))));
+      bits += 1.0 + wrong * std::log2 (wrong) + (1.0 - wrong) * std::log2 (1.0 - wrong);
+    }
+  if (info)
+    {
+      info[0] = static_cast<float> (bits / 174.0);
+      info[1] = static_cast<float> (loglik);
+    }
+  return 1;
+}
+
+// How much better (nats) this codeword explains the frame than unknown data
+// symbols do; `unknown` is info[1] of ftx_short_fading_metrics_c without la.
+// One of the 2^77 messages must earn 53.4 nats before it is likelier than all
+// the others together. In 24000 windows of noise no word earned more than 51.
+// At a station the danger is a neighbour of the word that was sent, with most
+// of its symbols: one in about a thousand messages passes 54, the best earned 62.
+extern "C" float ftx_short_fading_information_c (Complex const* cs, float const* power_in, signed char const* codeword,
+                                                 float unknown)
+{
+  static int const graymap[4] = {0, 1, 3, 2};
+  std::array<int, kShortSymbols> tones {};
+  for (int k = 0; k < kShortSymbols; ++k)
+    {
+      int const pilot = short_pilot_tone (k);
+      signed char const* const bits = codeword + (pilot >= 0 ? 0 : 2 * (k - 4 * (1 + k / 33)));
+      tones[static_cast<size_t> (k)] = pilot >= 0 ? pilot : graymap[2 * (bits[0] != 0) + (bits[1] != 0)];
+    }
+  ShortSpectra spectra;
+  std::copy_n (cs, spectra.size (), spectra.begin ());
+  ShortFadePower power = short_fade_power_from (power_in);
+  double const known = short_fade_trellis (short_fading_model (), spectra, power, nullptr, tones.data (), nullptr, false);
+  return std::isfinite (known) ? static_cast<float> (known) - unknown : 0.0f;
+}
+
+// How much better (nats) the 16 pilots explain their symbols than unknown tones
+// do; `unknown` as above.
+extern "C" float ftx_short_fading_sync_c (Complex const* cs, float const* power_in, float unknown)
+{
+  std::array<int, kShortSymbols> tones {};
+  tones.fill (-1);
+  ShortSpectra spectra;
+  std::copy_n (cs, spectra.size (), spectra.begin ());
+  ShortFadePower power = short_fade_power_from (power_in);
+  double const free = short_fade_trellis (short_fading_model (), spectra, power, nullptr, tones.data (), nullptr, false);
+  return std::isfinite (free) ? unknown - static_cast<float> (free) : 0.0f;
+}
+
 // Phase-tracking bit metrics for FT8: forward-backward (BCJR) over a
 // quantised carrier-phase x residual-frequency trellis.
 //
@@ -3080,9 +3727,9 @@ int ft8_bitmetrics_trellis_impl (Complex const* cs, float scale,
     return 1.0f - eps * ((f > 0 ? 1.0f : 0.0f) + (f < NF - 1 ? 1.0f : 0.0f));
   };
 
-  static thread_local std::vector<float> e_store;
-  static thread_local std::vector<float> lk_store;
-  static thread_local std::vector<float> alpha_store;
+  DECODIUM_THREAD_OBJECT (std::vector<float>, e_store, {});
+  DECODIUM_THREAD_OBJECT (std::vector<float>, lk_store, {});
+  DECODIUM_THREAD_OBJECT (std::vector<float>, alpha_store, {});
   e_store.resize (static_cast<size_t> (NN) * NP * 8);
   lk_store.resize (static_cast<size_t> (NN) * NP);
   alpha_store.resize (static_cast<size_t> (NN) * NF * NP);
@@ -3372,6 +4019,546 @@ extern "C" int ftx_ft8_bitmetrics_trellis_prior_c (Complex const* cs, float scal
 {
   return ft8_bitmetrics_trellis_impl (cs, scale, sigma_deg, freq_walk, em_rounds, min_esn0,
                                       la, llr, info);
+}
+
+// Fading tracker for FT8: the phase trellis above with the amplitude as a third
+// state, run at the best symbol timing.
+//
+// Two things break the constant-amplitude trellis on weak signals:
+//
+//  - Timing. The sync search is 5..15 ms off at the decoding threshold. With
+//    h = 1 a delay turns tone t by 2*pi * 6.25 Hz * t * delay: at 10 ms tone 7
+//    is 157 degrees away from tone 0, far more than the phase walk allows.
+//    The timing kept is the one that explains the whole frame best, unknown
+//    data symbols included.
+//  - Fading. With a single amplitude the symbols lost in a fade count as much
+//    as the others. Three levels weigh each symbol by the strength the signal
+//    has there, and the phase moves faster at the bottom of a fade, as it does
+//    on a Rayleigh channel.
+//
+// The likelihood of the frame also tells a right word from a wrong one, see
+// ftx_ft8_fading_information_c.
+namespace
+{
+
+constexpr int kFadeSymbols = 79;
+constexpr int kFadePhases = 16;
+constexpr int kFadeFreqs = 8;             // the innermost index of every loop: two SSE registers
+constexpr float kFadeDfHz = 0.20f;
+constexpr float kFadeFreqWalk = 0.015f;   // to either neighbouring frequency, per symbol
+constexpr int kFadeTurn = kFadePhases / 2;   // farthest phase step in one symbol
+
+static_assert (kFadeFreqs == 8, "the sums below go eight by eight");
+
+using FadeSpectra = std::array<Complex, kFadeSymbols * 8>;
+
+// Phase step from one symbol to the next, for each residual frequency.
+struct FadeKernel
+{
+  int reach {};
+  std::array<std::array<float, kFadeFreqs>, 2 * kFadeTurn + 1> weight {};   // [step + reach]
+};
+
+template<int Levels>
+struct FadeModel
+{
+  std::array<float, Levels> gain {};                        // amplitude over the RMS amplitude
+  std::array<float, Levels> start {};                       // probability of each level
+  std::array<std::array<float, Levels>, Levels> step {};    // [from][to], per symbol
+  std::array<FadeKernel, Levels> walk {};                   // of the phase, leaving a level
+};
+
+template<int Levels>
+FadeModel<Levels> make_fade_model (std::array<float, Levels> const& gain,
+                                   std::array<float, Levels> const& start,
+                                   std::array<std::array<float, Levels>, Levels> const& step,
+                                   std::array<float, Levels> const& sigma_deg)
+{
+  FadeModel<Levels> model;
+  model.gain = gain;
+  model.start = start;
+  model.step = step;
+  float const bins_per_hz = 0.16f * kFadePhases;
+  for (size_t a = 0; a < Levels; ++a)
+    {
+      FadeKernel& k = model.walk[a];
+      float const sigma = sigma_deg[a] * kFadePhases / 360.0f;
+      float const unit = 1.0f / (sigma * 1.41421356f);
+      k.reach = std::min (kFadeTurn, static_cast<int> (std::ceil (2.5f * sigma + 0.5f * kFadeFreqs * kFadeDfHz * bins_per_hz)));
+      for (size_t f = 0; f < kFadeFreqs; ++f)
+        {
+          // Mass of N(advance, sigma^2) in each phase bin.
+          float const advance = (static_cast<float> (f) - 0.5f * (kFadeFreqs - 1)) * kFadeDfHz * bins_per_hz;
+          float sum = 0.0f;
+          for (int j = 0; j <= 2 * k.reach; ++j)
+            {
+              float const x = (static_cast<float> (j - k.reach) - advance) * unit;
+              float const w = std::erf (x + 0.5f * unit) - std::erf (x - 0.5f * unit);
+              k.weight[static_cast<size_t> (j)][f] = w;
+              sum += w;
+            }
+          for (auto& weight : k.weight) weight[f] /= sum;
+        }
+    }
+  return model;
+}
+
+// One amplitude is enough to choose the timing.
+FadeModel<1> const& ft8_steady_model ()
+{
+  static FadeModel<1> const model = make_fade_model<1> ({1.0f}, {1.0f}, {{{1.0f}}}, {20.0f});
+  return model;
+}
+
+FadeModel<3> const& ft8_fading_model ()
+{
+  static FadeModel<3> const model = make_fade_model<3> (
+      {0.40f, 0.85f, 1.40f}, {0.26f, 0.44f, 0.30f},
+      {{{0.82f, 0.18f, 0.0f}, {0.106f, 0.772f, 0.122f}, {0.0f, 0.18f, 0.82f}}},
+      {45.0f, 25.0f, 15.0f});
+  return model;
+}
+
+int ft8_pilot_tone (int symbol)
+{
+  static int const icos7[7] = {3, 1, 4, 0, 6, 5, 2};
+  if (symbol < 7) return icos7[symbol];
+  if (symbol >= 36 && symbol < 43) return icos7[symbol - 36];
+  return symbol >= 72 ? icos7[symbol - 72] : -1;
+}
+
+struct FadePower
+{
+  std::array<float, 8> noise {};   // of each tone
+  float mean_noise {};
+  float signal {};                 // mean over the frame
+  bool valid {};
+};
+
+// From the 21 pilots. The noise is measured tone by tone, because a neighbour in
+// frequency raises a few of them only, and pulled towards the mean of all.
+FadePower ft8_fade_power (FadeSpectra const& cs)
+{
+  constexpr double kMeanWeight = 20.0;     // against 18 readings of each tone
+  FadePower result;
+  std::array<double, 8> off_tone {};
+  double on_tone = 0.0;
+  for (int k = 0; k < kFadeSymbols; ++k)
+    {
+      int const pilot = ft8_pilot_tone (k);
+      if (pilot < 0) continue;
+      for (int t = 0; t < 8; ++t)
+        (t == pilot ? on_tone : off_tone[static_cast<size_t> (t)]) += std::norm (cs[static_cast<size_t> (k * 8 + t)]);
+    }
+  double noise = 0.0;
+  for (double v : off_tone) noise += v / 147.0;
+  // Each tone is a pilot three times, but tone 7 never is.
+  for (size_t t = 0; t < 8; ++t)
+    result.noise[t] = static_cast<float> ((kMeanWeight * noise + off_tone[t]) / (kMeanWeight + (t == 7 ? 21.0 : 18.0)));
+  result.mean_noise = static_cast<float> (noise);
+  result.signal = static_cast<float> (on_tone / 21.0 - noise);
+  result.valid = noise > 0.0 && std::isfinite (noise) && std::isfinite (on_tone);
+  return result;
+}
+
+// Added in pairs, which does not wait for one addition after the other.
+inline float sum_of_8 (float const* v)
+{
+  return ((v[0] + v[4]) + (v[1] + v[5])) + ((v[2] + v[6]) + (v[3] + v[7]));
+}
+
+inline float inner_product_of_8 (float const* a, float const* b)
+{
+  std::array<float, 8> product;
+  for (size_t i = 0; i < 8; ++i) product[i] = a[i] * b[i];
+  return sum_of_8 (product.data ());
+}
+
+// Forward-backward over amplitude level x residual frequency x phase.
+// Returns the log-likelihood of the frame against noise alone, or -infinity
+// when it cannot be computed.
+// la: decoder feedback, as in the trellis above. tones: all 79 tones when the
+// frame is known. raw: [174] LLR, or nullptr when only the likelihood is wanted.
+template<int Levels>
+double ft8_fade_trellis (FadeModel<Levels> const& model, FadeSpectra const& cs, FadePower const& power,
+                         float const* la, int const* tones, float* raw)
+{
+  constexpr int NN = kFadeSymbols;
+  constexpr int NP = kFadePhases;
+  constexpr int NF = kFadeFreqs;
+  constexpr int kLevelStates = NF * NP;
+  constexpr int kStates = Levels * kLevelStates;
+  constexpr double kFailed = -std::numeric_limits<double>::infinity ();
+  static int const graymap[8] = {0, 1, 3, 2, 5, 6, 4, 7};
+  struct Circle { std::array<float, NP> c {}, s {}; };
+  static Circle const circle = [] {
+    Circle v;
+    for (size_t p = 0; p < NP; ++p)
+      {
+        double const angle = 6.283185307179586 * static_cast<double> (p) / NP;
+        v.c[p] = static_cast<float> (std::cos (angle));
+        v.s[p] = static_cast<float> (std::sin (angle));
+      }
+    return v;
+  } ();
+
+  DECODIUM_THREAD_OBJECT (std::vector<float>, tone_store, {});
+  DECODIUM_THREAD_OBJECT (std::vector<float>, symbol_store, {});
+  DECODIUM_THREAD_OBJECT (std::vector<float>, alpha_store, {});
+  tone_store.resize (static_cast<size_t> (NN) * Levels * 8 * NP);
+  symbol_store.resize (static_cast<size_t> (NN) * Levels * NP);
+  alpha_store.resize (static_cast<size_t> (NN) * kStates);
+  float* const tone_like = tone_store.data ();       // [symbol][level][phase][tone]
+  float* const symbol_like = symbol_store.data ();   // [symbol][level][phase]
+  float* const alpha = alpha_store.data ();          // [symbol][level][phase][frequency]
+  auto const data_symbol = [] (int k) { return k < 36 ? k - 7 : k - 14; };
+
+  std::array<std::array<float, 8>, 58> tone_prior {};
+  std::array<std::array<float, 3>, 58> bit_odds {};
+  if (la)
+    for (size_t d = 0; d < 58; ++d)
+      {
+        for (size_t ib = 0; ib < 3; ++ib)
+          bit_odds[d][ib] = decodium::ftx_expf (std::max (-20.0f, std::min (la[3 * d + ib], 20.0f)));
+        float sum = 0.0f;
+        for (int i = 0; i < 8; ++i)
+          {
+            float v = 1.0f;
+            for (int ib = 0; ib < 3; ++ib)
+              if ((i >> (2 - ib)) & 1) v *= bit_odds[d][static_cast<size_t> (ib)];
+            tone_prior[d][static_cast<size_t> (graymap[i])] = v;
+            sum += v;
+          }
+        for (float& v : tone_prior[d]) v /= sum;
+      }
+
+  std::array<float, Levels> amplitude {};
+  for (size_t a = 0; a < Levels; ++a) amplitude[a] = std::sqrt (power.signal) * model.gain[a];
+  // A bin louder than the signal can be holds somebody else.
+  float const strongest = *std::max_element (amplitude.begin (), amplitude.end ());
+  std::array<float, 8> limit {};
+  for (size_t t = 0; t < 8; ++t) limit[t] = strongest + 2.0f * std::sqrt (power.noise[t]);
+
+  // None is above 1.
+  auto const exponential = [] (float x) { return decodium::ftx_expf_in_range (x < -80.0f ? -80.0f : x); };
+  double loglik = 0.0;
+  for (int k = 0; k < NN; ++k)
+    {
+      int const pilot = ft8_pilot_tone (k);
+      int const known = pilot >= 0 ? pilot : tones ? tones[k] : -1;
+      int const first = known >= 0 ? known : 0;
+      int const last = known >= 0 ? known : 7;
+      std::array<Complex, 8> bins {};
+      float top = -std::numeric_limits<float>::infinity ();
+      for (int t = first; t <= last; ++t)
+        {
+          size_t const tone = static_cast<size_t> (t);
+          Complex z = cs[static_cast<size_t> (k * 8 + t)];
+          float level = std::sqrt (std::norm (z));
+          if (level > limit[tone])
+            {
+              z *= limit[tone] / level;
+              level = limit[tone];
+            }
+          bins[tone] = z;
+          for (float amp : amplitude) top = std::max (top, amp * (2.0f * level - amp) / power.noise[tone]);
+        }
+      loglik += top;
+      for (int a = 0; a < Levels; ++a)
+        {
+          float const amp = amplitude[static_cast<size_t> (a)];
+          std::array<float, 8> re {}, im {}, base {}, prior {};
+          for (int t = first; t <= last; ++t)
+            {
+              size_t const tone = static_cast<size_t> (t);
+              float const slope = 2.0f * amp / power.noise[tone];
+              re[tone] = slope * bins[tone].real ();
+              im[tone] = slope * bins[tone].imag ();
+              base[tone] = amp * amp / power.noise[tone] + top;
+              prior[tone] = known >= 0 ? 1.0f : la ? tone_prior[static_cast<size_t> (data_symbol (k))][tone] : 0.125f;
+            }
+          float* const sum = symbol_like + static_cast<size_t> (k * Levels + a) * NP;
+          if (known >= 0)
+            {
+              size_t const t = static_cast<size_t> (known);
+              for (size_t p = 0; p < NP; ++p)
+                sum[p] = 1.0e-30f + exponential (re[t] * circle.c[p] + im[t] * circle.s[p] - base[t]);
+              continue;
+            }
+          std::array<float, NP * 8> power_of_e;
+          for (size_t p = 0; p < NP; ++p)
+            for (size_t t = 0; t < 8; ++t)
+              power_of_e[p * 8 + t] = re[t] * circle.c[p] + im[t] * circle.s[p] - base[t];
+          float* const out = tone_like + static_cast<size_t> (k * Levels + a) * NP * 8;
+          for (size_t i = 0; i < NP * 8; ++i) out[i] = exponential (power_of_e[i]);
+          for (size_t p = 0; p < NP; ++p) sum[p] = 1.0e-30f + inner_product_of_8 (prior.data (), out + p * 8);
+        }
+    }
+
+  // in, out: [phase][frequency]. side: +1 forward, -1 backward.
+  auto const turn = [] (float const* in, FadeKernel const& kernel, int side, float* out) {
+    std::array<float, 3 * kLevelStates> ring;
+    for (int i = 0; i < 3; ++i) std::copy_n (in, kLevelStates, ring.begin () + i * kLevelStates);
+    float const* const here = ring.data () + kLevelStates;
+    std::array<float, NF> const* const weight = kernel.weight.data () + kernel.reach;
+    std::array<float, NF> const stay = weight[0];
+    for (int p = 0; p < NP; ++p)
+      for (int f = 0; f < NF; ++f) out[p * NF + f] = stay[static_cast<size_t> (f)] * here[p * NF + f];
+    for (int j = 1; j <= kernel.reach; ++j)
+      {
+        std::array<float, NF> const up = weight[j];
+        std::array<float, NF> const down = weight[-j];
+        float const* const before = here - side * j * NF;
+        float const* const after = here + side * j * NF;
+        for (int p = 0; p < NP; ++p)
+          for (int f = 0; f < NF; ++f)
+            out[p * NF + f] += up[static_cast<size_t> (f)] * before[p * NF + f] + down[static_cast<size_t> (f)] * after[p * NF + f];
+      }
+  };
+  // Symmetric, so it serves both passes.
+  auto const drift = [] (float const* in, float* out) {
+    for (int i = 1; i + 1 < kLevelStates; ++i)
+      out[i] = (1.0f - 2.0f * kFadeFreqWalk) * in[i] + kFadeFreqWalk * (in[i - 1] + in[i + 1]);
+    // The first and the last frequency have one neighbour only.
+    for (int i = 0; i < kLevelStates; i += NF)
+      {
+        out[i] = (1.0f - kFadeFreqWalk) * in[i] + kFadeFreqWalk * in[i + 1];
+        out[i + NF - 1] = (1.0f - kFadeFreqWalk) * in[i + NF - 1] + kFadeFreqWalk * in[i + NF - 2];
+      }
+  };
+  auto const weigh = [] (float const* in, float const* like, float* out) {
+    for (int p = 0; p < NP; ++p)
+      for (int f = 0; f < NF; ++f) out[p * NF + f] = in[p * NF + f] * like[p];
+  };
+  auto const total = [] (float const* in) {
+    std::array<float, NF> sum {};
+    for (int i = 0; i < kStates; i += NF)
+      for (int f = 0; f < NF; ++f) sum[static_cast<size_t> (f)] += in[i + f];
+    return sum_of_8 (sum.data ());
+  };
+
+  std::array<float, kStates> work;
+  std::array<float, kStates> mixed;
+  for (int a = 0; a < Levels; ++a)
+    std::fill_n (alpha + a * kLevelStates, kLevelStates, model.start[static_cast<size_t> (a)] / kLevelStates);
+  for (int k = 0; k + 1 < NN; ++k)
+    {
+      float const* const now = alpha + static_cast<size_t> (k) * kStates;
+      float* const next = alpha + static_cast<size_t> (k + 1) * kStates;
+      float const* const like = symbol_like + static_cast<size_t> (k) * Levels * NP;
+      mixed.fill (0.0f);
+      for (int a = 0; a < Levels; ++a)
+        {
+          std::array<float, kLevelStates> moved;
+          weigh (now + a * kLevelStates, like + a * NP, work.data ());
+          turn (work.data (), model.walk[static_cast<size_t> (a)], 1, moved.data ());
+          for (int b = 0; b < Levels; ++b)
+            {
+              float const w = model.step[static_cast<size_t> (a)][static_cast<size_t> (b)];
+              if (!(w > 0.0f)) continue;
+              float* const to = mixed.data () + b * kLevelStates;
+              for (int i = 0; i < kLevelStates; ++i) to[i] += w * moved[static_cast<size_t> (i)];
+            }
+        }
+      for (int b = 0; b < Levels; ++b) drift (mixed.data () + b * kLevelStates, next + b * kLevelStates);
+      float const sum = total (next);
+      if (!(sum > 0.0f) || !std::isfinite (sum)) return kFailed;
+      float const inv = 1.0f / sum;
+      for (int i = 0; i < kStates; ++i) next[i] *= inv;
+      loglik += std::log (sum);
+    }
+
+  std::array<float, kStates> beta;
+  beta.fill (1.0f);
+  for (int k = NN - 1; k >= 0; --k)
+    {
+      float const* const now = alpha + static_cast<size_t> (k) * kStates;
+      float const* const like = symbol_like + static_cast<size_t> (k) * Levels * NP;
+      for (int a = 0; a < Levels; ++a) weigh (beta.data () + a * kLevelStates, like + a * NP, work.data () + a * kLevelStates);
+      if (k == NN - 1)
+        {
+          for (int i = 0; i < kStates; ++i) mixed[static_cast<size_t> (i)] = now[i] * work[static_cast<size_t> (i)];
+          float const sum = total (mixed.data ());
+          if (!(sum > 0.0f) || !std::isfinite (sum)) return kFailed;
+          loglik += std::log (sum);
+          if (!raw) return loglik;
+        }
+      if (ft8_pilot_tone (k) < 0)
+        {
+          std::array<float, 8> app {};
+          for (int a = 0; a < Levels; ++a)
+            for (int p = 0; p < NP; ++p)
+              {
+                int const at = (a * NP + p) * NF;
+                float const phase = inner_product_of_8 (now + at, beta.data () + at);
+                float const* const likes = tone_like + (static_cast<size_t> (k * Levels + a) * NP + static_cast<size_t> (p)) * 8;
+                for (size_t t = 0; t < 8; ++t) app[t] += phase * likes[t];
+              }
+          size_t const d = static_cast<size_t> (data_symbol (k));
+          for (int ib = 0; ib < 3; ++ib)
+            {
+              float one = 1.0e-30f;
+              float zero = 1.0e-30f;
+              for (int i = 0; i < 8; ++i)
+                {
+                  float v = app[static_cast<size_t> (graymap[i])];
+                  if (la)
+                    for (int jb = 0; jb < 3; ++jb)
+                      if (jb != ib && ((i >> (2 - jb)) & 1)) v *= bit_odds[d][static_cast<size_t> (jb)];
+                  ((i >> (2 - ib)) & 1 ? one : zero) += v;
+                }
+              raw[3 * d + static_cast<size_t> (ib)] = std::log (one) - std::log (zero);
+            }
+        }
+      if (k == 0) break;
+      for (int a = 0; a < Levels; ++a) drift (work.data () + a * kLevelStates, mixed.data () + a * kLevelStates);
+      for (int a = 0; a < Levels; ++a)
+        {
+          std::array<float, kLevelStates> ahead {};
+          for (int b = 0; b < Levels; ++b)
+            {
+              float const w = model.step[static_cast<size_t> (a)][static_cast<size_t> (b)];
+              if (!(w > 0.0f)) continue;
+              float const* const from = mixed.data () + b * kLevelStates;
+              for (int i = 0; i < kLevelStates; ++i) ahead[static_cast<size_t> (i)] += w * from[i];
+            }
+          turn (ahead.data (), model.walk[static_cast<size_t> (a)], -1, beta.data () + a * kLevelStates);
+        }
+      float const sum = total (beta.data ());
+      if (!(sum > 0.0f) || !std::isfinite (sum)) return kFailed;
+      float const inv = static_cast<float> (kStates) / sum;
+      for (float& v : beta) v *= inv;
+    }
+  return loglik;
+}
+
+// Es/N0 kept where tracking makes sense, as in the trellis above.
+bool ft8_fade_power_ready (FadePower& power)
+{
+  if (!power.valid) return false;
+  power.signal = std::max (0.25f * power.mean_noise, std::min (power.signal, 40.0f * power.mean_noise));
+  return true;
+}
+
+}
+
+// Symbol spectra at the timing, near ibest, that explains the frame best.
+// cs: [79][8]. info: [0] Es/N0, [1] timing correction (ms).
+// Returns 0 when the pilots show less than min_esn0 (most candidates are noise).
+extern "C" int ftx_ft8_fading_align_c (Complex const* cd0, int np2, int ibest, float min_esn0,
+                                       Complex* cs, float* info)
+{
+  constexpr int kReach = 3;                  // samples of the 200 Hz baseband, 5 ms each
+  constexpr float kStepMs = 5.0f;
+  std::array<FadeSpectra, 2 * kReach + 1> tried {};
+  std::array<double, 2 * kReach + 1> score {};
+  score.fill (-std::numeric_limits<double>::infinity ());
+  FadePower power;
+  auto const measure = [&] (int shift) {
+    size_t const slot = static_cast<size_t> (shift + kReach);
+    FadeSpectra& here = tried[slot];
+    for (int k = 0; k < kFadeSymbols; ++k)
+      {
+        std::array<Complex, 32> samples {};
+        int const at = ibest + shift + 32 * k;
+        if (at >= 0 && at + 31 < np2) std::copy_n (cd0 + at, 32, samples.begin ());
+        std::array<Complex, 8> bins {};
+        std::array<float, 8> unused {};
+        fft_symbol_8tones_ft8 (samples.data (), bins, unused);
+        for (int t = 0; t < 8; ++t) here[static_cast<size_t> (8 * k + t)] = bins[static_cast<size_t> (t)] / 1.0e3f;
+      }
+    if (shift == 0)
+      {
+        power = ft8_fade_power (here);
+        if (!power.valid || power.signal < min_esn0 * power.mean_noise || !ft8_fade_power_ready (power)) return;
+      }
+    // The search errors spread about 10 ms.
+    score[slot] = ft8_fade_trellis (ft8_steady_model (), here, power, nullptr, nullptr, nullptr) - 0.125 * shift * shift;
+  };
+
+  std::fill_n (info, 2, 0.0f);
+  measure (0);
+  if (!std::isfinite (score[kReach])) return 0;
+  measure (-1);
+  measure (1);
+  // The score has one peak: go on only while it rises.
+  int const way = score[kReach + 1] >= score[kReach - 1] ? 1 : -1;
+  for (int i = 1; i < kReach && score[static_cast<size_t> (kReach + way * i)] > score[static_cast<size_t> (kReach + way * (i - 1))]; ++i)
+    measure (way * (i + 1));
+  size_t const best = static_cast<size_t> (std::max_element (score.begin (), score.end ()) - score.begin ());
+  float fraction = 0.0f;
+  if (best > 0 && best < 2 * kReach && std::isfinite (score[best - 1]) && std::isfinite (score[best + 1]))
+    {
+      double const bend = score[best - 1] - 2.0 * score[best] + score[best + 1];
+      if (bend < -1.0e-6)
+        fraction = static_cast<float> (std::max (-0.5, std::min (0.5 * (score[best - 1] - score[best + 1]) / bend, 0.5)));
+    }
+  // The rest of the delay is below one sample: only the turn of each tone.
+  std::array<Complex, 8> turn {};
+  for (size_t t = 0; t < 8; ++t)
+    turn[t] = std::polar (1.0f, 6.2831853f * 6.25e-3f * kStepMs * fraction * static_cast<float> (t));
+  for (size_t i = 0; i < tried[best].size (); ++i) cs[i] = tried[best][i] * turn[i % 8];
+  info[0] = power.signal / power.mean_noise;
+  info[1] = kStepMs * (static_cast<float> (best) - kReach + fraction);
+  return 1;
+}
+
+// Bit metrics on the spectra from ftx_ft8_fading_align_c; la, llr and scale as
+// for the trellis above. info (optional): [0] RMS of the unnormalised LLRs,
+// [1] mean information per bit, 0..1, [2] log-likelihood of the frame.
+extern "C" int ftx_ft8_fading_metrics_c (Complex const* cs, float scale, float const* la,
+                                         float* llr, float* info)
+{
+  std::fill_n (llr, 174, 0.0f);
+  FadeSpectra spectra;
+  std::copy_n (cs, spectra.size (), spectra.begin ());
+  FadePower power = ft8_fade_power (spectra);
+  std::array<float, 174> raw {};
+  if (!ft8_fade_power_ready (power)) return 0;
+  double const loglik = ft8_fade_trellis (ft8_fading_model (), spectra, power, la, nullptr, raw.data ());
+  if (!std::isfinite (loglik)) return 0;
+  double sum = 0.0;
+  double bits = 0.0;
+  for (float v : raw)
+    {
+      sum += static_cast<double> (v) * v;
+      double const wrong = 1.0 / (1.0 + std::exp (std::min (30.0, std::fabs (static_cast<double> (v)))));
+      bits += 1.0 + wrong * std::log2 (wrong) + (1.0 - wrong) * std::log2 (1.0 - wrong);
+    }
+  float const rms = static_cast<float> (std::sqrt (sum / 174.0));
+  if (!(rms > 0.0f) || !std::isfinite (rms)) return 0;
+  for (size_t i = 0; i < raw.size (); ++i) llr[i] = scale * raw[i] / rms;
+  if (info)
+    {
+      info[0] = rms;
+      info[1] = static_cast<float> (bits / 174.0);
+      info[2] = static_cast<float> (loglik);
+    }
+  return 1;
+}
+
+// How much better (nats) this codeword explains the frame than unknown data
+// symbols do; `unknown` is info[2] of ftx_ft8_fading_metrics_c without feedback.
+// One of the 2^77 messages must earn 53.4 nats before it is likelier than all
+// the others together: right words do, words that only happen to satisfy the
+// CRC stay well below.
+extern "C" float ftx_ft8_fading_information_c (Complex const* cs, signed char const* codeword, float unknown)
+{
+  static int const graymap[8] = {0, 1, 3, 2, 5, 6, 4, 7};
+  std::array<int, kFadeSymbols> tones {};
+  for (int k = 0; k < kFadeSymbols; ++k)
+    {
+      int const pilot = ft8_pilot_tone (k);
+      signed char const* const bits = codeword + 3 * std::max (0, k < 36 ? k - 7 : std::min (k - 14, 57));
+      tones[static_cast<size_t> (k)] = pilot >= 0 ? pilot
+          : graymap[4 * (bits[0] != 0) + 2 * (bits[1] != 0) + (bits[2] != 0)];
+    }
+  FadeSpectra spectra;
+  std::copy_n (cs, spectra.size (), spectra.begin ());
+  FadePower power = ft8_fade_power (spectra);
+  if (!ft8_fade_power_ready (power)) return 0.0f;
+  double const known = ft8_fade_trellis (ft8_fading_model (), spectra, power, nullptr, tones.data (), nullptr);
+  return std::isfinite (known) ? static_cast<float> (known) - unknown : 0.0f;
 }
 
 extern "C" void ftx_ft8_bitmetrics_c (Complex const* cd0, int np2, int ibest, int imetric,

@@ -17,8 +17,17 @@ struct NativeDecodeLogBatch {
     NativeDecodeLogBatch(QString const& decodeMode, QString const& primary, QString const& legacy)
         : mode(decodeMode), primaryPath(primary), legacyPath(legacy) {}
 
+    // From type 7 up the sender, or the whole message, was expected and not read from the
+    // signal. The log says so, as the one of WSJT-X does: whoever counts from it which stations
+    // are heard (Detector/FtxStationLog.hpp) must not count the ones that were only expected.
+    static QString recognisedMark(QString const& aptype)
+    {
+        QString const type = aptype.trimmed();
+        return type.toInt() >= 7 ? QStringLiteral(" a") + type : QString {};
+    }
+
     void append(QString const& utc, double dialMhz, QString const& snr, QString const& dt,
-                QString const& audioHz, QString const& message)
+                QString const& audioHz, QString const& message, QString const& aptype = {})
     {
         QString const canonical = decode_message::canonicalDecodeMessage(message);
         bool const sharedFt8 = mode == QStringLiteral("FT8") && primaryPath == legacyPath;
@@ -34,6 +43,7 @@ struct NativeDecodeLogBatch {
                 + QStringLiteral("  %1").arg(audioHz.trimmed(), 5)
                 + QStringLiteral("  ")
                 + message
+                + recognisedMark(aptype)
                 + QLatin1Char('\n');
         }
         if (!canonical.isEmpty()) {
@@ -45,7 +55,7 @@ struct NativeDecodeLogBatch {
                 .arg(snr.trimmed(), 4)
                 .arg(dt.trimmed(), 5)
                 .arg(audioHz.trimmed(), 5)
-                .arg(canonical);
+                .arg(canonical + recognisedMark(aptype));
         }
     }
 };

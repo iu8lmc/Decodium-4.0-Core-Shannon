@@ -1,5 +1,7 @@
 #include "src/radio/DecodiumCatShare.h"
 
+#include <QQueue>
+#include <functional>
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QTcpServer>
@@ -13,6 +15,7 @@ struct FakeRadio : QObject {
     QStringList sent;
     QList<bool> ptt;
     DecodiumCatShare::Completion pending;
+    QQueue<std::function<void()>> speedJobs;
     DecodiumCatShare::Hooks hooks()
     {
         DecodiumCatShare::Hooks h;
@@ -25,10 +28,13 @@ struct FakeRadio : QObject {
         h.morseAvailable = [this]() { return available; };
         h.morseTextLimit = [this]() { return limit; };
         h.morseSpeed = [this](bool write, int value, DecodiumCatShare::SpeedCompletion done) {
-            QTimer::singleShot(10, this, [this, write, value, done]() {
+            // A radio serves its queue in order; two timers of equal length
+            // may fire in either order.
+            speedJobs.enqueue([this, write, value, done]() {
                 if (write && !speedError) wpm = value;
                 done(speedError, wpm);
             });
+            QTimer::singleShot(10, this, [this]() { speedJobs.dequeue()(); });
         };
         h.sendMorse = [this](const QString& text, DecodiumCatShare::Completion done) {
             sent << text;

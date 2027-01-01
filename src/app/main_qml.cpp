@@ -33,7 +33,7 @@ namespace decodium::ft8_coherent { unsigned coolerActivity (); }
 #include <QImage>
 #include <QQuickImageProvider>
 #include "src/sstv/models/SstvShareController.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX) || defined(Q_OS_WIN)
 #include "SstvShareLabSession.h"
 #endif
 #endif
@@ -160,6 +160,7 @@ static void clearPortableGraphicsPipelineCaches()
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "ClipboardUpdateGate.hpp"
 
 // Hybrid-GPU laptops inspect these exports before Qt creates its Direct3D
 // device. They request the discrete adapter while preserving an explicit
@@ -807,6 +808,112 @@ static void configureLinuxVulkanGpuSelection()
 }
 #endif
 
+#ifdef Q_OS_WIN
+// The event-loop watchdog can only report a stall after it has ended. This
+// thread looks at the main thread WHILE it is stuck and records which module
+// holds it and whether Windows is running a modal move, resize or menu loop.
+class MainThreadStallRecorder final : public QThread
+{
+public:
+    explicit MainThreadStallRecorder(QObject* parent)
+        : QThread(parent)
+        , m_mainThreadId(GetCurrentThreadId())
+        , m_mainThread(OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, m_mainThreadId))
+    {
+        m_clock.start();
+        setObjectName(QStringLiteral("decodiumStallRecorder"));
+    }
+
+    ~MainThreadStallRecorder() override
+    {
+        requestInterruption();
+        wait();
+        if (m_mainThread)
+            CloseHandle(m_mainThread);
+    }
+
+    void beat() { m_lastBeatMs.store(m_clock.elapsed(), std::memory_order_relaxed); }
+
+protected:
+    void run() override
+    {
+        qint64 reportedBeat = -1;
+        qint64 lastReportMs = -kMinReportGapMs;
+        while (!isInterruptionRequested()) {
+            msleep(200);
+            qint64 const beatMs = m_lastBeatMs.load(std::memory_order_relaxed);
+            qint64 const nowMs = m_clock.elapsed();
+            DWORD const clipboard = GetClipboardSequenceNumber();
+            if (clipboard != m_clipboard) {
+                m_clipboard = clipboard;
+                m_clipboardChangeMs = nowMs;
+            }
+            if (beatMs < 0 || beatMs == reportedBeat || nowMs - beatMs < kStallMs
+                || nowMs - lastReportMs < kMinReportGapMs)
+                continue;
+            reportedBeat = beatMs;
+            lastReportMs = nowMs;
+            // A change just before the stall points at the clipboard.
+            report(nowMs - beatMs, m_clipboardChangeMs >= beatMs - 1000);
+        }
+    }
+
+private:
+    static constexpr qint64 kStallMs = 1000;
+    static constexpr qint64 kMinReportGapMs = 10000;
+
+    void report(qint64 stalledMs, bool clipboardChanged)
+    {
+        GUITHREADINFO gui {};
+        gui.cbSize = sizeof(gui);
+        bool const haveGui = GetGUIThreadInfo(m_mainThreadId, &gui) != FALSE;
+
+        // Nothing may allocate or log while the main thread is suspended: it
+        // could be holding the heap or the logger lock.
+        DWORD64 address = 0;
+        if (m_mainThread && SuspendThread(m_mainThread) != static_cast<DWORD>(-1)) {
+            CONTEXT context {};
+            context.ContextFlags = CONTEXT_CONTROL;
+            if (GetThreadContext(m_mainThread, &context)) {
+#if defined(_M_X64) || defined(__x86_64__)
+                address = context.Rip;
+#elif defined(_M_ARM64) || defined(__aarch64__)
+                address = context.Pc;
+#endif
+            }
+            ResumeThread(m_mainThread);
+        }
+
+        QString where = QStringLiteral("unknown");
+        HMODULE module = nullptr;
+        if (address
+            && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                                      | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                  reinterpret_cast<LPCWSTR>(static_cast<quintptr>(address)), &module)) {
+            wchar_t path[MAX_PATH] {};
+            DWORD const length = GetModuleFileNameW(module, path, MAX_PATH);
+            where = QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).fileName()
+                + QStringLiteral("+0x")
+                + QString::number(static_cast<quintptr>(address) - reinterpret_cast<quintptr>(module), 16);
+        }
+        qInfo().noquote()
+            << "[MAINSTALL] main thread still blocked"
+            << "ms=" << stalledMs
+            << "at=" << where
+            << "clipboard_changed=" << (clipboardChanged ? 1 : 0)
+            << "move_size=" << (haveGui && (gui.flags & GUI_INMOVESIZE) ? 1 : 0)
+            << "menu=" << (haveGui && (gui.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE)) ? 1 : 0);
+    }
+
+    DWORD const m_mainThreadId;
+    HANDLE const m_mainThread;
+    QElapsedTimer m_clock;
+    std::atomic<qint64> m_lastBeatMs {-1};
+    DWORD m_clipboard {GetClipboardSequenceNumber()};
+    qint64 m_clipboardChangeMs {-1000000};
+};
+#endif
+
 static void installMainThreadWatchdog(QObject* parent, DecodiumBridge* bridge)
 {
     constexpr int kIntervalMs = 25;
@@ -888,6 +995,12 @@ static void installMainThreadWatchdog(QObject* parent, DecodiumBridge* bridge)
         *metricAccumMs = 0;
         *metricMaxMs = 0;
     });
+
+#ifdef Q_OS_WIN
+    auto* recorder = new MainThreadStallRecorder(parent);
+    QObject::connect(timer, &QTimer::timeout, recorder, [recorder]() { recorder->beat(); });
+    recorder->start(QThread::LowPriority);
+#endif
 
     timer->start();
     qInfo().noquote()
@@ -2374,6 +2487,9 @@ int main(int argc, char* argv[])
 #endif
 
     DecodiumApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    ClipboardUpdateGate const clipboardUpdateGate;
+#endif
     // Some command-line and startup paths return without entering the Qt
     // event loop, so aboutToQuit alone cannot join the diagnostic writer.
     struct DiagnosticLogCleanup {
@@ -3656,7 +3772,7 @@ int main(int argc, char* argv[])
             || qEnvironmentVariableIntValue("DECODIUM_LAB_SWITCH_DURING_FT8_DECODE") > 0)) {
         app.setProperty("decodiumHashLabBridge", QVariant::fromValue<QObject*>(&bridge));
     }
-#if DECODIUM_HAS_SSTV && (defined(Q_OS_MACOS) || defined(Q_OS_LINUX))
+#if DECODIUM_HAS_SSTV && (defined(Q_OS_MACOS) || defined(Q_OS_LINUX) || defined(Q_OS_WIN))
     if (labShareSession) {
         auto* sharing = qobject_cast<decodium::sstv::SstvShareController*>(bridge.sstvShare());
         const QString role = labShareConfig.value(QStringLiteral("role")).toString();

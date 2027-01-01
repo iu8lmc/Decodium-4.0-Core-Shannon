@@ -53,6 +53,7 @@ private slots:
     void completeAudioRoundTrip_data();
     void completeAudioRoundTrip();
     void silenceAndCarrierDoNotProduceText();
+    void autoTuneIgnoresSignalOnset();
     void autoTuneWaitsForLiveSignal();
     void reverseChangeRebuildsDemodulator();
     void receiveAfterTransmit_data();
@@ -243,6 +244,47 @@ void TestDecoRttyTx::afcNeedsLivePairAndResetMatchesFreshReceiver()
     }
     QVERIFY(!freshFrames.empty());
     QVERIFY(oldFrames == freshFrames);
+}
+
+// AUTO looks at the spectrum on its own clock, so a signal can start at any
+// point between two looks and inside a half-filled spectrum block. It must stay
+// put on a signal that is already centred, and still reach one that is not.
+void TestDecoRttyTx::autoTuneIgnoresSignalOnset()
+{
+    using namespace decortty::dsp;
+    for (const float offsetHz : {0.0f, 150.0f}) {
+        for (int phase = 0; phase < 2000; phase += 400) {
+            for (int fill = 0; fill < 2048; fill += 256) {
+                RttyParams params;
+                params.markHz = 2097.734375f;
+                RttyDemodulator demod(params, 8000);
+                AutoTuner tuner;
+                tuner.setEnabled(true);
+                RttyParams txParams = params;
+                txParams.markHz += offsetHz;
+                FskModulator tx(txParams, 8000);
+                tx.enqueueText("TUTTO BENE? TUTTO BENE?");
+                std::vector<float> samples(16);
+                const int start = 32000 + fill;
+                float movedTo = 0.0f;
+                for (int at = 0; at < start + 32000 && movedTo == 0.0f; at += 16) {
+                    if (at >= start)
+                        tx.generate(samples.data(), samples.size());
+                    demod.process(samples.data(), samples.size(), [](const SoftFrame&) {});
+                    if ((at + phase) % 2000 == 0) {
+                        const auto decision = tuner.update(demod, params, 0.25);
+                        if (decision.changed)
+                            movedTo = decision.markHz;
+                    }
+                }
+                if (offsetHz == 0.0f)
+                    QCOMPARE(movedTo, 0.0f);
+                else
+                    QVERIFY2(std::abs(movedTo - txParams.markHz) < 12.0f,
+                             qPrintable(QString::number(movedTo)));
+            }
+        }
+    }
 }
 
 void TestDecoRttyTx::autoTuneWaitsForLiveSignal()

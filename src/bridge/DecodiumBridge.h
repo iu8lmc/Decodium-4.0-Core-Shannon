@@ -115,6 +115,7 @@ class QImage;
 class QUrl;
 namespace decodium {
   namespace ft8     { class FT8DecodeWorker;       struct DecodeRequest; }
+  namespace ftx     { class StationLog; }
   namespace ft2     { class FT2DecodeWorker;       struct DecodeRequest; }
   namespace ft4     { class FT4DecodeWorker;       struct DecodeRequest; }
   namespace q65     { class Q65DecodeWorker;       struct DecodeRequest; }
@@ -2617,6 +2618,7 @@ private slots:
     void onFt8DecodeReady(quint64 serial, QStringList rows);
     void onFt2DecodeReady(quint64 serial, QStringList rows);
     void onFt2AsyncDecodeReady(QStringList rows);   // path async 100ms
+    void onFt2SecondSearchReady(QStringList rows, qint64 dispatchMs, quint64 session);
     void onFt4DecodeReady(quint64 serial, QStringList rows);
     void onQ65DecodeReady(quint64 serial, QStringList rows);
     void onMsk144DecodeReady(quint64 serial, QStringList rows);
@@ -2781,9 +2783,13 @@ private:
     bool shouldAcceptDecodedMessage(const QString& message,
                                     QString* reason = nullptr,
                                     bool allowUnresolvedPlaceholder = false) const;
+    // Somebody who is in a contest answers the operator, who is not. The sequence cannot go on
+    // with what they send, and shouldAcceptDecodedMessage() refuses it, but the list shows it.
+    bool isContestAnswerToMe(const QString& message) const;
     bool shouldSuppressConflictingDirectedReportDecode(const QStringList& fields,
                                                        const QString& source,
-                                                       QString* reason = nullptr);
+                                                       QString* reason = nullptr,
+                                                       bool remember = true);
     bool shouldSuppressRecentLocalTxEchoDecode(const QString& message,
                                                const QString& source,
                                                QString* reason = nullptr) const;
@@ -3779,6 +3785,19 @@ private:
     };
     QHash<quint64, Ft8PendingDeepFollowup> m_ft8PendingDeepFollowups;
     QHash<quint64, Ft8PendingDeepFollowup> m_ft8PendingSubpassHarvest;  // F1: harvest subpass pending (key=deepSerial), al piu' 1 entry
+    // The final FT4 decode under way: when it ends the same slot is searched again
+    // (FT4DecodeWorker::searchAgain). No audio here, the worker keeps it.
+    struct Ft4SecondSearch {
+        quint64 serial {0};
+        quint64 sessionId {0};
+        QString utcToken;
+        int nutc {0};
+        qint64 slotIndex {-1};
+        int decodeDepth {3};
+        int decodeQsoProgress {0};
+        int cqHint {0};
+    };
+    Ft4SecondSearch m_ft4SecondSearch;
     // P0 (1.0.403): cooldown del deep follow-up FT8. Quando il deep torna troppo
     // tardi (worker in saturazione su runtime_mutex single-flight) lo saltiamo per
     // N slot cosi' la pipeline early+fast drena e i fast pass tornano consegnati.
@@ -3821,6 +3840,8 @@ private:
     decodium::legacyjt::LegacyJtDecodeWorker* m_legacyJtWorker {nullptr};
     QThread* m_workerThreadFst4{nullptr};
     decodium::fst4::FST4DecodeWorker*  m_fst4Worker   {nullptr};
+    // The stations heard in the past, for the FT8, FT4 and FT2 decoders.
+    std::shared_ptr<decodium::ftx::StationLog> m_stationLog;
 
     QTimer* m_periodTimer      {nullptr};
     QTimer* m_utcTimer         {nullptr};
@@ -5139,10 +5160,14 @@ private:
                                int decodeQsoProgress, int cqHint, int nzhsym,
                                bool ft8ApEnabled, bool suppressUiRows,
                                bool listOnlyRows = false, int maxDecodeMsOverride = 0,
-                               bool subpassRequested = false, int threadCountOverride = 0);
+                               bool subpassRequested = false, int threadCountOverride = 0,
+                               bool secondSearch = false);
     void queueFt4DecodeRequest(const QVector<short>& audioSnapshot, quint64 serial,
                                int nutc, qint64 slotIndexForUtc, int decodeDepth,
-                               int decodeQsoProgress, int cqHint);
+                               int decodeQsoProgress, int cqHint, int secondSearchMs = 0);
+    void dispatchFt4SecondSearch(quint64 finishedSerial);
+    void appendFt2AsyncRows(const QStringList& rows, qint64 dispatchMs, bool listOnly);
+    void rearmEarlyDecodeSchedule();
     void resetEarlyDecodeSchedule();
     int targetDecodeSamplesForMode(const QString& mode) const;
     void enumerateAudioDevices();
@@ -5291,6 +5316,8 @@ private:
     void resetFt2AsyncDecodeDedupIndex();
     void rememberFt2AsyncDecodeDedupKey(const QString& key);
     void rememberDecodeDedupEntry(const QVariantMap& entry);
+    void promoteListOnlyDecode(const QVariantMap& entry, int toleranceHz, qint64 toleranceMs,
+                               bool visible = true);
     void rebuildRxDecodeMirrorIndex();
     bool applyLegacyBandModelDelta(QVariantList const& entries);
     bool applyLegacyRxModelDelta(QVariantList const& entries);
@@ -5361,6 +5388,7 @@ private:
     void scheduleDeferredAutoTxAfterTimeSyncDecode(const QString& modeSnapshot,
                                                   quint64 sessionId);
     void autoSequenceStep(const QStringList& parsedFields);
+    bool recognisedMessageCounts(const QString& message) const;
     int effectivePeriodMsForMode(const QString& mode) const;
     static int periodMsForMode(const QString& mode) {
         QString const normalizedMode = mode.trimmed().toUpper();

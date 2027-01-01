@@ -4,6 +4,7 @@
 #include "DecodeGeometry.h"
 #include "DecodeMessageNormalization.h"
 #include "DecodeUnresolved.h"
+#include "DecodeValidationRules.h"
 #include "DecodeTokenClassifier.h"
 #include "Sequencer/MessageTokenRules.hpp"
 #include "DxccLookup.h"
@@ -33,6 +34,7 @@ void DecodiumBridge::enrichDecodeEntry(QVariantMap& entry, bool countAsReceived)
     msg = stripDecodeApAnnotation(msg, &aptype);
     entry[QStringLiteral("message")] = msg;
     entry[QStringLiteral("aptype")] = aptype;
+    entry[QStringLiteral("recognised")] = decodium::decode_validation::isRecognisedDecode(aptype);
 
     bool isCQ = entry.value("isCQ").toBool();
     if (!isCQ) {

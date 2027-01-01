@@ -1,7 +1,10 @@
 #include "DecodiumBridge.h"
+#include "ContestMessages.h"
 #include "DecodeGeometry.h"
 #include "DecodeValidationRules.h"
+#include "HeardCallsigns.h"
 #include "Detector/CallsignHash28.h"
+#include "Detector/FtxStationLog.hpp"
 #include "Sequencer/MessageTokenRules.hpp"
 #include "Sequencer/HoundExchange.hpp"
 #include "DxccLookup.h"
@@ -30,6 +33,26 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
     if (entry.value(QStringLiteral("isTx")).toBool()) return false;
     if (entry.value(QStringLiteral("isB4")).toBool()) return false;
     if (entry.value(QStringLiteral("dxIsWorked")).toBool()) return false;
+    // A message known beforehand and recognised in the audio is not one that the CRC let
+    // through by chance: being weak, far away or heard once says nothing against it.
+    if (decodium::decode_validation::isRecognisedDecode(entry.value(QStringLiteral("aptype")).toString())) return false;
+
+    // Being weak or far away is a reason to doubt a message that could be anything. It is none
+    // against one whose locator is in the country of its sender (by chance: one in a hundred), nor
+    // against a station that is in the logs of the operator with that same locator. Both asked for
+    // only when a row is about to be hidden.
+    auto const locatorAgrees = [&] {
+        std::string const grid = entry.value(QStringLiteral("dxGrid")).toString().trimmed().toUpper().toStdString();
+        return !grid.empty() && decodium::ftx::locator_in_country(
+            entry.value(QStringLiteral("dxCallsign")).toString().trimmed().toUpper().toStdString(), grid);
+    };
+    auto const isKnownStation = [&] {
+        QString text = entry.value(QStringLiteral("displayMessage")).toString().trimmed();
+        if (text.isEmpty()) text = entry.value(QStringLiteral("message")).toString().trimmed();
+        bool const senderGiven =
+            entry.value(QStringLiteral("aptype")).toString().trimmed() == QStringLiteral("7");
+        return m_stationLog && m_stationLog->sent_by_known(text.toUpper().toStdString(), senderGiven);
+    };
 
     // CONFERMA PER I SEGNALI ESTREMI.
     // Sotto i -23 dB il decodificatore prova moltissime ipotesi, e la CRC-14
@@ -49,17 +72,26 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
     // tutto, poi sentiti anche a -9. Il falso da CRC non ripete mai lo stesso
     // nominativo in uno slot diverso: se un nominativo debole torna entro dieci
     // minuti in un altro slot, e' una stazione, e da li' passa.
+    //
+    // 31 dicembre 2026: la stessa conferma vale per le regole sulla distanza, piu' sotto. Chi
+    // ascolta dal Cile ha l'Europa oltre i 10.000 km: in un'ora di 20 m gli venivano nascoste
+    // 621 righe su 6645, quasi tutte di stazioni sentite sulla stessa frequenza anche in altri
+    // periodi.
+    int senderHeard = HeardCallsigns::Never;
     {
-        static QSet<QString> sentitiForte;
-        static QHash<QString, QPair<QString, qint64>> sentitiDeboli;   // nominativo -> (slot, ms)
+        // A list-only row is no evidence for an ordinary one: it keeps its own
+        // memory, so that a weak station still confirms itself in the list
+        // while the operator transmits and every deep row is list-only.
+        static HeardCallsigns ordinary;
+        static HeardCallsigns listOnly;
+        HeardCallsigns& own = NativeDecodeSecondaryWork::isListOnly(entry) ? listOnly : ordinary;
         bool snrLetto = false;
         int const snr = entry.value(QStringLiteral("db")).toString().trimmed().toInt(&snrLetto);
         QString testo = entry.value(QStringLiteral("displayMessage")).toString().trimmed();
         if (testo.isEmpty()) {
             testo = entry.value(QStringLiteral("message")).toString().trimmed();
         }
-        const QStringList parole =
-            testo.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        testo.remove(QLatin1Char('<')).remove(QLatin1Char('>'));
         auto sembraNominativo = [](QString const& w) {
             if (w.size() < 3 || w.size() > 11) return false;
             if (w == QStringLiteral("CQ") || w == QStringLiteral("DE")
@@ -71,47 +103,39 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
             for (QChar const c : w) {
                 if (c.isDigit()) cifra = true;
                 else if (c.isLetter()) lettera = true;
-                else if (c != QLatin1Char('/') && c != QLatin1Char('<')
-                         && c != QLatin1Char('>')) return false;
+                else if (c != QLatin1Char('/')) return false;
             }
             return cifra && lettera;
         };
-        if (snrLetto && snr >= -20) {
-            // segnale affidabile: da qui in poi questi nominativi sono noti
-            for (QString const& w : parole) {
-                if (sembraNominativo(w)) sentitiForte.insert(w);
-            }
-        } else if (snrLetto && snr <= -23) {
+        if (snrLetto) {
             QString const slot = entry.value(QStringLiteral("time")).toString().trimmed();
             qint64 const adessoMs = QDateTime::currentMSecsSinceEpoch();
-            static constexpr qint64 kRipetizioneMs = 10 * 60 * 1000;
-            bool confermato = false;
-            for (QString const& w : parole) {
+            auto sentito = [&](QString const& w) {
+                return std::max(ordinary.level(w, slot, adessoMs), own.level(w, slot, adessoMs));
+            };
+            // When the decoder took the sender for granted, only the station that it calls was
+            // read: that is the callsign that must be known.
+            bool const senderGiven =
+                entry.value(QStringLiteral("aptype")).toString().trimmed() == QStringLiteral("7");
+            QString const sender =
+                entry.value(QStringLiteral("dxCallsign")).toString().trimmed().toUpper();
+            int bestHeard = HeardCallsigns::Never;
+            QStringList nominativi;
+            for (QString const& w : testo.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
                 if (!sembraNominativo(w)) continue;
-                if (sentitiForte.contains(w)) { confermato = true; break; }
-                auto const it = sentitiDeboli.constFind(w);
-                if (it != sentitiDeboli.constEnd()
-                    && it.value().first != slot
-                    && adessoMs - it.value().second <= kRipetizioneMs) {
-                    // Da qui il nominativo e' noto come uno sentito forte: la
-                    // lista viene riclassificata a ogni aggiornamento della UI
-                    // e una riga accettata non deve sparire dopo dieci minuti.
-                    sentitiForte.insert(w);
-                    confermato = true;
-                    break;
-                }
+                nominativi << w;
+                int const heard = sentito(w);
+                bestHeard = std::max(bestHeard, heard);
+                if ((w == sender) != senderGiven) senderHeard = std::max(senderHeard, heard);
             }
-            // Avvistamento debole (primo o rinfrescato): serve alla conferma
-            // del prossimo slot e tiene viva la finestra finche' la stazione
-            // continua. Il limite tiene la tabella piccola anche in una notte
-            // di fase profonda.
-            if (sentitiDeboli.size() > 4096) sentitiDeboli.clear();
-            for (QString const& w : parole) {
-                if (sembraNominativo(w)) sentitiDeboli.insert(w, qMakePair(slot, adessoMs));
-            }
-            if (!confermato) return true;
+            for (QString const& w : std::as_const(nominativi)) own.add(w, snr, slot, adessoMs);
+            if (snr <= -23 && bestHeard < -20 && !locatorAgrees() && !isKnownStation()) return true;
         }
     }
+    // `loud`: the least level at which the rule that asks would have let the sender through.
+    auto const isStation = [&](int loud) {
+        return senderHeard >= loud || locatorAgrees() || isKnownStation();
+    };
 
     // NOMINATIVO STRUTTURALMENTE IMPOSSIBILE.
     // Un nominativo vero ha la forma ITU: prefisso, UN blocco di cifre, e un
@@ -133,9 +157,13 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
             testoForma = entry.value(QStringLiteral("message")).toString().trimmed();
         }
         bool const combinedFox = m_mode == QStringLiteral("FT8") && isFoxCombinedMessage(testoForma);
+        // "579 MA", "R 17B EMA": in a contest only the first two words are callsigns.
+        QStringList paroleForma = testoForma.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+        if (contestMessage(testoForma) == decodium::ftx::ContestMessage::report)
+            paroleForma = paroleForma.mid(paroleForma.constFirst() == QStringLiteral("TU;") ? 1 : 0, 2);
         static const QRegularExpression locatoreForma {
             QStringLiteral("^[A-R]{2}[0-9]{2}([A-X]{2})?$")};
-        for (QString token : testoForma.toUpper().split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        for (QString token : std::as_const(paroleForma)) {
             if (token.size() < 3 || token.size() > 13) continue;
             if (token == QStringLiteral("CQ") || token == QStringLiteral("DE")
                 || token == QStringLiteral("DX") || token == QStringLiteral("QRZ")
@@ -177,9 +205,11 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
     if (msgText.isEmpty()) {
         msgText = entry.value(QStringLiteral("message")).toString().trimmed();
     }
-    // 1.0.373 - ghost strutturale "R nuda + grid" (CALL CALL R GRID / CQ CALL R GRID):
-    // formato non-standard 77-bit, solo decode LDPC corrotti lo generano. SNR-indipendente.
-    if (looksLikeMalformedRGrid(msgText)) {
+    // "R" and a locator. After a CQ nobody sends it. After two callsigns it is what the stations of
+    // a contest answer with (WW Digi, the VHF ones): one message out of five on those days. The
+    // mistakes of the decoder have that form too, but the locator is then anywhere in the world.
+    if (looksLikeMalformedRGrid(msgText)
+        && contestMessage(msgText) != decodium::ftx::ContestMessage::locator) {
         return true;
     }
     if (entryMode == QStringLiteral("FT2")) {
@@ -213,7 +243,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
         if (db <= -14) {
             bool distOk = false;
             double const distKm = decodium::decode_geometry::filterDistance(entry, distOk);
-            if (distOk && distKm > 8000.0) return true;
+            if (distOk && distKm > 8000.0 && !isStation(-13)) return true;
         }
         // 1.0.222 — strict-callsign ghost filter su pattern myCall + partner
         // sintatticamente NON-callsign. Screenshot utente 2026-05-18 08:05
@@ -331,7 +361,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
                         double const mismatchKm = azdist(ent.lat, entLonEast,
                                                          gridLat, gridLon,
                                                          mismatchAz);
-                        if (mismatchKm > 5000.0) {
+                        if (mismatchKm > 5000.0 && !isStation(-15)) {
                             decodiumBridgeGhostLog(QStringLiteral("[GhostFilter] directed call/grid mismatch reject: call=%1 dxcc=%2 grid=%3 mismatch=%4km db=%5 lowConfidence=%6")
                                           .arg(callForEntity,
                                                ent.name,
@@ -362,8 +392,9 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
     if (!aptype.isEmpty() && !isPartnerOfActiveQso && db <= -24) {
         QString const msgText = entry.value(QStringLiteral("displayMessage"))
                                     .toString().trimmed().toUpper();
-        if (msgText.contains(QStringLiteral("<...>"))
-            || msgText.contains(QStringLiteral("..."))) {
+        if ((msgText.contains(QStringLiteral("<...>"))
+             || msgText.contains(QStringLiteral("...")))
+            && !isKnownStation()) {
             return true;
         }
     }
@@ -376,7 +407,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
     if (db <= -19) {
         bool distOk = false;
         double const distKm = decodium::decode_geometry::filterDistance(entry, distOk);
-        if (distOk && distKm > 10000.0) return true;
+        if (distOk && distKm > 10000.0 && !isStation(-18)) return true;
     }
 
     // Stronger third-party ghost signature: a weak, non-CQ decode reports a
@@ -403,7 +434,7 @@ bool DecodiumBridge::looksLikeGhostDecode(QVariantMap const& entry) const
                     double const mismatchKm = azdist(ent.lat, entLonEast, gridLat, gridLon, mismatchAz);
                     bool distOk = false;
                     double const localDistKm = decodium::decode_geometry::filterDistance(entry, distOk);
-                    if (mismatchKm > 5000.0 && (!distOk || localDistKm > 8000.0)) {
+                    if (mismatchKm > 5000.0 && (!distOk || localDistKm > 8000.0) && !isStation(-15)) {
                         decodiumBridgeGhostLog(QStringLiteral("[GhostFilter] call/grid mismatch reject: call=%1 dxcc=%2 grid=%3 mismatch=%4km db=%5")
                                       .arg(callForEntity,
                                            ent.name,

@@ -7,6 +7,7 @@
 #include "Detector/WSPRDecodeWorker.hpp"
 #include "Detector/LegacyJtDecodeWorker.hpp"
 #include "Detector/FST4DecodeWorker.hpp"
+#include "Detector/FtxStationLog.hpp"
 
 #include <QElapsedTimer>
 #include <QThread>
@@ -45,6 +46,15 @@ void DecodiumBridge::ensureDecodeWorkerForMode(const QString& mode)
     elapsed.start();
     QString workerName;
 
+    if (!m_stationLog && (upperMode == QStringLiteral("FT8") || upperMode == QStringLiteral("FT4")
+                          || upperMode == QStringLiteral("FT2"))) {
+        m_stationLog = std::make_shared<decodium::ftx::StationLog>([](std::vector<decodium::ftx::BookStation> const& stations) {
+            decodium::ftx::replace_stations(stations);
+            decodiumBridgeWorkerLog(QStringLiteral("stations heard in the past: %1").arg(stations.size()));
+        });
+        m_stationLog->start();
+    }
+
     if (upperMode == QStringLiteral("FT8") && !m_ft8Worker) {
         m_workerThread = new QThread(this);
         m_workerThread->setObjectName(QStringLiteral("FT8DecodeWorker"));
@@ -79,6 +89,8 @@ void DecodiumBridge::ensureDecodeWorkerForMode(const QString& mode)
                 this, &DecodiumBridge::onFt2DecodeReady);
         connect(m_ft2Worker, &decodium::ft2::FT2DecodeWorker::asyncDecodeReady,
                 this, &DecodiumBridge::onFt2AsyncDecodeReady, Qt::QueuedConnection);
+        connect(m_ft2Worker, &decodium::ft2::FT2DecodeWorker::asyncSecondSearchReady,
+                this, &DecodiumBridge::onFt2SecondSearchReady, Qt::QueuedConnection);
         connect(m_workerThreadFt2, &QThread::finished, m_ft2Worker, &QObject::deleteLater);
         m_workerThreadFt2->start(QThread::LowPriority);
         workerName = QStringLiteral("FT2");

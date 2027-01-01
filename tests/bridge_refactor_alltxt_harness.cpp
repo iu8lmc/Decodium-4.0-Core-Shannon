@@ -11,6 +11,7 @@
 #include <utility>
 #include <iostream>
 #include "DecodeMessageNormalization.h"
+#include "NativeDecodeLogBatch.h"
 using decodium::decode_message::canonicalDecodeMessage;
 struct FakePaths{enum StandardLocation{GenericDataLocation,AppDataLocation,AppLocalDataLocation};static QString root;static QString writableLocation(StandardLocation l){return root+((l==GenericDataLocation)?"/generic":(l==AppDataLocation)?"/app":"/local");}};QString FakePaths::root;
 #define QStandardPaths FakePaths

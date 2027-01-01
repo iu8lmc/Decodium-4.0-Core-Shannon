@@ -18,6 +18,10 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace {
 
 using decodium::sstv::SstvFrequencyDemodulator;
@@ -29,6 +33,25 @@ constexpr double kPi = 3.141592653589793238462643383279502884;
 constexpr std::uint32_t kSampleRate = 12'000U;
 constexpr std::size_t kChunkSamples = 1'024U;
 constexpr std::uint64_t kAudioSeconds = 15U;
+
+// The Microsoft C runtime returns wall-clock time from std::clock().
+std::clock_t processCpuClock() noexcept
+{
+#ifdef _WIN32
+    FILETIME created, exited, kernel, user;
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+        return static_cast<std::clock_t>(-1);
+    }
+    const auto ticks = [](const FILETIME& value) {
+        return (static_cast<std::uint64_t>(value.dwHighDateTime) << 32U)
+            | value.dwLowDateTime;
+    };
+    return static_cast<std::clock_t>((ticks(kernel) + ticks(user))
+        / (10'000'000U / CLOCKS_PER_SEC));
+#else
+    return std::clock();
+#endif
+}
 
 double milliseconds(std::clock_t begin, std::clock_t end) noexcept
 {
@@ -52,11 +75,11 @@ int main(int argc, char** argv)
     // inspection alone.
     SstvRxRuntime inactive;
     const SstvRxRuntime::Snapshot before = inactive.snapshot();
-    const std::clock_t idleCpuBegin = std::clock();
+    const std::clock_t idleCpuBegin = processCpuClock();
     const auto idleWallBegin = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(750));
     const auto idleWallEnd = std::chrono::steady_clock::now();
-    const std::clock_t idleCpuEnd = std::clock();
+    const std::clock_t idleCpuEnd = processCpuClock();
     const SstvRxRuntime::Snapshot after = inactive.snapshot();
 
     SstvFrequencyDemodulatorConfig demodulatorConfig =

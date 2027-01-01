@@ -189,7 +189,8 @@ GlassWindow {
     }
     onClosing: function(close) {
         releaseStraightKey()
-        if (toneHeld || (cw && cw.autoDecoderTone > 0)) cw.decoderToneLock = 0
+        if (toneHeld) cw.decoderToneLock = 0
+        if (cw && cw.autoDecoderTone > 0) cw.decoderToneLock = 0 // also drop the marker
         if (eng) eng.cwInAscolto = false
         if (multiCw) multiCw.active = false
         // Closing a window during a macro is also an explicit emergency stop.
@@ -1063,7 +1064,7 @@ GlassWindow {
                     CwCombo {
                         objectName: "cwDecoderTone"
                         readonly property int selectedHz: win.cw ? win.cw.decoderToneLock : 0
-                        readonly property var presets: [0, 400, 500, 550, 570, 575, 600, 610, 615, 620, 625, 630, 650, 700, 800, 1000]
+                        readonly property var presets: [0, 400, 500, 550, 570, 575, 600, 610, 615, 620, 625, 630, 650, 700, 800, 1000, 1200, 1500, 1800, 2100, 2400, 2700]
                         // Hold tone and waterfall clicks can land between the presets.
                         readonly property var choices: presets.includes(selectedHz) ? presets
                             : presets.concat([selectedHz]).sort((a, b) => a - b)

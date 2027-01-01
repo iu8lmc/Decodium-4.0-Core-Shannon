@@ -5,6 +5,7 @@ generated secrets, never passwords: only their SHA-256 digests are stored.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import hmac
@@ -57,11 +58,18 @@ class ShareStore:
             db.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES ('provider_id',?)", (provider_id,))
             db.commit()
 
+    @contextmanager
     def connect(self):
+        # sqlite3's own context manager ends the transaction but leaves the
+        # connection, and the file, open.
         db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-        db.row_factory = sqlite3.Row
-        db.execute('PRAGMA foreign_keys=ON')
-        return db
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute('PRAGMA foreign_keys=ON')
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def add_account(self, account: str, token: str):
         if not IDENTIFIER.fullmatch(account) or len(token) < 32:

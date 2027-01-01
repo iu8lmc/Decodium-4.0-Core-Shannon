@@ -297,6 +297,15 @@ bool isValidDecode(const QString& msg, int snr, const QString& aptype, float qua
 
     return true;
 }
+
+// A priori types 8 and 9: a message known beforehand, recognised in audio that is too weak
+// to read it. It says that the station is still there and nothing new, so it is no reason to
+// call anybody.
+bool isRecognisedDecode(const QString& aptype)
+{
+    QString const type = aptype.trimmed();
+    return type == QLatin1String("8") || type == QLatin1String("9");
+}
 }
 
 

@@ -57,6 +57,10 @@ private:
     // Quanto lontana dev'essere la coppia trovata perche' spostarsi abbia senso.
     // Sotto, ci pensa l'AFC, e meglio: senza azzerare i filtri.
     static constexpr float kMinMoveHz = 12.0f;
+    // Una coppia lontana deve restare nello stesso punto per questo tempo prima
+    // che ci si sposti. Appena un segnale compare lo spettro medio contiene un
+    // blocco riempito a meta', e il massimo puo' cadere decine di hertz piu' in la'.
+    static constexpr double kStableBeforeMove = 1.0;
     // Tempo di copia mancata prima di intervenire. Abbastanza da lasciar
     // agganciare una trasmissione che sta partendo.
     static constexpr double kIdleBeforeSearch = 2.0;
@@ -82,6 +86,9 @@ private:
     // giro completo si smette di rigirare la manopola e si aspetta che cambi
     // qualcosa nell'aria.
     int    m_flips{0};
+    // Coppia lontana sotto osservazione, e da quanto sta ferma li'.
+    float  m_candidateHz{0.0f};
+    double m_candidateSec{0.0};
     bool   m_wasLocked{false};
     // Da quanto non si copia piu' nulla su questa frequenza. Grande quanto
     // basta a coprire il passaggio di chi sta scrivendo dall'altra parte.

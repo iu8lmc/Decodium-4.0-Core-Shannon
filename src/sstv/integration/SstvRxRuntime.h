@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "QtWorkerThread.hpp"
+
 #include "SstvAudioIngress.h"
 
 #include "../analog/SstvAvt.h"
@@ -631,7 +633,7 @@ private:
     mutable std::mutex m_pipelineBoundaryMutex;
     mutable std::mutex m_controlMutex;
     std::condition_variable m_controlChanged;
-    std::thread m_worker;
+    decodium::QtWorkerThread m_worker;
     std::atomic<bool> m_stopRequested {false};
     std::atomic<bool> m_lifecycleBoundaryRequested {false};
     std::atomic<bool> m_workerRunning {false};

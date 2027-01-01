@@ -1,6 +1,7 @@
 #include "DecodiumBridge.h"
 #include "DecodiumLegacyBackend.h"
 #include "DecodeMessageNormalization.h"
+#include "NativeDecodeLogBatch.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -145,7 +146,7 @@ void DecodiumBridge::appendLegacyAllTxtDecodeLine(const QVariantMap& entry) cons
               .arg(db, 4)
               .arg(dt, 5)
               .arg(freq, 5)
-              .arg(message)
+              .arg(message + decodium::NativeDecodeLogBatch::recognisedMark(entry.value(QStringLiteral("aptype")).toString()))
         << '\n';
 }
 

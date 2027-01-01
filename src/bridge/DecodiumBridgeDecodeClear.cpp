@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QDebug>
 #include <QTimer>
+#include <algorithm>
 #include <utility>
 #include <cmath>
 
@@ -235,6 +236,15 @@ void DecodiumBridge::clearDecodeWindowsForBandChange(double previousFrequency,
                        reason));
     invalidateDecodeSession();
     invalidateLegacyDecodeModelDeltaFastPath();
+
+    // What this period has recorded so far comes from the other band: its stations would be
+    // listed, and sent to PSK Reporter, on the new one. Silence keeps the time of the rest.
+    {
+        QMutexLocker locker(&m_audioBufferMutex);
+        std::fill(m_audioBuffer.begin(), m_audioBuffer.end(), short{0});
+    }
+    m_asyncAudioPos.store(0, std::memory_order_release);
+    m_ft2AsyncLastDispatchAudioPos = 0;
 
     resetWorldMapDisplayFromCurrentDecodes();
 
