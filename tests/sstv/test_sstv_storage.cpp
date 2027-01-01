@@ -368,7 +368,7 @@ public:
         thread.start();
         if (!QMetaObject::invokeMethod(worker, &SstvStorageWorker::initialize,
                                       Qt::QueuedConnection)
-            || !spy.wait(5000) || spy.count() != 1) {
+            || !QTest::qWaitFor([&] { return !spy.isEmpty(); }, 5000) || spy.count() != 1) {
             if (error) {
                 *error = QStringLiteral("worker initialization timed out");
             }
@@ -392,7 +392,7 @@ public:
         QSignalSpy spy(worker, &SstvStorageWorker::shutdownFinished);
         QMetaObject::invokeMethod(worker, &SstvStorageWorker::shutdown,
                                   Qt::QueuedConnection);
-        spy.wait(5000);
+        (void)QTest::qWaitFor([&] { return !spy.isEmpty(); }, 5000);
         thread.quit();
         thread.wait(5000);
         worker = nullptr;
@@ -767,7 +767,7 @@ void TestSstvStorage::workerQueueDepthAndShutdownCancellationAreMeasured()
     QCOMPARE(snapshot.databaseOperationsDispatched, quint64 {0U});
 
     releaseBlocker.release();
-    QVERIFY(shutdownSpy.wait(5'000));
+    QTRY_VERIFY_WITH_TIMEOUT(!shutdownSpy.isEmpty(), 5'000);
     QTRY_COMPARE_WITH_TIMEOUT(
         session.worker->performanceSnapshot().databaseOperationsCompleted,
         quint64 {1U}, 5'000);
@@ -1069,7 +1069,7 @@ void TestSstvStorage::workerStoresAndIndexesImageAtomicallyOffOwnerThread()
         [request](SstvStorageWorker& storage) mutable {
             storage.storeAndInsertImage(std::move(request), requestId);
         }));
-    QVERIFY(storeSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!storeSpy.isEmpty(), 5000);
     QTRY_COMPARE_WITH_TIMEOUT(operationSpy.count(), 1, 5000);
     QTRY_COMPARE_WITH_TIMEOUT(changedSpy.count(), 1, 5000);
 
@@ -1103,7 +1103,7 @@ void TestSstvStorage::workerStoresAndIndexesImageAtomicallyOffOwnerThread()
             storage.storeAndInsertImage(std::move(duplicate),
                                         duplicateRequestId);
         }));
-    QVERIFY(storeSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!storeSpy.isEmpty(), 5000);
     QTRY_COMPARE_WITH_TIMEOUT(operationSpy.count(), 2, 5000);
     const QList<QVariant> duplicateResult = storeSpy.takeFirst();
     QCOMPARE(duplicateResult.at(0).toULongLong(), duplicateRequestId);
@@ -1125,7 +1125,7 @@ void TestSstvStorage::workerStoresAndIndexesImageAtomicallyOffOwnerThread()
         [](SstvStorageWorker& storage) {
             storage.storeAndInsertImage({}, invalidRequestId);
         }));
-    QVERIFY(storeSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!storeSpy.isEmpty(), 5000);
     QTRY_COMPARE_WITH_TIMEOUT(operationSpy.count(), 3, 5000);
     const QList<QVariant> invalidResult = storeSpy.takeFirst();
     QCOMPARE(invalidResult.at(0).toULongLong(), invalidRequestId);
@@ -1136,7 +1136,7 @@ void TestSstvStorage::workerStoresAndIndexesImageAtomicallyOffOwnerThread()
         [id](SstvStorageWorker& storage) {
             storage.fetchRecord(id, 704);
         }));
-    QVERIFY(fetchSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!fetchSpy.isEmpty(), 5000);
     const QList<QVariant> fetched = fetchSpy.takeFirst();
     QVERIFY2(fetched.at(1).toBool(), qPrintable(fetched.at(3).toString()));
     QCOMPARE(fetched.at(2).value<SstvImageRecord>(), storedRecord);
@@ -1215,7 +1215,7 @@ void TestSstvStorage::fullMetadataSqliteRoundTrip()
         [worker = session.worker, record = saved.record]() {
             worker->insertRecord(record, 801);
         }, Qt::QueuedConnection));
-    QVERIFY(operationSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!operationSpy.isEmpty(), 5000);
     QVERIFY2(operationSpy.constFirst().at(2).toBool(),
              qPrintable(operationSpy.constFirst().at(3).toString()));
 
@@ -1225,7 +1225,7 @@ void TestSstvStorage::fullMetadataSqliteRoundTrip()
         [worker = session.worker, id = saved.record.id]() {
             worker->fetchRecord(id, 802);
         }, Qt::QueuedConnection));
-    QVERIFY(fetchSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!fetchSpy.isEmpty(), 5000);
     const QList<QVariant> fetched = fetchSpy.takeFirst();
     QVERIFY2(fetched.at(1).toBool(), qPrintable(fetched.at(3).toString()));
     QCOMPARE(fetched.at(2).value<SstvImageRecord>(), saved.record);
@@ -1258,7 +1258,7 @@ void TestSstvStorage::indexedRecordSurvivesMissingImageAndThumbnail()
         [worker = session.worker, record = saved.record]() {
             worker->insertRecord(record, 811);
         }, Qt::QueuedConnection));
-    QVERIFY(operationSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!operationSpy.isEmpty(), 5000);
     QVERIFY2(operationSpy.constFirst().at(2).toBool(),
              qPrintable(operationSpy.constFirst().at(3).toString()));
 
@@ -1273,7 +1273,7 @@ void TestSstvStorage::indexedRecordSurvivesMissingImageAndThumbnail()
         [worker = session.worker, id = saved.record.id]() {
             worker->fetchRecord(id, 812);
         }, Qt::QueuedConnection));
-    QVERIFY(fetchSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!fetchSpy.isEmpty(), 5000);
     const QList<QVariant> fetched = fetchSpy.takeFirst();
     QVERIFY2(fetched.at(1).toBool(), qPrintable(fetched.at(3).toString()));
     QCOMPARE(fetched.at(2).value<SstvImageRecord>(), saved.record);
@@ -1286,7 +1286,7 @@ void TestSstvStorage::indexedRecordSurvivesMissingImageAndThumbnail()
         [worker = session.worker, pageRequest]() {
             worker->listRecords(pageRequest, 813);
         }, Qt::QueuedConnection));
-    QVERIFY(pageSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!pageSpy.isEmpty(), 5000);
     QVERIFY2(pageSpy.constFirst().at(2).toString().isEmpty(),
              qPrintable(pageSpy.constFirst().at(2).toString()));
     const SstvImagePage page = pageSpy.constFirst().at(1).value<SstvImagePage>();
@@ -1450,7 +1450,7 @@ void TestSstvStorage::workerCrudKeysetPaginationAndConcurrentRead()
         [worker = session.worker, firstPage]() {
             worker->listRecords(firstPage, 101);
         }, Qt::QueuedConnection));
-    QVERIFY(pageSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!pageSpy.isEmpty(), 5000);
     QList<QVariant> pageArguments = pageSpy.takeFirst();
     QVERIFY2(pageArguments.at(2).toString().isEmpty(),
              qPrintable(pageArguments.at(2).toString()));
@@ -1470,7 +1470,7 @@ void TestSstvStorage::workerCrudKeysetPaginationAndConcurrentRead()
         [worker = session.worker, secondPage]() {
             worker->listRecords(secondPage, 102);
         }, Qt::QueuedConnection));
-    QVERIFY(pageSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!pageSpy.isEmpty(), 5000);
     pageArguments = pageSpy.takeFirst();
     const SstvImagePage pageTwo = pageArguments.at(1).value<SstvImagePage>();
     QCOMPARE(pageTwo.records.size(), 3);
@@ -1502,7 +1502,7 @@ void TestSstvStorage::workerCrudKeysetPaginationAndConcurrentRead()
         [worker = session.worker, id = updated.id]() {
             worker->fetchRecord(id, 202);
         }, Qt::QueuedConnection));
-    QVERIFY(fetchSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!fetchSpy.isEmpty(), 5000);
     const QList<QVariant> fetched = fetchSpy.takeFirst();
     QVERIFY(fetched.at(1).toBool());
     const SstvImageRecord fetchedRecord =
@@ -2331,7 +2331,7 @@ void TestSstvStorage::migratesVersionOneNonDestructively()
         [worker = session.worker, id = saved.record.id]() {
             worker->fetchRecord(id, 301);
         }, Qt::QueuedConnection));
-    QVERIFY(fetchSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!fetchSpy.isEmpty(), 5000);
     const QList<QVariant> fetched = fetchSpy.takeFirst();
     QVERIFY2(fetched.at(1).toBool(), qPrintable(fetched.at(3).toString()));
     const SstvImageRecord migrated = fetched.at(2).value<SstvImageRecord>();
@@ -2427,7 +2427,7 @@ void TestSstvStorage::migratesVersionThreeAndResumesPartialSchema()
         [worker = first.worker, id = saved.record.id]() {
             worker->fetchRecord(id, 901);
         }, Qt::QueuedConnection));
-    QVERIFY(fetchSpy.wait(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(!fetchSpy.isEmpty(), 5000);
     const QList<QVariant> fetched = fetchSpy.takeFirst();
     QVERIFY2(fetched.at(1).toBool(), qPrintable(fetched.at(3).toString()));
     const SstvImageRecord migrated = fetched.at(2).value<SstvImageRecord>();
