@@ -130,7 +130,7 @@ private:
 // Da intero con segno a intero senza segno alternando i segni (0,-1,1,-2,2...):
 // serve perche' Rice codifica numeri non negativi e i residui sono per metà
 // negativi.
-inline quint32 zigzag(qint32 v) { return quint32((v << 1) ^ (v >> 31)); }
+inline quint32 zigzag(qint32 v) { return (quint32(v) << 1) ^ quint32(v >> 31); }
 inline qint32 unzigzag(quint32 v) { return qint32((v >> 1) ^ (~(v & 1) + 1)); }
 
 // ---- predittore adattivo (LPC) ----
