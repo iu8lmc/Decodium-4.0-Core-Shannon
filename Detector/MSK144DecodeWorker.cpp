@@ -1,4 +1,5 @@
 // -*- Mode: C++ -*-
+#include "ThreadObject.hpp"
 #include "Detector/MSK144DecodeWorker.hpp"
 
 #include <algorithm>
@@ -372,7 +373,7 @@ struct ComplexFftWorkspace
 template <int N>
 ComplexFftWorkspace<N>& fft_workspace ()
 {
-  static thread_local ComplexFftWorkspace<N> workspace;
+  DECODIUM_THREAD_OBJECT (ComplexFftWorkspace<N>, workspace, {});
   return workspace;
 }
 

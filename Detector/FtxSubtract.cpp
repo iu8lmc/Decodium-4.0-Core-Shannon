@@ -1,7 +1,12 @@
+#include "ThreadObject.hpp"
+#include "PrimeProfile.hpp"
+#include "PrimeSic.hpp"
+#include <cstdio>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 #include <vector>
 
 #include <fftw3.h>
@@ -44,6 +49,17 @@ float gfsk_pulse (float bt, float t)
 
 float wrap_phase (float phase)
 {
+  // Caso di gran lunga piu' frequente: la fase e' avanzata di meno di un giro.
+  // In [2pi, 4pi) la sottrazione e' esatta e coincide con fmod, che qui costava
+  // una chiamata di libreria per ogni campione della forma d'onda di riferimento.
+  if (phase >= 0.0f && phase < kTwoPi)
+    {
+      return phase;
+    }
+  if (phase >= kTwoPi && phase < 2.0f * kTwoPi)
+    {
+      return phase - kTwoPi;
+    }
   phase = std::fmod (phase, kTwoPi);
   if (phase < 0.0f)
     {
@@ -228,25 +244,25 @@ struct Ft4ComplexFft
 
 Ft8ComplexFft& complex_fft ()
 {
-  thread_local Ft8ComplexFft fft;
+  DECODIUM_THREAD_OBJECT (Ft8ComplexFft, fft, {});
   return fft;
 }
 
 Ft8RealFft& real_fft ()
 {
-  thread_local Ft8RealFft fft;
+  DECODIUM_THREAD_OBJECT (Ft8RealFft, fft, {});
   return fft;
 }
 
 Ft2ComplexFft& ft2_complex_fft ()
 {
-  thread_local Ft2ComplexFft fft;
+  DECODIUM_THREAD_OBJECT (Ft2ComplexFft, fft, {});
   return fft;
 }
 
 Ft4ComplexFft& ft4_complex_fft ()
 {
-  thread_local Ft4ComplexFft fft;
+  DECODIUM_THREAD_OBJECT (Ft4ComplexFft, fft, {});
   return fft;
 }
 
@@ -256,10 +272,18 @@ struct Ft8SubtractWorkspace
   std::vector<float> dd = std::vector<float> (static_cast<size_t> (kFt8NMax));
 };
 
+// Su Linux lo spazio viene rilasciato con il thread; sulle altre piattaforme
+// resta la durata precedente per i problemi di teardown descritti in
+// FtxDownsample.cpp.
 Ft8SubtractWorkspace& workspace ()
 {
+#if defined(__linux__)
   thread_local Ft8SubtractWorkspace state;
   return state;
+#else
+  thread_local Ft8SubtractWorkspace* state = new Ft8SubtractWorkspace;
+  return *state;
+#endif
 }
 
 struct Ft2SubtractWorkspace
@@ -270,19 +294,18 @@ struct Ft2SubtractWorkspace
 
 Ft2SubtractWorkspace& ft2_workspace ()
 {
-  thread_local Ft2SubtractWorkspace state;
+  DECODIUM_THREAD_OBJECT (Ft2SubtractWorkspace, state, {});
   return state;
 }
 
 struct Ft4SubtractWorkspace
 {
   std::vector<Complex> cref = std::vector<Complex> (static_cast<size_t> (kFt4NFrame));
-  std::vector<float> dd = std::vector<float> (static_cast<size_t> (kFt4NMax));
 };
 
 Ft4SubtractWorkspace& ft4_workspace ()
 {
-  thread_local Ft4SubtractWorkspace state;
+  DECODIUM_THREAD_OBJECT (Ft4SubtractWorkspace, state, {});
   return state;
 }
 
@@ -363,8 +386,32 @@ Ft8SubtractFilter& subtract_filter ()
 struct Ft2SubtractFilter
 {
   std::array<Complex, kFt2NMax> spectrum {};
+  std::vector<float> endcorrection;   // vuoto = nessuna correzione ai bordi
+  int nfilt {kFt2NFilt};
   bool ready {false};
 };
+
+// FT2 asincrono F4: lunghezza del filtro che stima ampiezza e fase del
+// segnale da sottrarre. I 700 campioni classici (58 ms, ~17 Hz di banda) si
+// portano via anche un debole vicino: sottraendo un forte 10 dB sopra, il
+// debole a 5-50 Hz resta sporco a -8,7 dB della sua energia; con 2000
+// campioni (167 ms, come FT8 in proporzione) a -12,9 dB. Al banco genpair (149
+// deboli accanto a un forte) il decode asincrono passa da 78 a 95 deboli
+// presi (da soli 111), soglia -12,9 -> -13,8 dB; scena L1 e rumore invariati.
+// Il prezzo e' la tolleranza alla variazione di frequenza del forte: residuo -28,6 -> -27,9 dB
+// a 1 Hz/s, -28,3 -> -23,1 dB a 2 Hz/s. DECODIUM_FT2_SUB_NFILT=700 torna al
+// filtro classico (senza correzione ai bordi).
+constexpr int kFt2NFiltDefault = 2000;
+
+int ft2_subtract_nfilt ()
+{
+  static int const value = [] {
+    char const* e = std::getenv ("DECODIUM_FT2_SUB_NFILT");
+    int const v = e ? std::atoi (e) : kFt2NFiltDefault;
+    return v >= 100 && v <= 8000 ? (v / 2) * 2 : kFt2NFiltDefault;
+  }();
+  return value;
+}
 
 Ft2SubtractFilter& ft2_subtract_filter ()
 {
@@ -377,23 +424,38 @@ Ft2SubtractFilter& ft2_subtract_filter ()
           return filter;
         }
 
-      std::array<float, kFt2NFilt + 1> window {};
+      int const nfilt = ft2_subtract_nfilt ();
+      filter.nfilt = nfilt;
+      std::vector<float> window (static_cast<size_t> (nfilt + 1));
       float sumw = 0.0f;
-      for (int j = -kFt2NFilt / 2; j <= kFt2NFilt / 2; ++j)
+      for (int j = -nfilt / 2; j <= nfilt / 2; ++j)
         {
           float const value = std::pow (std::cos (kPi * static_cast<float> (j)
-                                                  / static_cast<float> (kFt2NFilt)), 2.0f);
-          window[static_cast<size_t> (j + kFt2NFilt / 2)] = value;
+                                                  / static_cast<float> (nfilt)), 2.0f);
+          window[static_cast<size_t> (j + nfilt / 2)] = value;
           sumw += value;
         }
 
       Complex* cw = fft.values ();
       std::fill (cw, cw + kFt2NMax, Complex {});
-      for (int i = 0; i <= kFt2NFilt; ++i)
+      for (int i = 0; i <= nfilt; ++i)
         {
           cw[i] = Complex (window[static_cast<size_t> (i)] / sumw, 0.0f);
         }
-      std::rotate (cw, cw + (kFt2NFilt / 2 + 1), cw + kFt2NMax);
+      std::rotate (cw, cw + (nfilt / 2 + 1), cw + kFt2NMax);
+
+      // Correzione ai bordi del frame (come in FT8), solo con un filtro diverso
+      // dal classico: vicino ai bordi la media vede zeri e sottostima.
+      if (nfilt != kFt2NFilt)
+        {
+          std::vector<float> suffix (static_cast<size_t> (nfilt + 2), 0.0f);
+          for (int i = nfilt; i >= 0; --i)
+            suffix[static_cast<size_t> (i)] = suffix[static_cast<size_t> (i + 1)] + window[static_cast<size_t> (i)];
+          filter.endcorrection.assign (static_cast<size_t> (nfilt / 2 + 1), 1.0f);
+          for (int j = 0; j <= nfilt / 2; ++j)
+            filter.endcorrection[static_cast<size_t> (j)] =
+                1.0f / (1.0f - suffix[static_cast<size_t> (nfilt / 2 + j)] / sumw);
+        }
       fftwf_execute (fft.forward);
 
       float const fac = 1.0f / static_cast<float> (kFt2NMax);
@@ -461,14 +523,19 @@ void generate_ft8_reference (int const* itone, float f0, Complex* out)
       return;
     }
 
-  std::array<float, 3 * kNsps> pulse {};
+  // L'impulso GFSK non dipende dal segnale: si calcola una volta sola invece di
+  // 11520 erff a ogni sottrazione.
+  static std::array<float, 3 * kNsps> const pulse = [] {
+    std::array<float, 3 * kNsps> values {};
+    for (int i = 0; i < 3 * kNsps; ++i)
+      {
+        float const tt = (static_cast<float> (i + 1) - 1.5f * static_cast<float> (kNsps))
+          / static_cast<float> (kNsps);
+        values[static_cast<size_t> (i)] = gfsk_pulse (kBt, tt);
+      }
+    return values;
+  }();
   std::vector<float> dphi (static_cast<size_t> ((kNtone + 2) * kNsps), 0.0f);
-  for (int i = 0; i < 3 * kNsps; ++i)
-    {
-      float const tt = (static_cast<float> (i + 1) - 1.5f * static_cast<float> (kNsps))
-        / static_cast<float> (kNsps);
-      pulse[static_cast<size_t> (i)] = gfsk_pulse (kBt, tt);
-    }
 
   float const dphi_peak = kTwoPi / static_cast<float> (kNsps);
   for (int j = 0; j < kNtone; ++j)
@@ -627,6 +694,29 @@ void generate_ft4_reference (int const* itone, float f0, Complex* out)
     }
 }
 
+float ft8_subtract_band_energy (Ft8RealFft& rfft, float f0)
+{
+  fftwf_execute (rfft.plan);
+  float const df = kFt8SampleRate / static_cast<float> (kFt8NMax);
+  int ia = static_cast<int> ((f0 - 1.5f * 6.25f) / df);
+  int ib = static_cast<int> ((f0 + 8.5f * 6.25f) / df);
+  ia = std::max (0, std::min (ia, kFt8NMax / 2));
+  ib = std::max (0, std::min (ib, kFt8NMax / 2));
+  if (ib < ia)
+    {
+      return 0.0f;
+    }
+
+  float sqq = 0.0f;
+  for (int i = ia; i <= ib; ++i)
+    {
+      float const re = rfft.out[i][0];
+      float const im = rfft.out[i][1];
+      sqq += re * re + im * im;
+    }
+  return sqq;
+}
+
 float evaluate_subtract_metric (float const* source,
                                 Complex const* cref,
                                 int nstart,
@@ -691,25 +781,7 @@ float evaluate_subtract_metric (float const* source,
       return 0.0f;
     }
 
-  fftwf_execute (rfft.plan);
-  float const df = kFt8SampleRate / static_cast<float> (kFt8NMax);
-  int ia = static_cast<int> ((f0 - 1.5f * 6.25f) / df);
-  int ib = static_cast<int> ((f0 + 8.5f * 6.25f) / df);
-  ia = std::max (0, std::min (ia, kFt8NMax / 2));
-  ib = std::max (0, std::min (ib, kFt8NMax / 2));
-  if (ib < ia)
-    {
-      return 0.0f;
-    }
-
-  float sqq = 0.0f;
-  for (int i = ia; i <= ib; ++i)
-    {
-      float const re = rfft.out[i][0];
-      float const im = rfft.out[i][1];
-      sqq += re * re + im * im;
-    }
-  return sqq;
+  return ft8_subtract_band_energy (rfft, f0);
 }
 
 }
@@ -749,6 +821,36 @@ extern "C" void ftx_subtract_ft8_c (float* dd0, int const* itone, float f0, floa
       float sq0 = do_subtract (0, true, state.dd.data ());
       float const b = sqb - sqa;
       float const c = sqb + sqa - 2.0f * sq0;
+      static bool const check_endpoints = [] {
+        char const* setting = std::getenv ("DECODIUM_FT8_SUBTRACT_ENDPOINTS");
+        return !setting || (setting[0] == '1' && setting[1] == '\0');
+      } ();
+      // A concave or unresolved fit has no trustworthy interior minimum.
+      // Compare measured endpoints and the centre, then require a measured
+      // power reduction against the original audio at precisely that offset.
+      if (check_endpoints && !(c >= 1.0e-30f && std::abs (b) <= 2.0f * c))
+        {
+          if (!std::isfinite (sqa) || !std::isfinite (sqb) || !std::isfinite (sq0))
+            return;
+          int offset = 0;
+          float best = sq0;
+          if (sqa < best) { offset = -90; best = sqa; }
+          if (sqb < best) { offset = 90; best = sqb; }
+          auto& rfft = real_fft ();
+          if (!rfft.valid () || !complex_fft ().valid ()) return;
+          int const start = static_cast<int> (dt * kFt8SampleRate) + offset;
+          int const first = std::max (0, -start);
+          int const end = std::min (kFt8NFrame, kFt8NMax - start);
+          if (first >= end) return;
+          std::fill_n (rfft.in, kFt8NMax, 0.0f);
+          std::copy (dd0 + (start + first), dd0 + (start + end), rfft.in + first);
+          float const original = ft8_subtract_band_energy (rfft, f0);
+          if (!std::isfinite (original) || !(best < 0.9f * original)) return;
+          // The last residual in state.dd is the centre measurement.
+          if (offset != 0) do_subtract (offset, false, state.dd.data ());
+          std::copy (state.dd.begin (), state.dd.end (), dd0);
+          return;
+        }
       if (std::abs (c) < 1.0e-30f)
         {
           return;
@@ -819,6 +921,299 @@ extern "C" void ftx_subtract_ft8var_c (float* dd8, int const* itone, float f0, f
                             nfilt, dd8);
 }
 
+// PrimeSync: fit a single stable decoded carrier across the full frame. Do not
+// follow a second station's symbol envelope with a short tracking filter.
+static bool prime29Subtract (float* data, int size, Complex const* ref, int n,
+                             int origin, int nsps, int const* tones, Complex* fitted = nullptr)
+{
+  bool const eight = nsps == kNsps;
+  if (origin < 0 || origin > size-n) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICreject origin\n"); return bool(0); }
+  constexpr int blocks = 32;
+  std::array<Complex,blocks> best {};
+  int start = origin;
+  float score = 0;
+  auto evaluate = [&] (int pos) {
+    if (pos < 0 || pos > size-n) return;
+    std::array<Complex,blocks> sums {};
+    float power = 0;
+    for (int k=0; k<blocks; ++k)
+      {
+        Complex sum {};
+        for (int i=k*n/blocks; i<(k+1)*n/blocks; ++i)
+          sum += data[pos+i] * std::conj (ref[i]);
+        sums[k]=sum;
+        power += std::norm (sum);
+      }
+    if (power > score) { score=power; best=sums; start=pos; }
+  };
+  for (int k=-4; k<=4; ++k) evaluate (origin + k*nsps/32);
+  int coarse = start;
+  for (int k=-3; k<=3; ++k) if (k) evaluate (coarse + k*nsps/128);
+  if (!(score > 0)) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICreject score\n"); return bool(0); }
+  float peak = 0, cycles = 0;
+  for (int j=-96; j<=96; ++j)
+    {
+      Complex turn = std::polar (1.f, -kTwoPi*j/(16.f*blocks)), sum {};
+      for (int k=blocks-1; k>=0; --k) sum = sum*turn + best[k];
+      if (std::norm (sum)>peak) { peak=std::norm (sum); cycles=j/16.f; }
+    }
+  if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICcoherence %.4f\n",peak/(blocks*score));
+  // V2: estimate the complex channel at each symbol after carrier correction.
+  if (eight && fitted && n==kFt8NFrame && nsps==kNsps &&
+      prime_profile::flag("DECODIUM_PRIMESIC357_V3") && peak<.98f*blocks*score) {
+    constexpr int N=79;
+    std::array<Complex,N> obs{},bestFit{};
+    Complex turn=std::polar(1.f,kTwoPi*cycles/n);
+    float total=0;
+    for(int k=0;k<N;++k) {
+      Complex phase=std::polar(1.f,kTwoPi*cycles*k/N);
+      for(int j=0;j<nsps;++j,phase*=turn) {
+        int i=k*nsps+j;
+        obs[k]+=data[start+i]*std::conj(ref[i]*phase);
+      }
+      obs[k]*=2.f/nsps;
+      total+=std::norm(obs[k]);
+    }
+    // Local quadratic regression. Omit the target symbol during prediction.
+    // Residualize the shared Costas pattern so the weaker sync survives.
+    float limit=.20f*total;
+    int selected=0;
+    for(int width:{7,11,17}) {
+      std::array<Complex,N> fit{};
+      std::array<float,N> pilot{};
+      Complex bias{};
+      float weight=0;
+      for(int k=0;k<N;++k) {
+        int first=std::clamp(k-width/2,0,N-width);
+        double a=0,b=0,c=0,d=0,e=0;
+        for(int j=first;j<first+width;++j) if(j!=k) {
+          double x=j-k;
+          a++;b+=x;c+=x*x;d+=x*x*x;e+=x*x*x*x;
+        }
+        double A=c*e-d*d,B=c*d-b*e,C=b*d-c*c;
+        for(int j=first;j<first+width;++j) if(j!=k) {
+          double x=j-k;
+          float w=float((A+B*x+C*x*x)/(a*A+b*B+c*C));
+          fit[k]+=w*obs[j];
+          if(j%36<7) pilot[k]+=w;
+        }
+        float r=float(k%36<7)-pilot[k];
+        bias+=r*(obs[k]-fit[k]); weight+=r*r;
+      }
+      bias/=weight;
+      if(std::norm(bias)>.09f*total/N) continue;
+      float loss=0;
+      for(int k=0;k<N;++k) {
+        fit[k]-=pilot[k]*bias;
+        loss+=std::norm(obs[k]-fit[k]-(k%36<7?bias:Complex{}));
+      }
+      if(loss<limit) {limit=loss;bestFit=fit;selected=width;}
+    }
+    if(selected) {
+      double input=0,model=0,dot=0;
+      for(int k=0;k<N;++k) {
+        Complex phase=std::polar(1.f,kTwoPi*cycles*k/N);
+        for(int j=0;j<nsps;++j,phase*=turn) {
+          int i=k*nsps+j;
+          float u=(j+.5f)/nsps-.5f;
+          int next=std::clamp(k+(u<0?-1:1),0,N-1);
+          auto z=ref[i]*phase*(bestFit[k]+std::abs(u)*(bestFit[next]-bestFit[k]));
+          fitted[start+i]=z;
+          float y=data[start+i];
+          input+=y*y;model+=z.real()*z.real();dot+=y*z.real();
+        }
+      }
+      if(model>0 && dot>0 && dot*dot>.006*input*model) {
+        for(int i=0;i<n;++i) data[start+i]-=fitted[start+i].real();
+        return true;
+      }
+      std::fill_n(fitted+start,n,Complex{});
+    }
+  }
+  // Fallback: choose a local envelope by leave-one-block-out prediction.
+  if (eight && fitted && n==kFt8NFrame && prime_profile::flag("DECODIUM_PRIMESIC357_V3") && peak<0.98f*blocks*score)
+    {
+      constexpr int width=kFt8NFrame/blocks;
+      std::array<Complex,blocks> base{}, envelope{};
+      Complex mean{};
+      for (int k=0;k<blocks;k++) {
+        base[k]=best[k]*std::polar(1.f,-kTwoPi*cycles*(k+.5f)/blocks);
+        mean+=base[k];
+      }
+      mean/=float(blocks);
+      float err=0;
+      for(auto z:base) err+=std::norm(z-mean);
+      float limit=std::min(.2f*score,.8f*err);
+      int selected=0;
+      for(int span:{3,5,7}) {
+        std::array<Complex,blocks> estimate{};
+        float loss=0;
+        for(int k=0;k<blocks;k++) {
+          int first=std::clamp(k-span/2,0,blocks-span);
+          for(int j=first;j<first+span;j++) if(j!=k) estimate[k]+=base[j];
+          estimate[k]/=float(span-1);
+          loss+=std::norm(estimate[k]-base[k]);
+        }
+        if(loss<limit) {selected=span;limit=loss;envelope=estimate;}
+      }
+      if(selected) {
+        double power=0,model=0,dot=0;
+        Complex phase{1,0}, turn=std::polar(1.f,kTwoPi*cycles/n);
+        for(int i=0;i<n;i++,phase*=turn) {
+          float u=(i+.5f)/width-.5f;
+          int k=std::clamp(int(u),0,blocks-2);
+          float w=std::clamp(u-k,0.f,1.f);
+          auto z=ref[i]*phase*((1-w)*envelope[k]+w*envelope[k+1])*(2.f/width);
+          fitted[start+i]=z;
+          float y=data[start+i];
+          power+=y*y;model+=z.real()*z.real();dot+=y*z.real();
+        }
+        if(model>0 && dot>0 && dot*dot>.006*power*model) {
+          float gain=float(std::min(1.0,dot/model));
+          for(int i=0;i<n;i++) data[start+i]-=gain*fitted[start+i].real();
+          return true;
+        }
+        std::fill_n(fitted+start,n,Complex{});
+      }
+    }
+  if (peak < 0.78f*blocks*score && eight && fitted && n==kFt8NFrame)
+    {
+      // Predict each block from its two neighbours, excluding its own samples.
+      constexpr int width=kFt8NFrame/blocks;
+      std::array<Complex,blocks> pred {};
+      Complex cross {};
+      float norm=0, observed=0;
+      for(int k=1;k<blocks-1;++k)
+        {
+          pred[k]=(best[k-1]+best[k+1])*0.5f;
+          cross+=best[k]*std::conj(pred[k]);
+          norm+=std::norm(pred[k]);
+          observed+=std::norm(best[k]);
+        }
+      if(!(norm>0 && observed>0)) return false;
+      float coherence=std::norm(cross)/(norm*observed);
+      if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICpredict coherence=%.4f shift=%d\n",coherence,start-origin);
+      if(!(coherence>=0.78f && cross.real()>0)) return false;
+      float inputPower=0, modelPower=0, prod=0;
+      for(int i=0;i<n;++i)
+        {
+          float u=(i+0.5f)/width-0.5f;
+          int k=std::clamp(int(u),0,blocks-2);
+          float w=std::clamp(u-k,0.f,1.f);
+          Complex z=ref[i]*((1.f-w)*pred[k]+w*pred[k+1])*(2.f/width);
+          fitted[start+i]=z;
+          float y=data[start+i];
+          inputPower+=y*y;
+          modelPower+=z.real()*z.real();
+          prod+=z.real()*y;
+        }
+      if(!(modelPower>0 && prod>0 && prod*prod>0.006f*inputPower*modelPower)) return false;
+      float gain=std::min(1.f,prod/modelPower);
+      for(int i=0;i<n;++i) data[start+i]-=gain*fitted[start+i].real();
+      if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICadaptive removed=%.5f\n",gain*(2*prod-gain*modelPower)/inputPower);
+      return true;
+    }
+if (peak < 0.78f*blocks*score) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICreject coherence\n"); return bool(0); }
+  Complex step=std::polar (1.f, kTwoPi*cycles/n), phase {1,0};
+  Complex projection {};
+  float energy=0, input=0;
+  for (int i=0; i<n; ++i, phase*=step)
+    {
+      auto z=ref[i]*phase;
+      projection += data[start+i]*std::conj (z);
+      energy += std::norm (z);
+      input += data[start+i]*data[start+i];
+    }
+  // Strong signals only. Weak or fading frames retain the standard path.
+  float removed = 2.f*std::norm (projection);
+  if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICpower %.6f\n",removed/(energy*input));
+  if (!(energy>0 && removed>0.006f*energy*input && removed<=1.01f*energy*input)) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICreject power\n"); return bool(0); }
+  auto gain=2.f*projection/energy;
+  // Estimate the amplitude on data symbols only. Remove the common
+  // component of the possible tones to reduce co-channel bias.
+  Complex cross {}, model {};
+  std::array<Complex,kNsps> weights {};
+  Complex turn = std::polar (1.f, kTwoPi/nsps), unit {1,0};
+  for (int j=0; j<nsps; ++j, unit*=turn)
+    {
+        weights[j] = 0.25f*(Complex {1,0}+unit)*(Complex {1,0}+unit*unit);
+        if (eight) weights[j] *= 0.5f*(Complex {1,0}+unit*unit*unit*unit);
+      }
+  phase={1,0};
+  for (int symbol=0; symbol<(eight ? 79 : 103); ++symbol)
+    {
+      if (eight ? symbol%36 < 7 : symbol%33 < 4) continue;
+      int base=(symbol+(eight ? 0 : 1))*nsps;
+      phase=std::polar (1.f,kTwoPi*cycles*base/n);
+      auto delta=std::polar (1.f,-kTwoPi*tones[symbol]/nsps);
+      Complex shift {1,0};
+      for (int j=0; j<nsps; ++j, phase*=step, shift*=delta)
+        {
+          Complex z=ref[base+j]*phase;
+          Complex kernel=std::conj (z*(Complex {1,0}-weights[j]*shift));
+          cross += data[start+base+j]*kernel;
+          model += z*kernel;
+        }
+    }
+  if (std::abs (model)>0.4f*energy)
+    {
+      Complex clean=2.f*cross/model;
+      if (std::abs (clean-gain)<0.20f*std::abs (gain)) gain=clean;
+    }
+  phase={1,0};
+  for (int i=0; i<n; ++i, phase*=step)
+    {
+      if (fitted) fitted[start+i] = ref[i]*phase;
+      data[start+i] -= (gain*ref[i]*phase).real ();
+    }
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
+    std::fprintf (stderr,"PrimeSIC nsps=%d shift=%d cycles=%.3f coherence=%.3f\n",
+                  nsps,start-origin,cycles,peak/(blocks*score));
+  return true;
+}
+
+extern "C" bool prime30_ft8 (float* dd, int const* tones, float hz, float dt, Complex* fitted)
+{
+  if (!std::isfinite (dt) || !std::isfinite (hz) || dt<0 || dt>2.36f) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICreject dt\n"); return bool(0); }
+  auto& state = workspace ();
+  if (state.cref.size () != kFt8NFrame) { if (prime_sic::flag ("DECODIUM_PRIMESIC_TRACE")) std::fprintf(stderr,"SICreject workspace\n"); return bool(0); }
+  generate_ft8_reference (tones, hz, state.cref.data ());
+  return prime29Subtract (dd, kFt8NMax, state.cref.data (), kFt8NFrame,
+                          int (dt*kFt8SampleRate), kNsps, tones, fitted);
+}
+
+extern "C" bool prime29_ft2 (float* dd, int const* tones, float hz, float dt)
+{
+  if (!std::isfinite (dt) || !std::isfinite (hz) || dt<0 || dt>6) return false;
+  auto& state = ft2_workspace ();
+  if (state.cref.size () != kFt2NFrame) return false;
+  generate_ft2_reference (tones, hz, state.cref.data ());
+  return prime29Subtract (dd, kFt2NMax, state.cref.data (), kFt2NFrame,
+                          static_cast<int> (dt*kFt2SampleRate)-kFt2Nsps, kFt2Nsps, tones);
+}
+
+extern "C" bool prime29_ft4 (float* dd, int const* tones, float hz, float dt)
+{
+  if (!std::isfinite (dt) || !std::isfinite (hz) || dt<0 || dt>6) return false;
+  auto& state = ft4_workspace ();
+  if (state.cref.size () != kFt4NFrame) return false;
+  generate_ft4_reference (tones, hz, state.cref.data ());
+  return prime29Subtract (dd, kFt4NMax, state.cref.data (), kFt4NFrame,
+                          static_cast<int> (dt*kFt4SampleRate)-kFt4Nsps, kFt4Nsps, tones);
+}
+
+// Use the same GFSK pulse and ramps as ordinary FT2 subtraction.
+extern "C" void ftx_ft2_reference_iq_c (int const* tones, float freq, float* wave, float* quad)
+{
+  std::vector<Complex> ref (kFt2NFrame);
+  generate_ft2_reference (tones, freq, ref.data ());
+  for (int i = 0; i < kFt2NFrame; ++i)
+    {
+      wave[i] = ref[i].imag ();
+      quad[i] = ref[i].real ();
+    }
+}
+
 extern "C" void ftx_subtract_ft2_c (float* dd0, int const* itone, float f0, float dt)
 {
   if (!dd0 || !itone || !std::isfinite (f0) || !std::isfinite (dt))
@@ -867,6 +1262,15 @@ extern "C" void ftx_subtract_ft2_c (float* dd0, int const* itone, float f0, floa
       cfilt[i] *= filter.spectrum[static_cast<size_t> (i)];
     }
   fftwf_execute (fft.inverse);
+  if (!filter.endcorrection.empty ())
+    {
+      int const nc = std::min (static_cast<int> (filter.endcorrection.size ()), kFt2NFrame / 2);
+      for (int i = 0; i < nc; ++i)
+        {
+          cfilt[i] *= filter.endcorrection[static_cast<size_t> (i)];
+          cfilt[kFt2NFrame - 1 - i] *= filter.endcorrection[static_cast<size_t> (i)];
+        }
+    }
 
   for (int i = 0; i < kFt2NFrame; ++i)
     {
@@ -895,8 +1299,7 @@ extern "C" void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, floa
     }
 
   auto& state = ft4_workspace ();
-  if (state.cref.size () != static_cast<size_t> (kFt4NFrame)
-      || state.dd.size () != static_cast<size_t> (kFt4NMax))
+  if (state.cref.size () != static_cast<size_t> (kFt4NFrame))
     {
       return;
     }
@@ -908,7 +1311,6 @@ extern "C" void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, floa
     }
 
   generate_ft4_reference (itone, f0, state.cref.data ());
-  std::copy (dd0, dd0 + kFt4NMax, state.dd.begin ());
 
   Complex* cfilt = fft.values ();
   std::fill (cfilt, cfilt + kFt4NMax, Complex {});
@@ -930,17 +1332,16 @@ extern "C" void ftx_subtract_ft4_c (float* dd0, int const* itone, float f0, floa
     }
   fftwf_execute (fft.inverse);
 
+  // The FFT input no longer depends on the original samples.
   for (int i = 0; i < kFt4NFrame; ++i)
     {
       int const sample_index = nstart - 1 + i;
       if (sample_index >= 0 && sample_index < kFt4NMax)
         {
           Complex const z = cfilt[i] * state.cref[static_cast<size_t> (i)];
-          state.dd[static_cast<size_t> (sample_index)] -= 2.0f * z.real ();
+          dd0[sample_index] -= 2.0f * z.real ();
         }
     }
-
-  std::copy (state.dd.begin (), state.dd.end (), dd0);
 }
 
 extern "C" void subtractft2_ (float* dd0, int* itone, float* f0, float* dt)
@@ -961,4 +1362,136 @@ extern "C" void subtractft4_ (float* dd0, int* itone, float* f0, float* dt)
     }
 
   ftx_subtract_ft4_c (dd0, itone, *f0, *dt);
+}
+
+// Report-only measurement on a separate SIC residual. Project the decoded
+// waveform onto 79 symbol intervals. The orthogonal subinterval components
+// measure local noise, independent of the coherent signal projection.
+extern "C" bool prime_ft8_residual_snr (float const* audio, int const* tones,
+                                        float hz, float dt, int* report, Complex const* fitted)
+{
+  bool const trace=prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr)!=nullptr;
+  auto reject=[&](char const* reason){
+    if(trace) std::fprintf(stderr,"SNRreject hz=%.2f reason=%s\n",hz,reason);
+    return false;
+  };
+  if (!fitted || !audio || !tones || !report || !std::isfinite (hz) || !std::isfinite (dt)
+      || hz < 200.f || hz > 4800.f || dt < 0.f || dt > 2.36f) return reject("input");
+  auto& state = workspace ();
+  if (state.cref.size () != kFt8NFrame) return reject("workspace");
+  generate_ft8_reference (tones, hz, state.cref.data ());
+  constexpr int parts = 32, length = kNsps/parts;
+  double peak=0;
+  int slope=0;
+  int origin = 0;
+  double strongest = 0, variance = 0;
+  // Resolve the 5 ms time quantization without changing the decoded DT.
+  for (int delta=-60; delta<=60; delta+=15)
+    {
+      int start = int (std::lround (dt*kFt8SampleRate)) + delta;
+      if (start<0 || start>kFt8NMax-kFt8NFrame) continue;
+      std::array<Complex,kNtone> trial {};
+      double signal = 0, total = 0;
+      for (int s=0; s<kNtone; ++s)
+        for (int j=0; j<parts; ++j)
+          {
+            Complex z {};
+            int base=s*kNsps+j*length;
+            for (int i=base; i<base+length; ++i)
+              z += audio[start+i]*std::conj (state.cref[i]);
+            trial[s] += z;
+            total += std::norm (z);
+          }
+      for (auto z : trial) signal += std::norm (z);
+      // Compare timing hypotheses coherently: power per symbol alone
+      // cannot distinguish a small delay from a tone-dependent phase shift.
+      for (int bin=-96; bin<=96; ++bin)
+        {
+          Complex turn=std::polar (1.f,-kTwoPi*bin/(16.f*kNtone)), sum {};
+          // Horner in reverse order computes sum(trial[k] * turn^k).
+          // Positive slope must advance the reference in the final projection.
+          for (int k=kNtone-1; k>=0; --k) sum=sum*turn+trial[k];
+          if (std::norm (sum)>peak)
+            {
+              peak=std::norm (sum);
+              slope=bin;
+              origin=start;
+              strongest=signal;
+              variance=(total-signal/parts)/(kNtone*(parts-1)*length);
+            }
+        }
+    }
+  if (!(variance>0) || !std::isfinite (variance)) return reject("variance");
+  // For a varying channel, compare matched symbol energy with neighbouring
+  // frequency bins. Exclude the shared Costas symbols and test both payloads.
+  if (!(peak>0.45*kNtone*strongest))
+    {
+      if(trace) std::fprintf(stderr,"SNRfallback hz=%.2f global=%.3f\n",hz,peak/(kNtone*strongest));
+      std::array<double,58*10> noise {};
+      std::array<double,58> power {};
+      int m=0, q=0;
+      for(int s=0;s<kNtone;++s)
+        {
+          if(s%36<7) continue;
+          std::array<Complex,parts> bins {};
+          for(int j=0;j<parts;++j)
+            for(int k=0;k<length;++k)
+              {
+                int i=s*kNsps+j*length+k;
+                bins[j]+=audio[origin+i]*std::conj(state.cref[i]);
+              }
+          Complex z {};
+          for(auto v:bins) z+=v;
+          power[m++]=std::norm(z);
+          for(int f=-7;f<=7;++f)
+            {
+              if(std::abs(f)<3) continue;
+              Complex u {}, rot=std::polar(1.f,kTwoPi*f/parts);
+              for(auto v:bins) u=u*rot+v;
+              noise[q++]=std::norm(u);
+            }
+        }
+      if(m!=58 || q!=580) return reject("layout");
+      auto mid=noise.begin()+q/2;
+      std::nth_element(noise.begin(),mid,noise.end());
+      double floor=*mid/std::log(2.);
+      if(!(floor>0 && std::isfinite(floor))) return reject("floor");
+      double half[2]={};
+      for(int i=0;i<58;++i) half[i/29]+=power[i]/(29*floor);
+      if(!(half[0]>1.8 && half[1]>1.8 &&
+           std::max(half[0],half[1])<4*std::min(half[0],half[1]))) return reject("payload");
+      double db=10*std::log10(((half[0]+half[1])*0.5-1)*kFt8SampleRate/(2500.*kNsps));
+      if(trace) std::fprintf(stderr,"SNRlocal hz=%.2f before=%d measured=%.3f halves=%.2f,%.2f\n",hz,*report,db,half[0],half[1]);
+      if(!std::isfinite(db)||db < -25.5 || db > -10. || std::abs(db-*report)>4.) return reject("local_range");
+      if(trace) std::fprintf(stderr,"SNRaccepted local hz=%.2f before=%d after=%d\n",hz,*report,int(std::lround(db)));
+      *report=int(std::lround(db));
+      return true;
+    }
+
+  // Remove the component shared by the two references. Otherwise the
+  // cancelled carrier absorbs part of the weaker signal at coincident DT.
+  std::complex<double> xy {}, a {}, b {};
+  double xx=0, yy=0;
+  Complex step=std::polar (1.f,kTwoPi*slope/(16.f*kFt8NFrame)), phase {1,0};
+  for (int i=0; i<kFt8NFrame; ++i, phase*=step)
+    {
+      auto x=state.cref[i]*phase, y=fitted[origin+i];
+      xx+=std::norm (x);
+      yy+=std::norm (y);
+      xy+=std::conj (x)*y;
+      a+=std::conj (x)*audio[origin+i];
+      b+=std::conj (y)*audio[origin+i];
+    }
+  if (!(yy>0)) return reject("reference");
+  double norm=xx-std::norm (xy)/yy;
+  if (!(norm>0.5*xx)) return reject("overlap");
+  double ratio=(std::norm (a-xy*b/yy)/(variance*norm)-1.)*kFt8SampleRate/(2500.*norm);
+  if (!(ratio>0) || !std::isfinite (ratio)) return reject("ratio");
+  double db=10.*std::log10 (ratio);
+  if (db < -25.5 || db > -10. || std::abs (db-*report)>4.) return reject("range");
+  int measured=int (std::lround (db));
+  if (prime_profile::option("DECODIUM_PRIME_SHORT_TRACE", nullptr))
+    std::fprintf (stderr,"PrimeSNR hz=%.2f before=%d measured=%.3f after=%d\n",hz,*report,db,measured);
+  *report=measured;
+  return true;
 }

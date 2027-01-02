@@ -167,14 +167,16 @@ bool DecodedText::report(QString const& myBaseCall, QString const& dxBaseCall, /
   int offset {0};
   if (w.size () > 2)
     {
-      if ("RR73;" == w[1] && w.size () > 3)
+      if ("RR73;" == w[1])
         {
+          if (w.size () < 5) return false;  // the second Hound needs both a Fox and a report
           offset = 2;
         }
       if (is_standard_ && (w[offset] == myBaseCall
                            || w[offset].endsWith ("/" + myBaseCall)
                            || w[offset].startsWith (myBaseCall + "/")
-                           || (w.size () > offset + 1 && !dxBaseCall.isEmpty ()
+                           // On a dual reply the report belongs only to the second Hound.
+                           || (offset == 0 && !dxBaseCall.isEmpty ()
                                && (w[offset + 1] == dxBaseCall
                                    || w[offset + 1].endsWith ("/" + dxBaseCall)
                                    || w[offset + 1].startsWith (dxBaseCall + "/")))))

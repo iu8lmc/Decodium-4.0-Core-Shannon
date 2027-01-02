@@ -21,6 +21,7 @@ public:
                        , QWidget * parent = nullptr
                        , Qt::WindowFlags = Qt::Dialog | Qt::MSWindowsFixedSizeDialogHint);
 
+  void showNonModal ();
   static void about_message (QWidget * parent, QString const& text);
   static void about_Qt_message (QWidget * parent);
   static StandardButton information_message (QWidget * parent, QString const& text

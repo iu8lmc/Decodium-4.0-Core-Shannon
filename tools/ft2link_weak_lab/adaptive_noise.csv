@@ -1,0 +1,2 @@
+channel,level,snr_db,trials,duration_s,payload_bps,bw99_max_hz,sync,correct,wrong,rx_median_ms,rx_p95_ms,prior_usable,either_alone,with_combining,combined_wrong
+noise,5,-24,1000,44.05,4.359,280.05,0,0,0,27.5,43.7,,,,

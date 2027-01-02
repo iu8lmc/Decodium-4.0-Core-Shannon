@@ -22,6 +22,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include "DecoSyncKalman.hpp"
@@ -77,6 +78,8 @@ public:
     // periodo si chiude con abbastanza sample, viene ingerito un sample
     // nel Kalman con varianza derivata da MAD.
     void reportDecodeDt(double dtSec, int snrDb);
+    void setSelfCalibrationEnabled(bool on);
+    bool selfCalibrationEnabled() const { return m_selfCalibrationEnabled; }
     void setSelfCalPeriodMs(int ms);
     Q_INVOKABLE int    selfCalPendingCount() const;
     Q_INVOKABLE double selfCalLastOffsetMs() const;
@@ -91,8 +94,12 @@ Q_SIGNALS:
     void errorOccurred(QString const& errorMsg);
 
 private:
+    friend class DecoSyncTimeMeasurementTest;
+
     void recomputeCombinedOffset(QString const& reason);
     void ingestKalmanSample(double offsetMs, double rttMs, char const* source);
+    void ingestNtpSample(double offsetMs);
+    static double measurementVarianceMs2(double rttMs, char const* source);
     void onKalmanTick();
 
     NtpClient*       m_ntp {nullptr};
@@ -100,8 +107,13 @@ private:
     DecoSyncSelfCal* m_selfCal {nullptr};
     DecoSyncKalman   m_kalman;
     QTimer           m_kalmanTickTimer;
-    qint64           m_kalmanLastTickMs {0};
+    QElapsedTimer    m_monotonicClock;
+    qint64           m_kalmanLastTickElapsedMs {0};
+    bool             m_haveAcceptedNtpSample {false};
+    qint64           m_lastAcceptedNtpElapsedMs {0};
+    double           m_lastAcceptedNtpOffsetMs {0.0};
     bool             m_enabled {true};  // default ON
+    bool             m_selfCalibrationEnabled {false};
     bool             m_lastEmittedSynced {false};
     double           m_lastEmittedOffsetMs {0.0};
 };

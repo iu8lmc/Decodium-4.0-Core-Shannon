@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -92,6 +93,8 @@ namespace
   constexpr int kBitsPerMessage {77};
   constexpr int kDecodedChars {37};
 
+  enum class Mode { Ft8, Ft4, Ft2 };
+
   // QSO message sequence between IW8XOU (op) and K1ABC (partner).
   // The test checks that each transmitted message roundtrips through
   // encode -> waveform -> decoder.
@@ -154,6 +157,94 @@ namespace
     return pcm;
   }
 
+  QVector<float> generate_tx_wave (Mode mode, QString const& message, float carrier_hz)
+  {
+    decodium::txmsg::EncodedMessage enc;
+    int nsps = 0;
+
+    switch (mode)
+      {
+      case Mode::Ft8:
+        enc = decodium::txmsg::encodeFt8 (message);
+        nsps = kFt8Nsps;
+        break;
+      case Mode::Ft4:
+        enc = decodium::txmsg::encodeFt4 (message);
+        nsps = kFt4Nsps;
+        break;
+      case Mode::Ft2:
+        enc = decodium::txmsg::encodeFt2 (message);
+        nsps = kFt2Nsps;
+        break;
+      }
+
+    if (!enc.ok || enc.tones.isEmpty ())
+      {
+        return {};
+      }
+
+    switch (mode)
+      {
+      case Mode::Ft8:
+        return decodium::txwave::generateFt8Wave (enc.tones.constData (), enc.tones.size (),
+                                                  nsps, kFt8Bt,
+                                                  static_cast<float> (kSampleRate), carrier_hz);
+      case Mode::Ft4:
+        return decodium::txwave::generateFt4Wave (enc.tones.constData (), enc.tones.size (),
+                                                  nsps, static_cast<float> (kSampleRate),
+                                                  carrier_hz);
+      case Mode::Ft2:
+        return decodium::txwave::generateFt2Wave (enc.tones.constData (), enc.tones.size (),
+                                                  nsps, static_cast<float> (kSampleRate),
+                                                  carrier_hz);
+      }
+    return {};
+  }
+
+  QVector<float> mix_two_streams_normalized (QVector<float> const& a, QVector<float> const& b)
+  {
+    int const n = std::max (a.size (), b.size ());
+    QVector<float> mixed (n, 0.0f);
+    float peak = 0.0f;
+    for (int i = 0; i < n; ++i)
+      {
+        float const sample = (i < a.size () ? a[i] : 0.0f)
+                             + (i < b.size () ? b[i] : 0.0f);
+        mixed[i] = sample;
+        peak = std::max (peak, std::fabs (sample));
+      }
+    if (peak > 1.0e-6f)
+      {
+        float const scale = 0.98f / peak;
+        for (float& sample : mixed)
+          {
+            sample *= scale;
+          }
+      }
+    return mixed;
+  }
+
+  double normalized_projection_power (QVector<float> const& mixed, QVector<float> const& stream)
+  {
+    int const n = std::min (mixed.size (), stream.size ());
+    double dot = 0.0;
+    double mixed_energy = 0.0;
+    double stream_energy = 0.0;
+    for (int i = 0; i < n; ++i)
+      {
+        double const m = mixed[i];
+        double const s = stream[i];
+        dot += m * s;
+        mixed_energy += m * m;
+        stream_energy += s * s;
+      }
+    if (mixed_energy <= 0.0 || stream_energy <= 0.0)
+      {
+        return 0.0;
+      }
+    return (dot * dot) / (mixed_energy * stream_energy);
+  }
+
   struct DecodeRow
   {
     QString text;
@@ -164,7 +255,8 @@ namespace
 
   // Run the FT8 stage4 decoder once over a prepared PCM frame. Returns all
   // rows emitted. `nzhsym=50` corresponds to a completed 15s slot.
-  QList<DecodeRow> decode_ft8 (std::vector<qint16> const& samples)
+  QList<DecodeRow> decode_ft8 (std::vector<qint16> const& samples, int nzhsym = 50,
+                              int ndepth = 3, bool resume = false)
   {
     std::array<int, kMaxLines> snrs {};
     std::array<float, kMaxLines> syncs {};
@@ -177,7 +269,7 @@ namespace
     int nout = 0;
 
     int nqsoprogress = 0, nfqso = 1500, nftx = 0, nutc = 0, nfa = 200, nfb = 3000;
-    int nzhsym = 50, ndepth = 3, ncontest = 0, nagain = 0;
+    int ncontest = 0, nagain = 0;
     int lft8apon = 0, ltry_a8 = 0, lapcqonly = 0, napwid = 50, ldiskdat = 1;
     float emedelay = 0.0f;
     QByteArray my = to_fortran_field ("IW8XOU", 12);
@@ -185,7 +277,8 @@ namespace
     QByteArray hisgrid = to_fortran_field ("", 6);
 
     QMutexLocker locker {&decodium::fortran::runtime_mutex ()};
-    ftx_ft8_stage4_reset_c ();
+    if (!resume)
+      ftx_ft8_stage4_reset_c ();
     ftx_ft8_async_decode_stage4_c (samples.data (), &nqsoprogress, &nfqso, &nftx, &nutc,
                                    &nfa, &nfb, &nzhsym, &ndepth, &emedelay,
                                    &ncontest, &nagain, &lft8apon, &ltry_a8,
@@ -194,7 +287,8 @@ namespace
                                    syncs.data (), snrs.data (), dts.data (), freqs.data (),
                                    naps.data (), quals.data (), bits77.data (),
                                    decodeds.data (), &nout);
-    ftx_ft8_stage4_reset_c ();
+    if (nzhsym == 50)
+      ftx_ft8_stage4_reset_c ();
     locker.unlock ();
 
     QList<DecodeRow> rows;
@@ -209,6 +303,36 @@ namespace
         rows.append (r);
       }
     return rows;
+  }
+
+  bool test_ft8_live_preview (QTextStream& out)
+  {
+    // A strong CQ enables saved subtractions. A second weak CQ needs
+    // samples that arrive after the 10.9 s preview, before 41 * 3456.
+    QString const strong = QStringLiteral ("CQ K1ABC FN42");
+    QString const weak = QStringLiteral ("CQ 9H1SR JM75");
+    auto pcm = to_pcm_frame (generate_tx_wave (Mode::Ft8, strong, 1500.0f),
+                            kFt8Samples, 6000, 0.024f);
+    auto const second = to_pcm_frame (generate_tx_wave (Mode::Ft8, weak, 1300.0f),
+                                     kFt8Samples, 6000, 0.00612f);
+    std::mt19937 noise {10};
+    for (size_t i = 0; i < pcm.size (); ++i)
+      pcm[i] += second[i] + static_cast<int> (noise () >> 19) - 4096;
+
+    auto preview = pcm;
+    std::fill (preview.begin () + 130800, preview.end (), 0);
+    auto const early = decode_ft8 (preview, 41, 2);
+    auto const final = decode_ft8 (pcm, 50, 2, true);
+    auto count = [] (QList<DecodeRow> const& rows, QString const& message) {
+      return std::count_if (rows.begin (), rows.end (), [&] (DecodeRow const& row) {
+        return canonical (row.text) == message;
+      });
+    };
+    bool const ok = count (early, strong) == 1 && count (final, strong) == 0
+                    && count (early, weak) + count (final, weak) == 1;
+    out << (ok ? "  [ OK ] " : "  [FAIL] ") << "FT8 live 41 -> 50: "
+        << early.size () << " early, " << final.size () << " final\n";
+    return ok;
   }
 
   QList<DecodeRow> decode_ft4 (std::vector<qint16> const& samples)
@@ -295,8 +419,6 @@ namespace
       }
     return rows;
   }
-
-  enum class Mode { Ft8, Ft4, Ft2 };
 
   struct ModeResult
   {
@@ -430,6 +552,62 @@ namespace
     out << result.name << " summary: " << result.passed << "/" << result.total << " passed\n\n";
     return result;
   }
+
+  QString mode_name (Mode mode)
+  {
+    switch (mode)
+      {
+      case Mode::Ft8: return QStringLiteral ("FT8");
+      case Mode::Ft4: return QStringLiteral ("FT4");
+      case Mode::Ft2: return QStringLiteral ("FT2");
+      }
+    return QStringLiteral ("?");
+  }
+
+  bool run_two_frequency_tx_test (QTextStream& out, Mode mode)
+  {
+    QString const tag = mode_name (mode);
+    QVector<float> const stream_a =
+        generate_tx_wave (mode, QStringLiteral ("CQ IW8XOU JN71"), 1000.0f);
+    QVector<float> const stream_b =
+        generate_tx_wave (mode, QStringLiteral ("K1ABC IW8XOU -10"), 1800.0f);
+    if (stream_a.isEmpty () || stream_b.isEmpty ())
+      {
+        out << "  [FAIL] " << tag << " two-frequency TX: waveform generation failed\n";
+        return false;
+      }
+
+    QVector<float> const mixed = mix_two_streams_normalized (stream_a, stream_b);
+    double const a_power = normalized_projection_power (mixed, stream_a);
+    double const b_power = normalized_projection_power (mixed, stream_b);
+
+    float peak = 0.0f;
+    for (float const sample : mixed)
+      {
+        peak = std::max (peak, std::fabs (sample));
+      }
+
+    bool const ok = peak <= 0.981f && peak > 0.10f
+                    && a_power > 0.20
+                    && b_power > 0.20;
+    out << (ok ? "  [ OK ] " : "  [FAIL] ")
+        << tag << " two-frequency TX f0=1000/1800 Hz"
+        << " peak=" << peak
+        << " projectionA=" << a_power
+        << " projectionB=" << b_power << "\n";
+    return ok;
+  }
+
+  bool run_two_frequency_tx_tests (QTextStream& out)
+  {
+    out << "=== MAM two-frequency TX ===\n";
+    bool ok = true;
+    ok = run_two_frequency_tx_test (out, Mode::Ft8) && ok;
+    ok = run_two_frequency_tx_test (out, Mode::Ft4) && ok;
+    ok = run_two_frequency_tx_test (out, Mode::Ft2) && ok;
+    out << "MAM two-frequency TX summary: " << (ok ? "passed" : "failed") << "\n\n";
+    return ok;
+  }
 }
 
 int main (int argc, char* argv[])
@@ -444,11 +622,13 @@ int main (int argc, char* argv[])
       out << "  sample_rate=" << kSampleRate << " Hz, carrier=" << kCarrierHz << " Hz\n\n";
 
       QList<QsoMessage> const qso = make_qso ();
+      bool const live_preview_ok = test_ft8_live_preview (out);
 
       QList<ModeResult> results;
-      results.append (run_mode (out, Mode::Ft8, qso));
-      results.append (run_mode (out, Mode::Ft4, qso));
-      results.append (run_mode (out, Mode::Ft2, qso));
+	      results.append (run_mode (out, Mode::Ft8, qso));
+	      results.append (run_mode (out, Mode::Ft4, qso));
+	      results.append (run_mode (out, Mode::Ft2, qso));
+	      bool const two_frequency_tx_ok = run_two_frequency_tx_tests (out);
 
       int total = 0, passed = 0;
       for (ModeResult const& r : results)
@@ -456,8 +636,8 @@ int main (int argc, char* argv[])
           total += r.total;
           passed += r.passed;
         }
-      out << "=== TOTAL: " << passed << "/" << total << " messages roundtripped ===\n";
-      return (passed == total) ? EXIT_SUCCESS : EXIT_FAILURE;
+	      out << "=== TOTAL: " << passed << "/" << total << " messages roundtripped ===\n";
+      return (passed == total && two_frequency_tx_ok && live_preview_ok) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
   catch (std::exception const& e)
     {

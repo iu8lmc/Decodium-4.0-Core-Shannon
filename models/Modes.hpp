@@ -53,6 +53,7 @@ public:
     Q65,
     FT2,
     RTTY,
+    FT2Link,                    // FT2-Link working-frequency profile
     MODES_END_SENTINAL_AND_COUNT // this must be last
   };
   Q_ENUM (Mode)

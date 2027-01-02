@@ -27,7 +27,8 @@ namespace
     "FST4W",
     "Q65",
     "FT2",
-    "RTTY"
+    "RTTY",
+    "FT2-Link"
   };
   std::size_t constexpr mode_names_size = sizeof (mode_names) / sizeof (mode_names[0]);
 }

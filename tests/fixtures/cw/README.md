@@ -1,0 +1,1 @@
+`multicw-5.s16le` is a synthetic 12 kHz mono signed 16-bit little-endian fixture containing five simultaneous CW transmissions. Third-party licence information is in `src/cw/vendor/third_party/LICENSE` and `THIRD_PARTY_NOTICES.md`.

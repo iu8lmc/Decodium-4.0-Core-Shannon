@@ -37,6 +37,10 @@ public:
   void setMyCall (QString const& call);
   void setDxCall (QString const& call);
   void saveHashCall (QString const& call);
+  // The 10 and 12-bit hashes collide often. A call read from an old log fills
+  // a free slot, but must not replace a station heard in this session.
+  void saveHeardHashCall (QString const& call);
+  void saveLoggedHashCall (QString const& call);
   void addRecentCall (QString const& callsign);
 
   QString lookupHash10 (int hash) const;
@@ -58,6 +62,8 @@ public:
 private:
   QVector<QString> m_calls10;
   QVector<QString> m_calls12;
+  QVector<bool> m_heard10 = QVector<bool> (1024);
+  QVector<bool> m_heard12 = QVector<bool> (4096);
   QVector<int> m_hash22;
   QVector<QString> m_calls22;
   QStringList m_recentCalls;
@@ -76,6 +82,13 @@ private:
 };
 
 Decode77Context& sharedDecode77Context ();
+
+bool isStandardFtxCall (QString const& call);
+// Un hash non risolto ("<...>") puo' nascondere il PROPRIO nominativo solo se
+// almeno uno dei due e' non standard: fra due nominativi standard il protocollo
+// non usa l'hash. Serve a non scambiare per nostra la risposta a un terzo.
+bool hiddenHashCanBeOwnCall (QString const& plainCall, QString const& ownCall);
+QString bracketHashCall (QString const& call);
 
 EncodedMessage encodeFt2 (QString const& message, bool check_only = false);
 EncodedMessage encodeFt4 (QString const& message, bool check_only = false);

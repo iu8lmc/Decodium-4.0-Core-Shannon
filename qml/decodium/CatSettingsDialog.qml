@@ -1,11 +1,15 @@
+import QtQuick.Templates as DecoTemplates
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "components"
 
 Dialog {
     id: catDialog
-    title: "CAT - Impostazioni Radio"
-    modal: true
+    CatSerialOptions { id: serialOptions; controller: bridge.catManager }
+    readonly property bool canCancelCat: !!(bridge.catManager && bridge.catManager.connecting)
+    title: qsTr("CAT - Radio Settings")
+    modal: false
     standardButtons: Dialog.Ok | Dialog.Cancel
     width: 440
     height: 360
@@ -17,21 +21,33 @@ Dialog {
     property color textSec:      (bridge && bridge.themeManager) ? bridge.themeManager.textSecondary : "#89B4D0"
     property color accent:       (bridge && bridge.themeManager) ? bridge.themeManager.primaryColor  : "#4A90E2"
     property color accentGreen:  (bridge && bridge.themeManager) ? bridge.themeManager.accentColor   : "#00FF88"
+    readonly property color dialogSurface: bridge && bridge.themeManager
+                                           && bridge.themeManager.isGlassTheme
+                                           && bridge.themeManager.glassTransparencySupported
+                                           ? Qt.rgba(bridge.themeManager.panelColor.r,
+                                                     bridge.themeManager.panelColor.g,
+                                                     bridge.themeManager.panelColor.b, 0.58)
+                                           : bgColor
 
     background: Rectangle {
-        color: bgColor
+        color: catDialog.dialogSurface
         border.color: accent
         border.width: 1
         radius: 8
     }
 
     header: Rectangle {
-        color: bgLight
+        color: bridge && bridge.themeManager && bridge.themeManager.isGlassTheme
+               && bridge.themeManager.glassTransparencySupported
+               ? Qt.rgba(bridge.themeManager.bgLight.r,
+                         bridge.themeManager.bgLight.g,
+                         bridge.themeManager.bgLight.b, 0.42)
+               : bgLight
         height: 40
         radius: 8
         Label {
             anchors.centerIn: parent
-            text: "⚙ CAT — Impostazioni Radio"
+            text: qsTr("⚙ CAT — Radio Settings")
             color: textColor
             font.pixelSize: 14
             font.bold: true
@@ -46,7 +62,7 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             Label { text: "Radio:"; color: textSec; Layout.preferredWidth: 100 }
-            ComboBox {
+            DecoComboBox {
                 id: rigCombo
                 Layout.fillWidth: true
                 model: bridge.catManager.rigList
@@ -75,13 +91,11 @@ Dialog {
                     return out
                 }
                 function chooseRig(name) {
-                    var idx = model.indexOf(name)
-                    if (idx >= 0)
-                        currentIndex = idx
                     bridge.catManager.rigName = name
                     rigComboPopup.close()
                 }
                 currentIndex: model.indexOf(bridge.catManager.rigName)
+                onActivated: bridge.catManager.rigName = currentText
                 contentItem: Text {
                     leftPadding: 8
                     text: rigCombo.displayText
@@ -105,12 +119,12 @@ Dialog {
                         width: rigComboPopup.width
                         spacing: 6
 
-                        TextField {
+                        DecoTextField {
                             id: rigSearchField
                             x: 8
                             width: parent.width - 16
                             height: 34
-                            placeholderText: "Cerca radio..."
+                            placeholderText: qsTr("Search radio...")
                             text: rigCombo.filterText
                             selectByMouse: true
                             color: textColor
@@ -157,7 +171,7 @@ Dialog {
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AlwaysOn }
                         }
                     }
-                    background: Rectangle { color: bgColor; border.color: accent; radius: 4 }
+                    background: Rectangle { color: catDialog.dialogSurface; border.color: accent; radius: 4 }
                 }
             }
         }
@@ -165,25 +179,21 @@ Dialog {
         // Serial port
         RowLayout {
             Layout.fillWidth: true
-            Label { text: "Porta seriale:"; color: textSec; Layout.preferredWidth: 100 }
-            ComboBox {
+            Label { text: qsTr("Serial port:"); color: textSec; Layout.preferredWidth: 100 }
+            DecoComboBox {
                 id: portCombo
                 Layout.fillWidth: true
-                model: bridge.catManager.portList
+                model: serialOptions.ports
                 editable: true
-                currentIndex: model.indexOf(bridge.catManager.serialPort)
-                editText: bridge.catManager.serialPort
-                onActivated: if (bridge.catManager.serialPort !== editText)
-                                 bridge.catManager.serialPort = editText
-                onEditTextChanged: if (bridge.catManager.serialPort !== editText)
-                                       bridge.catManager.serialPort = editText
-                contentItem: TextField {
+                currentIndex: model.indexOf(serialOptions.savedPort)
+                onActivated: bridge.catManager.serialPort = currentText
+                contentItem: DecoTextField {
                     leftPadding: 8
-                    text: portCombo.editText
+                    text: serialOptions.savedPort
                     color: textColor
                     font.pixelSize: 12
                     background: Rectangle { color: "transparent" }
-                    onTextChanged: portCombo.editText = text
+                    onEditingFinished: bridge.catManager.serialPort = text.trim()
                 }
                 background: Rectangle {
                     color: bgLight; border.color: accent; border.width: 1; radius: 4
@@ -201,15 +211,16 @@ Dialog {
                         model: portCombo.delegateModel
                         ScrollBar.vertical: ScrollBar {}
                     }
-                    background: Rectangle { color: bgColor; border.color: accent; radius: 4 }
+                    background: Rectangle { color: catDialog.dialogSurface; border.color: accent; radius: 4 }
                 }
                 Button {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     width: 28; height: 28
                     text: "↻"
-                    ToolTip.text: "Aggiorna porte"
-                    ToolTip.visible: hovered
+                    DecoTemplates.ToolTip.text: qsTr("Refresh ports")
+                    DecoTemplates.ToolTip.delay: 500
+                    DecoTemplates.ToolTip.visible: hovered
                     onClicked: bridge.catManager.refreshPorts()
                     background: Rectangle { color: "transparent" }
                     contentItem: Text { text: "↻"; color: accent; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter }
@@ -219,21 +230,16 @@ Dialog {
 
         // Baud rate
         RowLayout {
+            visible: bridge.catManager.portType === "serial"
             Layout.fillWidth: true
-            Label { text: "Velocità (baud):"; color: textSec; Layout.preferredWidth: 100 }
-            ComboBox {
+            Label { text: qsTr("Speed (baud):"); color: textSec; Layout.preferredWidth: 100 }
+            CatBaudCombo {
                 id: baudCombo
                 Layout.fillWidth: true
-                model: bridge.catManager.baudList
-                currentIndex: model.indexOf(String(bridge.catManager.baudRate).trim())
-                onActivated: {
-                    var v = parseInt(currentText)
-                    if (!isNaN(v) && bridge.catManager.baudRate !== v)
-                        bridge.catManager.baudRate = v
-                }
+                controller: bridge.catManager
                 contentItem: Text {
                     leftPadding: 8
-                    text: baudCombo.currentIndex >= 0 ? baudCombo.displayText : String(bridge.catManager.baudRate).trim()
+                    text: baudCombo.displayText
                     color: textColor
                     font.pixelSize: 12
                     verticalAlignment: Text.AlignVCenter
@@ -253,7 +259,7 @@ Dialog {
         RowLayout {
             Layout.fillWidth: true
             Label { text: "PTT:"; color: textSec; Layout.preferredWidth: 100 }
-            ComboBox {
+            DecoComboBox {
                 id: pttCombo
                 Layout.fillWidth: true
                 model: ["CAT","DTR","RTS","VOX"]
@@ -284,7 +290,7 @@ Dialog {
             spacing: 20
             CheckBox {
                 id: autoConnectCheck
-                text: "Auto-connect CAT all'avvio"
+                text: qsTr("Auto-connect CAT on startup")
                 checked: bridge.catManager.catAutoConnect
                 onCheckedChanged: if (bridge.catManager.catAutoConnect !== checked)
                                       bridge.catManager.catAutoConnect = checked
@@ -310,7 +316,7 @@ Dialog {
             }
             CheckBox {
                 id: autoStartCheck
-                text: "Avvia audio alla connessione"
+                text: qsTr("Start audio on connect")
                 checked: bridge.catManager.audioAutoStart
                 onCheckedChanged: if (bridge.catManager.audioAutoStart !== checked)
                                       bridge.catManager.audioAutoStart = checked
@@ -346,7 +352,7 @@ Dialog {
             Label {
                 text: bridge.catConnected
                       ? "Connesso: " + bridge.catRigName + "  " + (bridge.frequency / 1e6).toFixed(6) + " MHz"
-                      : "Non connesso"
+                      : qsTr("Not connected")
                 color: bridge.catConnected ? accentGreen : "#f44336"
                 font.pixelSize: 11
             }
@@ -358,12 +364,9 @@ Dialog {
             Layout.alignment: Qt.AlignHCenter
             spacing: 12
             Button {
-                text: bridge.catConnected ? "Disconnetti" : "Connetti"
-                enabled: !bridge.catConnected
+                text: qsTr("Connect")
+                enabled: !bridge.catConnected && !bridge.catManager.connecting
                 onClicked: {
-                    bridge.catManager.rigName        = rigCombo.currentText
-                    bridge.catManager.serialPort     = portCombo.editText
-                    bridge.catManager.baudRate       = parseInt(baudCombo.currentText)
                     bridge.catManager.pttMethod      = pttCombo.currentText
                     bridge.catManager.catAutoConnect = autoConnectCheck.checked
                     bridge.catManager.audioAutoStart = autoStartCheck.checked
@@ -378,8 +381,8 @@ Dialog {
                 contentItem: Text { text: parent.text; color: parent.enabled ? accentGreen : "#666"; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12 }
             }
             Button {
-                text: "Disconnetti"
-                enabled: bridge.catConnected
+                text: catDialog.canCancelCat ? qsTr("Cancel") : qsTr("Disconnect")
+                enabled: bridge.catConnected || catDialog.canCancelCat
                 onClicked: bridge.catManager.disconnectRig()
                 background: Rectangle {
                     color: parent.enabled ? "#4A1A1A" : "#222"
@@ -392,9 +395,6 @@ Dialog {
     }
 
     onAccepted: {
-        bridge.catManager.rigName        = rigCombo.currentText
-        bridge.catManager.serialPort     = portCombo.editText
-        bridge.catManager.baudRate       = parseInt(baudCombo.currentText)
         bridge.catManager.pttMethod      = pttCombo.currentText
         bridge.catManager.catAutoConnect = autoConnectCheck.checked
         bridge.catManager.audioAutoStart = autoStartCheck.checked

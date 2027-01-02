@@ -1,0 +1,6 @@
+condition,bytes,policy,sessions,complete,attempts,misses,duplicates,total_s,mean_s,useful_bps,process_wall_s,modes
+weak,200,A,10,10,101,1,0,5176.25,517.625,3.091,8.15,5
+variable,200,A,10,10,100,0,0,2067.85,206.785,7.738,5.78,0/3/4/5
+strong,200,A,10,10,100,0,0,1040.5,104.05,15.377,5.12,0/5
+chat_0,200,A,10,10,100,0,0,1040.5,104.05,15.377,5.21,0/5
+chat_25,200,A,10,10,100,0,0,1040.5,104.05,15.377,5.34,0/5

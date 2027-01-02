@@ -55,6 +55,52 @@ static const signed char ic[38][21] = {
     /* ' ' */ {0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0, 2},
 };
 
+/* Keep these punctuation mappings aligned with CwKeyer::kTable. */
+static const char *extended_morse_code(unsigned char ch)
+{
+    switch (ch) {
+    case '?': return "..--..";
+    case ',': return "--..--";
+    case '.': return ".-.-.-";
+    case '=': return "-...-";
+    case '+': return ".-.-.";
+    case '-': return "-....-";
+    case '@': return ".--.-.";
+    case ':': return "---...";
+    case '(': return "-.--.";
+    case ')': return "-.--.-";
+    case '"': return ".-..-.";
+    case '\'': return ".----.";
+    /* .-... is also the ITU WAIT prosign; here it represents '&' as requested. */
+    case '&': return ".-...";
+    case '!': return "-.-.--";
+    case ';': return "-.-.-.";
+    case '$': return "...-..-";
+    case '_': return "..--.-";
+    default: return NULL;
+    }
+}
+
+static int encoded_morse_length(const char *pattern)
+{
+    int length = 0;
+    for (const char *p = pattern; *p; ++p)
+        length += (*p == '-') ? 4 : 2;  /* element plus its following gap */
+    return length;
+}
+
+static void append_encoded_morse(int *idat, int *cn, const char *pattern)
+{
+    for (const char *p = pattern; *p; ++p) {
+        idat[(*cn)++] = 1;
+        if (*p == '-') {
+            idat[(*cn)++] = 1;
+            idat[(*cn)++] = 1;
+        }
+        idat[(*cn)++] = 0;  /* one-dit gap after each element, including the last */
+    }
+}
+
 void morse_(const char *msg, int *idat, int *n, size_t msg_hidden_len)
 {
     memset(idat, 0, 250 * sizeof(int));
@@ -64,18 +110,24 @@ void morse_(const char *msg, int *idat, int *n, size_t msg_hidden_len)
         int jj = (unsigned char)msg[k];
         if (jj >= 97 && jj <= 122) jj -= 32;  /* lower → upper */
 
-        int j;
+        int j = -1;
         if      (jj >= 48 && jj <= 57) j = jj - 48;   /* '0'-'9' → 0-9  */
         else if (jj >= 65 && jj <= 90) j = jj - 55;   /* 'A'-'Z' → 10-35 */
         else if (jj == 47)             j = 36;          /* '/'             */
         else if (jj == 32)             j = 37;          /* ' '             */
-        else                           continue;         /* ignore unknown  */
 
-        int nmax = ic[j][20];
-        if (cn + nmax + 4 > 250) break;
-
-        for (int i = 0; i < nmax; i++)
-            idat[cn++] = ic[j][i];
+        if (j >= 0) {
+            int nmax = ic[j][20];
+            if (cn + nmax + 4 > 250) break;
+            for (int i = 0; i < nmax; i++)
+                idat[cn++] = ic[j][i];
+        } else {
+            const char *pattern = extended_morse_code((unsigned char)jj);
+            if (!pattern) continue;  /* ignore characters with no supported Morse code */
+            int nmax = encoded_morse_length(pattern);
+            if (cn + nmax + 4 > 250) break;
+            append_encoded_morse(idat, &cn, pattern);
+        }
         idat[cn++] = 0;   /* 2-dit character separator (2 of 3) */
         idat[cn++] = 0;
     }

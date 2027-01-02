@@ -464,7 +464,6 @@ void FileDownload::download(QUrl qurl)
 #if QT_CONFIG(ssl)
   QObject::connect(reply_, &QNetworkReply::sslErrors, this, &FileDownload::sslErrors, Qt::UniqueConnection);
 #endif
-  QObject::connect(reply_, &QObject::destroyed, this, [this] () { reply_ = nullptr; }, Qt::UniqueConnection);
   QObject::connect(reply_, &QNetworkReply::readyRead, this, &FileDownload::store, Qt::UniqueConnection);
 
   QFileInfo destination_file(destination_filename_);
