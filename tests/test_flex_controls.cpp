@@ -35,7 +35,12 @@ struct Bench {
         controls.setSlice(0, slice);
     }
 
-    void settle() { QTest::qWait(120); }
+    // Su una macchina carica il timer dei comandi puo' scattare tardi.
+    void settle()
+    {
+        QTest::qWait(120);
+        QVERIFY(QTest::qWaitFor([this] { return !controls.hasPendingCommands(); }, 10000));
+    }
 };
 
 } // namespace

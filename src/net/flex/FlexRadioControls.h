@@ -60,6 +60,8 @@ public:
     explicit FlexRadioControls(QObject* parent = nullptr);
 
     void setSender(Sender sender) { m_sender = std::move(sender); }
+    // Comandi accorpati non ancora partiti.
+    bool hasPendingCommands() const { return !m_pendingOrder.isEmpty(); }
 
     // ── dal collegamento ────────────────────────────────────────────────
     void reset();
