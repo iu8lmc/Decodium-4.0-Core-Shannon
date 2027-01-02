@@ -1391,7 +1391,7 @@ def main():
             print('Diagnostic files retained at {}'.format(root))
             for path in sorted(root.glob('*.log')):
                 for line in path.read_text(errors='replace').splitlines()[-400:]:
-                    if '[LAB][SHARE SESSION]' in line:
+                    if path.name == 'restart.log' or '[LAB][SHARE SESSION]' in line:
                         print('{}: {}'.format(path.name, line))
 
 
