@@ -78,6 +78,8 @@ struct W2300WaveformConfig
   // 0 means unlimited. Live RX sets a small budget so a false W2300
   // acquisition cannot hold the decode worker during shutdown.
   int maxDecodeMillis {0};
+  // Upper limit for the quick search made while the channel is busy.
+  int maxProbeMillis {40};
   // Optional coherent preamble search and pilot recovery on failed CRC.
   bool deepSearch {false};
 };

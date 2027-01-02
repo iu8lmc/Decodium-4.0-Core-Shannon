@@ -5227,12 +5227,15 @@ private Q_SLOTS:
         caller.ingestRxSamples (pcm.mid (0, lead), "K1ABC", start + 100u);
         caller.ingestRxSamples (pcm.mid (lead), "K1ABC", start + 6900u);
         QVERIFY (caller.liveChannelBusy ());
+        // A fast computer decodes it here, in the quick search; a slow one below,
+        // in the search at the end of the signal.
+        if (!deep)
+          QVERIFY (metricsSpy.isEmpty ());
+        caller.ingestRxSamples (QVector<short> (12000, 0), "K1ABC", start + 7900u);
         QCOMPARE (metricsSpy.size (), deep ? 1 : 0);
         QCOMPARE (containsMessage (caller, id, QStringLiteral ("Incoming"),
                                    QString (200, QLatin1Char ('A')),
                                    QStringLiteral ("Received")), deep);
-        caller.ingestRxSamples (QVector<short> (12000, 0), "K1ABC", start + 7900u);
-        QCOMPARE (metricsSpy.size (), deep ? 1 : 0);
         if (deep)
           {
             QVector<float> samples;
@@ -5320,6 +5323,7 @@ private Q_SLOTS:
     std::string error;
     auto const wave = generateW2300FrameWaveform (data, config, &error);
     QVERIFY2 (!wave.empty (), error.c_str ());
+    config.maxProbeMillis = 20000;   // the search, not the speed of this computer
     W2300RxAudioBuffer rx {config};
     rx.append (std::vector<float> (36047u, 0.0f));
     rx.append (wave);
@@ -5356,6 +5360,7 @@ private Q_SLOTS:
     QVERIFY2 (!second.empty (), error.c_str ());
 
     config.maxDecodeMillis = 2500;
+    config.maxProbeMillis = 20000;   // the search, not the speed of this computer
     W2300RxAudioBuffer rx {config};
     rx.append (first);
     // Keep the earlier frame outside the nine-second live search.

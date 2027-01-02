@@ -160,6 +160,7 @@ jobs:
       - name: Run native SSTV suite
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |
@@ -173,6 +174,7 @@ jobs:
       - name: Run non-SSTV regression suite
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |
@@ -363,6 +365,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
           SANITIZER: ${{ matrix.sanitizer }}
@@ -386,6 +389,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |
@@ -621,6 +625,7 @@ jobs:
       - name: Run native SSTV suite
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |
@@ -634,6 +639,7 @@ jobs:
       - name: Run non-SSTV regression suite
         env:
           QT_QPA_PLATFORM: offscreen
+          QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
         run: |

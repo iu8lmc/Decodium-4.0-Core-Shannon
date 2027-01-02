@@ -1176,7 +1176,9 @@ private Q_SLOTS:
     source.payload.assign (224u, 0x45);
     Frame decoded;
     W2300DecodeMetrics metrics;
-    W2300RxAudioBuffer rx;
+    W2300WaveformConfig probeConfig;
+    probeConfig.maxProbeMillis = 20000;   // the search, not the speed of this computer
+    W2300RxAudioBuffer rx {probeConfig};
     std::vector<float> noise (12000, 0.0f);
     addDeterministicNoise (noise, 0.14f);
     rx.append (noise);

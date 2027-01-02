@@ -905,9 +905,9 @@ bool W2300RxAudioBuffer::decodeFrame (Frame* frame,
   std::vector<float> tail;
   if (probe)
     {
-      if (config.maxDecodeMillis <= 0 || config.maxDecodeMillis > 40)
+      if (config.maxDecodeMillis <= 0 || config.maxDecodeMillis > config.maxProbeMillis)
         {
-          config.maxDecodeMillis = 40;
+          config.maxDecodeMillis = config.maxProbeMillis;
         }
       // Include a full 224-byte ULTRA burst (~7.3 s) and the next probe
       // interval. A shorter tail loses sync while the last copy arrives.
