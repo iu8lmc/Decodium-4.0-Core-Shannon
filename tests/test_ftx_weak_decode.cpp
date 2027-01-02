@@ -409,6 +409,8 @@ namespace
 
   long long deadline_ms_from_now (int ms)
   {
+    // The sanitizer build is many times slower.
+    ms *= std::max (1, qEnvironmentVariableIntValue ("DECODIUM_TEST_TIME_SCALE"));
     using namespace std::chrono;
     return duration_cast<milliseconds> (steady_clock::now ().time_since_epoch ()).count () + ms;
   }

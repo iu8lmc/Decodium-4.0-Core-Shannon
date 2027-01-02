@@ -392,10 +392,17 @@ jobs:
           QT_FORCE_STDERR_LOGGING: "1"   # the results of the tests, on Windows too
           QSG_RHI_BACKEND: software
           QT_QUICK_CONTROLS_STYLE: Basic
+          SANITIZER: ${{ matrix.sanitizer }}
         run: |
           set -euo pipefail
+          skip=()
+          if [[ "${SANITIZER}" == "true" ]]; then
+            # More than an hour here; the release builds run it.
+            skip=(-E '^test_ftx_station_book$')
+          fi
           ctest --test-dir build-native-sstv \
             -LE '^sstv$' \
+            "${skip[@]}" \
             --parallel 2 \
             --timeout 300 \
             --output-on-failure

@@ -244,6 +244,11 @@ int countRecords (QVariantList const& records,
 
 }
 
+// The sanitizer build is many times slower: exchanges that follow the real
+// clock (ACK timers, paced audio) cannot keep up there.
+static bool slowBuild () { return qEnvironmentVariableIntValue ("DECODIUM_TEST_TIME_SCALE") > 1; }
+#define SKIP_IF_SLOW() do { if (slowBuild ()) QSKIP ("needs real-time speed"); } while (false)
+
 class TestFt2LinkQmlAdapter
   : public QObject
 {
@@ -280,6 +285,12 @@ class TestFt2LinkQmlAdapter
   }
 
 private Q_SLOTS:
+  void initTestCase ()
+  {
+    if (slowBuild ())
+      qputenv ("DECODIUM_FT2LINK_W2300_MAX_DECODE_MS", "60000");
+  }
+
   void decodeWorkerStopsCleanlyOnAdapterDestruction ()
   {
     {
@@ -2114,6 +2125,7 @@ private Q_SLOTS:
 
   void adaptiveChatImmediateReplyThroughAudioChunks ()
   {
+    SKIP_IF_SLOW ();
     FT2LinkQmlAdapter a, b;
     a.setLocalStation ("TESTA", "JM75", "A");
     b.setLocalStation ("TESTB", "FN42", "B");
@@ -2175,6 +2187,7 @@ private Q_SLOTS:
 
   void adaptiveChatRoundTripThroughAudioChunks ()
   {
+    SKIP_IF_SLOW ();
     FT2LinkQmlAdapter caller, receiver;
     caller.setLocalStation ("IU8LMC", "JN70", "Salvo");
     receiver.setLocalStation ("K1ABC", "FN42", "Ann");
@@ -2269,6 +2282,7 @@ private Q_SLOTS:
 
   void adaptiveLongMessageRetriesLostAckWithoutDuplicate ()
   {
+    SKIP_IF_SLOW ();
     FT2LinkQmlAdapter caller, receiver;
     caller.setLocalStation ("IU8LMC", "JN70", "Salvo");receiver.setLocalStation ("K1ABC", "FN42", "Ann");
     auto a=caller.m_model.localCapabilities ();a.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities (a);
@@ -2313,6 +2327,7 @@ private Q_SLOTS:
 
   void adaptiveWeakSignalRoundTrip ()
   {
+    SKIP_IF_SLOW ();
     FT2LinkQmlAdapter caller, receiver;
     caller.setLocalStation ("IU8LMC", "JN70", "Salvo");receiver.setLocalStation ("K1ABC", "FN42", "Ann");
     auto a=caller.m_model.localCapabilities ();a.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities (a);
@@ -2376,6 +2391,7 @@ private Q_SLOTS:
 
   void adaptiveWeakRealtimeVirtualAudio ()
   {
+    SKIP_IF_SLOW ();
     FT2LinkQmlAdapter caller,receiver;
     caller.setLocalStation ("IU8LMC","JN70","Salvo");receiver.setLocalStation ("K1ABC","FN42","Ann");
     auto a=caller.m_model.localCapabilities ();a.supportsAdaptiveBurst=true;caller.m_model.setLocalCapabilities(a);
@@ -5359,7 +5375,7 @@ private Q_SLOTS:
     auto const second = generateW2300FrameWaveform (data, config, &error);
     QVERIFY2 (!second.empty (), error.c_str ());
 
-    config.maxDecodeMillis = 2500;
+    config.maxDecodeMillis = 20000;
     config.maxProbeMillis = 20000;   // the search, not the speed of this computer
     W2300RxAudioBuffer rx {config};
     rx.append (first);

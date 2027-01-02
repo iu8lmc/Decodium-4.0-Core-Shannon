@@ -1811,3 +1811,8 @@ add_test(NAME test_decosync_measurements COMMAND $<TARGET_FILE:test_decosync_mea
 set_tests_properties(test_decosync_measurements PROPERTIES TIMEOUT 30)
 
 decodium_slow_down_tests_under_sanitizers ()
+if (CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+  # Its search lasts at most 100 ms by design, too short here for the weak station:
+  # the code runs under the sanitizers, the decode is required in the other builds.
+  set_property (TEST test_ft2_native_cochannel APPEND PROPERTY ENVIRONMENT "DECODIUM_WEAK_TEST_ACCEPT_MISS=1")
+endif ()

@@ -253,7 +253,7 @@ private Q_SLOTS:
     req.ndepth = 4;
     req.nfa = 0; req.nfb = 5000;
     req.nfqso = req.nftx = 1500;
-    req.maxDecodeMs = combined ? 8000 : 1800;
+    req.maxDecodeMs = combined ? 8000 * std::max (1, qEnvironmentVariableIntValue ("DECODIUM_TEST_TIME_SCALE")) : 1800;
     req.subpass = req.supplemental = req.osdFollowup = true;
     worker.markLatestDecodeSerial (req.serial);
     worker.decode (req);
