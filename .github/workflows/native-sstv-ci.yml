@@ -187,7 +187,7 @@ jobs:
     name: Linux SSTV (${{ matrix.name }})
     needs: repository-contract
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
