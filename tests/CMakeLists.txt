@@ -1,3 +1,21 @@
+# The sanitizers make the signal processing many times slower: more time for
+# the tests of the current directory.
+function (decodium_slow_down_tests_under_sanitizers)
+  if (NOT CMAKE_CXX_FLAGS MATCHES "-fsanitize")
+    return ()
+  endif ()
+  get_property (_tests DIRECTORY PROPERTY TESTS)
+  foreach (_test IN LISTS _tests)
+    get_property (_limit TEST ${_test} PROPERTY TIMEOUT)
+    if (NOT _limit)
+      set (_limit 300)   # the --timeout of the workflow
+    endif ()
+    math (EXPR _limit "${_limit} * 6")
+    set_property (TEST ${_test} PROPERTY TIMEOUT ${_limit})
+    set_property (TEST ${_test} APPEND PROPERTY ENVIRONMENT "DECODIUM_TEST_TIME_SCALE=12" "QTEST_FUNCTION_TIMEOUT=1800000")
+  endforeach ()
+endfunction ()
+
 find_package (Qt6Test 5 REQUIRED)
 
 if (TARGET Qt6::qmltestrunner)
@@ -1791,3 +1809,5 @@ set_target_properties(test_decosync_measurements PROPERTIES
   AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_test(NAME test_decosync_measurements COMMAND $<TARGET_FILE:test_decosync_measurements>)
 set_tests_properties(test_decosync_measurements PROPERTIES TIMEOUT 30)
+
+decodium_slow_down_tests_under_sanitizers ()

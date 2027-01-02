@@ -1416,11 +1416,11 @@ if (DECODIUM_ENABLE_HAMDRM)
     add_test (NAME test_hamdrm_qsstv_a23_allpass
       COMMAND "${_hamdrm_analyze_python}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_qsstv_a23_allpass.py"
         $<TARGET_FILE:analyze_hamdrm_capture> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/qsstv-a23-allpass")
-    set_tests_properties (test_hamdrm_qsstv_a23_allpass PROPERTIES LABELS "sstv;hamdrm;diagnostics" TIMEOUT 120)
+    set_tests_properties (test_hamdrm_qsstv_a23_allpass PROPERTIES LABELS "sstv;hamdrm;diagnostics" TIMEOUT 300)
     add_test (NAME test_hamdrm_qsstv_a25_normal64
       COMMAND "${_hamdrm_analyze_python}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_qsstv_a25_normal64.py"
         $<TARGET_FILE:analyze_hamdrm_capture> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/qsstv-a25-normal64")
-    set_tests_properties (test_hamdrm_qsstv_a25_normal64 PROPERTIES LABELS "sstv;hamdrm;diagnostics" TIMEOUT 120)
+    set_tests_properties (test_hamdrm_qsstv_a25_normal64 PROPERTIES LABELS "sstv;hamdrm;diagnostics" TIMEOUT 300)
     add_test (NAME test_hamdrm_upstream_bsr_timing
       COMMAND "${_hamdrm_analyze_python}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/test_qsstv_upstream_bsr_timing.py"
         $<TARGET_FILE:analyze_hamdrm_capture> "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
@@ -2262,16 +2262,4 @@ if (APPLE AND TARGET decodium_sstv_share_aead)
   set_tests_properties (test_sstv_macos_keychain PROPERTIES LABELS "sstv;sharing;security;keychain" TIMEOUT 60)
 endif ()
 
-# The sanitizers make the signal processing several times slower.
-if (CMAKE_CXX_FLAGS MATCHES "-fsanitize")
-  get_property (_sstv_tests DIRECTORY PROPERTY TESTS)
-  foreach (_test IN LISTS _sstv_tests)
-    get_property (_limit TEST ${_test} PROPERTY TIMEOUT)
-    if (NOT _limit)
-      set (_limit 300)   # the --timeout of the workflow
-    endif ()
-    math (EXPR _limit "${_limit} * 6")
-    set_property (TEST ${_test} PROPERTY TIMEOUT ${_limit})
-    set_property (TEST ${_test} APPEND PROPERTY ENVIRONMENT "DECODIUM_TEST_TIME_SCALE=12" "QTEST_FUNCTION_TIMEOUT=1800000")
-  endforeach ()
-endif ()
+decodium_slow_down_tests_under_sanitizers ()

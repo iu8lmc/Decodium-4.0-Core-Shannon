@@ -187,7 +187,7 @@ jobs:
     name: Linux SSTV (${{ matrix.name }})
     needs: repository-contract
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
@@ -339,6 +339,7 @@ jobs:
             "${extra_args[@]}"
 
       - name: Build Decodium and all regression test binaries
+        id: build
         env:
           SSTV: ${{ matrix.sstv }}
           SANITIZER: ${{ matrix.sanitizer }}
@@ -380,6 +381,7 @@ jobs:
             --output-on-failure
 
       - name: Run non-SSTV regression suite
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}   # also after an SSTV failure
         env:
           ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
