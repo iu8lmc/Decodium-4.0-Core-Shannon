@@ -1,0 +1,12 @@
+add_library(decodium_packet STATIC PacketDecoder.cpp PacketController.cpp PacketController.h vendor/third_party/packet.c)
+target_include_directories(decodium_packet PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(decodium_packet PUBLIC Qt6::Core)
+set_target_properties(decodium_packet PROPERTIES AUTOMOC ON CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
+
+if (BUILD_TESTING)
+  add_executable(test_packet_decoder ../../tests/test_packet_decoder.cpp)
+  set_target_properties(test_packet_decoder PROPERTIES AUTOMOC ON)
+  target_link_libraries(test_packet_decoder PRIVATE decodium_packet Qt6::Test)
+  target_compile_definitions(test_packet_decoder PRIVATE DECODIUM_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+  add_test(NAME test_packet_decoder COMMAND test_packet_decoder)
+endif ()

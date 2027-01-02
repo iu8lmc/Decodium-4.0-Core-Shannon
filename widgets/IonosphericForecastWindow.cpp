@@ -112,6 +112,7 @@ IonosphericForecastWindow::IonosphericForecastWindow(QSettings * settings, QWidg
   connect(network_, &QNetworkAccessManager::finished, this, &IonosphericForecastWindow::onNetworkFinished);
   connect(&refreshTimer_, &QTimer::timeout, this, &IonosphericForecastWindow::refreshNow);
 
+  refreshTimer_.setObjectName(QStringLiteral("ionosphericForecastRefreshTimer"));
   refreshTimer_.setInterval(kRefreshMs);
   refreshTimer_.start();
 

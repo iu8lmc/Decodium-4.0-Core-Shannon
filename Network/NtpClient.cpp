@@ -627,6 +627,14 @@ void NtpClient::onQueryTimeout()
                              .arg(median, 0, 'f', 1)
                              .arg(weak_reason.isEmpty() ? QString{} : QString(" [%1]").arg(weak_reason)));
   } else {
+    // The sample passed the NTP coherence and jump gates, but the weak-sync
+    // policy kept the existing UI/global offset (for example, because the new
+    // value is inside its 20 ms deadband). Still provide that trusted lock to
+    // time estimators: suppressing offsetUpdated must not leave their drift
+    // prediction free-running without NTP corrections.
+    if (m_hasOffsetLock) {
+      Q_EMIT lockedOffsetSampleAvailable(m_offsetMs);
+    }
     Q_EMIT syncStatusChanged(true, QString("NTP weak-sync hold: %1 servers, candidate %2 ms, active %3 ms [%4]")
                              .arg(n)
                              .arg(median, 0, 'f', 1)

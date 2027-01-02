@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -535,14 +536,21 @@ void decode_batch_impl (float const* dd0, int npts, bool newdat, int nutc, int n
                         QByteArray const& hisgrid, int nexp_decode, int nQSOProgress,
                         bool ljt65apon, AverageStateView state,
                         std::vector<DecodeRecord>& out_records,
-                        std::vector<std::string>& out_avg_lines)
+                        std::vector<std::string>& out_avg_lines,
+                        std::vector<float>* owned_audio = nullptr)
 {
   (void) newdat;
   (void) nrobust;
-  std::vector<float> dd (static_cast<std::size_t> (kNzMax), 0.0f);
-  if (dd0 && npts > 0)
+  std::vector<float> dd;
+  if (owned_audio)
     {
-      std::copy_n (dd0, static_cast<std::size_t> (std::min (npts, kNzMax)), dd.begin ());
+      dd = std::move (*owned_audio);
+    }
+  else
+    {
+      dd.assign (static_cast<std::size_t> (kNzMax), 0.0f);
+      if (dd0 && npts > 0)
+        std::copy_n (dd0, static_cast<std::size_t> (std::min (npts, kNzMax)), dd.begin ());
     }
 
   int ndecoded = 0;
@@ -991,8 +999,9 @@ QStringList decode_async_jt65 (legacyjt::DecodeRequest const& request, AverageSt
       state->clear_avg65 = 1;
     }
 
-  std::vector<float> dd (52 * 12000, 0.0f);
-  int const copyCount = std::min<int> (request.audio.size (), static_cast<int> (dd.size ()));
+  constexpr int kAsyncSamples = 52 * 12000;
+  std::vector<float> dd (static_cast<std::size_t> (kNzMax), 0.0f);
+  int const copyCount = std::min<int> (request.audio.size (), kAsyncSamples);
   if (request.newdat != 0 && copyCount > 0)
     {
       for (int i = 0; i < copyCount; ++i)
@@ -1017,13 +1026,13 @@ QStringList decode_async_jt65 (legacyjt::DecodeRequest const& request, AverageSt
   std::vector<std::string> avg_lines;
   decodium::legacy::set_jt65_data_dir_hint (request.dataDir);
   decode_batch_impl (
-      dd.data (), static_cast<int> (dd.size ()), request.newdat != 0, request.nutc, request.nfa,
+      nullptr, kAsyncSamples, request.newdat != 0, request.nutc, request.nfa,
       request.nfb, request.nfqso, request.ntol, request.nsubmode, request.minsync,
       request.nagain != 0, request.n2pass, request.nrobust != 0, request.ntrials,
       request.naggressive, request.ndepth, request.nclearave != 0,
       fixed_field (request.mycall, 12), fixed_field (request.hiscall, 12),
       fixed_field (request.hisgrid, 6), request.nexp_decode, request.nqsoprogress,
-      request.ljt65apon != 0, view, records, avg_lines);
+      request.ljt65apon != 0, view, records, avg_lines, &dd);
   decodium::legacy::set_jt65_data_dir_hint ({});
 
   write_avg_lines (QString::fromLocal8Bit (request.tempDir), avg_lines);

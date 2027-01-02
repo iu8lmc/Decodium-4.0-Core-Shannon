@@ -1,0 +1,7 @@
+condition,policy,sessions,complete,attempts,missed_ack,duplicates_suppressed,total_s,useful_bps,level_0_to_5_counts
+weak,fixed,10,10,101,1,0,5176.25,3.091,0/0/0/0/0/101
+weak,adaptive,10,10,101,1,0,5176.25,3.091,0/0/0/0/0/101
+variable,fixed,10,10,100,0,0,5125.0,3.122,0/0/0/0/0/100
+variable,adaptive,10,10,121,21,0,3712.73,4.309,20/8/20/12/17/44
+strong,fixed,10,10,100,0,0,5125.0,3.122,0/0/0/0/0/100
+strong,adaptive,10,10,100,0,0,1040.5,15.377,90/0/0/0/0/10

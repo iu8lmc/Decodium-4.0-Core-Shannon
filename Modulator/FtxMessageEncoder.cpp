@@ -1,3 +1,4 @@
+#include "ThreadObject.hpp"
 #include "FtxMessageEncoder.hpp"
 #include "Detector/FtxQ65Core.hpp"
 #include "FtxFst4LdpcData.hpp"
@@ -24,6 +25,8 @@ void legacy_pack77_pack_c (char const msg0[37], int* i3, int* n3,
 void legacy_pack77_unpack_c (char const c77[77], int received,
                              char msgsent[37], bool* success);
 void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int* n22);
+void legacy_pack77_save_heard_hash_call_c (char const c13[13]);
+void legacy_pack77_save_logged_hash_call_c (char const c13[13]);
 int legacy_pack77_hash_call_bits_c (char const c13[13], int bits, int* hash_out);
 void legacy_pack77_pack28_c (char const c13[13], int* n28, bool* success);
 void legacy_pack77_unpack28_c (int n28, char c13[13], bool* success);
@@ -860,7 +863,18 @@ Maybe<int> pack28_cpp (QString const& token)
       return {};
     }
 
-  QString six = (area == 2) ? QStringLiteral (" ") + callsign.left (5) : callsign.leftJustified (6, QLatin1Char (' '));
+  // Callsigns with the digit in position 2 use a leading space in the
+  // 6-character standard field.  The old expression only padded callsigns
+  // when the digit was in position 3, so a valid short token such as A1B
+  // produced a 4-character field and the indexed reads below aborted inside
+  // QString::operator[].
+  QString six = (area == 2)
+      ? (QStringLiteral (" ") + callsign.left (5)).leftJustified (6, QLatin1Char (' '))
+      : callsign.leftJustified (6, QLatin1Char (' '));
+  if (six.size () < 6)
+    {
+      return {};
+    }
   static QString const a1 = QStringLiteral (" 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
   static QString const a2 = QStringLiteral ("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
   static QString const a4 = QStringLiteral (" ABCDEFGHIJKLMNOPQRSTUVWXYZ");
@@ -1471,8 +1485,19 @@ Maybe<QByteArray> unpack77_cpp (MessageBits77 const& bits, int i3, int n3,
             }
           else if (irpt >= 106)
             {
+              // Rapporto seguito da TU: 106..185 vale -30..+49, 187..206 vale
+              // -50..-31. Il resto del campo (186 e 207..367) non lo produce
+              // nessun trasmettitore: e' una parola sbagliata passata dalla CRC.
+              if (irpt > 206)
+                {
+                  return {};
+                }
               int isnr = (irpt - 101) - 35;
               if (isnr > 50) isnr -= 101;
+              if (isnr < -50 || isnr > 49)
+                {
+                  return {};
+                }
               QString const report = format_report (isnr);
               msg = ir == 0
                   ? QStringLiteral ("%1 %2 %3 TU").arg (call1.value, call2.value, report)
@@ -1482,6 +1507,12 @@ Maybe<QByteArray> unpack77_cpp (MessageBits77 const& bits, int i3, int n3,
             {
               int isnr = irpt - 35;
               if (isnr > 50) isnr -= 101;
+              // 5..84 vale -30..+49, 86..105 vale -50..-31: 85 ("+50") non
+              // e' producibile e va respinto come parola sbagliata.
+              if (isnr < -50 || isnr > 49)
+                {
+                  return {};
+                }
               QString const report = format_report (isnr);
               msg = ir == 0
                   ? QStringLiteral ("%1 %2 %3").arg (call1.value, call2.value, report)
@@ -1513,7 +1544,8 @@ Maybe<QByteArray> unpack77_cpp (MessageBits77 const& bits, int i3, int n3,
         {
           msg += QStringLiteral ("R ");
         }
-      msg += QStringLiteral ("5%19 ").arg (irpt + 2, 1, 10, QLatin1Char ('0'));
+      // Not "5%19 ": arg () would take it for its nineteenth place, and eat the 9.
+      msg += QStringLiteral ("5%1").arg (irpt + 2) + QStringLiteral ("9 ");
       if (nexch > 8000)
         {
           int const imult = nexch - 8000;
@@ -1561,19 +1593,21 @@ Maybe<QByteArray> unpack77_cpp (MessageBits77 const& bits, int i3, int n3,
         {
           context->addRecentCall (call2);
           context->saveHashCall (call2);
-          if (received
-              && context->hasDxCall () && context->hasMyCall ()
-              && normalize_hash_callsign (call2) == normalize_hash_callsign (context->dxCall ())
-              && n12 == context->hashMy12 ())
+          if (received && context->hasMyCall () && n12 == context->hashMy12 ())
             {
-              call1 = bracket_hash_call (context->myCall ());
-            }
-          if (received
-              && context->hasMyCall ()
-              && call1.contains (QStringLiteral ("<...>"))
-              && n12 == context->hashMy12 ())
-            {
-              call1 = bracket_hash_call (context->myCall ());
+              // Type 4 carries only 12 bits for the recipient. A signoff can
+              // match our hash by chance. Require the selected sender as well,
+              // even if the cache was seeded before setMyCall().
+              bool const fromDx = context->hasDxCall ()
+                  && normalize_hash_callsign (call2) == context->dxCall ();
+              if (fromDx || (nrpt == 0 && call1 == QStringLiteral ("<...>")))
+                {
+                  call1 = bracket_hash_call (context->myCall ());
+                }
+              else if (nrpt != 0 && normalize_hash_callsign (call1) == context->myCall ())
+                {
+                  call1 = QStringLiteral ("<...>");
+                }
             }
         }
       else if (context && iflip == 1)
@@ -2277,7 +2311,27 @@ Maybe<PackedMessage> pack_message77_cpp (QString const& message)
       packed.bits = standard.value.bits;
       packed.i3 = standard.value.i3;
       packed.n3 = standard.value.n3;
-      Maybe<QByteArray> msgsent = unpack77_cpp (packed.bits, packed.i3, packed.n3);
+      // Hash-addressed special calls are necessarily represented by their
+      // 22-bit hash on air. Seed a local unpack context from the explicit
+      // bracketed tokens so the transmitter UI keeps showing the call the
+      // operator selected instead of the unresolved placeholder "<...>".
+      decodium::txmsg::Decode77Context local_context;
+      bool has_explicit_hash_call = false;
+      for (QString const& token : split77_cpp (normalized))
+        {
+          QString const trimmed = token.trimmed ();
+          if (trimmed.size () > 2
+              && trimmed.startsWith (QLatin1Char ('<'))
+              && trimmed.endsWith (QLatin1Char ('>'))
+              && trimmed != QStringLiteral ("<...>"))
+            {
+              local_context.saveHashCall (trimmed.mid (1, trimmed.size () - 2));
+              has_explicit_hash_call = true;
+            }
+        }
+      Maybe<QByteArray> msgsent = unpack77_cpp (
+          packed.bits, packed.i3, packed.n3,
+          has_explicit_hash_call ? &local_context : nullptr);
       if (!msgsent.ok)
         {
           return {};
@@ -3015,6 +3069,8 @@ void Decode77Context::clear ()
 {
   std::fill (m_calls10.begin (), m_calls10.end (), QString {});
   std::fill (m_calls12.begin (), m_calls12.end (), QString {});
+  m_heard10.fill (false);
+  m_heard12.fill (false);
   m_hash22.clear ();
   m_calls22.clear ();
   m_recentCalls.clear ();
@@ -3128,11 +3184,37 @@ void Decode77Context::saveHashCall (QString const& call)
     }
   m_hash22.prepend (h22.value);
   m_calls22.prepend (cw);
-  while (m_hash22.size () > 1000)
+  while (m_hash22.size () > 4096)
     {
       m_hash22.removeLast ();
       m_calls22.removeLast ();
     }
+}
+
+void Decode77Context::saveHeardHashCall (QString const& call)
+{
+  saveHashCall (call);
+  QString const cw = normalize_hash_callsign (call);
+  Maybe<int> h10 = ihashcall_cpp (cw, 10);
+  Maybe<int> h12 = ihashcall_cpp (cw, 12);
+  if (h10.ok && h10.value >= 0 && h10.value < m_calls10.size () && m_calls10[h10.value] == cw)
+    m_heard10[h10.value] = true;
+  if (h12.ok && h12.value >= 0 && h12.value < m_calls12.size () && m_calls12[h12.value] == cw)
+    m_heard12[h12.value] = true;
+}
+
+void Decode77Context::saveLoggedHashCall (QString const& call)
+{
+  QString const cw = normalize_hash_callsign (call);
+  Maybe<int> h10 = ihashcall_cpp (cw, 10);
+  Maybe<int> h12 = ihashcall_cpp (cw, 12);
+  bool const keep10 = h10.ok && h10.value >= 0 && h10.value < m_calls10.size () && m_heard10[h10.value];
+  bool const keep12 = h12.ok && h12.value >= 0 && h12.value < m_calls12.size () && m_heard12[h12.value];
+  QString const heard10 = keep10 ? m_calls10[h10.value] : QString {};
+  QString const heard12 = keep12 ? m_calls12[h12.value] : QString {};
+  saveHashCall (call);
+  if (keep10) m_calls10[h10.value] = heard10;
+  if (keep12) m_calls12[h12.value] = heard12;
 }
 
 void Decode77Context::addRecentCall (QString const& callsign)
@@ -3202,6 +3284,11 @@ Decode77Context& sharedDecode77Context ()
 {
   static Decode77Context context;
   return context;
+}
+
+QString bracketHashCall (QString const& call)
+{
+  return bracket_hash_call (call);
 }
 
 EncodedMessage encodeFt2 (QString const& message, bool check_only)
@@ -3389,8 +3476,8 @@ DecodedMessage decode77 (QByteArray const& msgbits, int i3, int n3,
 
 namespace
 {
-thread_local decodium::txmsg::Decode77Context g_legacy_pack77_context;
-thread_local QString g_legacy_pack77_dxbase;
+DECODIUM_THREAD_OBJECT (decodium::txmsg::Decode77Context, g_legacy_pack77_context, {});
+DECODIUM_THREAD_OBJECT (QString, g_legacy_pack77_dxbase, {});
 
 QString from_fixed_chars (char const* data, int length)
 {
@@ -3683,6 +3770,28 @@ QString build_ft8_a8_candidate_message (int imsg, QString const& mycall,
 }
 }
 
+namespace decodium
+{
+namespace txmsg
+{
+
+bool isStandardFtxCall (QString const& call)
+{
+  return is_standard_callsign_ftx (call);
+}
+
+bool hiddenHashCanBeOwnCall (QString const& plainCall, QString const& ownCall)
+{
+  // In un messaggio con hash non risolto decide il nominativo scritto per
+  // esteso: se e' NON standard l'hash e' un nominativo standard e puo' essere
+  // il nostro; se e' standard l'hash e' per forza non standard, e allora e'
+  // nostro solo se il nostro nominativo e' composto o speciale.
+  return !(is_standard_callsign_ftx (plainCall) && is_standard_callsign_ftx (ownCall));
+}
+
+}
+}
+
 extern "C"
 {
 int ftx_prepare_ft8_a7_candidate_c (int imsg, char const call_1[12], char const call_2[12],
@@ -3803,6 +3912,56 @@ void ftx_prepare_ft8_ap_c (char const mycall[12], char const hiscall[12], int nc
       if (apsym) apsym[29] = 99;
       if (aph10) aph10[0] = 99;
     }
+}
+
+// I 29 bit che dicono "il MITTENTE e' questo nominativo", cioe' le posizioni
+// 29-57 del messaggio (secondo nominativo piu' il suo indicatore /R).
+//
+// Serve per usare come ipotesi a priori le stazioni sentite di recente, e non
+// soltanto i due nominativi del QSO in corso: sul traffico vero il mittente
+// era gia' noto nell'83% delle decodifiche (vedi Detector/FtxApStorico.hpp).
+//
+// Si ricava esattamente come fa ftx_prepare_ft8_ap_c, cioe' codificando un
+// messaggio intero e prendendone i bit: il primo nominativo e' un segnaposto e
+// non viene usato, contano solo le posizioni 29-57. Fare altrimenti
+// significherebbe riscrivere la codifica dei nominativi, che ha casi
+// particolari (non standard, /P, /R) che qui verrebbero sbagliati.
+//
+// Ritorna 1 se `bits` e' stato riempito con 29 valori +-1, 0 se il nominativo
+// non e' codificabile in forma standard -- e in quel caso l'ipotesi va
+// semplicemente saltata, non forzata.
+int ftx_ft8_ap_bits_mittente_c (char const* nominativo, int bits[29])
+{
+  if (!nominativo || !bits)
+    {
+      return 0;
+    }
+  QString const suo = QString::fromLatin1 (nominativo).trimmed ().toUpper ();
+  if (suo.size () < 3)
+    {
+      return 0;
+    }
+  // KA1ABC e' lo stesso segnaposto che ftx_prepare_ft8_ap_c usa quando non
+  // conosce il corrispondente: sta nei 28 bit standard e non ha casi
+  // particolari.
+  QString const msg = QStringLiteral ("KA1ABC %1 RRR").arg (suo);
+  decodium::txmsg::EncodedMessage const encoded = decodium::txmsg::encodeFt8 (msg);
+  if (!encoded.ok || encoded.i3 != 1 || encoded.msgbits.size () < 58)
+    {
+      return 0;
+    }
+  // Il messaggio ricodificato deve corrispondere: se la codifica ha dovuto
+  // ripiegare su una forma diversa (nominativo non standard, hash) i bit 29-57
+  // non descrivono piu' quel nominativo e l'ipotesi sarebbe sbagliata.
+  if (trim_or_pad_37 (msg, false) != encoded.msgsent)
+    {
+      return 0;
+    }
+  for (int i = 0; i < 29; ++i)
+    {
+      bits[i] = encoded.msgbits.at (29 + i) ? 1 : -1;
+    }
+  return 1;
 }
 
 void legacy_pack77_reset_context_c ()
@@ -6762,6 +6921,18 @@ void legacy_pack77_save_hash_call_c (char const c13[13], int* n10, int* n12, int
   if (n10 && h10.ok) *n10 = h10.value;
   if (n12 && h12.ok) *n12 = h12.value;
   if (n22 && h22.ok) *n22 = h22.value;
+}
+
+void legacy_pack77_save_heard_hash_call_c (char const c13[13])
+{
+  QString const call = normalized_call_from_fixed (c13, 13);
+  if (call.size () >= 3) g_legacy_pack77_context.saveHeardHashCall (call);
+}
+
+void legacy_pack77_save_logged_hash_call_c (char const c13[13])
+{
+  QString const call = normalized_call_from_fixed (c13, 13);
+  if (call.size () >= 3) g_legacy_pack77_context.saveLoggedHashCall (call);
 }
 
 int legacy_pack77_hash_call_bits_c (char const c13[13], int bits, int* hash_out)

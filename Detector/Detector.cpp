@@ -1,4 +1,5 @@
 #include "Detector.hpp"
+#include "LegacyAudioTail.hpp"
 #include "Fil4Filter.hpp"
 #include <algorithm>
 #include <QDateTime>
@@ -125,7 +126,10 @@ void Detector::applyInputGainLinear (float gain)
 
   if (bounded_gain <= 0.0001f)
     {
-      std::fill (dec_data.d2, dec_data.d2 + kin, 0);
+      {
+        auto const write = decodium::legacy::mainAudioTail.writingThrough (kin);
+        std::fill (dec_data.d2, dec_data.d2 + kin, 0);
+      }
       if (m_buffer && m_bufferPos)
         {
           std::fill (m_buffer.data (), m_buffer.data () + m_bufferPos, 0);
@@ -134,10 +138,13 @@ void Detector::applyInputGainLinear (float gain)
   else if (previous_gain > 0.0001f)
     {
       float const ratio = bounded_gain / previous_gain;
-      for (int i = 0; i < kin; ++i)
-        {
-          dec_data.d2[i] = scale_and_clamp_sample (dec_data.d2[i], ratio);
-        }
+      {
+        auto const write = decodium::legacy::mainAudioTail.writingThrough (kin);
+        for (int i = 0; i < kin; ++i)
+          {
+            dec_data.d2[i] = scale_and_clamp_sample (dec_data.d2[i], ratio);
+          }
+      }
       if (m_buffer && m_bufferPos)
         {
           for (unsigned i = 0; i < m_bufferPos; ++i)
@@ -153,6 +160,13 @@ void Detector::applyInputGainLinear (float gain)
 qint64 Detector::writeData (char const * data, qint64 maxSize)
 {
   constexpr int kMaxKin = NTMAX * RX_SAMPLE_RATE;
+  bool const audioTrace = qEnvironmentVariableIsSet ("DECODIUM_LEGACY_AUDIO_TRACE");
+  qint64 const traceNow = audioTrace ? QDateTime::currentMSecsSinceEpoch () : -1;
+  if (audioTrace && m_audioTraceStartMs < 0)
+    {
+      m_audioTraceStartMs = traceNow;
+      m_audioTraceLastLogMs = traceNow;
+    }
   static unsigned mstr0=999999;
   qint64 ms0 = QDateTime::currentMSecsSinceEpoch() % 86400000;
   unsigned mstr = ms0 % int(1000.0*m_period); // ms into the nominal Tx start time
@@ -194,6 +208,33 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
   size_t framesAccepted (qMin (static_cast<size_t> (maxSize /
                                                     bytesPerFrame ()), framesAcceptable));
 
+  if (audioTrace)
+    {
+      ++m_audioTraceWrites;
+      m_audioTraceInputFrames += static_cast<quint64> (maxSize / bytesPerFrame ());
+      m_audioTraceAcceptedFrames += static_cast<quint64> (framesAccepted);
+      if (traceNow - m_audioTraceLastLogMs >= 1000)
+        {
+          qInfo ().nospace ()
+            << "[LEGACY-AUDIO] detector inputFrames=" << m_audioTraceInputFrames
+            << " acceptedFrames=" << m_audioTraceAcceptedFrames
+            << " writes=" << m_audioTraceWrites
+            << " elapsedMs=" << (traceNow - m_audioTraceStartMs)
+            << " inputRate=" << (m_audioTraceInputFrames * 1000.0
+                                  / qMax<qint64> (1, traceNow - m_audioTraceStartMs))
+            << " acceptedRate=" << (m_audioTraceAcceptedFrames * 1000.0
+                                     / qMax<qint64> (1, traceNow - m_audioTraceStartMs))
+            << " bytesPerFrame=" << bytesPerFrame ()
+            << " kin=" << dec_data.params.kin
+            << " mstr=" << mstr;
+          m_audioTraceLastLogMs = traceNow;
+          m_audioTraceInputFrames = 0;
+          m_audioTraceAcceptedFrames = 0;
+          m_audioTraceWrites = 0;
+          m_audioTraceStartMs = traceNow;
+        }
+    }
+
   // Soundcard drift computation disabled per product requirement.
 
   if (framesAccepted < static_cast<size_t> (maxSize / bytesPerFrame ())) {
@@ -219,6 +260,8 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
           int const boundedKin = qBound (0, dec_data.params.kin, kMaxKin);
           if(m_downSampleFactor > 1 &&
              boundedKin <= (kMaxKin - framesAfterDownSample)) {
+            auto const write = decodium::legacy::mainAudioTail.writingThrough (
+                boundedKin + framesToProcess / 4);
             fil4_cpp(m_buffer.get(), framesToProcess, &dec_data.d2[boundedKin],
                 framesAfterDownSample);
             dec_data.params.kin = boundedKin + framesAfterDownSample;
@@ -233,9 +276,14 @@ qint64 Detector::writeData (char const * data, qint64 maxSize)
         }
 
       } else {
-        qint16 * const storedSamples = &dec_data.d2[dec_data.params.kin];
-        store (&data[(framesAccepted - remaining) * bytesPerFrame ()],
-               numFramesProcessed, storedSamples);
+        int const start = dec_data.params.kin;
+        qint16 * const storedSamples = &dec_data.d2[start];
+        {
+          auto const write = decodium::legacy::mainAudioTail.writingThrough (
+              start + static_cast<int> (numFramesProcessed));
+          store (&data[(framesAccepted - remaining) * bytesPerFrame ()],
+                 numFramesProcessed, storedSamples);
+        }
         emitVisualSamples (storedSamples, static_cast<unsigned> (numFramesProcessed));
         m_bufferPos += numFramesProcessed;
         dec_data.params.kin += numFramesProcessed;

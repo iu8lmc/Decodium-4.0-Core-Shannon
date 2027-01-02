@@ -1,0 +1,6 @@
+set(CMAKE_AUTOMOC ON)
+add_library(decodium_freedv STATIC FreeDvRadeController.cpp FreeDvRadeController.h)
+target_include_directories(decodium_freedv PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(decodium_freedv PUBLIC Qt6::Core Qt6::Multimedia Decodium::RADE)
+set_target_properties(decodium_freedv PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_definitions(decodium_freedv PUBLIC DECODIUM_HAS_FREEDV=1)

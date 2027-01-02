@@ -1,0 +1,26 @@
+Prime Advanced - prova FT8
+In FT8, FT4 o FT2 fare clic su Prime Advanced accanto a PrimeSync.
+La scelta viene salvata. Disattivando PrimeSync si spegne anche Prime Advanced.
+Avvia-Prime-Advanced.cmd continua ad avviare il profilo avanzato.
+Attivare DEEP.
+Il monitor si apre con Ctrl+Maiusc+P.
+
+Lens 6 attenua sul secondo passaggio i toni persistenti molto piu' forti del
+fondo locale. I simboli Costas non vengono attenuati.
+Cooler 2 riprova sui segnali con fading vicini alla convergenza, riducendo
+il peso dei simboli con interferenza elevata.
+
+Come leggere il monitor
+Decodifiche indica quante prove Lens o Cooler hanno superato la verifica DSP.
+Aggiunte conta le nuove righe ammesse dal decoder. Unici RX conta i messaggi
+visibili assenti nella base dello stesso slot. Le righe possono sovrapporsi.
+OSD/CRC indica che la ricerca finale o la verifica del codice non e' riuscita.
+Stallo indica un arresto anticipato per mancata convergenza.
+Evidenza insufficiente indica il mancato superamento dei controlli sul segnale.
+Stop auto indica che dopo due passaggi Lens non soddisfaceva le condizioni
+del terzo passaggio (sincronizzazione o controlli di parita).
+Altri stop include cancellazioni e controlli preliminari.
+Escluse dopo decodifica comprende duplicati, limiti di banda e filtri messaggio.
+Esiti / tentativi distingue i passaggi aggiuntivi di Combine 3, SIC 4.2 e
+Cooler 2. Sono conteggi prima dei filtri RX. SIC puo' aggiungere piu' righe
+nella stessa finestra di ricerca. I valori ripartono ad ogni avvio.

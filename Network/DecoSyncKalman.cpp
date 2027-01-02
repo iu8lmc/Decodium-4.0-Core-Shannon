@@ -90,3 +90,22 @@ void DecoSyncKalman::update(double measuredOffsetMs, double measurementVarianceM
 
     m_locked = true;
 }
+
+void DecoSyncKalman::rebase(double measuredOffsetMs, double measurementVarianceMs2)
+{
+    if (!std::isfinite(measuredOffsetMs)) return;
+
+    double const R = std::max(0.25, measurementVarianceMs2);
+    m_x[0] = measuredOffsetMs;
+    m_x[1] = 0.0;
+
+    // The new phase is known from the trusted sample. Start a fresh
+    // covariance with a modest oscillator-skew prior (10 ppm sigma) so the
+    // next ordinary measurement cannot turn this phase correction into a
+    // large predicted drift.
+    m_P[0][0] = R;
+    m_P[0][1] = 0.0;
+    m_P[1][0] = 0.0;
+    m_P[1][1] = 1.0e-4;
+    m_locked = true;
+}

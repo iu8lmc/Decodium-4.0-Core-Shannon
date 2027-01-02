@@ -1,10 +1,14 @@
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <cstdint>
 #include <iostream>
 #include <random>
 #include <stdexcept>
 #include <vector>
+
+#include <fftw3.h>
+#include "Ft2TestDrift.hpp"
 
 #include <QByteArray>
 #include <QCommandLineOption>
@@ -118,6 +122,7 @@ namespace
     return static_cast<float> (std::sqrt (sum_sq / static_cast<double> (count)));
   }
 
+
   void add_awgn (std::vector<float>& frame, float snr_db, int seed)
   {
     float const signal_rms = compute_signal_rms (frame);
@@ -177,6 +182,10 @@ int main (int argc, char* argv[])
           QStringLiteral ("PRNG seed used when --snr-db is provided."),
           QStringLiteral ("n"),
           QStringLiteral ("12345"));
+      QCommandLineOption drift_option (
+          QStringList {QStringLiteral ("drift-hz")},
+          QStringLiteral ("Linear frequency drift across the burst, in Hz (0 at start, drift-hz at end). Omit for no drift."),
+          QStringLiteral ("hz"));
 
       parser.addOption (message_option);
       parser.addOption (freq_option);
@@ -184,6 +193,7 @@ int main (int argc, char* argv[])
       parser.addOption (offset_option);
       parser.addOption (snr_option);
       parser.addOption (seed_option);
+      parser.addOption (drift_option);
       parser.addPositionalArgument (
           QStringLiteral ("output"),
           QStringLiteral ("Path to the generated 12000 Hz mono 16-bit FT2 WAV file."));
@@ -230,18 +240,26 @@ int main (int argc, char* argv[])
           fail (QStringLiteral ("failed to generate FT2 waveform"));
         }
 
+      std::vector<float> burst (wave.begin (), wave.end ());
+      float drift_hz = 0.0f;
+      if (parser.isSet (drift_option))
+        {
+          drift_hz = parse_float_option (parser, drift_option, QStringLiteral ("drift-hz"));
+          ft2test::apply_linear_drift (burst, drift_hz, static_cast<float> (kSampleRate));
+        }
+
       int const offset_samples =
           static_cast<int> (std::lround (static_cast<double> (offset_ms) * kSampleRate / 1000.0));
-      if (offset_samples < 0 || offset_samples + wave.size () > kFrameSamples)
+      if (offset_samples < 0 || offset_samples + static_cast<int> (burst.size ()) > kFrameSamples)
         {
           fail (QStringLiteral ("waveform does not fit in a %1-sample FT2 frame with the requested offset")
                     .arg (kFrameSamples));
         }
 
       std::vector<float> frame (static_cast<size_t> (kFrameSamples), 0.0f);
-      for (int i = 0; i < wave.size (); ++i)
+      for (size_t i = 0; i < burst.size (); ++i)
         {
-          frame[static_cast<size_t> (offset_samples + i)] = gain * wave[i];
+          frame[static_cast<size_t> (offset_samples) + i] = gain * burst[i];
         }
 
       if (parser.isSet (snr_option))
@@ -279,6 +297,10 @@ int main (int argc, char* argv[])
       std::cout << "samples: " << kFrameSamples << '\n';
       std::cout << "freq_hz: " << frequency << '\n';
       std::cout << "offset_ms: " << offset_ms << '\n';
+      if (parser.isSet (drift_option))
+        {
+          std::cout << "drift_hz: " << drift_hz << '\n';
+        }
       if (parser.isSet (snr_option))
         {
           std::cout << "snr_db: " << parser.value (snr_option).toStdString () << '\n';
