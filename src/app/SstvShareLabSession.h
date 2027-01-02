@@ -499,6 +499,10 @@ private:
                         }
                         continue;
                     }
+                    // The expiry clock is shared: the other image may expire too, and its
+                    // file go before the inbox model stops offering it.
+                    if (!path("expiryTarget").isEmpty() && QFileInfo::exists(path("expiryMarker"))
+                        && !QFileInfo::exists(source)) continue;
                     const QString dest = QDir(path("outputDir")).filePath(filename);
                     if (source.isEmpty() || !QFile::copy(source, dest)) { fail(QStringLiteral("cannot copy received image")); return; }
                     copied_.insert(id);

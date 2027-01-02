@@ -1389,6 +1389,10 @@ def main():
             shutil.rmtree(root)
         else:
             print('Diagnostic files retained at {}'.format(root))
+            for path in sorted(root.glob('*.log')):
+                for line in path.read_text(errors='replace').splitlines()[-400:]:
+                    if '[LAB][SHARE SESSION]' in line:
+                        print('{}: {}'.format(path.name, line))
 
 
 if __name__ == '__main__':
