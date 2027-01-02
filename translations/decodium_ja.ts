@@ -36686,6 +36686,14 @@ Right click for insert and delete options.</source>
         <translation>この無線機上の別の DAX プログラム (クライアント %3、おそらく SmartSDR DAX) がスライス %2 から DAX チャンネル %1 を何度も奪っています。Decodium は取り合いをやめます。そのプログラムを閉じて、もう一度接続してください。</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>無線機はまだ送信中です。TUNE がオンです。無線機または SmartSDR でオフにしてください。</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>Decodium が送信を終了したのに、無線機はまだ送信中です。MOX、VOX、および無線機に接続している他のプログラムを確認してください。</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>DAX チャンネル %1 は別のプログラムに使用されています</translation>
     </message>

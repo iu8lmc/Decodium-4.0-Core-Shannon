@@ -36554,6 +36554,14 @@ Jobb klikk a beillesztési és törlési lehetőségekhez.</translation>
         <translation>Egy másik DAX-program ezen a rádión (%3 kliens, valószínűleg SmartSDR DAX) folyamatosan elveszi a(z) %1 DAX-csatornát a(z) %2 slice-tól. A Decodium nem harcol tovább érte: zárja be azt a programot, és csatlakozzon újra.</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>A rádió még mindig ad: a TUNE be van kapcsolva. Kapcsolja ki a rádión vagy a SmartSDR-ben.</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>A rádió még mindig ad, pedig a Decodium már elengedte. Ellenőrizze a MOX-ot, a VOX-ot és a rádióhoz csatlakozó többi programot.</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>A(z) %1 DAX-csatornát egy másik program foglalja</translation>
     </message>

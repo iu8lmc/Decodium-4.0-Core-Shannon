@@ -36697,6 +36697,14 @@ Højre klik for at indsætte eller slette elementer.</translation>
         <translation>Et andet DAX-program på denne radio (klient %3, sandsynligvis SmartSDR DAX) bliver ved med at tage DAX-kanal %1 fra slice %2. Decodium holder op med at kæmpe om den: luk det program og opret forbindelse igen.</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>Radioen sender stadig: TUNE er slået til. Slå det fra på radioen eller i SmartSDR.</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>Radioen sender stadig, selvom Decodium har frigivet den. Kontrollér MOX, VOX og de andre programmer, der er forbundet til radioen.</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>DAX-kanal %1 er optaget af et andet program</translation>
     </message>

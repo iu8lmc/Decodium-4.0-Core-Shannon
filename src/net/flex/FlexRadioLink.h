@@ -141,6 +141,8 @@ public:
         m_guardAfterAudioMs = afterAudioMs;
         m_guardNoAudioMs = noAudioMs;
     }
+    // Per le prove: ogni quanto si guarda se la radio e' tornata in ricezione.
+    void setReleaseCheckTime(int ms) { m_releaseCheck.setInterval(ms); }
 
     // ── RadioLink ───────────────────────────────────────────────────────
     bool    isLinked() const override { return m_api.isConnected() && m_slice.index >= 0; }
@@ -195,6 +197,9 @@ private:
     void noteForeignDax(quint32 id);
     void keyUp(bool afterGuard);
     void checkPttGuard();
+    void sendXmitOff();
+    void checkRelease();
+    void noteTransmitting(bool on);
     void noteStreamStatus(const QString& object, const QMap<QString, QString>& kvs);
     void applySliceStatus(int index, const QMap<QString, QString>& kvs);
     void applyMeterStatus(const QString& body);
@@ -275,6 +280,13 @@ private:
     QTimer  m_pttGuard;
     int     m_guardAfterAudioMs{2000};
     int     m_guardNoAudioMs{6000};
+    // Dopo il rilascio: la radio e' davvero uscita dalla trasmissione?
+    QTimer  m_releaseCheck;
+    int     m_releaseRetries{0};
+    quint32 m_txHandle{0};          // chi trasmette, da "interlock"
+    quint32 m_releasedHandle{0};    // ...e chi trasmetteva quando abbiamo rilasciato
+    bool    m_radioTune{false};
+    QString m_stuckWarning;
     QHash<int, quint16> m_levelMeterBySlice;   // indice di slice -> id del meter LEVEL
 
     Decimator2 m_decimator;

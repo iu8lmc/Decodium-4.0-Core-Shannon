@@ -36684,6 +36684,14 @@ Right click for insert and delete options.</translation>
         <translation>Another DAX program on this radio (client %3, probably SmartSDR DAX) keeps taking DAX channel %1 away from slice %2. Decodium stops fighting over it: close that program and connect again.</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>DAX channel %1 is taken by another program</translation>
     </message>

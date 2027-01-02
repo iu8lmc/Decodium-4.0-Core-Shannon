@@ -36738,6 +36738,14 @@ Right click for insert and delete options.</source>
         <translation>Другая программа DAX на этой радиостанции (клиент %3, вероятно SmartSDR DAX) постоянно забирает канал DAX %1 у слайса %2. Decodium перестаёт за него бороться: закройте эту программу и подключитесь снова.</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>Трансивер всё ещё передаёт: включён TUNE. Выключите его на трансивере или в SmartSDR.</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>Трансивер всё ещё передаёт, хотя Decodium завершил передачу. Проверьте MOX, VOX и другие программы, подключённые к трансиверу.</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>Канал DAX %1 занят другой программой</translation>
     </message>

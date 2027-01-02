@@ -36683,6 +36683,14 @@ Right click for insert and delete options.</source>
         <translation>此電台上的另一個 DAX 程式（用戶端 %3，可能是 SmartSDR DAX）不斷從 Slice %2 奪走 DAX 通道 %1。Decodium 不再爭搶：請關閉該程式後重新連線。</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>電台仍在發射：TUNE 已開啟。請在電台或 SmartSDR 中將其關閉。</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>Decodium 已停止發射，但電台仍在發射。請檢查 MOX、VOX 以及連接到電台的其他程式。</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>DAX 通道 %1 已被另一個程式佔用</translation>
     </message>

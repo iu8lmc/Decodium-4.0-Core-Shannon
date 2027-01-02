@@ -92,6 +92,9 @@ public:
     double panHalfWidthMhz {0.1};
     // ...oppure la radio non riporta mai la frequenza dopo una sintonia.
     bool silentTune {false};
+    // Quanti "xmit 0" la radio non esegue, e chi dice che trasmette dopo.
+    int ignoreXmitOff {0};
+    QString afterIgnored;
 
     bool start()
     {
@@ -194,9 +197,14 @@ public:
                     send(QStringLiteral("S1234ABCD|slice 0 RF_frequency=%1").arg(cmd.section(QLatin1Char(' '), 3, 3)));
                 }
             } else if (cmd == QLatin1String("xmit 1")) {
-                send(QStringLiteral("S0|interlock state=TRANSMITTING source=SW"));
+                send(QStringLiteral("S0|interlock tx_client_handle=0x1234ABCD state=TRANSMITTING source=SW"));
             } else if (cmd == QLatin1String("xmit 0")) {
-                send(QStringLiteral("S0|interlock state=READY"));
+                if (ignoreXmitOff > 0) {
+                    --ignoreXmitOff;
+                    if (!afterIgnored.isEmpty()) send(afterIgnored);
+                } else {
+                    send(QStringLiteral("S0|interlock state=READY"));
+                }
             }
             send(QStringLiteral("R%1|0|%2").arg(seq, body));
         }
@@ -260,6 +268,13 @@ public:
     void sendStatus(const QString& line)
     {
         QMetaObject::invokeMethod(m_fake, [this, line] { m_fake->send(line); }, Qt::BlockingQueuedConnection);
+    }
+    void ignoreReleases(int count, const QString& status)
+    {
+        QMetaObject::invokeMethod(m_fake, [this, count, status] {
+            m_fake->ignoreXmitOff = count;
+            m_fake->afterIgnored = status;
+        }, Qt::BlockingQueuedConnection);
     }
     void setSilentTune(bool on)
     {
@@ -752,6 +767,48 @@ private slots:
         link.setPtt(false, 0);
         QTest::qWait(600);
         QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("xmit 1"))), onBefore);
+        link.disconnectFromRadio();
+    }
+
+    // Un rilascio che la radio non esegue si ripete; se non basta lo si dice, e
+    // chi trasmette per conto suo non viene interrotto.
+    void releaseIsRepeatedUntilTheRadioReceives_data()
+    {
+        QTest::addColumn<int>("ignored");
+        QTest::addColumn<QString>("status");
+        QTest::addColumn<int>("releases");
+        QTest::addColumn<bool>("warned");
+        QTest::newRow("obeyed") << 0 << QString() << 1 << false;
+        QTest::newRow("second time") << 1 << QString() << 2 << false;
+        QTest::newRow("held by something else") << 99 << QString() << 4 << true;
+        QTest::newRow("TUNE on") << 99 << QStringLiteral("S0|transmit tune=1") << 1 << true;
+        QTest::newRow("another client") << 99
+            << QStringLiteral("S0|interlock tx_client_handle=0x11112222 state=TRANSMITTING source=SW") << 1 << false;
+    }
+
+    void releaseIsRepeatedUntilTheRadioReceives()
+    {
+        QFETCH(int, ignored);
+        QFETCH(QString, status);
+        QFETCH(int, releases);
+        QFETCH(bool, warned);
+        FakeFlexHost fake;
+        fake.ignoreReleases(ignored, status);
+        if (!fake.start())
+            QSKIP("UDP 4991 o una porta TCP non disponibili su questa macchina");
+        FlexRadioLink link;
+        link.setReleaseCheckTime(200);
+        link.connectToAddress(QStringLiteral("127.0.0.1:%1").arg(fake.apiPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(link.canTransmit(), 5000);
+        link.setPtt(true, 0);
+        QTRY_VERIFY_WITH_TIMEOUT(link.ptt(), 2000);
+        link.setPtt(false, 0);
+        QTRY_COMPARE_WITH_TIMEOUT(static_cast<int>(fake.commands().count(QStringLiteral("xmit 0"))), releases, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(!link.warning().isEmpty(), warned, 2000);
+        QTest::qWait(500);
+        QCOMPARE(static_cast<int>(fake.commands().count(QStringLiteral("xmit 0"))), releases);
+        QCOMPARE(!link.warning().isEmpty(), warned);
+        QCOMPARE(link.ptt(), ignored > 1);
         link.disconnectFromRadio();
     }
 

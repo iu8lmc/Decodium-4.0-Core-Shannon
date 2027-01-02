@@ -115,6 +115,10 @@ FlexRadioLink::FlexRadioLink(QObject* parent)
     m_pttGuard.setInterval(250);
     connect(&m_pttGuard, &QTimer::timeout, this, &FlexRadioLink::checkPttGuard);
 
+    m_releaseCheck.setSingleShot(true);
+    m_releaseCheck.setInterval(1000);
+    connect(&m_releaseCheck, &QTimer::timeout, this, &FlexRadioLink::checkRelease);
+
     m_pttOffGuard.setSingleShot(true);
     m_pttOffGuard.setInterval(1500);
     connect(&m_pttOffGuard, &QTimer::timeout, this, [this] {
@@ -363,7 +367,9 @@ void FlexRadioLink::onApiDisconnected()
     m_daxRxBound = false;
     m_daxTxBound = false;
     m_audioSeen = false;
-    m_transmitting = false;
+    noteTransmitting(false);
+    m_radioTune = false;
+    m_txHandle = 0;
     m_pttRequested = false;
     m_pttOffPending = false;
     m_guardReleased = false;
@@ -823,23 +829,20 @@ void FlexRadioLink::onStatus(const QString& object, const QMap<QString, QString>
         }
         const auto mox = kvs.constFind(QStringLiteral("mox"));
         if (mox != kvs.constEnd()) {
-            const bool on = (*mox == QLatin1String("1"));
-            if (on != m_transmitting) {
-                m_transmitting = on;
-                emit stateChanged();
-            }
+            noteTransmitting(*mox == QLatin1String("1"));
         }
+        const auto tune = kvs.constFind(QStringLiteral("tune"));
+        if (tune != kvs.constEnd())
+            m_radioTune = (*tune == QLatin1String("1"));
         return;
     }
     if (object == QLatin1String("interlock")) {
+        const auto handle = kvs.constFind(QStringLiteral("tx_client_handle"));
+        if (handle != kvs.constEnd())
+            m_txHandle = handle->toUInt(nullptr, 16);
         const auto st = kvs.constFind(QStringLiteral("state"));
-        if (st != kvs.constEnd()) {
-            const bool on = (*st == QLatin1String("TRANSMITTING") || *st == QLatin1String("PTT_REQUESTED"));
-            if (on != m_transmitting) {
-                m_transmitting = on;
-                emit stateChanged();
-            }
-        }
+        if (st != kvs.constEnd())
+            noteTransmitting(*st == QLatin1String("TRANSMITTING") || *st == QLatin1String("PTT_REQUESTED"));
         return;
     }
     if (object == QLatin1String("meter")) {
@@ -1155,6 +1158,7 @@ void FlexRadioLink::keyUp(bool afterGuard)
         claimDaxTransmit();
     if (afterGuard)
         traceNote(QStringLiteral("arriva altro audio con il PTT chiesto: lo rimetto su"));
+    m_releaseCheck.stop();
     m_api.send(QStringLiteral("xmit 1"));
     m_lastXmitOnMs = m_clock.elapsed();
     m_pttGuard.start();
@@ -1184,7 +1188,57 @@ void FlexRadioLink::checkPttGuard()
                                       "lo rilascio io").arg(quietMs)
                      : QStringLiteral("PTT su da %1 ms senza audio: lo rilascio io").arg(quietMs));
     m_guardReleased = true;
+    sendXmitOff();
+}
+
+void FlexRadioLink::sendXmitOff()
+{
+    m_releaseRetries = 0;
+    m_releasedHandle = m_txHandle;
     m_api.send(QStringLiteral("xmit 0"));
+    m_releaseCheck.start();
+}
+
+// La radio esce dalla trasmissione in pochi decimi di secondo. Se dopo il nostro
+// rilascio non ne e' mai uscita, il comando si ripete; se non basta, c'e' qualcosa
+// fuori da Decodium che la tiene su, e l'operatore lo deve sapere. Una trasmissione
+// cominciata dopo, o passata a un altro programma, non e' nostra e non si tocca.
+void FlexRadioLink::checkRelease()
+{
+    if (!m_transmitting || !m_api.isConnected() || (m_pttRequested && !m_guardReleased))
+        return;
+    if (m_releasedHandle != 0 && m_txHandle != 0 && m_txHandle != m_releasedHandle) {
+        traceNote(QStringLiteral("dopo il rilascio trasmette un altro client (%1): non lo tocco").arg(hexId(m_txHandle)));
+        return;
+    }
+    if (m_radioTune || m_releaseRetries >= 3) {
+        traceNote(QStringLiteral("la radio trasmette ancora dopo il rilascio (TUNE %1, %2 ripetizioni)")
+                      .arg(m_radioTune ? 1 : 0).arg(m_releaseRetries));
+        m_stuckWarning = m_radioTune
+            ? tr("The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.")
+            : tr("The radio is still transmitting although Decodium has released it. "
+                 "Check MOX, VOX and the other programs connected to the radio.");
+        setWarning(m_stuckWarning);
+        return;
+    }
+    ++m_releaseRetries;
+    traceNote(QStringLiteral("la radio trasmette ancora dopo il rilascio: lo ripeto (%1)").arg(m_releaseRetries));
+    m_api.send(QStringLiteral("xmit 0"));
+    m_releaseCheck.start();
+}
+
+void FlexRadioLink::noteTransmitting(bool on)
+{
+    if (!on) {
+        m_releaseCheck.stop();
+        if (!m_stuckWarning.isEmpty() && m_warning == m_stuckWarning)
+            setWarning(QString());
+        m_stuckWarning.clear();
+    }
+    if (on == m_transmitting)
+        return;
+    m_transmitting = on;
+    emit stateChanged();
 }
 
 void FlexRadioLink::sendPttOff()
@@ -1207,7 +1261,7 @@ void FlexRadioLink::sendPttOff()
         m_txStatsDue = false;
     }
     if (m_api.isConnected())
-        m_api.send(QStringLiteral("xmit 0"));
+        sendXmitOff();
 }
 
 void FlexRadioLink::sendTxAudio(const QVector<short>& samples, quint64 playAtNs)

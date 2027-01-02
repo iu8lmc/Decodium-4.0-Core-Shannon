@@ -36719,6 +36719,14 @@ Right click for insert and delete options.</translation>
         <translation>Cita DAX programma šajā radio (klients %3, iespējams, SmartSDR DAX) atkārtoti atņem DAX kanālu %1 slice %2. Decodium vairs necīnās par to: aizveriet šo programmu un savienojieties vēlreiz.</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>Radio joprojām raida: TUNE ir ieslēgts. Izslēdziet to radio vai programmā SmartSDR.</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>Radio joprojām raida, lai gan Decodium to ir atlaidis. Pārbaudiet MOX, VOX un citas ar radio savienotās programmas.</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>DAX kanālu %1 aizņem cita programma</translation>
     </message>

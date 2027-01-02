@@ -36697,6 +36697,14 @@ Cliquez avec le bouton droit pour les options d&apos;insertion et de suppression
         <translation>Un autre programme DAX sur cette radio (client %3, probablement SmartSDR DAX) retire sans cesse le canal DAX %1 à la slice %2. Decodium cesse de le lui disputer : fermez ce programme et reconnectez-vous.</translation>
     </message>
     <message>
+        <source>The radio is still transmitting: TUNE is on. Turn it off on the radio or in SmartSDR.</source>
+        <translation>La radio émet toujours : TUNE est activé. Désactivez-le sur la radio ou dans SmartSDR.</translation>
+    </message>
+    <message>
+        <source>The radio is still transmitting although Decodium has released it. Check MOX, VOX and the other programs connected to the radio.</source>
+        <translation>La radio émet toujours bien que Decodium l&apos;ait relâchée. Vérifiez MOX, VOX et les autres programmes connectés à la radio.</translation>
+    </message>
+    <message>
         <source>DAX channel %1 is taken by another program</source>
         <translation>Le canal DAX %1 est pris par un autre programme</translation>
     </message>
